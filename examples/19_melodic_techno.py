@@ -14,10 +14,10 @@ bars with `at_bar`, so every change lands on its sample.
 
 Every frame the sketch draws:
 
-- the kick: a core that thumps on every kick and fades through the beat (`1 - phase`);
+- the kick: a core that thumps on every kick heard (`heard()`) and fades through the beat;
 - the spectrum, as rays around it (`kiln.master.spectrum`);
-- the arpeggio, as it plays: a ring of the bar's 16 steps, each note's height its pitch,
-  the step being heard lit, and glowing brighter as its filter opens;
+- the arpeggio, as it plays: a ring of the bar's 16 steps filling in as `heard()` reports
+  each note, its height the pitch, the last one lit, glowing brighter as its filter opens;
 - the arrangement along the bottom, with the playhead.
 
 Live, the track loops. Press space to stop it or start again from the top.
@@ -412,7 +412,29 @@ class MelodicTechno(kiln.App):
         self.colors = np.array(
             [kiln.Color.from_hsb(8 + 180 * i / (N_BANDS - 1), 200, 255) for i in range(N_BANDS)]
         )[:, :3].astype(float)
+        self.reset_hits()
         self.track.start()
+
+    def reset_hits(self):
+        """Forgets the hits heard: the track starts from the top."""
+        self.kick_beat = None  # the beat of the last kick heard
+        self.arp_bar = 0  # the bar the arpeggio notes below belong to
+        self.arp_now = {}  # step in the bar -> pitch, of the arpeggio notes heard this bar
+        self.arp_before = {}  # the same, last bar: the ring's faint outline until this bar fills it
+        self.arp_step = None  # the step of the last arpeggio note heard
+
+    def hear(self):
+        """Takes what the sequencer says was heard this frame: the kick and the arpeggio."""
+        track = self.track
+        for hit in track.seq.heard():
+            if hit.instrument is track.instruments["kick"]:
+                self.kick_beat = hit.step / track.seq.steps_per_beat
+            elif hit.instrument is track.instruments["arp"]:
+                bar = hit.step // STEPS_PER_BAR
+                if bar != self.arp_bar:
+                    self.arp_before, self.arp_now, self.arp_bar = self.arp_now, {}, bar
+                self.arp_step = hit.step % STEPS_PER_BAR
+                self.arp_now[self.arp_step] = hit.note
 
     def update(self):
         self.track.update()
@@ -426,6 +448,7 @@ class MelodicTechno(kiln.App):
             if self.track.seq.playing:
                 self.track.stop()
             else:
+                self.reset_hits()
                 self.track.start()
 
     def draw(self):
@@ -436,17 +459,16 @@ class MelodicTechno(kiln.App):
         kiln.fill(*BACKGROUND, 70)  # a translucent wipe: what moves leaves a trail
         kiln.rect(0, 0, width, height)
 
+        self.hear()
         track = self.track
         beat = track.beat
-        step = int(beat * 4) % len(track.lines["arp"])
         section, bar = track.section()
-        kick = track.lines["kick"]
-        on_kick = bool(kick) and kick[(step // 4) * 4] != "."
-        pulse = (1.0 - beat % 1.0) ** 3 if on_kick and track.seq.playing else 0.0
+        since_kick = beat - self.kick_beat if self.kick_beat is not None else 1.0
+        pulse = (1.0 - since_kick) ** 3 if 0.0 <= since_kick < 1.0 and track.seq.playing else 0.0
         cx, cy = width / 2, height * 0.46
         size = min(width, height)
         self.draw_rays(cx, cy, size * 0.17, size * 0.2, pulse)
-        self.draw_arp(cx, cy, size * 0.33, step)
+        self.draw_arp(cx, cy, size * 0.33)
         self.draw_core(cx, cy, size * 0.12, pulse, section)
         self.draw_timeline(width, height)
         name = track.chord() or "-"
@@ -493,14 +515,12 @@ class MelodicTechno(kiln.App):
             kiln.lines(start, end, colors)
         kiln.blend(kiln.Blend.ALPHA)
 
-    def draw_arp(self, cx, cy, radius, step):
+    def draw_arp(self, cx, cy, radius):
         """The bar's 16 arpeggio steps round a ring; pitch is height, the heard step lit."""
-        notes = self.track.lines["arp"]
-        bar_start = step - step % STEPS_PER_BAR
         opening = kiln.map(self.track.instruments["arp"].cutoff, 250, 4200, 0.0, 1.0, clamp=True)
         points = []
         for i in range(STEPS_PER_BAR):
-            note = notes[bar_start + i]
+            note = self.arp_now.get(i, self.arp_before.get(i))
             angle = 2 * math.pi * i / STEPS_PER_BAR - math.pi / 2
             if note is None:
                 points.append(None)
@@ -513,12 +533,12 @@ class MelodicTechno(kiln.App):
         kiln.stroke(255, 255, 255, 18)
         kiln.circle(cx, cy, radius * 0.85)
         kiln.stroke(None)
-        heard = step % STEPS_PER_BAR
+        heard = self.arp_step if self.arp_step is not None else -1
         # Ice blue on dark, blended normally (not added), so the lit note keeps its
         # colour instead of burning white; the filter's opening brightens it.
         glow = int(70 + 150 * opening)
         kiln.stroke(width=2)
-        played = [p for p in points if p is not None and p[2] <= heard]
+        played = [p for p in points if p is not None and p[2] <= heard and p[2] in self.arp_now]
         for a, b in zip(played, played[1:], strict=False):
             kiln.fill(110, 190, 255, int(40 + 110 * opening))
             kiln.line(a[0], a[1], b[0], b[1])
@@ -533,7 +553,7 @@ class MelodicTechno(kiln.App):
                 kiln.circle(x, y, 10 + 4 * opening)
                 kiln.fill(235, 245, 255, 230)
                 kiln.circle(x, y, 4)
-            elif i < heard:
+            elif i in self.arp_now:
                 kiln.fill(110, 190, 255, int(80 + 120 * opening))
                 kiln.circle(x, y, 4.5)
             else:
