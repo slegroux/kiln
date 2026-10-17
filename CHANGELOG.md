@@ -73,7 +73,7 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   It opens on a worker thread with a timeout, shows the newest frame, and warns, saying where
   to allow it, when a camera sends only black frames.
 - The `video` extra, `pip install "kiln-gl[video]"`, brings PyAV; its wheels need macOS 14 or
-  later on Apple Silicon. `import kiln` stays free of it. Examples `31_video.py` and
+  later on Apple Silicon. `import kiln` stays free of it. Examples `29_video.py` and
   `32_webcam.py`, and a Video and webcam tutorial.
 
 ### Changed

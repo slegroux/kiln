@@ -1013,7 +1013,7 @@ def test_showcase_names_every_public_api():
         "MindError": "minds: the agent-minds tutorial and examples/22_protagonist.py",
         # Video needs the video extra, which the showcase doesn't: a movie and the camera are
         # drawn like the images panel's picture, so its tutorial is listed under that panel.
-        "Video": "a movie: the video tutorial and examples/31_video.py",
+        "Video": "a movie: the video tutorial and examples/29_video.py",
         "Webcam": "the camera: the video tutorial and examples/32_webcam.py",
     }
     missing = [name for name in names if name != "run" and name not in used | sound | {*elsewhere}]

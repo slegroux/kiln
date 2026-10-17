@@ -12,7 +12,7 @@ Without a file it plays a 4-second clip it makes first, into a temporary directo
 PyAV (a moving colour wheel and a frame counter), so it runs anywhere the "video" extra is
 installed: pip install "kiln-gl[video]".
 
-Run: uv run python examples/31_video.py [movie.mp4] [--frames N]
+Run: uv run python examples/29_video.py [movie.mp4] [--frames N]
 """
 
 import argparse

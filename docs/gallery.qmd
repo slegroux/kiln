@@ -672,7 +672,7 @@ needs a camera and the operating system's permission, so it has no card here.
 ```{python}
 #| echo: false
 import tempfile
-video_example = example("31_video.py")
+video_example = example("29_video.py")
 clip_dir = tempfile.mkdtemp()
 clip_path = video_example.make_clip(Path(clip_dir) / "clip.mp4")
 events = [(40, KeyPress(Key.RIGHT)), (41, KeyRelease(Key.RIGHT)), (70, KeyPress(Key.UP)), (71, KeyRelease(Key.UP))]
@@ -680,8 +680,8 @@ show_video(video_example.VideoExample(clip_path), frames=120, size=(960, 400), f
 ```
 
 The techniques: the [Video and webcam tutorial](tutorials/video.qmd). Run it with
-`uv run python examples/31_video.py [movie.mp4]`. Source:
-[`examples/31_video.py`](https://github.com/slegroux/kiln/blob/main/examples/31_video.py).
+`uv run python examples/29_video.py [movie.mp4]`. Source:
+[`examples/29_video.py`](https://github.com/slegroux/kiln/blob/main/examples/29_video.py).
 :::
 
 ::: {.gallery-card}

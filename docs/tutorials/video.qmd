@@ -139,7 +139,7 @@ def key_pressed(self, key):
 ```
 
 Setting `time` to where the video already is does nothing, so a slider that writes
-`video.time` every frame is fine. `examples/31_video.py` has a clickable timeline.
+`video.time` every frame is fine. `examples/29_video.py` has a clickable timeline.
 
 ## Through a shader and an Fbo
 
@@ -278,5 +278,5 @@ Python (Terminal, iTerm or your editor, not Python itself).
   frame goes through.
 - [Shaders](shaders.qmd) and [Offscreen drawing](offscreen.qmd): the two ways to change a
   frame on the GPU.
-- `examples/31_video.py` plays a movie beside a numpy halftone of the same frame, with
+- `examples/29_video.py` plays a movie beside a numpy halftone of the same frame, with
   controls and a timeline; `examples/32_webcam.py` draws the camera through a shader.
