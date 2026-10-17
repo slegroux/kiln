@@ -971,6 +971,7 @@ def test_showcase_names_every_public_api():
         "contain": "walls; the panel's world wraps: examples/23_ecosystem.py and 27_paths.py",
         "avoid": "obstacles; the panel has none: examples/27_paths.py",
         "follow": "flow fields; the panel has none: examples/28_flow_field.py",
+        "drift": "currents; the panel has none: the agents.drift reference",
         "FlowField": "flow fields; the panel has none: examples/28_flow_field.py",
         "follow_path": "paths; the panel has none: examples/27_paths.py",
         # The panel is silent; these sound, so the multimodal-agents tutorial and two

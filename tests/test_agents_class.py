@@ -3210,3 +3210,32 @@ def test_two_lines_that_raise_the_same_error_name_none(monkeypatch, kind, error,
     n = 6_000 if cores else 64
     with pytest.raises(error, match=rf"{kind.__name__}.step \([^)]*\): {says}; run the class"):
         kind.run(kind.population(n), 0.5)
+
+
+class Drifter(agents.Agent):
+    dx: float = 0.0
+    dy: float = 0.0
+
+    def step(self, water, dt):
+        self.dx, self.dy = agents.drift(self, water)
+        self.pos[0] += (self.vel[0] + self.dx) * dt
+        self.pos[1] += (self.vel[1] + self.dy) * dt
+
+
+@pytest.mark.parametrize("mode", ["one core", "all cores", "debug"])
+@pytest.mark.parametrize("edge", ["closed", "wrap"])
+def test_drift_in_a_step_is_the_flow_where_the_agent_is(monkeypatch, mode, edge):
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if mode == "all cores" else 10**12)
+    kind = Drifter if mode != "debug" else type("Drifter", (Drifter,), {}, debug=True)
+    rng = np.random.default_rng(15)
+    water = agents.FlowField((40, 25), (1280.0, 800.0), edge=edge)
+    water.current(speed=20.0)
+    water.stir(rng.uniform(0, [1280, 800], (50, 2)), rng.normal(0, 30, (50, 2)))
+    pos = rng.uniform(-50, [1330, 850], (2000, 2))  # some outside: wrapped or clamped
+    vel = rng.normal(0, 10, (2000, 2))
+    pop = kind.population(2000, pos=pos, vel=vel)
+    kind.run(pop, water, 0.1)
+    drift = water.sample(pos)
+    np.testing.assert_allclose(np.column_stack([pop.dx, pop.dy]), drift, rtol=1e-12, atol=1e-12)
+    np.testing.assert_allclose(pop.pos, pos + (vel + drift) * 0.1, rtol=1e-12, atol=1e-12)
+    np.testing.assert_array_equal(agents.drift(pop, water), water.sample(pop.pos))

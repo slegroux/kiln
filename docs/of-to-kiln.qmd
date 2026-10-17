@@ -686,6 +686,7 @@ per agent against a structure of arrays that you write one class for.
 | none | `kiln.agents.align` | Steers toward the mean velocity of the neighbours. |
 | none | `kiln.agents.cohere` | Steers toward the centre of the neighbours. |
 | none | `kiln.agents.follow` | Steering force along a `FlowField`, at `max_speed` where the flow is 1 long or more and slower where it is weaker. |
+| none | `kiln.agents.drift` | The `FlowField` where each agent is, a velocity to add to its own so the flow carries it: `drift(pop, flow)`, or `dx, dy = drift(self, flow)` in a step. |
 | none | `kiln.agents.pursue` | Steering force toward where a moving target will be: `pursue(pop, target, target_vel, max_speed, *, max_lead=None)`. |
 | none | `kiln.agents.evade` | Steering force away from where a moving threat will be, within a radius: `evade(pop, threat, threat_vel, max_speed, radius=inf, *, max_lead=None)`. |
 | none | `kiln.agents.follow_path` | Steering force along a path of points, keeping within `radius` of it; `closed=True` loops it. |
