@@ -353,20 +353,21 @@ The pixel tests open a hidden OpenGL window, so they need a macOS GUI session.
 
 ### Before a merge: local CI
 
-`scripts/ci_local.sh` is the merge gate. It checks the exact commit in a throwaway checkout,
-installs every environment from `uv.lock`, and runs what the GitHub workflows run:
-- ruff, pyright and the GL-free tests, type-checked and then unchecked, on Python 3.11 and
-  3.13;
-- the API map, the build and the slow agent-class tests;
+`scripts/ci_local.sh` is the merge gate. It checks the exact commit in a throwaway checkout and
+installs every environment from `uv.lock`. It runs what the GitHub workflows run:
+- ruff, pyright and the GL-free tests, type-checked on Python 3.13 and unchecked on 3.11, in
+  parallel;
+- the API map and the build;
+- the slow agent-class tests, when the agents changed;
 - the docs, rendered from their frozen output.
 
-A page whose `.qmd` changed without a re-render fails it, naming the page. It ends with
-`LOCAL CI PASSED <sha>`.
+A page whose `.qmd` changed without a re-render fails it, naming the page. `--full` adds
+everything CI never ran: the window, slow and audio tests. That makes it the one full-suite
+run a PR needs. It ends with `LOCAL CI PASSED <sha>`.
 
 ```bash
-scripts/ci_local.sh                 # HEAD
-scripts/ci_local.sh --full          # also the gpu, audio and slow tests
-scripts/ci_local.sh --post 1a2b3c4  # and record a `local-ci` status on GitHub
+scripts/ci_local.sh --full --post   # before a PR: everything, recorded as `local-ci` on GitHub
+scripts/ci_local.sh                 # the CI checks only (after a rebase, say)
 ```
 
 ## Licence

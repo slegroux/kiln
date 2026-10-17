@@ -18,7 +18,9 @@
 #
 #   scripts/ci_local.sh                  # check HEAD
 #   scripts/ci_local.sh 1a2b3c4          # check another commit
-#   scripts/ci_local.sh --full           # also the gpu, audio and slow tests (KILN_BACKGROUND=1)
+#   scripts/ci_local.sh --full           # also the gpu, audio and slow tests: the one
+#                                        # full-suite run a PR needs (KILN_BACKGROUND=1)
+#   scripts/ci_local.sh --all            # the slow agent-class tests even if no agent code changed
 #   scripts/ci_local.sh --post           # and record the result on GitHub as the `local-ci`
 #                                        # status of the commit, which `gh pr checks` shows
 #   scripts/ci_local.sh --skip-docs      # leave out the docs step
@@ -35,10 +37,12 @@ full=0
 post=0
 docs=1
 tests=1
+all=0
+workers=${KILN_CI_WORKERS:-6}
 rev=HEAD
 
 usage() {
-  print -u2 "usage: $self [--full] [--post] [--skip-docs | --docs-only] [COMMIT]"
+  print -u2 "usage: $self [--full] [--all] [--post] [--skip-docs | --docs-only] [COMMIT]"
   exit 2
 }
 
@@ -48,6 +52,7 @@ while (( $# )); do
     --post) post=1 ;;
     --skip-docs) docs=0 ;;
     --docs-only) tests=0 ;;
+    --all) all=1 ;;
     -h|--help) usage ;;
     -*) usage ;;
     *) rev=$1 ;;
@@ -95,27 +100,42 @@ print "local CI for $short in $work (logs: $logs)"
 git -C "$root" worktree add --detach --quiet "$work" "$sha"
 cd "$work"
 
-# ci.yml: one environment per Python, side by side, so neither re-syncs the other.
+# ci.yml. One environment per Python, side by side, so neither re-syncs the other. Each
+# Python runs the GL-free tests once, in one of the two modes: type-checked on 3.13, and
+# unchecked on 3.11, which is how sketches run and the only way Kiln's own messages for a
+# wrong type are reached. Together they cover both Pythons and both modes. The tests run in
+# $workers processes, a file to each (so tests that share a module's state stay together),
+# except the `perf` timing guards, which run alone after them.
+ci="not gpu and not audio and not slow"
 if (( tests )); then
-  for py in 3.11 3.13; do
+  for py in 3.13 3.11; do
     export UV_PYTHON=$py UV_PROJECT_ENVIRONMENT="$work/.venv-$py"
     step "install-$py" uv sync --locked --all-extras  # every extra the commit has
     step "python-$py" uv run --no-sync python -c \
       "import sys; assert f'{sys.version_info[0]}.{sys.version_info[1]}' == '$py', sys.version"
-    if [[ $py == 3.11 ]]; then
+    if [[ $py == 3.13 ]]; then
       step lint uv run --no-sync ruff check src tests scripts examples
       step format uv run --no-sync ruff format --check src tests scripts examples
       step types uv run --no-sync pyright src
       step api-map uv run --no-sync python scripts/check_api_map.py
+      mode=(checked env KILN_TYPECHECK=1)
+    else
+      mode=(unchecked env KILN_TYPECHECK=0)
     fi
-    step "tests-$py" uv run --no-sync pytest -q -m "not gpu and not audio and not slow"
-    step "tests-unchecked-$py" env KILN_TYPECHECK=0 \
-      uv run --no-sync pytest -q -m "not gpu and not audio and not slow"
+    step "tests-${mode[1]}-$py" "${(@)mode[2,-1]}" uv run --no-sync pytest -q \
+      -m "$ci and not perf" -n "$workers" --dist loadfile
+    step "perf-$py" "${(@)mode[2,-1]}" uv run --no-sync pytest -q -m "$ci and perf"
   done
-  step build uv build --out-dir "$work/dist"
-  # ci-agents-slow.yml (Python 3.13, the environment above).
-  step agents-slow uv run --no-sync pytest -q -m "slow and not gpu and not audio" \
-    tests/test_agents_class*.py
+  step build uv build --wheel --out-dir "$work/dist"
+  # ci-agents-slow.yml ran these nightly and when the agents changed; here, when the commit
+  # changes them against main (or with --all). --full runs them with the rest of the slow tests.
+  base=$(git merge-base "$sha" origin/main 2>/dev/null || print "$sha")
+  if (( all )) || git diff --name-only "$base" "$sha" | grep -qE '^(src/kiln/agents/|tests/test_agents_class|pyproject.toml|uv.lock)'; then
+    (( full )) || step agents-slow uv run --no-sync pytest -q -m "slow and not gpu and not audio" \
+      tests/test_agents_class*.py
+  else
+    print "skip  agents-slow (no agent changes against main; --all runs it)"
+  fi
 fi
 
 # docs.yml: the reference, then every page from its frozen output. A page Quarto had to run
@@ -139,15 +159,17 @@ if (( docs )); then
   step docs-gallery uv run --no-sync pytest -q tests/test_docs_gallery.py
 fi
 
-# What GitHub's runners can't do: windows, the audio device, the slow renders.
+# What GitHub's runners can't do: windows, the audio device, the slow tests. This is the one
+# full-suite run a PR needs: with the steps above it covers every test, and the GL-free ones
+# don't run again. Serial: these open windows and measure time.
 if (( full )); then
   export UV_PYTHON=3.13 UV_PROJECT_ENVIRONMENT="$work/.venv-full"
   step full-install uv sync --locked --all-extras --group docs
-  step full-not-audio env KILN_BACKGROUND=1 uv run --no-sync pytest -q -m "not audio"
+  step full-gpu-slow env KILN_BACKGROUND=1 uv run --no-sync pytest -q -m "(gpu or slow) and not audio"
   step full-audio env KILN_BACKGROUND=1 uv run --no-sync pytest -q -m audio
 fi
 
 summary="passed on this Mac"
-(( full )) && summary+=" (full suite too)"
+(( full )) && summary+=" (full suite)"
 post_status success "$summary"
 print "LOCAL CI PASSED $sha"
