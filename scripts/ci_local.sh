@@ -99,7 +99,7 @@ cd "$work"
 if (( tests )); then
   for py in 3.11 3.13; do
     export UV_PYTHON=$py UV_PROJECT_ENVIRONMENT="$work/.venv-$py"
-    step "install-$py" uv sync --locked --extra sound --extra video
+    step "install-$py" uv sync --locked --all-extras  # every extra the commit has
     step "python-$py" uv run --no-sync python -c \
       "import sys; assert f'{sys.version_info[0]}.{sys.version_info[1]}' == '$py', sys.version"
     if [[ $py == 3.11 ]]; then
