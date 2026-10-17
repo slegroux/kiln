@@ -10,6 +10,13 @@ from _render import compact_video, show, show_video
 compact_video("video", frames=90, fps=30)
 ```
 
+```{python}
+#| echo: false
+#| output: asis
+from _showcase import header
+header("video")
+```
+
 A movie and a camera feed are drawn the way a picture is. `kiln.Video` plays a file and
 `kiln.Webcam` shows the live camera; both have `.draw()`, `.texture` and `.pixels` (a numpy
 array), so a frame can go through a [shader](shaders.qmd), into an [Fbo](offscreen.qmd), or
