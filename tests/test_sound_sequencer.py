@@ -846,3 +846,99 @@ def test_a_sketch_that_never_stops_its_sequencer_leaves_nothing_playing():
     assert not app.seq.playing and not sequencer._running
     ons = [e for e in pad.events if e[0] == "on"]
     assert ons and len([e for e in pad.events if e[0] == "off"]) == len(ons)
+
+
+FRAME = 1 / 60
+
+
+def heard_frames(seq, seconds: float):
+    """Renders ``seconds`` a frame at a time, asking ``heard()`` after each: (frame time, hit)."""
+    got = []
+    for _ in range(int(round(seconds / FRAME))):
+        render(FRAME)
+        got += [(effects.master.time, hit) for hit in seq.heard()]
+    return got
+
+
+def test_heard_gives_the_patterns_hits_in_order_with_step_and_accent():
+    seq = Sequencer(bpm=120)
+    kick, hats = Recorder(one_shot=True), Recorder(one_shot=True)
+    seq.pattern(kick, "x...x...X...x.X.")
+    seq.pattern(hats, "..x. ..X.")  # 8 steps against 16: it cycles twice
+    seq.start()
+    got = heard_frames(seq, 8 * 2.0 + 0.5)  # 8 bars at 120 bpm, then past the last
+    seq.stop()
+    for instrument, line in ((kick, "x...x...X...x.X."), (hats, "..x...X." * 2)):
+        mine = [hit for _, hit in got if hit.instrument is instrument and hit.step < 8 * 16]
+        expected = [(n, c == "X") for n in range(8 * 16) for c in [line[n % 16]] if c != "."]
+        assert [(hit.step, hit.accent) for hit in mine] == expected
+        assert all(hit.note == pytest.approx(60.0) for hit in mine)  # the default pitch, C4
+    assert [hit.time for _, hit in got] == sorted(hit.time for _, hit in got)
+    assert seq.heard() == []  # asked for once
+    render(0.1)
+
+
+def test_heard_reports_a_hit_in_the_frame_it_is_heard_not_when_scheduled():
+    seq = Sequencer(bpm=120)
+    kick = Recorder(one_shot=True)
+    seq.pattern(kick, "x...")
+    seq.start()
+    got = heard_frames(seq, 4.0)
+    seq.stop()
+    assert len(got) >= 7
+    for frame_time, hit in got:
+        assert hit.time <= frame_time < hit.time + FRAME + 1e-9  # the first frame it is heard in
+    render(0.1)
+
+
+def test_heard_applies_swing_to_the_off_steps():
+    seq = Sequencer(bpm=120, swing=0.12)
+    synth = Recorder(one_shot=True)
+    seq.pattern(synth, "x")
+    origin = sample_time(block) / SR
+    seq.start()
+    got = heard_frames(seq, 16 * 0.125)
+    seq.stop()
+    step = 0.125
+    assert len(got) >= 15
+    for _, hit in got:
+        late = 0.12 * step if hit.step % 2 else 0.0
+        assert abs(hit.time - (origin + hit.step * step + late)) <= 1 / SR
+    render(0.1)
+
+
+def test_heard_leaves_out_steps_skipped_after_a_stall():
+    seq = Sequencer(bpm=120)
+    synth = Recorder(one_shot=True)
+    seq.pattern(synth, "x")
+    seq.start()
+    first = heard_frames(seq, 0.25)
+    out = np.zeros(BUFFER * 2, np.float32)
+    for _ in range(int(0.5 * SR / BUFFER)):  # the main thread stalls: nothing is scheduled
+        now = block[H_FRAMES] / SR
+        _kernel.mix(block, out, np.zeros(0, np.float32), BUFFER, now, now)
+    later = heard_frames(seq, 0.5)
+    seq.stop()
+    steps = [hit.step for _, hit in first + later]
+    assert seq._skipped >= 3
+    assert steps == sorted(set(steps)) and len(steps) < 8  # a gap, no burst
+    played = {e[1] for e in synth.events if e[0] == "on"}
+    assert {round(hit.time * SR) for _, hit in first + later} <= played  # only what was played
+    assert len(played) - len(steps) <= 1  # bar the one still ahead of the speakers
+    render(0.1)
+
+
+def test_heard_names_each_note_of_a_line_and_a_chord_and_skips_ties_and_rests():
+    seq = Sequencer(bpm=120)
+    bass, pad = Recorder(), Recorder()
+    seq.notes(bass, ["A1", "-", None, 45, "C2"])
+    seq.chords(pad, [["A3", "C4"], "-", None, "-"])
+    seq.start()
+    got = heard_frames(seq, 4 * 5 * 0.125 + 0.2)
+    seq.stop()
+    line = [(hit.step, hit.note) for _, hit in got if hit.instrument is bass][:5]
+    assert line == [(0, 33.0), (3, 45.0), (4, 36.0), (5, 33.0), (8, 45.0)]
+    chord = [(hit.step, hit.note) for _, hit in got if hit.instrument is pad][:4]
+    assert chord == [(0, 57.0), (0, 60.0), (4, 57.0), (4, 60.0)]
+    assert not any(hit.accent for _, hit in got)
+    render(0.1)
