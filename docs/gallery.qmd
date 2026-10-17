@@ -659,6 +659,32 @@ show_video(example("05_image_loader.py").ImageLoaderExample(), frames=90, size=S
 :::
 
 ::: {.gallery-card}
+### Video
+
+A movie plays on the left, and on the right the same frame is read back as a numpy array
+(`video.pixels`) and averaged in 12 by 12 blocks, one dot per block, sized by brightness.
+The numpy work runs only when a new picture arrives (`video.new_frame`). The bar at the
+bottom is the timeline; in the video the right arrow jumps a second ahead and the up arrow
+doubles the speed. The clip is made by the example itself, so it needs no file. It needs the
+`video` extra. A [`kiln.Webcam`](tutorials/video.qmd#the-webcam) draws the same way, but
+needs a camera and the operating system's permission, so it has no card here.
+
+```{python}
+#| echo: false
+import tempfile
+video_example = example("31_video.py")
+clip_dir = tempfile.mkdtemp()
+clip_path = video_example.make_clip(Path(clip_dir) / "clip.mp4")
+events = [(40, KeyPress(Key.RIGHT)), (41, KeyRelease(Key.RIGHT)), (70, KeyPress(Key.UP)), (71, KeyRelease(Key.UP))]
+show_video(video_example.VideoExample(clip_path), frames=120, size=(960, 400), fps=30, events=events, width=640, crf=30, poster="last")
+```
+
+The techniques: the [Video and webcam tutorial](tutorials/video.qmd). Run it with
+`uv run python examples/31_video.py [movie.mp4]`. Source:
+[`examples/31_video.py`](https://github.com/slegroux/kiln/blob/main/examples/31_video.py).
+:::
+
+::: {.gallery-card}
 ### Fbo trails
 
 A port of [`fboTrailsExample`](https://github.com/openframeworks/openFrameworks/tree/master/examples/gl/fboTrailsExample):

@@ -63,6 +63,18 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   channels as colour light, tone-mapped (`1 - exp(-amount / scale)`) and added to the scene
   (`Blend.ADD`). A field's `draw` now uploads 8-bit pixels to one of two textures in turn,
   so drawing it once a frame doesn't wait for the GPU to finish the last frame's draw.
+- `kiln.Video` plays a movie file (MP4, MOV, MKV, WebM; H.264, HEVC, ProRes, VP9, AV1) on
+  Kiln's clock and draws like an `Image`: `draw`, `texture`, and `pixels` as a read-only
+  RGBA numpy array. `play`, `pause`, `stop`, `time` (set it to seek), `speed`, `loop`,
+  `duration`, `playing`, `ended` and `new_frame` control it; a phone's rotation flag is
+  honoured, and a slow `draw` skips video frames instead of slowing the video. It decodes on
+  a worker thread, on VideoToolbox where it can. The sound track isn't played.
+- `kiln.Webcam` draws the live camera the same way (macOS, by name: `Webcam.list_devices()`).
+  It opens on a worker thread with a timeout, shows the newest frame, and warns, saying where
+  to allow it, when a camera sends only black frames.
+- The `video` extra, `pip install "kiln-gl[video]"`, brings PyAV; its wheels need macOS 14 or
+  later on Apple Silicon. `import kiln` stays free of it. Examples `31_video.py` and
+  `32_webcam.py`, and a Video and webcam tutorial.
 
 ### Changed
 

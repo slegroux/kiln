@@ -80,6 +80,11 @@ THEMES = {
             "Edit pixels, filter and tile textures, shrink with mipmaps, grab the screen.",
         ),
         Tutorial(
+            "video",
+            "Video and webcam",
+            "Play a movie file and draw the live camera like a picture: playback controls, shaders and Fbos, and the frame as a numpy array.",
+        ),
+        Tutorial(
             "offscreen",
             "Offscreen drawing",
             "Draw into an `Fbo` and reuse it: posters, feedback trails, float glow and ping-pong simulations.",

@@ -1,0 +1,275 @@
+---
+title: "Video and webcam"
+---
+
+```{python}
+#| echo: false
+import sys
+sys.path.insert(0, "..")
+from _render import compact_video, show, show_video
+compact_video("video", frames=90, fps=30)
+```
+
+A movie and a camera feed are drawn the way a picture is. `kiln.Video` plays a file and
+`kiln.Webcam` shows the live camera; both have `.draw()`, `.texture` and `.pixels` (a numpy
+array), so a frame can go through a [shader](shaders.qmd), into an [Fbo](offscreen.qmd), or
+out to numpy, OpenCV, PyTorch or MLX. A busy `draw` never makes the video stutter: Kiln
+decodes on a worker thread and shows the frame the clock asks for.
+
+Video is an optional extra, built on [PyAV](https://pyav.basswood-io.com/) (FFmpeg). Install
+it once:
+
+```bash
+pip install "kiln-gl[video]"     # or: uv add "kiln-gl[video]"
+```
+
+The extra's PyAV wheels need **macOS 14 or later** on Apple Silicon. Without the extra,
+`import kiln` still works; making a `Video` or a `Webcam` raises an `ImportError` that
+names this line.
+
+## A clip to play
+
+The sketches below play a clip the page makes for itself, so the page runs anywhere the
+extra is installed. With your own file, skip this cell and pass its path to `kiln.Video`.
+Anything FFmpeg reads works: MP4, MOV, MKV and WebM; H.264, HEVC, ProRes, VP9 and AV1.
+
+```{python}
+import tempfile
+from pathlib import Path
+
+import av
+import numpy as np
+from PIL import Image, ImageDraw
+
+folder = Path(tempfile.mkdtemp())
+
+
+def make_clip(path, seconds=3, fps=30, size=(320, 180), rotation=None):
+    """A turning colour wheel, a bouncing disc and a clock, written as H.264."""
+    w, h = size
+    y, x = np.mgrid[0:h, 0:w]
+    with av.open(str(path), "w") as out:
+        stream = out.add_stream("libx264", rate=fps, options={"crf": "28"})
+        stream.width, stream.height, stream.pix_fmt = w, h, "yuv420p"
+        if rotation is not None:
+            stream.set_display_rotation(rotation)  # what a phone writes when it is held upright
+        for n in range(int(seconds * fps)):
+            t = n / fps
+            turn = np.arctan2(y - h / 2, x - w / 2) + t * 2
+            rgb = np.stack([np.sin(turn + k * 2.094) * 0.5 + 0.5 for k in range(3)], axis=-1)
+            picture = Image.fromarray((rgb * 220).astype(np.uint8))
+            draw = ImageDraw.Draw(picture)
+            bx = w / 2 + np.sin(t * 3) * (w / 2 - 30)
+            draw.ellipse((bx - 22, h / 2 - 22, bx + 22, h / 2 + 22), fill=(255, 255, 255))
+            draw.text((10, 8), f"{t:.2f} s", fill=(0, 0, 0), font_size=24)
+            frame = av.VideoFrame.from_ndarray(np.asarray(picture), format="rgb24")
+            for packet in stream.encode(frame):
+                out.mux(packet)
+        for packet in stream.encode():
+            out.mux(packet)
+    return path
+
+
+clip = make_clip(folder / "clip.mp4")
+```
+
+## Play a file
+
+Make the `Video` in `setup`, call `play()`, and draw it in `draw` like an image:
+`video.draw(x, y, w, h)`, tinted by `kiln.tint`. There is no `update` call: the frame
+shown is the one the clock asks for, uploaded to the GPU on first use in each frame.
+
+```{python}
+import kiln
+
+class Player(kiln.App):
+    def setup(self):
+        self.video = kiln.Video(clip)
+        self.video.loop = True
+        self.video.play()
+
+    def draw(self):
+        kiln.background(24, 22, 36)
+        self.video.draw(0, 0, 320, 180)
+
+show_video(Player(), size=(320, 180))
+```
+
+The video's `time` follows Kiln's clock: while it plays, each frame moves it on by the last
+frame's duration, times `speed`. A `draw` that takes too long therefore *skips* video
+frames; it does not slow the video down. The sound track is not played.
+
+## Playback
+
+| | |
+|---|---|
+| `play()`, `pause()`, `stop()` | `stop` pauses and goes back to the start. |
+| `time` | Seconds from the start. Set it to seek: `video.time = 1.5`. |
+| `speed` | 1.0 is real time; 2.0 doubles it, 0.5 halves it. |
+| `loop` | `True` starts again at the end; `False` stops on the last frame. |
+| `duration`, `width`, `height` | The file's length in seconds and its size in pixels. |
+| `playing`, `ended` | Whether it is moving, and whether it reached the end (not looping). |
+| `new_frame` | `True` in the frame where a new picture appears, `False` while the same one shows again. |
+
+A file has a size and a length before it plays, and a window isn't needed to ask:
+
+```{python}
+movie = kiln.Video(clip)
+print(f"{movie.width} x {movie.height}, {movie.duration:.1f} s, speed {movie.speed}")
+movie.release()
+```
+
+A seek, a pause and a slower speed in a sketch:
+
+```python
+def key_pressed(self, key):
+    if key == kiln.Key.SPACE:
+        self.video.pause() if self.video.playing else self.video.play()
+    elif key == kiln.Key.RIGHT:
+        self.video.time += 1.0                           # jump a second ahead
+    elif key == kiln.Key.DOWN:
+        self.video.speed = max(self.video.speed / 2, 0.125)
+```
+
+Setting `time` to where the video already is does nothing, so a slider that writes
+`video.time` every frame is fine. `examples/31_video.py` has a clickable timeline.
+
+## Through a shader and an Fbo
+
+A `Video` draws wherever an `Image` does. Inside `with shader:` every pixel of the frame
+goes through your `shade` function, and `m.color` is the frame's pixel times the tint.
+This one turns the movie into a two-tone print:
+
+```{python}
+PRINT = """
+vec4 shade(Material m) {
+    float luma = dot(m.color.rgb, vec3(0.299, 0.587, 0.114));
+    vec3 ink = vec3(0.05, 0.03, 0.2);
+    vec3 paper = vec3(1.0, 0.8, 0.45);
+    return vec4(mix(ink, paper, smoothstep(0.25, 0.75, luma)), m.color.a);
+}
+"""
+
+class Print(kiln.App):
+    def setup(self):
+        self.video = kiln.Video(clip)
+        self.video.loop = True
+        self.video.play()
+        self.look = kiln.Shader(PRINT)
+        self.trails = kiln.Fbo(320, 180)
+
+    def draw(self):
+        # Into the Fbo: the print, over the last frame's faded picture.
+        with self.trails:
+            kiln.tint(255, 255, 255, 60)
+            with self.look:
+                self.video.draw(0, 0, 320, 180)
+        kiln.tint(255)
+        self.trails.draw(0, 0)
+
+show_video(Print(), size=(320, 180))
+```
+
+The Fbo is drawn into with the video at low opacity and never cleared, so the bouncing
+disc leaves a trail. `video.texture` is the frame as a `kiln.Texture`: give it to a
+shader with `shader["frame"] = video.texture`, or bind it for a mesh with
+`with video.texture:` (see [Shaders](shaders.qmd) and [Meshes](meshes.qmd)).
+
+## Pixels as numpy
+
+`video.pixels` is the frame shown, an `(h, w, 4)` array of `uint8` RGBA, top row first. It
+is the array `draw` shows, so it is **read-only**; take a `.copy()` to edit it. Each
+picture is a new array, so you can keep it, and reading it needs no window.
+
+```{python}
+frame = kiln.Video(clip)
+pixels = frame.pixels
+print(pixels.shape, pixels.dtype, "writeable:", pixels.flags.writeable)
+mine = pixels.copy()      # a copy can be changed
+mine[..., :3] = 255 - mine[..., :3]
+print("mean before", pixels[..., :3].mean().round(1), "after", mine[..., :3].mean().round(1))
+frame.release()
+```
+
+Work on pixels only when there is a new picture, with `new_frame`. A 30 fps video in a
+60 fps sketch shows each picture twice, and this skips the repeat:
+
+```python
+def update(self):
+    if self.video.new_frame:
+        self.dots = analyse(self.video.pixels)   # runs 30 times a second, not 60
+```
+
+The array goes to other libraries without a conversion step. Each of these is one line
+(the libraries are yours to install):
+
+```python
+import cv2, torch, mlx.core as mx
+
+bgr   = cv2.cvtColor(video.pixels, cv2.COLOR_RGBA2BGR)   # OpenCV wants BGR
+t     = torch.from_numpy(video.pixels.copy())            # PyTorch; the copy because it is read-only
+x     = mx.array(video.pixels)                           # MLX
+```
+
+To put an edited array back on screen, make a `kiln.Image.from_pixels(mine)`, as in
+[Pixels and screen](pixels.qmd).
+
+## A phone's video
+
+Phones film in landscape and write a rotation flag into the file. Kiln honours it: the
+video shows upright, and `width` and `height` are the upright size.
+
+```{python}
+portrait = make_clip(folder / "portrait.mp4", size=(180, 320), rotation=90)
+upright = kiln.Video(portrait)
+print(f"stored 180 x 320, rotated by the file: {upright.width} x {upright.height}")
+upright.release()
+```
+
+## The webcam
+
+`kiln.Webcam` is drawn like a `Video`, with the same `draw`, `texture`, `pixels` and
+`new_frame`. It shows the *newest* frame the camera has sent: a slow `draw` skips frames
+instead of falling behind.
+
+Cameras are opened by name. Indices move as cameras come and go, so ask for the list and
+name the one you want, or part of its name (not case-sensitive):
+
+```python
+print(kiln.Webcam.list_devices())      # ['FaceTime HD Camera', 'EMEET PIXY']
+
+class Mirror(kiln.App):
+    def setup(self):
+        self.camera = kiln.Webcam("FaceTime")          # or kiln.Webcam() for the first one
+        self.look = kiln.Shader(PRINT)
+
+    def draw(self):
+        kiln.background(0)
+        with self.look:
+            self.camera.draw(0, 0, kiln.window.width, kiln.window.height)
+```
+
+`Webcam(device, size=(1280, 720), fps=30)` asks the camera for that size and rate, and the
+camera must offer it. The page above can't run these cells: it needs a camera and the
+operating system's permission. `examples/32_webcam.py` is a full sketch that draws the
+camera through two shaders.
+
+**Opening never blocks the sketch.** A camera can take a second to open, and one can hang
+without any error. So the camera opens on a worker thread: until the first frame arrives,
+`draw` draws nothing and `pixels` is empty. A camera that does not open within 10 seconds,
+or then sends no frame for 10 seconds, raises a `TimeoutError` at the next read.
+
+**Black frames mean a permission or a lens cap.** macOS gives a program with no
+permission black frames, not an error. A closed privacy shutter or a covered lens does the
+same. When a camera's first 60 frames are all black, Kiln warns and says where to look:
+**System Settings → Privacy & Security → Camera**, and switch on the app that runs your
+Python (Terminal, iTerm or your editor, not Python itself).
+
+## Where next
+
+- [Images](images.qmd) and [Pixels and screen](pixels.qmd): the picture and pixel tools a
+  frame goes through.
+- [Shaders](shaders.qmd) and [Offscreen drawing](offscreen.qmd): the two ways to change a
+  frame on the GPU.
+- `examples/31_video.py` plays a movie beside a numpy halftone of the same frame, with
+  controls and a timeline; `examples/32_webcam.py` draws the camera through a shader.
