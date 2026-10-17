@@ -334,10 +334,9 @@ def cohere(i, pos, old_pos, start, nbr, dist, reach, radius):
 
 
 @_kernel
-def follow(i, pos, vel, flow, max_speed):
+def _flow_at(flow, x, y):
+    """The flow at ``(x, y)``, bilinear between cell centres, as ``FlowField.sample`` reads it."""
     vectors, cw, ch, wrap = flow  # a FlowField, as run() passes it
-    speed = _speed(max_speed)
-    x, y = pos[i, 0], pos[i, 1]
     if not (math.isfinite(x) and math.isfinite(y)):
         _refuse("positions must be finite to find their cells")
     nx, ny = vectors.shape[0], vectors.shape[1]
@@ -361,8 +360,20 @@ def follow(i, pos, vel, flow, max_speed):
     ax = ax + vectors[i0, j1, 0] * w01 + vectors[i1, j1, 0] * w11
     ay = vectors[i0, j0, 1] * w00 + vectors[i1, j0, 1] * w10
     ay = ay + vectors[i0, j1, 1] * w01 + vectors[i1, j1, 1] * w11
+    return ax, ay
+
+
+@_kernel
+def follow(i, pos, vel, flow, max_speed):
+    speed = _speed(max_speed)
+    ax, ay = _flow_at(flow, pos[i, 0], pos[i, 1])
     k = speed / np.maximum(math.sqrt(ax * ax + ay * ay), 1.0)
     return ax * k - vel[i, 0], ay * k - vel[i, 1]
+
+
+@_kernel
+def drift(i, pos, flow):
+    return _flow_at(flow, pos[i, 0], pos[i, 1])
 
 
 @_kernel

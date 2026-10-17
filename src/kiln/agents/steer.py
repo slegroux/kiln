@@ -26,6 +26,9 @@ each agent sees. An agent without neighbours gets no force from them.
 Inside an ``Agent``'s ``step``, the same functions called with ``self`` first give that one
 agent's force, compiled, as a tuple ``(fx, fy)``: ``fx, fy = agents.seek(self, target,
 max_speed)``.
+
+``drift`` is the one that gives a velocity, not a force: the flow where each agent is, which
+carries it along.
 """
 
 from __future__ import annotations
@@ -326,6 +329,32 @@ def follow(pop: Population, flow: FlowField, max_speed: ArrayLike) -> np.ndarray
     along = flow.sample(pop.pos)
     length = _norms(along)[:, None]
     return along * (speed / np.maximum(length, 1.0)) - pop.vel
+
+
+def drift(pop: Population, flow: FlowField) -> np.ndarray:
+    """The flow where each agent is: the velocity it drifts at, carried by water or wind.
+
+    Not a force, unlike the other steering functions: add it to where the agent moves,
+    so it swims or flies as it likes and is carried along as well::
+
+        pop.step(dt, max_speed=80.0)  # its own velocity
+        pop.pos += agents.drift(pop, water) * dt  # and the water's
+
+    It is ``flow.sample(pop.pos)``: the flow's ``vectors`` plus its wakes. Inside an
+    ``Agent``'s ``step``, ``dx, dy = agents.drift(self, flow)`` gives this agent's, as a
+    tuple, with the ``FlowField`` passed to ``run``.
+
+    Args:
+        pop: The population, in 2D.
+        flow: The ``FlowField``.
+
+    Returns:
+        (n, 2) velocities in world units per second.
+
+    Raises:
+        ValueError: If the population is not 2D, or a position is not finite.
+    """
+    return flow.sample(pop.pos)
 
 
 def _ahead(offset: np.ndarray, speed: np.ndarray, max_lead: float | None) -> np.ndarray:

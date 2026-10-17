@@ -14,6 +14,9 @@ from ``(0, 0)`` to ``extent``. Agents ``deposit`` into it, ``sample`` it, follow
         trail.step(dt)
 
 A ``FlowField`` holds one vector per cell; ``agents.follow`` steers agents along it.
+It can be a ``current`` that turns over time. Agents ``stir`` and ``drag`` wakes into it,
+which its ``step(dt)`` spreads and fades, and it carries a field stepped with it,
+``smoke.step(dt, flow=wind)``.
 
 Both grids are 2D. What happens at their edges is their ``edge``, a ``FieldEdge``:
 
@@ -27,7 +30,8 @@ Both grids are 2D. What happens at their edges is their ``edge``, a ``FieldEdge`
 ``pop.sense`` doesn't wrap, whatever the edge: in a wrapping world, agents on either
 side of the seam share the field there but don't sense each other.
 
-The maths is numpy on the CPU; only ``Field.draw`` needs a window.
+The maths is numpy on the CPU, and carrying a field on a flow is compiled with numba at
+its first use; only ``Field.draw`` needs a window.
 """
 
 from __future__ import annotations
@@ -149,12 +153,46 @@ class _Grid:
         after = np.take(v, np.minimum(np.arange(n) + 1, n - 1), axis)
         return before, after
 
+    def _spread(self, v: np.ndarray, diffusion: float, dt: float) -> None:
+        """Spreads ``v`` in place like heat over ``dt`` seconds; ``v`` may hold more per cell."""
+        rate = diffusion * dt / self._cell**2  # per axis, per step
+        # Explicit steps are stable while the rates add up to 1/2; at 1/4 the centre
+        # keeps half its weight, so a checkerboard dies out instead of flickering.
+        substeps = max(1, math.ceil(rate.sum() / 0.25))
+        rx, ry = rate / substeps
+        for _ in range(substeps):
+            before_x, after_x = self._sides(v, 0)
+            before_y, after_y = self._sides(v, 1)
+            lap_x = before_x + after_x - 2 * v
+            lap_y = before_y + after_y - 2 * v
+            v += rx * lap_x + ry * lap_y
 
-def _amounts(amount: ArrayLike, n: int, what: str) -> np.ndarray:
+
+def _check_dt(dt: float) -> None:
+    if not dt >= 0:
+        raise ValueError(f"dt must be 0 or more, got {dt!r}")
+
+
+def _per_point(value: ArrayLike, n: int, what: str) -> np.ndarray:
+    """``value`` as (n, 2): one ``(x, y)`` for all ``n`` points, or one each."""
+    value = np.asarray(value, np.float64)
+    if value.shape not in ((2,), (n, 2)):
+        raise ValueError(f"{what} must be (2,) or (n, 2) for {n} positions, got {value.shape}")
+    if not np.isfinite(value).all():
+        raise ValueError(f"{what} must be finite")
+    return np.broadcast_to(value, (n, 2))
+
+
+def _amounts(amount: ArrayLike, shape: tuple[int, ...], what: str) -> np.ndarray:
     amount = np.asarray(amount, np.float64)
     if not (np.isfinite(amount).all() and (amount >= 0).all()):  # NaN fails both
         raise ValueError(f"{what} amounts must be finite and 0 or more, got {amount!r}")
-    return np.broadcast_to(amount, (n,))
+    try:
+        return np.broadcast_to(amount, shape)
+    except ValueError:
+        raise ValueError(
+            f"{what} amounts must broadcast to {shape}, got shape {amount.shape}"
+        ) from None
 
 
 class Field(_Grid):
@@ -165,8 +203,23 @@ class Field(_Grid):
     The grid wraps around its edges, or is walled in with ``edge=FieldEdge.CLOSED``
     (see ``kiln.agents.fields``). ``pop.sense`` doesn't wrap, even when the field does.
 
+    **Channels.** A field with ``channels=3`` holds three amounts per cell, ``values[i,
+    j]`` an array of three: red, green and blue paint, or three species' scents. Every
+    method works on each channel on its own, the same way: ``deposit`` and ``take`` take
+    an amount per channel, ``sample`` gives one, and the rates and ``cap`` apply to each.
+    ``draw`` shows three channels as colour::
+
+        paint = agents.Field((320, 100), extent=(2560, 800), channels=3, decay=0.1)
+        paint.deposit(fish.pos, np.array([0.9, 0.4, 0.1]) * dt)  # orange, for all fish
+        paint.step(dt, flow=water)
+
     ``step(dt)`` changes it over time, in this order:
 
+    - **advection**, with ``step(dt, flow=flow)``, carries it on a ``FlowField``: each
+      cell takes what was ``dt`` seconds upstream of it, read bilinearly
+      (semi-Lagrangian). It is stable for any ``dt`` and blurs a little at each step. In
+      a flow that neither piles up nor thins out, the total stays about the same; where
+      the flow runs into a closed edge or out of it, some is lost or gained there.
     - **diffusion** spreads it like heat: the 5-point Laplacian, with as many substeps as
       keep it stable, so any ``dt`` is safe. It moves amounts between cells and never
       changes the total, whatever the edge.
@@ -189,7 +242,9 @@ class Field(_Grid):
     0.25)`` substeps, each one pass over the grid (about 0.2 ms at 256 x 256). At 60
     steps a second over square cells, one substep covers ``diffusion`` up to about
     ``7.5 * cell[0]**2``; past that, the cost grows in proportion to ``diffusion``, so a
-    fast spread is cheaper on a coarser grid.
+    fast spread is cheaper on a coarser grid. Advection is one compiled pass over the grid
+    (about 0.2 ms at 160 x 100); the first step with a flow compiles it, in about half a
+    second, or loads it from numba's cache.
 
     The rates and ``cap`` are properties that a sketch can change at any time; they are
     checked as they are set.
@@ -204,9 +259,11 @@ class Field(_Grid):
             a ``cap``.
         cap: The most a cell holds: one number above 0, or an (nx, ny) array of
             numbers 0 or more, one per cell. A deposit past it is lost, and regrowth
-            stops there. None for no limit.
+            stops there. None for no limit. With channels, the most each channel holds.
         edge: What happens at the edges of the world: ``FieldEdge.WRAP`` (the default)
             or ``FieldEdge.CLOSED``.
+        channels: How many amounts each cell holds: 1, the default, or more (3 for
+            colour).
 
     Attributes:
         shape: ``(nx, ny)``, the number of cells across and down.
@@ -215,8 +272,8 @@ class Field(_Grid):
     Raises:
         ValueError: If the shape or extent is not a 2D grid over a world of some size, a
             rate is negative or not finite, ``cap`` is not a number above 0 or an
-            (nx, ny) array of finite numbers 0 or more, ``regrowth`` has no ``cap``, or
-            ``edge`` is not a ``FieldEdge``.
+            (nx, ny) array of finite numbers 0 or more, ``regrowth`` has no ``cap``,
+            ``edge`` is not a ``FieldEdge``, or ``channels`` is less than 1.
     """
 
     def __init__(
@@ -229,14 +286,20 @@ class Field(_Grid):
         regrowth: float = 0.0,
         cap: float | ArrayLike | None = None,
         edge: FieldEdge | str = FieldEdge.WRAP,
+        channels: int = 1,
     ):
         super().__init__(shape, extent, edge)
+        if isinstance(channels, bool) or int(channels) != channels or channels < 1:
+            raise ValueError(f"channels must be a whole number, 1 or more, got {channels!r}")
+        self._channels = int(channels)
         self.diffusion = diffusion
         self.decay = decay
         self.cap = cap
         self.regrowth = regrowth
-        self._values = np.zeros(self.shape)
-        self._image = None
+        self._values = np.zeros(self.shape if channels == 1 else (*self.shape, self._channels))
+        self._spare: np.ndarray | None = None  # what a step with a flow carries from
+        self._images: list | None = None  # two, drawn in turn
+        self._pixels: np.ndarray | None = None
 
     @staticmethod
     def _rate(name: str, rate: float) -> float:
@@ -312,13 +375,36 @@ class Field(_Grid):
 
     @property
     def values(self) -> np.ndarray:
-        """The amount in each cell, an (nx, ny) float64 array: edit it in place."""
+        """The amount in each cell, an (nx, ny) float64 array: edit it in place.
+
+        With channels, (nx, ny, channels).
+        """
         return self._values
+
+    @property
+    def channels(self) -> int:
+        """How many amounts each cell holds: 1, or 3 for colour."""
+        return self._channels
 
     def __repr__(self) -> str:
         nx, ny = self.shape
         w, h = self.extent
-        return f"<Field {nx}x{ny} over {w:g}x{h:g}, total {self._values.sum():g}>"
+        c = "" if self._channels == 1 else f"x{self._channels}"
+        return f"<Field {nx}x{ny}{c} over {w:g}x{h:g}, total {self._values.sum():g}>"
+
+    def _flat(self) -> np.ndarray:
+        """The values as (cells, channels), a view: row ``i * ny + j`` is cell ``(i, j)``."""
+        return self._values.reshape(self.shape[0] * self.shape[1], self._channels)
+
+    def _asked(self, amount: ArrayLike, n: int, what: str) -> np.ndarray:
+        """An amount per position and channel, (n, channels)."""
+        if self._channels == 1:
+            return _amounts(amount, (n,), what)[:, None]
+        return _amounts(amount, (n, self._channels), what)
+
+    def _out(self, got: np.ndarray) -> np.ndarray:
+        """(n, channels, ...) per position, without the channel axis for one channel."""
+        return got[:, 0] if self._channels == 1 else got
 
     def deposit(self, pos: ArrayLike, amount: ArrayLike) -> None:
         """Adds amounts at positions, each split between the four nearest cells.
@@ -331,21 +417,25 @@ class Field(_Grid):
         Args:
             pos: (n, 2) positions in world units.
             amount: The amount each position adds: one for all, or (n,). Finite, 0 or
-                more.
+                more. With channels, anything that broadcasts to (n, channels): one
+                per channel, ``(channels,)``, or one per position and channel.
 
         Raises:
             ValueError: If the positions are not (n, 2) or not finite, or an amount is
-                negative or not finite.
+                negative, not finite or of another shape.
         """
         pos = self._points(pos)
         index, weight = self._corners(pos)
-        added = weight * _amounts(amount, len(pos), "deposit")
-        flat = self._values.reshape(-1)
-        flat += np.bincount(index.ravel(), added.ravel(), flat.size)
-        if self._cap is not None:
-            touched = index.ravel()[added.ravel() > 0]
-            cap = self._cap if np.ndim(self._cap) == 0 else np.reshape(self._cap, -1)[touched]
-            flat[touched] = np.minimum(flat[touched], cap)
+        amounts = self._asked(amount, len(pos), "deposit")
+        flat = self._flat()
+        for k in range(self._channels):
+            added = weight * amounts[:, k]
+            column = flat[:, k]
+            column += np.bincount(index.ravel(), added.ravel(), len(column))
+            if self._cap is not None:
+                touched = index.ravel()[added.ravel() > 0]
+                cap = self._cap if np.ndim(self._cap) == 0 else np.reshape(self._cap, -1)[touched]
+                column[touched] = np.minimum(column[touched], cap)
 
     def sample(self, pos: ArrayLike) -> np.ndarray:
         """The field at each position, interpolated bilinearly between cell centres.
@@ -354,13 +444,13 @@ class Field(_Grid):
             pos: (n, 2) positions in world units.
 
         Returns:
-            (n,) values.
+            (n,) values; with channels, (n, channels).
 
         Raises:
             ValueError: If the positions are not (n, 2) or not finite.
         """
         index, weight = self._corners(self._points(pos))
-        return np.einsum("ij,ij->j", self._values.reshape(-1)[index], weight)
+        return self._out(np.einsum("ijk,ij->jk", self._flat()[index], weight))
 
     def gradient(self, pos: ArrayLike) -> np.ndarray:
         """The slope of the field at each position: which way it rises, and how steeply.
@@ -374,18 +464,19 @@ class Field(_Grid):
             pos: (n, 2) positions in world units.
 
         Returns:
-            (n, 2) slopes along x and y.
+            (n, 2) slopes along x and y; with channels, (n, channels, 2).
 
         Raises:
             ValueError: If the positions are not (n, 2) or not finite.
         """
         index, weight = self._corners(self._points(pos))
-        out = np.empty((len(weight[0]), 2))
+        out = np.empty((len(weight[0]), self._channels, 2))
         for axis in (0, 1):
             before, after = self._sides(self._values, axis)
             slope = (after - before) / (2 * self._cell[axis])
-            out[:, axis] = np.einsum("ij,ij->j", slope.reshape(-1)[index], weight)
-        return out
+            slope = slope.reshape(len(self._flat()), self._channels)
+            out[..., axis] = np.einsum("ijk,ij->jk", slope[index], weight)
+        return self._out(out)
 
     def take(self, pos: ArrayLike, amount: ArrayLike) -> np.ndarray:
         """Removes up to ``amount`` at each position, from the cell it lies in.
@@ -400,52 +491,58 @@ class Field(_Grid):
         Args:
             pos: (n, 2) positions in world units.
             amount: How much each agent tries to take: one for all, or (n,). Finite, 0 or
-                more.
+                more. With channels, anything that broadcasts to (n, channels), as for
+                ``deposit``; each channel is shared out on its own.
 
         Returns:
             (n,) what each agent got: at most its ``amount``, and at most what its cell
-            held.
+            held. With channels, (n, channels).
 
         Raises:
             ValueError: If the positions are not (n, 2) or not finite, or an amount is
-                negative or not finite.
+                negative, not finite or of another shape.
         """
         pos = self._points(pos)
-        asked = _amounts(amount, len(pos), "take")
+        asked = self._asked(amount, len(pos), "take")
         cell = self._cells(pos)
-        flat = self._values.reshape(-1)
-        wanted = np.bincount(cell, asked, flat.size)
-        held = np.maximum(flat, 0.0)
-        short = wanted > held
-        share = np.where(short, held / np.where(short, wanted, 1.0), 1.0)
-        got = np.minimum(asked * share[cell], held[cell])
-        flat[:] = np.where(short, flat - held, flat - wanted)
-        return got
+        flat = self._flat()
+        got = np.empty(asked.shape)
+        for k in range(self._channels):
+            column = flat[:, k]
+            wanted = np.bincount(cell, asked[:, k], len(column))
+            held = np.maximum(column, 0.0)
+            short = wanted > held
+            share = np.where(short, held / np.where(short, wanted, 1.0), 1.0)
+            got[:, k] = np.minimum(asked[:, k] * share[cell], held[cell])
+            column[:] = np.where(short, column - held, column - wanted)
+        return self._out(got)
 
-    def step(self, dt: float) -> None:
-        """Advances the field by ``dt`` seconds: diffusion, then decay and regrowth.
+    def step(self, dt: float, *, flow: FlowField | None = None) -> None:
+        """Advances the field by ``dt`` seconds: advection, diffusion, decay, regrowth.
 
         Args:
             dt: The step length in seconds, 0 or more.
+            flow: A ``FlowField`` that carries the field: smoke in the wind, paint in the
+                water. Its ``vectors`` plus its wakes, in world units per second, as they
+                are when ``step`` is called. It is read in world units at the field's cell
+                centres, so its grid may differ from the field's; over another extent,
+                a centre outside the flow's world reads it wrapped or clamped by the
+                flow's own edge. None, the default, for a field that stays where it is.
 
         Raises:
-            ValueError: If ``dt`` is negative.
+            ValueError: If ``dt`` is negative, or with a flow, if the flow is not finite
+                everywhere or ``dt`` times its fastest speed is not finite.
+            TypeError: If ``flow`` is not a ``FlowField``.
         """
-        if not dt >= 0:
-            raise ValueError(f"dt must be 0 or more, got {dt!r}")
+        _check_dt(dt)
         v = self._values
+        if flow is not None:
+            if not isinstance(flow, FlowField):
+                raise TypeError(f"flow must be a FlowField or None, got {type(flow).__name__}")
+            if dt > 0:
+                self._carry(flow, dt)
         if self._diffuse > 0 and dt > 0:
-            rate = self._diffuse * dt / self._cell**2  # per axis, per step
-            # Explicit steps are stable while the rates add up to 1/2; at 1/4 the centre
-            # keeps half its weight, so a checkerboard dies out instead of flickering.
-            substeps = max(1, math.ceil(rate.sum() / 0.25))
-            rx, ry = rate / substeps
-            for _ in range(substeps):
-                before_x, after_x = self._sides(v, 0)
-                before_y, after_y = self._sides(v, 1)
-                lap_x = before_x + after_x - 2 * v
-                lap_y = before_y + after_y - 2 * v
-                v += rx * lap_x + ry * lap_y
+            self._spread(v, self._diffuse, dt)
         # dv/dt = regrowth * (cap - v) - decay * v, solved exactly: v relaxes toward
         # cap * regrowth / (regrowth + decay) at the rate regrowth + decay.
         # A cap per cell gives each cell its own settling point.
@@ -454,12 +551,39 @@ class Field(_Grid):
             keep = math.exp(-relax * dt)
             if self._regrow:
                 assert self._cap is not None  # regrowth needs a cap (see the setter)
-                settle = self._cap * (self._regrow / relax)
+                cap = self._cap
+                if isinstance(cap, np.ndarray) and self._channels > 1:
+                    cap = cap[..., None]  # a cap per cell, for every channel
+                settle = cap * (self._regrow / relax)
                 v -= settle
                 v *= keep
                 v += settle
             else:
                 v *= keep
+
+    def _carry(self, flow: FlowField, dt: float) -> None:
+        """Advects the values ``dt`` seconds on ``flow`` (``_advect``, compiled at first use)."""
+        from kiln.agents import _advect  # numba loads here, not when kiln.agents does
+
+        velocity = flow._total()
+        if not np.isfinite(velocity).all():
+            raise ValueError("a flow must be finite everywhere to carry a field")
+        if not math.isfinite(dt * float(np.abs(velocity).max(initial=0.0))):
+            raise ValueError(f"dt must be finite to carry a field, got {dt!r}")
+        if self._spare is None:
+            self._spare = np.empty_like(self._values)
+        np.copyto(self._spare, self._values)
+        nx, ny = self.shape
+        _advect.advect(
+            self._spare.reshape(nx, ny, -1),
+            self._values.reshape(nx, ny, -1),
+            velocity,
+            flow.cell,
+            flow.edge is FieldEdge.WRAP,
+            self.cell,
+            self._edge is FieldEdge.WRAP,
+            float(dt),
+        )
 
     def draw(
         self,
@@ -475,8 +599,18 @@ class Field(_Grid):
         Each cell is as opaque as its amount is to ``scale``: empty cells are clear and
         cells at ``scale`` or more are the full colour, so a field draws over the scene
         like a stain. Cell ``(i, j)`` lands ``i`` cells right and ``j`` cells down from
-        the top-left corner. The pixels are smoothed when drawn larger than the grid. It
-        uploads the cells to a texture at every call; draw it once per frame.
+        the top-left corner. The pixels are smoothed when drawn larger than the grid.
+
+        A field with three channels is light: red, green and blue, each channel
+        ``1 - exp(-amount / scale)`` of full, so paint piled up saturates toward white
+        instead of clipping, and faint paint fades out smoothly. It is added to what is
+        under it (``Blend.ADD``, whatever the blend mode; the blend mode is as it was
+        afterwards), so empty cells leave the scene as it is. ``kiln.tint`` dims it.
+
+        It uploads the cells, as 8-bit pixels, at every call, to one of two textures in
+        turn, and so doesn't wait for the GPU to finish the last frame's draw of the
+        field before writing this one's. Draw it once a frame: a second draw in the same
+        frame, or a GPU more than a frame behind, can still make it wait.
 
         It draws as ``Image.draw`` does: ``(x, y)`` is the top-left corner, or the
         centre after ``rect_mode(RectMode.CENTER)``, and the current transform
@@ -489,25 +623,52 @@ class Field(_Grid):
             h: Drawn height; defaults to the world's height.
             scale: The amount drawn fully opaque; defaults to ``cap`` (the largest, for
                 a cap per cell), or to the field's largest value when it has no cap.
+                For colour, the amount that shows at ``1 - 1 / e`` (63%) of full light,
+                finite and above 0; defaults to 1.
 
         Raises:
+            ValueError: If the field has channels other than one or three, or a colour
+                ``scale`` is not finite and above 0.
             RuntimeError: If no App is running.
         """
         from kiln.graphics.image import Image
 
-        if scale is None:
-            scale = float(np.max(self._cap if self._cap is not None else self._values))
-        pixels = np.empty((self.shape[1], self.shape[0], 2), np.uint8)
-        pixels[..., 0] = 255
-        level = self._values.T * (255.0 / scale) if scale > 0 else np.zeros(pixels.shape[:2])
-        np.rint(np.clip(level, 0, 255), out=level)
-        pixels[..., 1] = level
-        if self._image is None:
-            self._image = Image()
-        self._image.pixels = pixels
-        self._image.draw(
-            x, y, self.extent[0] if w is None else w, self.extent[1] if h is None else h
-        )
+        if self._channels not in (1, 3):
+            raise ValueError(
+                f"a field draws one channel, or three as colour; this one has {self._channels}"
+            )
+        nx, ny = self.shape
+        if self._pixels is None:
+            self._pixels = np.full((ny, nx, 2 if self._channels == 1 else 4), 255, np.uint8)
+        pixels = self._pixels
+        if self._channels == 1:
+            if scale is None:
+                scale = float(np.max(self._cap if self._cap is not None else self._values))
+            level = self._values.T * (255.0 / scale) if scale > 0 else np.zeros((ny, nx))
+            np.rint(np.clip(level, 0, 255), out=level)
+            pixels[..., 1] = level
+        else:
+            scale = 1.0 if scale is None else float(scale)
+            if not 0 < scale < math.inf:
+                raise ValueError(
+                    f"a colour field's scale must be finite and above 0, got {scale!r}"
+                )
+            amount = np.maximum(self._values.transpose(1, 0, 2), 0.0)
+            light = -np.expm1(amount * (-1.0 / scale))
+            pixels[..., :3] = np.rint(light * 255.0)  # rounded: faint paint fades, not cut
+        if self._images is None:
+            self._images = [Image(), Image()]
+        self._images.reverse()  # the other texture than the last draw's
+        image = self._images[0]
+        image.pixels = pixels
+        size = (self.extent[0] if w is None else w, self.extent[1] if h is None else h)
+        if self._channels == 1:
+            image.draw(x, y, *size)
+            return
+        from kiln.graphics import Blend, style
+
+        with style(blend=Blend.ADD):  # light: added to the scene
+            image.draw(x, y, *size)
 
 
 class FlowField(_Grid):
@@ -520,19 +681,44 @@ class FlowField(_Grid):
     ``edge=FieldEdge.CLOSED`` a position outside the world samples the nearest point
     inside it.
 
+    **Currents.** ``current()`` makes it a slow current of eddies that turns over time,
+    and runs along closed edges instead of into them; each ``step`` moves it on.
+
+    **Wakes.** Agents moving through the flow stir it: ``stir`` adds velocity at some
+    points, and ``drag`` pulls the flow round swimmers toward their own velocity. The
+    wakes are kept apart from ``vectors`` and added to them wherever the flow is read
+    (``sample``, ``follow``, a ``Field`` it carries). Once per simulation step,
+    ``step(dt)`` spreads them to the cells round them (``wake_diffusion``) and fades
+    them (``wake_decay``)::
+
+        water = agents.FlowField((80, 25), extent=(2560, 800), edge="closed")
+        water.current()
+        for dt in kiln.clock.fixed_steps(60):
+            water.drag(fish.pos, fish.vel, dt)  # the school drags the water along
+            fish.vel += agents.follow(fish, water, 40.0) * dt
+            water.step(dt)
+
+    It is a stirred field, not a fluid solver: nothing keeps the flow from piling up or
+    thinning out, so a wake spreads and fades rather than swirling back.
+
     Args:
         shape: The number of cells across and down, ``(nx, ny)``.
         extent: The world's width and height, in world units.
         edge: What happens at the edges of the world: ``FieldEdge.WRAP`` (the default)
             or ``FieldEdge.CLOSED``.
+        wake_diffusion: How fast the wakes spread, in world units squared per second, as
+            ``Field.diffusion``; defaults to ``0.75`` cell areas a second, which spreads a
+            wake by about a cell either way in its first second.
+        wake_decay: How fast the wakes fade, per second: a wake falls to ``1 / e`` in
+            ``1 / wake_decay`` seconds. 0 for never.
 
     Attributes:
         shape: ``(nx, ny)``, the number of cells across and down.
         extent: ``(width, height)`` of the world in world units.
 
     Raises:
-        ValueError: If the shape or extent is not a 2D grid over a world of some size, or
-            ``edge`` is not a ``FieldEdge``.
+        ValueError: If the shape or extent is not a 2D grid over a world of some size,
+            ``edge`` is not a ``FieldEdge``, or a wake rate is negative or not finite.
     """
 
     def __init__(
@@ -541,14 +727,269 @@ class FlowField(_Grid):
         extent: tuple[float, float],
         *,
         edge: FieldEdge | str = FieldEdge.WRAP,
+        wake_diffusion: float | None = None,
+        wake_decay: float = 0.7,
     ):
         super().__init__(shape, extent, edge)
+        self.wake_diffusion = wake_diffusion
+        self.wake_decay = wake_decay
         self._vectors = np.zeros((*self.shape, 2))
+        self._wakes: np.ndarray | None = None  # made by the first stir
+        self._current: tuple[float, ...] | None = None  # set by current()
+        self._t = 0.0  # the flow's clock, in seconds
 
     @property
     def vectors(self) -> np.ndarray:
-        """The flow in each cell, an (nx, ny, 2) float64 array: edit it in place."""
+        """The flow in each cell, an (nx, ny, 2) float64 array: edit it in place.
+
+        The wakes are not in it: ``sample`` reads ``vectors`` plus the wakes. With a
+        ``current``, each ``step`` rewrites them.
+        """
         return self._vectors
+
+    @property
+    def wake_diffusion(self) -> float:
+        """How fast the wakes spread, in world units squared per second; 0 for none.
+
+        Setting None gives the default, ``0.75`` cell areas a second.
+        """
+        return self._wake_diffusion
+
+    @wake_diffusion.setter
+    def wake_diffusion(self, rate: float | None) -> None:
+        default = 0.75 * float(self._cell[0] * self._cell[1])
+        self._wake_diffusion = Field._rate("wake_diffusion", default if rate is None else rate)
+
+    @property
+    def wake_decay(self) -> float:
+        """How fast the wakes fade, per second; 0 for never."""
+        return self._wake_decay
+
+    @wake_decay.setter
+    def wake_decay(self, rate: float) -> None:
+        self._wake_decay = Field._rate("wake_decay", rate)
+
+    def _total(self) -> np.ndarray:
+        """The flow as everything reads it: ``vectors`` plus the wakes, (nx, ny, 2)."""
+        return self._vectors if self._wakes is None else self._vectors + self._wakes
+
+    def stir(self, pos: ArrayLike, dv: ArrayLike) -> None:
+        """Adds velocity to the flow at positions: a push, a jet, a burst.
+
+        Each push is split bilinearly between the four nearest cells, as
+        ``Field.deposit`` splits an amount, and goes into the wakes, which ``step``
+        spreads and fades. On a cell centre, ``sample`` there reads it back whole.
+
+        Args:
+            pos: (n, 2) positions in world units.
+            dv: The velocity each position adds, in world units per second: one
+                ``(dx, dy)`` for all, or (n, 2).
+
+        Raises:
+            ValueError: If the positions are not (n, 2) or not finite, or ``dv`` is not
+                finite or doesn't match them.
+        """
+        pos = self._points(pos)
+        dv = _per_point(dv, len(pos), "dv")
+        index, weight = self._corners(pos)
+        if self._wakes is None:
+            self._wakes = np.zeros_like(self._vectors)
+        flat = self._wakes.reshape(-1, 2)
+        for axis in (0, 1):
+            flat[:, axis] += np.bincount(index.ravel(), (weight * dv[:, axis]).ravel(), len(flat))
+
+    def drag(self, pos: ArrayLike, vel: ArrayLike, dt: float, rate: float = 1.6) -> None:
+        """Swimmers at ``pos`` moving at ``vel`` drag the flow round them along.
+
+        Over ``dt`` seconds, the flow round each swimmer moves ``1 - exp(-rate * dt)`` of
+        the way toward its velocity, into the wakes, split between the four nearest cells
+        as ``stir`` splits a push: a fast swimmer leaves a wake behind it, and one going
+        with the flow leaves none. Where the swimmers' shares in a cell add up to more
+        than one swimmer's, the cell is pulled toward their mean instead, so a crowd pulls
+        it no harder than one swimmer on its centre does, and the flow never overshoots,
+        for any number of swimmers and any ``dt``.
+
+        Args:
+            pos: (n, 2) positions in world units.
+            vel: (n, 2) velocities, in world units per second, or one ``(vx, vy)`` for all:
+                where the swimmers go over the ground. For agents that also ``drift``, a
+                swimmer going with the flow leaves no wake only if its drift is included;
+                passing the velocity it swims with alone drags the water the way it swims.
+            dt: The step length in seconds, 0 or more.
+            rate: How fast the flow round a swimmer takes its velocity, per second.
+
+        Raises:
+            ValueError: If the positions are not (n, 2) or not finite, ``vel`` is not
+                finite or doesn't match them, or ``dt`` or ``rate`` is negative.
+        """
+        _check_dt(dt)
+        rate = Field._rate("rate", rate)
+        pos = self._points(pos)
+        vel = _per_point(vel, len(pos), "vel")
+        ask = vel - self.sample(pos)
+        index, weight = self._corners(pos)
+        cells = len(self._vectors.reshape(-1, 2))
+        total = np.bincount(index.ravel(), weight.ravel(), cells)
+        pulled = total > 0
+        if self._wakes is None:
+            self._wakes = np.zeros_like(self._vectors)
+        flat = self._wakes.reshape(-1, 2)
+        pull = -math.expm1(-rate * dt)
+        for axis in (0, 1):
+            asked = np.bincount(index.ravel(), (weight * ask[:, axis]).ravel(), cells)
+            # A crowd pulls a cell toward its mean; a lone swimmer by its bilinear share.
+            flat[pulled, axis] += pull * asked[pulled] / np.maximum(total[pulled], 1.0)
+
+    def current(
+        self,
+        scale: float | None = 480.0,
+        speed: float = 4.5,
+        cap: float = 16.0,
+        wall: float = 320.0,
+        drift: float = 5.0,
+        drift_period: float = 240.0,
+    ) -> None:
+        """Makes the flow a slow current that turns over time: water, or wind.
+
+        From now on, every ``step`` writes the current at the flow's time into
+        ``vectors`` (and this call writes it at once), before it spreads and fades the
+        wakes. The current is the curl of a stream function, two octaves of
+        ``kiln.signed_noise`` that drift slowly through time, so it swirls in eddies
+        about ``scale`` wide and never piles up or thins out. A slow sideways drift
+        reverses every ``drift_period`` seconds, and a soft cap, ``v / sqrt(1 + (|v| /
+        cap)**2)``, keeps the noise's fast spots a current rather than a torrent.
+
+        With ``FieldEdge.CLOSED``, the stream function fades to 0 within ``wall`` of each
+        edge, so the current turns along the walls instead of running into them, and
+        the drift turns into two slow gyres. With ``FieldEdge.WRAP``, nothing fades: the
+        stream function tiles across the edges, so the current is seamless, and the
+        drift is a uniform push sideways.
+
+        The defaults are tuned for a world in points a thousand or more wide (they were
+        set in one of 2560 x 800): on average the current runs at about 5 world units a
+        second. In a smaller closed world, give ``wall`` about a quarter of its size, or
+        the fade from the walls leaves little current in the middle. Hand-written
+        ``vectors`` are overwritten at each step; the wakes are kept. ``current(None)``
+        stops it: ``vectors`` keep the current as it was last written, and steps leave
+        them alone.
+
+        **Cost.** A step evaluates the noise on every cell corner, so it grows with the
+        number of cells: about 0.4 ms at 80 x 25 cells closed, and about 3.5 times that
+        wrapped, where four copies of the noise are blended.
+
+        Args:
+            scale: The size of the eddies, in world units, above 0; None stops the
+                current.
+            speed: How fast the current typically runs, in world units per second, 0
+                or more.
+            cap: The speed the fastest spots are softly held under, above 0.
+            wall: How far from a closed edge the current turns along it, in world
+                units, 0 or more. Unused with ``FieldEdge.WRAP``.
+            drift: The sideways drift's top speed, in world units per second.
+            drift_period: The seconds it takes the drift to go one way and back,
+                above 0.
+
+        Raises:
+            ValueError: If a setting is out of its range or not finite (``cap`` may
+                be ``inf``, for no cap), or ``scale`` is None and another setting is
+                given.
+        """
+        if scale is None:
+            if (speed, cap, wall, drift, drift_period) != (4.5, 16.0, 320.0, 5.0, 240.0):
+                raise ValueError("current(None) stops the current; it takes no other settings")
+            self._current = None
+            return
+        settings = (scale, speed, cap, wall, drift, drift_period)
+        scale, speed, cap, wall, drift, drift_period = (float(v) for v in settings)
+        if not (0 < scale < math.inf and 0 < drift_period < math.inf and 0 < cap):
+            raise ValueError(
+                "scale and drift_period must be finite and above 0, and cap above 0, got "
+                f"scale={scale!r}, drift_period={drift_period!r}, cap={cap!r}"
+            )
+        Field._rate("speed", speed)
+        Field._rate("wall", wall)
+        if not math.isfinite(drift):
+            raise ValueError(f"drift must be finite, got {drift!r}")
+        self._current = (scale, speed, cap, wall, drift, drift_period)
+        self._flow_now()
+
+    def _flow_now(self) -> None:
+        """Writes the current at the flow's time into ``vectors``."""
+        assert self._current is not None
+        scale, speed, cap, wall, drift, period = self._current
+        nx, ny = self.shape
+        (cw, ch), (w, h), t = self.cell, self.extent, self._t
+        # The stream function on the cells' corners, so the curl at each centre takes
+        # what flows in through one side out through the other.
+        x = (np.arange(nx + 1) * cw)[:, None] + np.zeros(ny + 1)
+        y = (np.arange(ny + 1) * ch)[None, :] + np.zeros((nx + 1, 1))
+        k = 1.0 / scale
+
+        def noise(x, y):
+            return signed_noise(x * k, y * k, np.full(x.shape, 0.025 * t)) + 0.4 * signed_noise(
+                2.3 * k * x + 7.1, 2.3 * k * y, np.full(x.shape, 0.06 * t)
+            )
+
+        push = drift * math.sin(2 * math.pi * t / period)
+        if self._edge is FieldEdge.CLOSED:
+            psi = noise(x, y) * (speed * scale) + push * (y - h / 2)  # the drift: d psi/dy
+
+            def ramp(d):
+                s = np.clip(d / wall, 0.0, 1.0) if wall > 0 else np.ones_like(d)
+                return s * s * (3.0 - 2.0 * s)
+
+            psi *= ramp(x) * ramp(w - x) * ramp(y) * ramp(h - y)
+        else:  # four copies blended so the stream function tiles smoothly across the edges
+            u, v = x / w, y / h
+            u, v = u * u * (3 - 2 * u), v * v * (3 - 2 * v)  # flat at the edges: no kink
+            psi = (
+                noise(x, y) * (1 - u) * (1 - v)
+                + noise(x - w, y) * u * (1 - v)
+                + noise(x, y - h) * (1 - u) * v
+                + noise(x - w, y - h) * u * v
+            ) * (speed * scale)
+            # Averaging noises weakens them: as strong in the middle as at the edges.
+            psi /= np.sqrt(((1 - u) ** 2 + u**2) * ((1 - v) ** 2 + v**2))
+        flow = self._vectors
+        flow[..., 0] = (psi[:-1, 1:] + psi[1:, 1:] - psi[:-1, :-1] - psi[1:, :-1]) / (2 * ch)
+        flow[..., 1] = -(psi[1:, :-1] + psi[1:, 1:] - psi[:-1, :-1] - psi[:-1, 1:]) / (2 * cw)
+        if self._edge is FieldEdge.WRAP:
+            flow[..., 0] += push
+        fast = np.hypot(flow[..., 0], flow[..., 1]) / cap
+        flow /= np.sqrt(1.0 + fast * fast)[..., None]
+
+    def step(self, dt: float, t: float | None = None) -> None:
+        """Advances the flow by ``dt`` seconds: the current, then the wakes.
+
+        The flow's own clock moves on by ``dt``, or to ``t`` when it is given (such as
+        ``kiln.clock.time``). With a ``current``, ``vectors`` become the current at
+        that time; otherwise they stay as they are. Then the wakes spread, by
+        ``Field``'s diffusion at ``wake_diffusion``, and fade, by ``exp(-wake_decay *
+        dt)``, so a wake left alone falls to ``1 / e`` in ``1 / wake_decay`` seconds.
+
+        Args:
+            dt: The step length in seconds, 0 or more.
+            t: The time to step to, in seconds; None, the default, for the flow's own
+                clock: the sum of its steps, from 0 or from the last ``t`` given.
+
+        Raises:
+            ValueError: If ``dt`` is negative, or ``t`` is not finite.
+        """
+        _check_dt(dt)
+        if t is None:
+            self._t += dt
+        elif math.isfinite(t):
+            self._t = float(t)
+        else:
+            raise ValueError(f"t must be finite, got {t!r}")
+        if self._current is not None:
+            self._flow_now()
+        w = self._wakes
+        if w is None or dt == 0:
+            return
+        if self._wake_diffusion > 0:
+            self._spread(w, self._wake_diffusion, dt)
+        w *= math.exp(-self._wake_decay * dt)
 
     def __repr__(self) -> str:
         nx, ny = self.shape
@@ -561,7 +1002,8 @@ class FlowField(_Grid):
         Each cell's angle is ``2 * pi * signed_noise(x * scale, y * scale, t)`` at its
         centre, in radians: ``scale`` sets the size of the swirls (``0.01`` turns over
         about a hundred world units), and moving ``t`` slowly animates them. The same
-        arguments give the same field.
+        arguments give the same field. With a ``current``, the next ``step`` rewrites
+        them: stop it with ``current(None)`` first.
 
         Args:
             scale: Noise frequency per world unit.
@@ -576,7 +1018,7 @@ class FlowField(_Grid):
         self._vectors[..., 1] = np.sin(angle)
 
     def sample(self, pos: ArrayLike) -> np.ndarray:
-        """The flow at each position, interpolated bilinearly between cell centres.
+        """The flow at each position, ``vectors`` plus the wakes, interpolated bilinearly.
 
         Args:
             pos: (n, 2) positions in world units.
@@ -588,4 +1030,7 @@ class FlowField(_Grid):
             ValueError: If the positions are not (n, 2) or not finite.
         """
         index, weight = self._corners(self._points(pos))
-        return np.einsum("ijk,ij->jk", self._vectors.reshape(-1, 2)[index], weight)
+        flow = np.einsum("ijk,ij->jk", self._vectors.reshape(-1, 2)[index], weight)
+        if self._wakes is not None:
+            flow += np.einsum("ijk,ij->jk", self._wakes.reshape(-1, 2)[index], weight)
+        return flow

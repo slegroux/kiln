@@ -40,6 +40,29 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   accent, note, time)`, on the swung grid and in the frame the sound reaches the speakers, so
   a sketch draws what the sequencer played without a copy of its patterns. Examples 18 and 19
   use it.
+- Wakes in a `FlowField`: `flow.stir(pos, dv)` adds velocity at points and
+  `flow.drag(pos, vel, dt, rate=1.6)` pulls the flow round swimmers toward their velocity
+  (per cell, so a crowd never overshoots);
+  `flow.step(dt)` spreads the wakes (`wake_diffusion`) and fades them (`wake_decay`).
+  `sample`, `follow` and a class step's `follow` read `vectors` plus the wakes.
+- Currents: `flow.current(scale=480, speed=4.5, cap=16, wall=320, drift=5,
+  drift_period=240)` makes a `FlowField` a slow current, the curl of two octaves of
+  `signed_noise` with a sideways drift, softly capped; with closed edges it turns along
+  them, and wrapped it tiles seamlessly. `flow.step(dt, t=None)` writes it at the flow's
+  own clock, or at `t`; `flow.current(None)` stops it.
+- `agents.drift(pop, flow)`: the flow where each agent is, a velocity to add to its own so
+  water or wind carries it; `dx, dy = agents.drift(self, flow)` in a class step, compiled.
+- `examples/31_currents.py` and the Agents tutorial's "Currents and trails" section: motes
+  and a school drifting in a current, dragging it, their glaze carried on it.
+- Fields carried by a flow: `field.step(dt, flow=flow)` advects the field on a `FlowField`
+  (its vectors plus its wakes) before diffusion, decay and regrowth: semi-Lagrangian,
+  compiled with numba at the first step with a flow, about 0.2 ms a step at 160 x 100 cells.
+- Fields with channels: `agents.Field(..., channels=3)` holds three amounts per cell
+  (`values` is `(nx, ny, 3)`); `deposit` and `take` take an amount per channel, `sample`
+  and `gradient` give one, and each channel steps as a field of its own. `draw` shows three
+  channels as colour light, tone-mapped (`1 - exp(-amount / scale)`) and added to the scene
+  (`Blend.ADD`). A field's `draw` now uploads 8-bit pixels to one of two textures in turn,
+  so drawing it once a frame doesn't wait for the GPU to finish the last frame's draw.
 
 ### Changed
 

@@ -5,9 +5,11 @@ velocity, stable id, kind and the sketch's own fields as arrays. Once per simula
 step, ``pop.sense(radius)`` finds each agent's neighbours (``pop.senses``); the steering
 functions (``seek``, ``arrive``, ``flee``, ``pursue``, ``evade``, ``wander``,
 ``separate``, ``align``, ``cohere``, ``follow``, ``follow_path``, ``contain``, ``avoid``)
-turn them into forces; ``pop.step`` moves the agents. A ``Field``
-holds amounts on a grid over the world (food, pheromone) that agents deposit, sample
-and take; a ``FlowField`` holds directions for ``follow``. Both wrap round the world's
+turn them into forces, and ``drift`` gives the velocity a flow carries them at;
+``pop.step`` moves the agents. A ``Field``
+holds amounts on a grid over the world (food, pheromone, paint) that agents deposit, sample
+and take, and that a flow can carry; a ``FlowField`` holds directions for ``follow`` and
+``drift``, a current that turns over time, and the wakes agents stir. Both wrap round the world's
 edges, or are walled in with ``edge=FieldEdge.CLOSED``. A ``Genome`` gives every agent
 genes in [0, 1] that map to traits; ``metabolize``, ``reproduce`` and ``die`` run the life
 cycle on an ``energy`` field, handing genes down with mutation and ``Crossover``, so
@@ -56,6 +58,7 @@ from kiln.agents.steer import (
     avoid,
     cohere,
     contain,
+    drift,
     evade,
     flee,
     follow,
@@ -111,6 +114,7 @@ __all__ = [
     "condition",
     "contain",
     "die",
+    "drift",
     "drive",
     "evade",
     "flee",

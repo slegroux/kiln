@@ -765,6 +765,59 @@ show_video(flow.FlowFieldExample(), frames=60, start=240, size=(flow.W, flow.H),
 
 The whole sketch is `examples/28_flow_field.py`: run it with `uv run python examples/28_flow_field.py`.
 
+## Currents and trails
+
+A flow can also be a medium the agents live in: water that moves on its own, that they
+stir as they swim, and that carries what they leave behind. `flow.current()` makes a
+`FlowField` a slow current, eddies of noise that turn over time and, with closed edges,
+run along the walls instead of into them; `flow.step(dt)` moves it on. `agents.drift(self,
+flow)` is the water where the agent is, a velocity to add to its own rather than a force.
+`flow.drag(pos, vel, dt)` lets swimmers pull the water along behind them, and the wakes
+they leave spread and fade at each `step`. It is a stirred field, not a fluid solver: a
+wake fades out rather than swirling back.
+
+A `Field` with `channels=3` holds colour, and `field.step(dt, flow=water)` carries it on
+the water before it fades. `field.draw()` shows three channels as light, `1 - exp(-amount)`
+of full in each, added to the scene: glaze piled up turns toward white.
+
+Here the motes only drift, and a school of fish swims, drifts, drags the water and leaves
+glaze in it:
+
+```python
+class Mote(agents.Agent):
+    def step(self, dt, water):
+        dx, dy = agents.drift(self, water)  # the water where the mote is
+        self.pos[0] = min(max(self.pos[0] + dx * dt, 0.0), W)
+        self.pos[1] = min(max(self.pos[1] + dy * dt, 0.0), H)
+
+
+water = agents.FlowField((40, 25), (W, H), edge="closed")
+water.current(speed=14.0, cap=40.0, wall=240.0)  # a livelier current than the default
+paint = agents.Field((160, 100), (W, H), channels=3, decay=1 / 10, edge="closed")
+
+for dt in kiln.clock.fixed_steps(60):
+    fish.sense(SIGHT)
+    Fish.run(fish, dt, water, rng=rng)  # its step adds agents.drift(self, water) to its swim
+    water.drag(fish.pos, fish.vel, dt)  # the school drags the water along
+    water.step(dt)  # the current moves on; the wakes spread and fade
+    Mote.run(motes, dt, water)
+    paint.deposit(fish.pos, colours * (GLAZE * dt))  # one RGB amount per fish
+    paint.step(dt, flow=water)  # the glaze rides the water, and fades
+
+paint.draw()  # as light, added to the ground
+```
+
+The current's defaults (eddies 480 points wide, about 5 points a second, softly capped at
+16, turning along walls 320 points away) suit a slow tank a thousand or more points wide;
+this sketch asks for a livelier one.
+
+```{python}
+currents = example("31_currents.py")
+show_video(currents.Currents(), frames=90, start=300, size=(currents.W, currents.H), fps=30, width=640, crf=30, poster="last")
+```
+
+The whole sketch is `examples/31_currents.py`: run it with `uv run python examples/31_currents.py`.
+
 ## Try this
 
 Every name on this page is in the [reference](../reference/index.qmd), under Agents and Behaviour trees.
