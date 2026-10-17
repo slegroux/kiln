@@ -1,6 +1,9 @@
 """kiln.agents fields: diffusion, decay, regrowth, sampling, taking, flow fields and follow."""
 
 import math
+import subprocess
+import sys
+import time
 
 import numpy as np
 import pytest
@@ -613,6 +616,117 @@ def test_stir_drag_and_wake_rates_are_checked():
     assert flow.wake_diffusion == 2.0 and isinstance(flow.wake_diffusion, float)
     flow.wake_diffusion = None  # back to the default
     assert flow.wake_diffusion == 0.75
+
+
+# Fields carried by a flow.
+
+
+def swirl(edge):
+    """A flow round the middle of a 1280 x 800 world, at up to about 48 world units a second.
+
+    Closed: one vortex, along the walls and never through them. Wrapped: shear in both
+    directions. Neither piles up nor thins out.
+    """
+    flow = agents.FlowField((40, 25), (1280.0, 800.0), edge=edge)
+    x, y = centres(flow).T.reshape(2, 40, 25)
+    if edge == "closed":
+        # The curl of sin(pi x / 1280) * sin(pi y / 800), 0 on every wall.
+        flow.vectors[..., 0] = 48.0 * np.sin(np.pi * x / 1280) * np.cos(np.pi * y / 800)
+        flow.vectors[..., 1] = -30.0 * np.cos(np.pi * x / 1280) * np.sin(np.pi * y / 800)
+    else:
+        flow.vectors[..., 0] = 40.0 * np.sin(2 * np.pi * y / 800)
+        flow.vectors[..., 1] = 40.0 * np.sin(2 * np.pi * x / 1280)
+    return flow
+
+
+@pytest.mark.parametrize("edge", ["wrap", "closed"])
+def test_advect_takes_each_cell_from_upstream_as_sample_reads_it(edge):
+    rng = np.random.default_rng(10)
+    flow = swirl(edge)
+    flow.stir(rng.uniform(0, [1280, 800], (30, 2)), rng.normal(0, 40, (30, 2)))  # read too
+    field = agents.Field((64, 40), (1280.0, 800.0), edge=edge)
+    field.values[:] = rng.uniform(0, 1, (64, 40))
+    upstream = centres(field) - flow.sample(centres(field)) * 0.4
+    expected = field.sample(upstream).reshape(64, 40)
+    field.step(0.4, flow=flow)
+    np.testing.assert_allclose(field.values, expected, rtol=1e-12, atol=1e-15)
+
+
+def test_a_blob_advects_v_times_t_in_a_uniform_flow():
+    for flow_shape in ((160, 100), (5, 3)):  # the field's grid, and a coarser one
+        flow = agents.FlowField(flow_shape, (1280.0, 800.0))
+        flow.vectors[:] = (30.0, -20.0)
+        smoke = agents.Field((160, 100), (1280.0, 800.0))
+        smoke.deposit(np.array([[400.0, 400.0]]), 1.0)
+        for _ in range(120):  # 2 s
+            smoke.step(1 / 60, flow=flow)
+        centre = (centres(smoke) * smoke.values.reshape(-1, 1)).sum(axis=0) / smoke.values.sum()
+        assert np.abs(centre - [460.0, 360.0]).max() <= smoke.cell[0]  # within one cell
+        assert smoke.values.sum() == pytest.approx(1.0, rel=1e-12)  # a uniform shift loses none
+
+
+@pytest.mark.parametrize("edge", ["wrap", "closed"])
+def test_advect_without_decay_keeps_the_total_within_2_percent(edge):
+    rng = np.random.default_rng(11)
+    flow = swirl(edge)
+    paint = agents.Field((160, 100), (1280.0, 800.0), edge=edge)
+    paint.deposit(rng.uniform(0, [1280, 800], (2000, 2)), 1.0)
+    for _ in range(600):  # 10 s
+        paint.step(1 / 60, flow=flow)
+    print(f"\n{edge}: total {paint.values.sum() / 2000:.4f} of what it was after 600 steps")
+    assert paint.values.sum() == pytest.approx(2000.0, rel=0.02)
+    assert paint.values.min() >= 0.0  # bilinear reads make nothing negative
+
+
+def test_advect_costs_under_1_ms_a_step_at_160_by_100():
+    paint = agents.Field((160, 100), (1280.0, 800.0), edge="closed", decay=0.1)
+    paint.values[:] = 1.0
+    flow = swirl("closed")
+    flow.stir(np.array([[640.0, 400.0]]), (50.0, 0.0))
+    paint.step(1 / 60, flow=flow)  # compiled, or loaded from numba's cache
+    took = []
+    for _ in range(300):
+        start = time.perf_counter()
+        paint.step(1 / 60, flow=flow)
+        took.append(time.perf_counter() - start)
+    print(f"\n160 x 100 cells carried: median {np.median(took) * 1e3:.3f} ms a step")
+    assert np.median(took) < 1e-3
+
+
+def test_advect_loads_numba_at_the_first_step_with_a_flow_only():
+    code = (
+        "import sys\n"
+        "from kiln import agents\n"
+        "smoke = agents.Field((4, 4), (4.0, 4.0), diffusion=1.0, decay=0.1)\n"
+        "smoke.step(0.1)\n"
+        "assert 'numba' not in sys.modules\n"
+        "smoke.step(0.1, flow=agents.FlowField((2, 2), (4.0, 4.0)))\n"
+        "assert 'numba' in sys.modules\n"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)
+
+
+def test_advect_comes_before_decay_and_needs_a_flow_field():
+    flow = agents.FlowField((4, 1), (4.0, 1.0))
+    flow.vectors[:] = (1.0, 0.0)
+    smell = agents.Field((4, 1), (4.0, 1.0), decay=0.5)
+    smell.values[0, 0] = 1.0
+    smell.step(1.0, flow=flow)  # one cell along, then faded
+    np.testing.assert_allclose(smell.values[:, 0], [0.0, math.exp(-0.5), 0.0, 0.0])
+    smell.step(0.0, flow=flow)
+    np.testing.assert_allclose(smell.values[:, 0], [0.0, math.exp(-0.5), 0.0, 0.0])
+    with raises_bad_type(TypeError, match="flow must be a FlowField or None, got Field"):
+        smell.step(0.1, flow=smell)
+    with pytest.raises(ValueError, match="dt"):
+        smell.step(-1.0, flow=flow)
+    flow.vectors[2, 0] = (np.nan, 0.0)
+    with pytest.raises(ValueError, match="finite everywhere"):
+        smell.step(0.1, flow=flow)
+    np.testing.assert_allclose(smell.values[:, 0], [0.0, math.exp(-0.5), 0.0, 0.0])
+    # However far upstream a cell looks, it reads the field, wrapped round it.
+    flow.vectors[:] = (1e9, 0.0)
+    smell.step(1e6, flow=flow)
+    assert np.isfinite(smell.values).all()
 
 
 # Drawing.

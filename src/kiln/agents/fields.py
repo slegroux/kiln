@@ -14,7 +14,8 @@ from ``(0, 0)`` to ``extent``. Agents ``deposit`` into it, ``sample`` it, follow
         trail.step(dt)
 
 A ``FlowField`` holds one vector per cell; ``agents.follow`` steers agents along it.
-Agents ``stir`` and ``drag`` wakes into it, which its ``step(dt)`` spreads and fades.
+Agents ``stir`` and ``drag`` wakes into it, which its ``step(dt)`` spreads and fades, and
+it carries a field stepped with it, ``smoke.step(dt, flow=wind)``.
 
 Both grids are 2D. What happens at their edges is their ``edge``, a ``FieldEdge``:
 
@@ -28,7 +29,8 @@ Both grids are 2D. What happens at their edges is their ``edge``, a ``FieldEdge`
 ``pop.sense`` doesn't wrap, whatever the edge: in a wrapping world, agents on either
 side of the seam share the field there but don't sense each other.
 
-The maths is numpy on the CPU; only ``Field.draw`` needs a window.
+The maths is numpy on the CPU, and carrying a field on a flow is compiled with numba at
+its first use; only ``Field.draw`` needs a window.
 """
 
 from __future__ import annotations
@@ -197,6 +199,11 @@ class Field(_Grid):
 
     ``step(dt)`` changes it over time, in this order:
 
+    - **advection**, with ``step(dt, flow=flow)``, carries it on a ``FlowField``: each
+      cell takes what was ``dt`` seconds upstream of it, read bilinearly
+      (semi-Lagrangian). It is stable for any ``dt`` and blurs a little at each step. In
+      a flow that neither piles up nor thins out, the total stays about the same; where
+      the flow runs into a closed edge or out of it, some is lost or gained there.
     - **diffusion** spreads it like heat: the 5-point Laplacian, with as many substeps as
       keep it stable, so any ``dt`` is safe. It moves amounts between cells and never
       changes the total, whatever the edge.
@@ -219,7 +226,9 @@ class Field(_Grid):
     0.25)`` substeps, each one pass over the grid (about 0.2 ms at 256 x 256). At 60
     steps a second over square cells, one substep covers ``diffusion`` up to about
     ``7.5 * cell[0]**2``; past that, the cost grows in proportion to ``diffusion``, so a
-    fast spread is cheaper on a coarser grid.
+    fast spread is cheaper on a coarser grid. Advection is one compiled pass over the grid
+    (about 0.2 ms at 160 x 100); the first step with a flow compiles it, in about half a
+    second, or loads it from numba's cache.
 
     The rates and ``cap`` are properties that a sketch can change at any time; they are
     checked as they are set.
@@ -266,6 +275,7 @@ class Field(_Grid):
         self.cap = cap
         self.regrowth = regrowth
         self._values = np.zeros(self.shape)
+        self._spare: np.ndarray | None = None  # what a step with a flow carries from
         self._image = None
 
     @staticmethod
@@ -452,17 +462,28 @@ class Field(_Grid):
         flat[:] = np.where(short, flat - held, flat - wanted)
         return got
 
-    def step(self, dt: float) -> None:
-        """Advances the field by ``dt`` seconds: diffusion, then decay and regrowth.
+    def step(self, dt: float, *, flow: FlowField | None = None) -> None:
+        """Advances the field by ``dt`` seconds: carried by ``flow``, then diffusion, then
+        decay and regrowth.
 
         Args:
             dt: The step length in seconds, 0 or more.
+            flow: A ``FlowField`` that carries the field: smoke in the wind, paint in the
+                water. Its ``vectors`` plus its wakes, in world units per second, as they
+                are when ``step`` is called. Its grid may differ from the field's. None,
+                the default, for a field that stays where it is.
 
         Raises:
-            ValueError: If ``dt`` is negative.
+            ValueError: If ``dt`` is negative, or the flow is not finite everywhere.
+            TypeError: If ``flow`` is not a ``FlowField``.
         """
         _check_dt(dt)
         v = self._values
+        if flow is not None:
+            if not isinstance(flow, FlowField):
+                raise TypeError(f"flow must be a FlowField or None, got {type(flow).__name__}")
+            if dt > 0:
+                self._carry(flow, dt)
         if self._diffuse > 0 and dt > 0:
             self._spread(v, self._diffuse, dt)
         # dv/dt = regrowth * (cap - v) - decay * v, solved exactly: v relaxes toward
@@ -479,6 +500,28 @@ class Field(_Grid):
                 v += settle
             else:
                 v *= keep
+
+    def _carry(self, flow: FlowField, dt: float) -> None:
+        """Advects the values ``dt`` seconds on ``flow`` (``_advect``, compiled at first use)."""
+        from kiln.agents import _advect  # numba loads here, not when kiln.agents does
+
+        velocity = flow._total()
+        if not np.isfinite(velocity).all():
+            raise ValueError("a flow must be finite everywhere to carry a field")
+        if self._spare is None:
+            self._spare = np.empty_like(self._values)
+        np.copyto(self._spare, self._values)
+        nx, ny = self.shape
+        _advect.advect(
+            self._spare.reshape(nx, ny, -1),
+            self._values.reshape(nx, ny, -1),
+            velocity,
+            flow.cell,
+            flow.edge is FieldEdge.WRAP,
+            self.cell,
+            self._edge is FieldEdge.WRAP,
+            float(dt),
+        )
 
     def draw(
         self,
@@ -542,7 +585,7 @@ class FlowField(_Grid):
     **Wakes.** Agents moving through the flow stir it: ``stir`` adds velocity at some
     points, and ``drag`` pulls the flow round swimmers toward their own velocity. The
     wakes are kept apart from ``vectors`` and added to them wherever the flow is read
-    (``sample``, ``follow``). Once per simulation step,
+    (``sample``, ``follow``, a ``Field`` it carries). Once per simulation step,
     ``step(dt)`` spreads them to the cells round them (``wake_diffusion``) and fades
     them (``wake_decay``)::
 

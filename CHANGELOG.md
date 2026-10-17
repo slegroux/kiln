@@ -44,6 +44,9 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   `flow.drag(pos, vel, dt, rate=1.6)` pulls the flow round swimmers toward their velocity;
   `flow.step(dt)` spreads the wakes (`wake_diffusion`) and fades them (`wake_decay`).
   `sample`, `follow` and a class step's `follow` read `vectors` plus the wakes.
+- Fields carried by a flow: `field.step(dt, flow=flow)` advects the field on a `FlowField`
+  (its vectors plus its wakes) before diffusion, decay and regrowth: semi-Lagrangian,
+  compiled with numba at the first step with a flow, about 0.2 ms a step at 160 x 100 cells.
 
 ### Changed
 

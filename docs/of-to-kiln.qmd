@@ -705,7 +705,7 @@ per agent against a structure of arrays that you write one class for.
 | none | `kiln.agents.Field.sample` | `field.sample(pos)` is the field at each position, interpolated bilinearly. |
 | none | `kiln.agents.Field.gradient` | `field.gradient(pos)` is the `(n, 2)` slope at each position: which way it rises. |
 | none | `kiln.agents.Field.take` | `field.take(pos, amount)` removes up to `amount` per agent from its cell; never more than is there. |
-| none | `kiln.agents.Field.step` | `field.step(dt)` diffuses, decays and regrows the field over `dt` seconds. |
+| none | `kiln.agents.Field.step` | `field.step(dt, *, flow=None)` carries the field on a `FlowField`, then diffuses, decays and regrows it over `dt` seconds. |
 | none | `kiln.agents.Field.draw` | `field.draw(x, y, w, h, *, scale=None)` draws it as a picture in the current colour, as opaque as each cell is full. |
 | none | `kiln.agents.FieldEdge` | What a `Field` or `FlowField` does at the edges of its world. |
 | none | `kiln.agents.FieldEdge.WRAP` | The edges wrap round like a torus, and so do positions outside the world. The default. |
