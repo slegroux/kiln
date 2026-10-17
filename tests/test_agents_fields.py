@@ -490,6 +490,131 @@ def test_follow_brakes_where_there_is_no_flow():
     np.testing.assert_allclose(agents.follow(pop, flow, 10.0), [[-3.0, -4.0], [0.0, 0.0]])
 
 
+# Wakes.
+
+
+def centres(flow):
+    """Every cell centre of ``flow``, in the order of ``vectors.reshape(-1, 2)``."""
+    i, j = np.meshgrid(np.arange(flow.shape[0]), np.arange(flow.shape[1]), indexing="ij")
+    return np.column_stack([(i.ravel() + 0.5) * flow.cell[0], (j.ravel() + 0.5) * flow.cell[1]])
+
+
+def wakes(flow):
+    """The flow on every cell centre less ``vectors``: the wakes, (nx, ny, 2)."""
+    return flow.sample(centres(flow)).reshape(*flow.shape, 2) - flow.vectors
+
+
+def test_a_stir_on_a_cell_centre_reads_back_whole_and_leaves_vectors_alone():
+    flow = agents.FlowField((8, 6), extent=(80.0, 60.0))
+    assert flow.wake_diffusion == 0.75 * 10.0 * 10.0 and flow.wake_decay == 0.7
+    flow.vectors[..., 0] = 1.0
+    flow.stir(np.array([[35.0, 25.0]]), (3.0, -2.0))  # the centre of cell (3, 2)
+    np.testing.assert_allclose(flow.sample(np.array([[35.0, 25.0]])), [[4.0, -2.0]])
+    assert (flow.vectors[..., 0] == 1.0).all() and not flow.vectors[..., 1].any()
+    woken = wakes(flow)
+    assert woken[3, 2].tolist() == [3.0, -2.0] and np.count_nonzero(woken) == 2
+    # Between centres, split bilinearly as a deposit is, so the pushes add up to dv.
+    flow.stir(np.array([[40.0, 45.0], [12.5, 15.0]]), np.array([[4.0, 0.0], [0.0, 8.0]]))
+    woken = wakes(flow)
+    np.testing.assert_allclose(woken[3:5, 4, 0], [2.0, 2.0])
+    np.testing.assert_allclose(woken[0:2, 1, 1], [2.0, 6.0])
+    np.testing.assert_allclose(woken.sum(axis=(0, 1)), [7.0, 6.0])
+
+
+def test_a_wake_spreads_to_its_neighbours_and_fades_to_1_over_e_over_its_life():
+    for edge in agents.FieldEdge:
+        flow = agents.FlowField((16, 16), extent=(160.0, 160.0), edge=edge)
+        flow.stir(np.array([[5.0, 85.0]]), (6.0, 0.0))  # on the left edge, cell (0, 8)
+        flow.step(1 / 60)
+        woken = wakes(flow)[..., 0]
+        assert woken[1, 8] > 0 and woken[0, 7] > 0 and woken[0, 9] > 0
+        assert (woken[-1, 8] > 0) == (edge is agents.FieldEdge.WRAP)  # across the seam
+        steps = round(60 / flow.wake_decay)  # its life, 1 / wake_decay seconds
+        for _ in range(steps - 1):
+            flow.step(1 / 60)
+        # The spread moves the wake between cells; the fade alone changes its total.
+        total = wakes(flow)[..., 0].sum()
+        assert total == pytest.approx(6.0 * math.exp(-0.7 * steps / 60), rel=1e-12)
+        assert total == pytest.approx(6.0 / math.e, rel=0.01)
+        assert wakes(flow)[0, 8, 0] < 6.0 * math.exp(-1) / 4  # it spread too
+        assert not wakes(flow)[..., 1].any()
+    still = agents.FlowField((4, 4), extent=(4.0, 4.0), wake_diffusion=0.0, wake_decay=0.5)
+    still.stir(centres(still), (1.0, 2.0))
+    still.step(2.0)
+    np.testing.assert_allclose(wakes(still), np.broadcast_to([1.0, 2.0], (4, 4, 2)) / math.e)
+
+
+def test_a_wake_keeps_its_total_without_a_fade_and_steps_need_no_stir():
+    flow = agents.FlowField((12, 9), extent=(120.0, 90.0), edge="closed", wake_decay=0.0)
+    flow.vectors[..., 1] = -1.0
+    flow.step(1 / 60)  # no wake yet: nothing changes
+    assert (flow.vectors[..., 1] == -1.0).all() and not flow.vectors[..., 0].any()
+    rng = np.random.default_rng(5)
+    flow.stir(rng.uniform(0, [120, 90], (50, 2)), rng.normal(0, 5, (50, 2)))
+    total = wakes(flow).sum(axis=(0, 1))
+    for _ in range(120):
+        flow.step(1 / 60)
+    np.testing.assert_allclose(wakes(flow).sum(axis=(0, 1)), total, atol=1e-9)
+    assert (flow.vectors[..., 1] == -1.0).all()  # the wakes never land in vectors
+
+
+def test_drag_pulls_the_flow_toward_a_swimmers_velocity():
+    flow = agents.FlowField((8, 8), extent=(80.0, 80.0), wake_decay=0.0)
+    at = np.array([[25.0, 45.0]])  # a cell centre: the pull reads back whole
+    for k in range(1, 61):
+        flow.drag(at, (10.0, -5.0), 1 / 60, rate=1.6)
+        np.testing.assert_allclose(
+            flow.sample(at), np.array([[10.0, -5.0]]) * -np.expm1(-1.6 * k / 60), rtol=1e-12
+        )
+    # A swimmer going with the flow leaves no wake.
+    flow = agents.FlowField((8, 8), extent=(80.0, 80.0))
+    flow.vectors[:] = (3.0, 4.0)
+    pos = np.random.default_rng(6).uniform(0, 80, (20, 2))
+    flow.drag(pos, (3.0, 4.0), 0.5)
+    np.testing.assert_allclose(wakes(flow), 0.0, atol=1e-15)
+    flow.drag(pos, np.zeros((20, 2)), 0.0)  # no time, no pull
+    np.testing.assert_allclose(wakes(flow), 0.0, atol=1e-15)
+
+
+def test_follow_steers_along_the_wakes_too():
+    flow = agents.FlowField((4, 4), extent=(4.0, 4.0))
+    flow.stir(centres(flow), (0.0, 0.5))
+    pop = agents.Population(1, pos=np.array([[1.5, 2.5]]))
+    np.testing.assert_allclose(agents.follow(pop, flow, 10.0), [[0.0, 5.0]])
+
+
+def test_stir_drag_and_wake_rates_are_checked():
+    flow = agents.FlowField((4, 4), extent=(4.0, 4.0))
+    pos = np.ones((3, 2))
+    for dv, match in [
+        (np.ones(3), r"dv must be \(2,\) or \(n, 2\) for 3 positions"),
+        (np.ones((2, 2)), "for 3 positions"),
+        ((np.nan, 0.0), "dv must be finite"),
+    ]:
+        with pytest.raises(ValueError, match=match):
+            flow.stir(pos, dv)
+    with pytest.raises(ValueError, match="vel must be finite"):
+        flow.drag(pos, (np.inf, 0.0), 0.1)
+    with pytest.raises(ValueError, match="dt"):
+        flow.drag(pos, (1.0, 0.0), -0.1)
+    with pytest.raises(ValueError, match="rate"):
+        flow.drag(pos, (1.0, 0.0), 0.1, rate=-1.0)
+    with pytest.raises(ValueError, match="dt"):
+        flow.step(-0.1)
+    with pytest.raises(ValueError, match="finite"):
+        flow.stir(np.array([[np.nan, 1.0]]), (1.0, 0.0))
+    assert not wakes(flow).any()
+    for name in ("wake_diffusion", "wake_decay"):
+        with raises_bad_type(ValueError, match=name):
+            agents.FlowField((4, 4), (4.0, 4.0), **{name: -1.0})
+        with pytest.raises(ValueError, match=name):
+            setattr(flow, name, np.nan)
+    flow.wake_diffusion = 2
+    assert flow.wake_diffusion == 2.0 and isinstance(flow.wake_diffusion, float)
+    flow.wake_diffusion = None  # back to the default
+    assert flow.wake_diffusion == 0.75
+
+
 # Drawing.
 
 

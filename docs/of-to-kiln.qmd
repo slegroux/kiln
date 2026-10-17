@@ -710,14 +710,19 @@ per agent against a structure of arrays that you write one class for.
 | none | `kiln.agents.FieldEdge` | What a `Field` or `FlowField` does at the edges of its world. |
 | none | `kiln.agents.FieldEdge.WRAP` | The edges wrap round like a torus, and so do positions outside the world. The default. |
 | none | `kiln.agents.FieldEdge.CLOSED` | The edges are walls: nothing diffuses through them, and positions outside the world move to the nearest point inside. |
-| none | `kiln.agents.FlowField` | A direction on a grid over the world, for `follow`. `FlowField(shape, extent, *, edge=FieldEdge.WRAP)`. |
+| none | `kiln.agents.FlowField` | A direction on a grid over the world, for `follow`, plus the wakes agents stir into it. `FlowField(shape, extent, *, edge=FieldEdge.WRAP, wake_diffusion=None, wake_decay=0.7)`. |
 | none | `kiln.agents.FlowField.vectors` | `(nx, ny, 2)` flow in each cell; edit it in place. |
 | none | `kiln.agents.FlowField.shape` | `(nx, ny)`, the number of cells across and down. |
 | none | `kiln.agents.FlowField.extent` | `(width, height)` of the world the grid covers. |
 | none | `kiln.agents.FlowField.cell` | The width and height of one cell, in world units. |
 | none | `kiln.agents.FlowField.edge` | What happens at the edges of the world, a `FieldEdge`. |
 | none | `kiln.agents.FlowField.fill_noise` | `flow.fill_noise(scale, t=0)` fills it, in place, with unit vectors turning smoothly with `signed_noise`. |
-| none | `kiln.agents.FlowField.sample` | `flow.sample(pos)` is the flow at each position, interpolated bilinearly. |
+| none | `kiln.agents.FlowField.sample` | `flow.sample(pos)` is the flow at each position, `vectors` plus the wakes, interpolated bilinearly. |
+| none | `kiln.agents.FlowField.stir` | `flow.stir(pos, dv)` adds velocity at positions, split bilinearly, as a wake. |
+| none | `kiln.agents.FlowField.drag` | `flow.drag(pos, vel, dt, rate=1.6)`: swimmers drag the flow round them toward their velocity. |
+| none | `kiln.agents.FlowField.step` | `flow.step(dt)` spreads and fades the wakes over `dt` seconds. |
+| none | `kiln.agents.FlowField.wake_diffusion` | How fast the wakes spread, in world units squared per second. |
+| none | `kiln.agents.FlowField.wake_decay` | How fast the wakes fade, per second. |
 | none | `kiln.agents.Genome` | Genes in [0, 1] for every agent, a `genome` field of the population that follows spawn and kill, mapped to traits through ranges. `Genome(pop, genes, *, weight_count=0)`, with `genes={"size": (2, 9), ...}`; `genome["speed"]` is one gene, a writable view of its column, in [0, 1]. |
 | none | `kiln.agents.Genome.pop` | The population whose agents carry the genes. |
 | none | `kiln.agents.Genome.names` | The named genes, in column order. |

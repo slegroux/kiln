@@ -40,6 +40,10 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   accent, note, time)`, on the swung grid and in the frame the sound reaches the speakers, so
   a sketch draws what the sequencer played without a copy of its patterns. Examples 18 and 19
   use it.
+- Wakes in a `FlowField`: `flow.stir(pos, dv)` adds velocity at points and
+  `flow.drag(pos, vel, dt, rate=1.6)` pulls the flow round swimmers toward their velocity;
+  `flow.step(dt)` spreads the wakes (`wake_diffusion`) and fades them (`wake_decay`).
+  `sample`, `follow` and a class step's `follow` read `vectors` plus the wakes.
 
 ### Changed
 

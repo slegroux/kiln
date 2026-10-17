@@ -870,11 +870,11 @@ def _raise(
 
 
 def _flow(value):
-    """A ``FlowField`` as compiled code reads it: its vectors, cell size and edge."""
+    """A ``FlowField`` as compiled code reads it: its vectors plus wakes, cell size and edge."""
     if not isinstance(value, FlowField):
         return value
     width, height = value.cell
-    return value.vectors, width, height, value.edge is FieldEdge.WRAP
+    return value._total(), width, height, value.edge is FieldEdge.WRAP
 
 
 def _holds_tuple(value) -> bool:

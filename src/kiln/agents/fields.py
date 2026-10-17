@@ -14,6 +14,7 @@ from ``(0, 0)`` to ``extent``. Agents ``deposit`` into it, ``sample`` it, follow
         trail.step(dt)
 
 A ``FlowField`` holds one vector per cell; ``agents.follow`` steers agents along it.
+Agents ``stir`` and ``drag`` wakes into it, which its ``step(dt)`` spreads and fades.
 
 Both grids are 2D. What happens at their edges is their ``edge``, a ``FieldEdge``:
 
@@ -148,6 +149,35 @@ class _Grid:
         before = np.take(v, np.maximum(np.arange(n) - 1, 0), axis)
         after = np.take(v, np.minimum(np.arange(n) + 1, n - 1), axis)
         return before, after
+
+    def _spread(self, v: np.ndarray, diffusion: float, dt: float) -> None:
+        """Spreads ``v`` in place like heat over ``dt`` seconds; ``v`` may hold more per cell."""
+        rate = diffusion * dt / self._cell**2  # per axis, per step
+        # Explicit steps are stable while the rates add up to 1/2; at 1/4 the centre
+        # keeps half its weight, so a checkerboard dies out instead of flickering.
+        substeps = max(1, math.ceil(rate.sum() / 0.25))
+        rx, ry = rate / substeps
+        for _ in range(substeps):
+            before_x, after_x = self._sides(v, 0)
+            before_y, after_y = self._sides(v, 1)
+            lap_x = before_x + after_x - 2 * v
+            lap_y = before_y + after_y - 2 * v
+            v += rx * lap_x + ry * lap_y
+
+
+def _check_dt(dt: float) -> None:
+    if not dt >= 0:
+        raise ValueError(f"dt must be 0 or more, got {dt!r}")
+
+
+def _per_point(value: ArrayLike, n: int, what: str) -> np.ndarray:
+    """``value`` as (n, 2): one ``(x, y)`` for all ``n`` points, or one each."""
+    value = np.asarray(value, np.float64)
+    if value.shape not in ((2,), (n, 2)):
+        raise ValueError(f"{what} must be (2,) or (n, 2) for {n} positions, got {value.shape}")
+    if not np.isfinite(value).all():
+        raise ValueError(f"{what} must be finite")
+    return np.broadcast_to(value, (n, 2))
 
 
 def _amounts(amount: ArrayLike, n: int, what: str) -> np.ndarray:
@@ -431,21 +461,10 @@ class Field(_Grid):
         Raises:
             ValueError: If ``dt`` is negative.
         """
-        if not dt >= 0:
-            raise ValueError(f"dt must be 0 or more, got {dt!r}")
+        _check_dt(dt)
         v = self._values
         if self._diffuse > 0 and dt > 0:
-            rate = self._diffuse * dt / self._cell**2  # per axis, per step
-            # Explicit steps are stable while the rates add up to 1/2; at 1/4 the centre
-            # keeps half its weight, so a checkerboard dies out instead of flickering.
-            substeps = max(1, math.ceil(rate.sum() / 0.25))
-            rx, ry = rate / substeps
-            for _ in range(substeps):
-                before_x, after_x = self._sides(v, 0)
-                before_y, after_y = self._sides(v, 1)
-                lap_x = before_x + after_x - 2 * v
-                lap_y = before_y + after_y - 2 * v
-                v += rx * lap_x + ry * lap_y
+            self._spread(v, self._diffuse, dt)
         # dv/dt = regrowth * (cap - v) - decay * v, solved exactly: v relaxes toward
         # cap * regrowth / (regrowth + decay) at the rate regrowth + decay.
         # A cap per cell gives each cell its own settling point.
@@ -520,19 +539,40 @@ class FlowField(_Grid):
     ``edge=FieldEdge.CLOSED`` a position outside the world samples the nearest point
     inside it.
 
+    **Wakes.** Agents moving through the flow stir it: ``stir`` adds velocity at some
+    points, and ``drag`` pulls the flow round swimmers toward their own velocity. The
+    wakes are kept apart from ``vectors`` and added to them wherever the flow is read
+    (``sample``, ``follow``). Once per simulation step,
+    ``step(dt)`` spreads them to the cells round them (``wake_diffusion``) and fades
+    them (``wake_decay``)::
+
+        water = agents.FlowField((80, 25), extent=(2560, 800), edge="closed")
+        for dt in kiln.clock.fixed_steps(60):
+            water.drag(fish.pos, fish.vel, dt)  # the school drags the water along
+            fish.vel += agents.follow(fish, water, 40.0) * dt
+            water.step(dt)
+
+    It is a stirred field, not a fluid solver: nothing keeps the flow from piling up or
+    thinning out, so a wake spreads and fades rather than swirling back.
+
     Args:
         shape: The number of cells across and down, ``(nx, ny)``.
         extent: The world's width and height, in world units.
         edge: What happens at the edges of the world: ``FieldEdge.WRAP`` (the default)
             or ``FieldEdge.CLOSED``.
+        wake_diffusion: How fast the wakes spread, in world units squared per second, as
+            ``Field.diffusion``; defaults to ``0.75`` cell areas a second, which spreads a
+            wake by about a cell either way in its first second.
+        wake_decay: How fast the wakes fade, per second: a wake falls to ``1 / e`` in
+            ``1 / wake_decay`` seconds. 0 for never.
 
     Attributes:
         shape: ``(nx, ny)``, the number of cells across and down.
         extent: ``(width, height)`` of the world in world units.
 
     Raises:
-        ValueError: If the shape or extent is not a 2D grid over a world of some size, or
-            ``edge`` is not a ``FieldEdge``.
+        ValueError: If the shape or extent is not a 2D grid over a world of some size,
+            ``edge`` is not a ``FieldEdge``, or a wake rate is negative or not finite.
     """
 
     def __init__(
@@ -541,14 +581,117 @@ class FlowField(_Grid):
         extent: tuple[float, float],
         *,
         edge: FieldEdge | str = FieldEdge.WRAP,
+        wake_diffusion: float | None = None,
+        wake_decay: float = 0.7,
     ):
         super().__init__(shape, extent, edge)
+        self.wake_diffusion = wake_diffusion
+        self.wake_decay = wake_decay
         self._vectors = np.zeros((*self.shape, 2))
+        self._wakes: np.ndarray | None = None  # made by the first stir
 
     @property
     def vectors(self) -> np.ndarray:
-        """The flow in each cell, an (nx, ny, 2) float64 array: edit it in place."""
+        """The flow in each cell, an (nx, ny, 2) float64 array: edit it in place.
+
+        The wakes are not in it: ``sample`` reads ``vectors`` plus the wakes.
+        """
         return self._vectors
+
+    @property
+    def wake_diffusion(self) -> float:
+        """How fast the wakes spread, in world units squared per second; 0 for none.
+
+        Setting None gives the default, ``0.75`` cell areas a second.
+        """
+        return self._wake_diffusion
+
+    @wake_diffusion.setter
+    def wake_diffusion(self, rate: float | None) -> None:
+        default = 0.75 * float(self._cell[0] * self._cell[1])
+        self._wake_diffusion = Field._rate("wake_diffusion", default if rate is None else rate)
+
+    @property
+    def wake_decay(self) -> float:
+        """How fast the wakes fade, per second; 0 for never."""
+        return self._wake_decay
+
+    @wake_decay.setter
+    def wake_decay(self, rate: float) -> None:
+        self._wake_decay = Field._rate("wake_decay", rate)
+
+    def _total(self) -> np.ndarray:
+        """The flow as everything reads it: ``vectors`` plus the wakes, (nx, ny, 2)."""
+        return self._vectors if self._wakes is None else self._vectors + self._wakes
+
+    def stir(self, pos: ArrayLike, dv: ArrayLike) -> None:
+        """Adds velocity to the flow at positions: a push, a jet, a burst.
+
+        Each push is split bilinearly between the four nearest cells, as
+        ``Field.deposit`` splits an amount, and goes into the wakes, which ``step``
+        spreads and fades. On a cell centre, ``sample`` there reads it back whole.
+
+        Args:
+            pos: (n, 2) positions in world units.
+            dv: The velocity each position adds, in world units per second: one
+                ``(dx, dy)`` for all, or (n, 2).
+
+        Raises:
+            ValueError: If the positions are not (n, 2) or not finite, or ``dv`` is not
+                finite or doesn't match them.
+        """
+        pos = self._points(pos)
+        dv = _per_point(dv, len(pos), "dv")
+        index, weight = self._corners(pos)
+        if self._wakes is None:
+            self._wakes = np.zeros_like(self._vectors)
+        flat = self._wakes.reshape(-1, 2)
+        for axis in (0, 1):
+            flat[:, axis] += np.bincount(index.ravel(), (weight * dv[:, axis]).ravel(), len(flat))
+
+    def drag(self, pos: ArrayLike, vel: ArrayLike, dt: float, rate: float = 1.6) -> None:
+        """Swimmers at ``pos`` moving at ``vel`` drag the flow round them along.
+
+        Over ``dt`` seconds, the flow at each swimmer moves ``1 - exp(-rate * dt)`` of the
+        way toward the swimmer's velocity, through ``stir``: a fast swimmer leaves a wake
+        behind it, and one going with the flow leaves none.
+
+        Args:
+            pos: (n, 2) positions in world units.
+            vel: (n, 2) velocities, in world units per second, or one ``(vx, vy)`` for all.
+            dt: The step length in seconds, 0 or more.
+            rate: How fast the flow round a swimmer takes its velocity, per second.
+
+        Raises:
+            ValueError: If the positions are not (n, 2) or not finite, ``vel`` is not
+                finite or doesn't match them, or ``dt`` or ``rate`` is negative.
+        """
+        _check_dt(dt)
+        rate = Field._rate("rate", rate)
+        pos = self._points(pos)
+        vel = _per_point(vel, len(pos), "vel")
+        self.stir(pos, (vel - self.sample(pos)) * -math.expm1(-rate * dt))
+
+    def step(self, dt: float) -> None:
+        """Advances the wakes by ``dt`` seconds: they spread, then fade.
+
+        ``vectors`` stay as they are. The spread is ``Field``'s diffusion, at
+        ``wake_diffusion``, and the fade is by ``exp(-wake_decay * dt)``, so a wake left
+        alone falls to ``1 / e`` in ``1 / wake_decay`` seconds.
+
+        Args:
+            dt: The step length in seconds, 0 or more.
+
+        Raises:
+            ValueError: If ``dt`` is negative.
+        """
+        _check_dt(dt)
+        w = self._wakes
+        if w is None or dt == 0:
+            return
+        if self._wake_diffusion > 0:
+            self._spread(w, self._wake_diffusion, dt)
+        w *= math.exp(-self._wake_decay * dt)
 
     def __repr__(self) -> str:
         nx, ny = self.shape
@@ -576,7 +719,7 @@ class FlowField(_Grid):
         self._vectors[..., 1] = np.sin(angle)
 
     def sample(self, pos: ArrayLike) -> np.ndarray:
-        """The flow at each position, interpolated bilinearly between cell centres.
+        """The flow at each position, ``vectors`` plus the wakes, interpolated bilinearly.
 
         Args:
             pos: (n, 2) positions in world units.
@@ -588,4 +731,4 @@ class FlowField(_Grid):
             ValueError: If the positions are not (n, 2) or not finite.
         """
         index, weight = self._corners(self._points(pos))
-        return np.einsum("ijk,ij->jk", self._vectors.reshape(-1, 2)[index], weight)
+        return np.einsum("ijk,ij->jk", self._total().reshape(-1, 2)[index], weight)

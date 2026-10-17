@@ -166,7 +166,8 @@ def flow(edge):
     return field
 
 
-WRAP, CLOSED = flow("wrap"), flow("closed")
+WRAP, CLOSED, WAKES = flow("wrap"), flow("closed"), flow("closed")
+WAKES.stir(np.random.default_rng(2).uniform(0, SIZE, (40, 2)), (30.0, -20.0))  # read too
 PATH32 = np.random.default_rng(0).uniform(0, SIZE, (6, 2)).astype(np.float32)
 
 # (id, class, run's arguments, the array function on the same agents, how to sense)
@@ -218,6 +219,7 @@ CASES = [
     ("cohere, sensed in a cone", Coheres, (R,), lambda p: agents.cohere(p, R), "fov"),
     ("follow", Follows, (WRAP, 80.0), lambda p: agents.follow(p, WRAP, 80.0), None),
     ("follow, closed", Follows, (CLOSED, 80.0), lambda p: agents.follow(p, CLOSED, 80.0), None),
+    ("follow, with wakes", Follows, (WAKES, 80.0), lambda p: agents.follow(p, WAKES, 80.0), None),
     (
         "follow_path",
         FollowsAPath,
