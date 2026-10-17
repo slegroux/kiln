@@ -2,14 +2,17 @@
 # zengl and a glfw window, which needs an OpenGL 4.1 context (macOS, with a
 # display), and GitHub's runners have none: not ubuntu, and not macos-14 either, where
 # glfw.create_window() fails (checked 2026-10-13). Those test files are
-# marked `gpu` and run locally (`uv run pytest -q`). CI runs the rest:
+# marked `gpu` and run locally (`uv run pytest -q`). CI runs the rest, on Linux only: the
+# repository is private, macOS minutes are billed at ten times Linux's, and every change is
+# already tested on macOS locally. Linux is what local runs can't see (numba's omp threading
+# layer, other Python builds). CI runs:
 # lint, pyright, the fast GL-free tests (`-m "not gpu and not audio and not slow"`), the
 # API-map check and the build. The tests run twice: with beartype checking every call into
 # Kiln against its annotations (tests/conftest.py sets KILN_TYPECHECK=1), then unchecked,
 # which is how sketches run and the only way Kiln's own messages for a wrong type are
 # reached. Tests marked `slow` (whole-track renders, large randomized checks) run locally
 # before merges, not here, except the agent-class ones: ci-agents-slow.yml runs those
-# nightly and on changes to the agents.
+# on changes to the agents.
 # `import kiln` does not open a window or touch OpenGL, so no display is needed.
 # Sound tests that need an audio device are marked `audio` and run locally too; the
 # offline sound tests (the "sound" extra, no device, no libportaudio) run here.
@@ -62,16 +65,3 @@ jobs:
         run: uv run --no-sync python -c "import sys; assert f'{sys.version_info[0]}.{sys.version_info[1]}' == '${{ matrix.python }}', sys.version"
       - name: Build
         run: uv build
-
-  # Kiln ships for macOS on Apple Silicon, so the GL-free tests run there too.
-  test-macos:
-    runs-on: macos-14
-    env:
-      UV_PYTHON: "3.13"
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-      - name: Install (fails if uv.lock is out of date with pyproject.toml)
-        run: uv sync --locked --extra sound
-      - name: Tests (gpu, audio and slow tests run locally only)
-        run: uv run --no-sync pytest -q -m "not gpu and not audio and not slow"
