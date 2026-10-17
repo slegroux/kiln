@@ -41,7 +41,8 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   a sketch draws what the sequencer played without a copy of its patterns. Examples 18 and 19
   use it.
 - Wakes in a `FlowField`: `flow.stir(pos, dv)` adds velocity at points and
-  `flow.drag(pos, vel, dt, rate=1.6)` pulls the flow round swimmers toward their velocity;
+  `flow.drag(pos, vel, dt, rate=1.6)` pulls the flow round swimmers toward their velocity
+  (per cell, so a crowd never overshoots);
   `flow.step(dt)` spreads the wakes (`wake_diffusion`) and fades them (`wake_decay`).
   `sample`, `follow` and a class step's `follow` read `vectors` plus the wakes.
 - Fields carried by a flow: `field.step(dt, flow=flow)` advects the field on a `FlowField`
@@ -50,9 +51,9 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 - Fields with channels: `agents.Field(..., channels=3)` holds three amounts per cell
   (`values` is `(nx, ny, 3)`); `deposit` and `take` take an amount per channel, `sample`
   and `gradient` give one, and each channel steps as a field of its own. `draw` shows three
-  channels as colour light, tone-mapped (`1 - exp(-amount / scale)`), to add with
-  `Blend.ADD`. A field's `draw` now uploads 8-bit pixels to one of two textures in turn, so
-  drawing it every frame never waits for the GPU.
+  channels as colour light, tone-mapped (`1 - exp(-amount / scale)`) and added to the scene
+  (`Blend.ADD`). A field's `draw` now uploads 8-bit pixels to one of two textures in turn,
+  so drawing it once a frame doesn't wait for the GPU to finish the last frame's draw.
 
 ### Changed
 

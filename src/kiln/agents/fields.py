@@ -517,18 +517,20 @@ class Field(_Grid):
         return self._out(got)
 
     def step(self, dt: float, *, flow: FlowField | None = None) -> None:
-        """Advances the field by ``dt`` seconds: carried by ``flow``, then diffusion, then
-        decay and regrowth.
+        """Advances the field by ``dt`` seconds: advection, diffusion, decay, regrowth.
 
         Args:
             dt: The step length in seconds, 0 or more.
             flow: A ``FlowField`` that carries the field: smoke in the wind, paint in the
                 water. Its ``vectors`` plus its wakes, in world units per second, as they
-                are when ``step`` is called. Its grid may differ from the field's. None,
-                the default, for a field that stays where it is.
+                are when ``step`` is called. It is read in world units at the field's cell
+                centres, so its grid may differ from the field's; over another extent,
+                a centre outside the flow's world reads it wrapped or clamped by the
+                flow's own edge. None, the default, for a field that stays where it is.
 
         Raises:
-            ValueError: If ``dt`` is negative, or the flow is not finite everywhere.
+            ValueError: If ``dt`` is negative, or with a flow, if the flow is not finite
+                everywhere or ``dt`` times its fastest speed is not finite.
             TypeError: If ``flow`` is not a ``FlowField``.
         """
         _check_dt(dt)
@@ -565,6 +567,8 @@ class Field(_Grid):
         velocity = flow._total()
         if not np.isfinite(velocity).all():
             raise ValueError("a flow must be finite everywhere to carry a field")
+        if not math.isfinite(dt * float(np.abs(velocity).max(initial=0.0))):
+            raise ValueError(f"dt must be finite to carry a field, got {dt!r}")
         if self._spare is None:
             self._spare = np.empty_like(self._values)
         np.copyto(self._spare, self._values)
@@ -596,15 +600,16 @@ class Field(_Grid):
         like a stain. Cell ``(i, j)`` lands ``i`` cells right and ``j`` cells down from
         the top-left corner. The pixels are smoothed when drawn larger than the grid.
 
-        A field with three channels draws as colour, red, green and blue: each channel
-        as light, ``1 - exp(-amount / scale)`` of full, so paint piled up saturates
-        toward white instead of clipping, and faint paint fades out smoothly. Its
-        pixels are opaque, black where it is empty: draw it with ``kiln.blend(Blend.ADD)``
-        to add it to the scene as light, and dim it with ``kiln.tint``.
+        A field with three channels is light: red, green and blue, each channel
+        ``1 - exp(-amount / scale)`` of full, so paint piled up saturates toward white
+        instead of clipping, and faint paint fades out smoothly. It is added to what is
+        under it (``Blend.ADD``, whatever the blend mode; the blend mode is as it was
+        afterwards), so empty cells leave the scene as it is. ``kiln.tint`` dims it.
 
         It uploads the cells, as 8-bit pixels, at every call, to one of two textures in
-        turn, so the GPU is never still drawing from the one being written: draw it once
-        per frame, every frame if it changes.
+        turn, and so doesn't wait for the GPU to finish the last frame's draw of the
+        field before writing this one's. Draw it once a frame: a second draw in the same
+        frame, or a GPU more than a frame behind, can still make it wait.
 
         It draws as ``Image.draw`` does: ``(x, y)`` is the top-left corner, or the
         centre after ``rect_mode(RectMode.CENTER)``, and the current transform
@@ -617,11 +622,12 @@ class Field(_Grid):
             h: Drawn height; defaults to the world's height.
             scale: The amount drawn fully opaque; defaults to ``cap`` (the largest, for
                 a cap per cell), or to the field's largest value when it has no cap.
-                For colour, the amount that shows at ``1 - 1 / e`` (63%) of full light;
-                defaults to 1.
+                For colour, the amount that shows at ``1 - 1 / e`` (63%) of full light,
+                finite and above 0; defaults to 1.
 
         Raises:
-            ValueError: If the field has channels other than three.
+            ValueError: If the field has channels other than one or three, or a colour
+                ``scale`` is not finite and above 0.
             RuntimeError: If no App is running.
         """
         from kiln.graphics.image import Image
@@ -642,15 +648,26 @@ class Field(_Grid):
             pixels[..., 1] = level
         else:
             scale = 1.0 if scale is None else float(scale)
+            if not 0 < scale < math.inf:
+                raise ValueError(
+                    f"a colour field's scale must be finite and above 0, got {scale!r}"
+                )
             amount = np.maximum(self._values.transpose(1, 0, 2), 0.0)
-            light = -np.expm1(amount * (-1.0 / scale)) if scale > 0 else np.zeros_like(amount)
+            light = -np.expm1(amount * (-1.0 / scale))
             pixels[..., :3] = np.rint(light * 255.0)  # rounded: faint paint fades, not cut
         if self._images is None:
             self._images = [Image(), Image()]
         self._images.reverse()  # the other texture than the last draw's
         image = self._images[0]
         image.pixels = pixels
-        image.draw(x, y, self.extent[0] if w is None else w, self.extent[1] if h is None else h)
+        size = (self.extent[0] if w is None else w, self.extent[1] if h is None else h)
+        if self._channels == 1:
+            image.draw(x, y, *size)
+            return
+        from kiln.graphics import Blend, style
+
+        with style(blend=Blend.ADD):  # light: added to the scene
+            image.draw(x, y, *size)
 
 
 class FlowField(_Grid):
@@ -776,9 +793,12 @@ class FlowField(_Grid):
     def drag(self, pos: ArrayLike, vel: ArrayLike, dt: float, rate: float = 1.6) -> None:
         """Swimmers at ``pos`` moving at ``vel`` drag the flow round them along.
 
-        Over ``dt`` seconds, the flow at each swimmer moves ``1 - exp(-rate * dt)`` of the
-        way toward the swimmer's velocity, through ``stir``: a fast swimmer leaves a wake
-        behind it, and one going with the flow leaves none.
+        Over ``dt`` seconds, the flow in each cell round the swimmers moves ``1 -
+        exp(-rate * dt)`` of the way toward their velocity, into the wakes: a fast swimmer
+        leaves a wake behind it, and one going with the flow leaves none. A cell is pulled
+        toward the mean of what its swimmers ask, weighted bilinearly as ``stir`` splits a
+        push, so a crowd in one cell pulls it no harder than one swimmer does, and the
+        flow never overshoots, for any number of swimmers and any ``dt``.
 
         Args:
             pos: (n, 2) positions in world units.
@@ -794,7 +814,18 @@ class FlowField(_Grid):
         rate = Field._rate("rate", rate)
         pos = self._points(pos)
         vel = _per_point(vel, len(pos), "vel")
-        self.stir(pos, (vel - self.sample(pos)) * -math.expm1(-rate * dt))
+        ask = vel - self.sample(pos)
+        index, weight = self._corners(pos)
+        cells = len(self._vectors.reshape(-1, 2))
+        total = np.bincount(index.ravel(), weight.ravel(), cells)
+        pulled = total > 0
+        if self._wakes is None:
+            self._wakes = np.zeros_like(self._vectors)
+        flat = self._wakes.reshape(-1, 2)
+        pull = -math.expm1(-rate * dt)
+        for axis in (0, 1):
+            asked = np.bincount(index.ravel(), (weight * ask[:, axis]).ravel(), cells)
+            flat[pulled, axis] += pull * asked[pulled] / total[pulled]
 
     def step(self, dt: float) -> None:
         """Advances the wakes by ``dt`` seconds: they spread, then fade.
@@ -855,4 +886,7 @@ class FlowField(_Grid):
             ValueError: If the positions are not (n, 2) or not finite.
         """
         index, weight = self._corners(self._points(pos))
-        return np.einsum("ijk,ij->jk", self._total().reshape(-1, 2)[index], weight)
+        flow = np.einsum("ijk,ij->jk", self._vectors.reshape(-1, 2)[index], weight)
+        if self._wakes is not None:
+            flow += np.einsum("ijk,ij->jk", self._wakes.reshape(-1, 2)[index], weight)
+        return flow

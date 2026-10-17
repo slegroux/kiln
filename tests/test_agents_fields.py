@@ -1,5 +1,6 @@
 """kiln.agents fields: diffusion, decay, regrowth, sampling, taking, flow fields and follow."""
 
+import contextlib
 import math
 import subprocess
 import sys
@@ -561,6 +562,22 @@ def test_a_wake_keeps_its_total_without_a_fade_and_steps_need_no_stir():
     assert (flow.vectors[..., 1] == -1.0).all()  # the wakes never land in vectors
 
 
+@pytest.mark.parametrize("dt", [1 / 60, 0.5])
+def test_drag_by_a_crowd_in_one_cell_never_overshoots(dt):
+    flow = agents.FlowField((8, 8), extent=(80.0, 80.0), wake_decay=0.0)
+    rng = np.random.default_rng(14)
+    crowd = np.vstack([np.full((500, 2), 45.0), rng.uniform(30, 60, (500, 2))])
+    vel = np.array([12.0, -6.0])
+    for _ in range(600):
+        flow.drag(crowd, vel, dt)
+        flow.step(dt)
+        woken = wakes(flow)
+        assert np.isfinite(woken).all()
+        assert (woken[..., 0] >= -1e-9).all() and (woken[..., 0] <= 12.0 + 1e-9).all()
+        assert (woken[..., 1] <= 1e-9).all() and (woken[..., 1] >= -6.0 - 1e-9).all()
+    np.testing.assert_allclose(flow.sample(np.array([[45.0, 45.0]])), [vel], rtol=0.02)
+
+
 def test_drag_pulls_the_flow_toward_a_swimmers_velocity():
     flow = agents.FlowField((8, 8), extent=(80.0, 80.0), wake_decay=0.0)
     at = np.array([[25.0, 45.0]])  # a cell centre: the pull reads back whole
@@ -678,6 +695,7 @@ def test_advect_without_decay_keeps_the_total_within_2_percent(edge):
     assert paint.values.min() >= 0.0  # bilinear reads make nothing negative
 
 
+@pytest.mark.perf
 def test_advect_costs_under_1_ms_a_step_at_160_by_100():
     paint = agents.Field((160, 100), (1280.0, 800.0), edge="closed", decay=0.1)
     paint.values[:] = 1.0
@@ -722,6 +740,9 @@ def test_advect_comes_before_decay_and_needs_a_flow_field():
     flow.vectors[2, 0] = (np.nan, 0.0)
     with pytest.raises(ValueError, match="finite everywhere"):
         smell.step(0.1, flow=flow)
+    flow.vectors[2, 0] = (1.0, 0.0)
+    with pytest.raises(ValueError, match="dt must be finite to carry a field"):
+        smell.step(np.inf, flow=flow)
     np.testing.assert_allclose(smell.values[:, 0], [0.0, math.exp(-0.5), 0.0, 0.0])
     # However far upstream a cell looks, it reads the field, wrapped round it.
     flow.vectors[:] = (1e9, 0.0)
@@ -763,7 +784,9 @@ def test_each_channel_of_a_field_with_channels_changes_as_a_field_of_its_own():
     kwargs = dict(diffusion=400.0, decay=0.2, regrowth=0.3, cap=cap, edge="closed")
     paint = agents.Field((32, 20), (320.0, 200.0), channels=3, **kwargs)
     alone = [agents.Field((32, 20), (320.0, 200.0), **kwargs) for _ in range(3)]
-    flow = swirl("closed")  # over 1280 x 800: a coarser grid than the field's
+    # Over 1280 x 800 on 32-unit cells: a coarser grid over a larger world, read at the
+    # field's cell centres in world units (the field covers its top-left corner).
+    flow = swirl("closed")
     flow.stir(rng.uniform(0, 320, (20, 2)), rng.normal(0, 60, (20, 2)))
     for _ in range(30):
         pos = rng.uniform(-10, 330, (40, 2))
@@ -858,8 +881,9 @@ class LightScene(kiln.App):
 
     def draw(self):
         kiln.background(40)
-        kiln.blend(kiln.Blend.ADD)
-        self.field.draw(**self.draw_args)
+        self.field.draw(**self.draw_args)  # added as light, whatever the blend mode
+        kiln.fill(255, 255, 255, 128)  # and the blend mode is as it was: ALPHA
+        kiln.rect(0, 240, 16, 16)
 
 
 @pytest.mark.gpu
@@ -873,44 +897,72 @@ def test_a_field_with_three_channels_draws_as_light_added_to_the_scene():
         expected = np.minimum(40 + np.rint(light), 255)
         assert np.abs(pixels[66, 4 * i + 2, :3] - expected).max() <= 2, (i, pixels[66, 4 * i + 2])
     assert pixels[200, 128, :3].tolist() == [40, 40, 40]  # below the field: the background
+    assert np.abs(pixels[248, 8, :3] - 148).max() <= 2  # 40 / 2 + 255 / 2, not 40 + 128
     paint.values[:] = 0.0  # empty paint adds nothing
     pixels = render_frames(LightScene(paint, scale=2.0), size=(256, 256))
     assert (pixels[:128, :, :3] == 40).all()
 
 
+def test_a_colour_field_scale_must_be_above_0():
+    paint = agents.Field((4, 4), (4.0, 4.0), channels=3)
+    for scale in (0.0, -1.0, np.nan, np.inf):
+        with pytest.raises(ValueError, match="scale must be finite and above 0"):
+            paint.draw(scale=scale)
+
+
+def test_successive_draws_upload_into_two_images_in_turn(monkeypatch):
+    from kiln.graphics.image import Image
+
+    drawn = []  # (image, its pixels) at each draw, without a window
+    monkeypatch.setattr(Image, "draw", lambda image, *args: drawn.append((image, image.pixels)))
+    monkeypatch.setattr(kiln.graphics, "style", lambda **_: contextlib.nullcontext())
+    for channels in (1, 3):
+        drawn.clear()
+        field = agents.Field((4, 2), (4.0, 2.0), channels=channels, cap=4.0)
+        for k in range(4):
+            field.values[:] = k
+            field.draw()
+        images = [image for image, _ in drawn]
+        assert images[0] is images[2] and images[1] is images[3] and images[0] is not images[1]
+        levels = [int(pixels[0, 0, -1 if channels == 1 else 0]) for _, pixels in drawn]
+        assert levels == sorted(levels) and len(set(levels)) == 4  # each its frame's cells
+
+
 @pytest.mark.gpu
-def test_a_field_drawn_every_frame_under_a_heavy_draw_keeps_60_fps_without_a_stall():
-    """The paint is drawn first, as a background, then about three quarters of a frame of
-    GPU work on top (on the Mac this was written on). Uploading the cells into the texture
-    the GPU is still drawing from would wait for that work, about 13 ms a frame here; one
-    of two textures in turn never waits."""
+@pytest.mark.perf
+def test_a_field_drawn_every_frame_does_not_wait_for_the_gpu_as_one_texture_does():
+    """The paint is drawn first, as a background, then a heavy draw on top, at 60 fps. Once
+    more with a single texture as the control: uploading into the texture the GPU is still
+    drawing from waits for that work. Skipped where the control doesn't wait (a GPU that
+    finishes the heavy draw well within a frame)."""
 
     class Heavy(kiln.App):
+        def __init__(self, one_texture):
+            self.one_texture = one_texture
+
         def setup(self):
             self.paint = agents.Field((320, 100), (1280.0, 800.0), channels=3)
+            if self.one_texture:
+                self.paint._images = [kiln.Image()] * 2
             self.discs = np.random.default_rng(13).uniform(0, [1280, 800], (3000, 2))
-            self.frame, self.draw_ms, self.last = [], [], None
+            self.took = []
 
         def draw(self):
-            now = time.perf_counter()
-            if self.last is not None:
-                self.frame.append(now - self.last)
-            self.last = now
             kiln.background(0)
             self.paint.values[:] += 0.001  # it changes every frame
             start = time.perf_counter()
-            with kiln.style():
-                kiln.blend(kiln.Blend.ADD)
-                self.paint.draw()
-            self.draw_ms.append(time.perf_counter() - start)
+            self.paint.draw()
+            self.took.append(time.perf_counter() - start)
             kiln.fill(255, 255, 255, 8)
             for x, y in self.discs:
                 kiln.circle(x, y, 200)
 
-    scene = Heavy()
-    render_frames(scene, frames=300, size=(1280, 800), fps=60)
-    frame, took = np.array(scene.frame[60:]), np.array(scene.draw_ms[60:])
-    median, p95 = np.median(frame) * 1e3, np.percentile(frame, 95) * 1e3
-    print(f"\nframe median {median:.2f} ms, p95 {p95:.2f} ms; draw {np.median(took) * 1e3:.2f} ms")
-    assert median <= 1000 / 60 * 1.05 and p95 <= 1.15 * median
-    assert np.median(took) < 2e-3  # never waits for the GPU
+    took = {}
+    for one in (True, False):
+        scene = Heavy(one)
+        render_frames(scene, frames=180, size=(1280, 800), fps=60)
+        took[one] = np.median(scene.took[30:]) * 1e3
+    print(f"\nfield draw median: one texture {took[True]:.2f} ms, two {took[False]:.2f} ms")
+    if took[True] < 5.0:
+        pytest.skip(f"one texture waited only {took[True]:.2f} ms here: nothing to compare")
+    assert took[False] < took[True] / 4
