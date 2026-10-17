@@ -328,14 +328,17 @@ def test_a_decoder_error_raises_at_the_next_read(clip, monkeypatch):
     def broken(self, at):
         raise OSError("the disk went away")
 
-    video = kiln.Video(clip)
-    try:
-        monkeypatch.setattr(video_module._Decoder, "_seek", broken)
-        video.time = 0.5
-        with pytest.raises(RuntimeError, match="decoding failed: the disk went away"):
-            video.pixels  # noqa: B018
-    finally:
-        video.release()
+    with pinned_clock(30):
+        video = kiln.Video(clip)
+        try:
+            video.time = 0.5
+            assert shown(video) == 15  # the decoder is past 0.25 s
+            monkeypatch.setattr(video_module._Decoder, "_seek", broken)
+            video.time = 0.25  # back, behind the decoder: a seek
+            with pytest.raises(RuntimeError, match="decoding failed: the disk went away"):
+                video.pixels  # noqa: B018
+        finally:
+            video.release()
 
 
 def live_frames(video, seconds):
@@ -454,6 +457,138 @@ def test_a_seek_still_shows_its_frame_once_decoded_while_paused(long_gop_clip, s
         video.release()
 
 
+def assert_reads_never_wait(reads):
+    """Reads that never wait for the decoder: under 5 ms, give or take one GIL switch (5 ms)
+    while the worker converts a frame; a wait would be a frame's decode or more."""
+    reads = sorted(reads)
+    assert reads[int(0.95 * len(reads))] < 0.005 and reads[-1] < 0.025, reads
+
+
+def set_time_every_frame(video, frame, times):
+    """Live, at about 30 fps: sets ``video.time = times[n]`` in frame n, then reads the
+    frame. Returns (frames shown, seconds each read took)."""
+    seen, reads = [], []
+    for n, t in enumerate(times, start=1):
+        frame(n)
+        video.time = t
+        before = time.perf_counter()
+        seen.append(shown(video))
+        reads.append(time.perf_counter() - before)
+        time.sleep(1 / 30)
+    return seen, reads
+
+
+def test_a_time_held_still_every_frame_never_waits(long_gop_clip, slow_decoder, frame):
+    """A slider held still sets the same time every frame: one seek, and no read waits
+    for it; the frame before stays up until the target is decoded."""
+    slow_decoder(0.01)
+    frame(0)
+    video = kiln.Video(long_gop_clip)
+    try:
+        assert shown(video) == 0
+        seen, reads = set_time_every_frame(video, frame, [45 / 30] * 40)
+    finally:
+        video.release()
+    assert_reads_never_wait(reads)
+    assert set(seen) == {0, 45} and seen[-1] == 45, seen  # 45 frames at 10 ms to decode
+    assert seen == sorted(seen)
+
+
+def test_scrubbing_forward_every_frame_never_waits_and_moves_on(long_gop_clip, slow_decoder, frame):
+    """Scrubbing one frame forward per frame on a clip with one keyframe: the decoder goes
+    on from where it is instead of starting again from the keyframe each frame."""
+    slow_decoder(0.01)
+    frame(0)
+    video = kiln.Video(long_gop_clip)
+    try:
+        assert shown(video) == 0
+        seen, reads = set_time_every_frame(video, frame, [(15 + n) / 30 for n in range(60)])
+    finally:
+        video.release()
+    assert_reads_never_wait(reads)
+    assert seen == sorted(seen), seen  # never back
+    assert len(set(seen)) >= 40 and seen[-1] >= 70, seen  # it kept up: the target ends at 74
+
+
+def test_scrubbing_back_every_frame_shows_each_seek_that_lands(long_clip, slow_decoder, frame):
+    """Scrubbing one frame back per frame, each seek decoding up to a GOP (12 frames at
+    10 ms, longer than a frame): a seek waits for the one under way to land, so pictures
+    keep coming, each one a frame the sketch asked for, and no read waits."""
+    slow_decoder(0.01)
+    frame(0)
+    video = kiln.Video(long_clip)
+    try:
+        assert shown(video) == 0
+        targets = [80 - n for n in range(60)]
+        seen, reads = set_time_every_frame(video, frame, [t / 30 for t in targets])
+    finally:
+        video.release()
+    assert_reads_never_wait(reads)
+    later = [n for n in seen if n != 0]
+    assert set(later) <= set(targets), seen
+    assert len(set(later)) >= 8, seen  # about one landing per GOP decoded
+
+
+def test_a_time_held_still_while_playing_never_waits(long_clip, slow_decoder, frame):
+    """``time`` set to the same value every frame of a playing video (the clock moves it
+    on, the sketch sets it back): the frame stays that time's, and no read waits."""
+    slow_decoder(0.01)
+    frame(0)
+    video = kiln.Video(long_clip)
+    try:
+        assert shown(video) == 0
+        video.play()
+        seen, reads = [], []
+        for n in range(1, 41):
+            frame(n)
+            _state.last_frame_time = 1 / 30
+            video_module._advance_all()
+            video.time = 45 / 30
+            before = time.perf_counter()
+            seen.append(shown(video))
+            reads.append(time.perf_counter() - before)
+            time.sleep(1 / 30)
+    finally:
+        video.release()
+    assert_reads_never_wait(reads)
+    assert set(seen) <= {0, 45} and seen[-10:] == [45] * 10, seen
+
+
+def test_a_seek_ahead_decodes_on_when_no_keyframe_lies_between(tmp_path, monkeypatch):
+    """Under a pinned clock, a step forward of up to a second, or a seek ahead with no
+    keyframe before it, decodes on rather than seek; setting the same time does nothing."""
+    clip = write_clip(tmp_path / "gop60.mp4", frames=180, keyframes=60)  # keyframes 0, 2, 4 s
+    seeks = []
+    seek = video_module._Decoder._seek
+
+    def counted(decoder, at):
+        seeks.append(round(at * 30))
+        return seek(decoder, at)
+
+    monkeypatch.setattr(video_module._Decoder, "_seek", counted)
+    with pinned_clock(30):
+        video = kiln.Video(clip)
+        try:
+            assert shown(video) == 0
+            for frame in (27, 54, 63):  # steps forward: decoded on, past the keyframe at 2 s
+                video.time = frame / 30
+                assert shown(video) == frame
+            assert seeks == []
+            video.time = 105 / 30  # 1.4 s ahead, the next keyframe at 4 s: decoded on
+            assert shown(video) == 105
+            assert seeks == []
+            video.time = 165 / 30  # the keyframe at 4 s lies between: a seek
+            assert shown(video) == 165
+            video.time = 165 / 30  # the same time again: no seek
+            assert shown(video) == 165
+            assert seeks == [165]
+            video.time = 30 / 30  # back: a seek
+            assert shown(video) == 30
+            assert seeks == [165, 30]
+        finally:
+            video.release()
+
+
 def test_a_raw_stream_with_no_duration_plays_to_its_end(tmp_path):
     clip = write_clip(tmp_path / "raw.h264", frames=20, format="h264")
     durations = []
@@ -487,6 +622,13 @@ def test_a_30_fps_matroska_file_shows_each_frame_once(tmp_path):
     1/30: the pick must forgive that rounding or it shows frame 0 twice and skips one."""
     clip = write_clip(tmp_path / "ms.mkv", 30, 30)
     assert play(clip, 30, fps=30) == list(range(30))
+
+
+def test_a_1000_fps_clip_shows_each_frame_once(tmp_path):
+    """Frames 1 ms apart: the slack for comparing times must be less than a frame, or
+    each frame shows one frame early."""
+    clip = write_clip(tmp_path / "fast.mp4", 60, 1000)
+    assert play(clip, 60, fps=1000) == list(range(60))
 
 
 def write_marked_clip(path, rotation):
