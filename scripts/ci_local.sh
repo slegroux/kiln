@@ -97,21 +97,21 @@ cd "$work"
 
 # ci.yml: one environment per Python, side by side, so neither re-syncs the other.
 if (( tests )); then
-for py in 3.11 3.13; do
-  export UV_PYTHON=$py UV_PROJECT_ENVIRONMENT="$work/.venv-$py"
-  step "install-$py" uv sync --locked --extra sound --extra video
-  step "python-$py" uv run --no-sync python -c \
-    "import sys; assert f'{sys.version_info[0]}.{sys.version_info[1]}' == '$py', sys.version"
-  if [[ $py == 3.11 ]]; then
-    step lint uv run --no-sync ruff check src tests scripts examples
-    step format uv run --no-sync ruff format --check src tests scripts examples
-    step types uv run --no-sync pyright src
-    step api-map uv run --no-sync python scripts/check_api_map.py
-  fi
-  step "tests-$py" uv run --no-sync pytest -q -m "not gpu and not audio and not slow"
-  step "tests-unchecked-$py" env KILN_TYPECHECK=0 \
-    uv run --no-sync pytest -q -m "not gpu and not audio and not slow"
-done
+  for py in 3.11 3.13; do
+    export UV_PYTHON=$py UV_PROJECT_ENVIRONMENT="$work/.venv-$py"
+    step "install-$py" uv sync --locked --extra sound --extra video
+    step "python-$py" uv run --no-sync python -c \
+      "import sys; assert f'{sys.version_info[0]}.{sys.version_info[1]}' == '$py', sys.version"
+    if [[ $py == 3.11 ]]; then
+      step lint uv run --no-sync ruff check src tests scripts examples
+      step format uv run --no-sync ruff format --check src tests scripts examples
+      step types uv run --no-sync pyright src
+      step api-map uv run --no-sync python scripts/check_api_map.py
+    fi
+    step "tests-$py" uv run --no-sync pytest -q -m "not gpu and not audio and not slow"
+    step "tests-unchecked-$py" env KILN_TYPECHECK=0 \
+      uv run --no-sync pytest -q -m "not gpu and not audio and not slow"
+  done
   step build uv build --out-dir "$work/dist"
   # ci-agents-slow.yml (Python 3.13, the environment above).
   step agents-slow uv run --no-sync pytest -q -m "slow and not gpu and not audio" \

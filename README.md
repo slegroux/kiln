@@ -351,6 +351,24 @@ KILN_BACKGROUND=1 uv run python bench/bench_2d.py --check
 
 The pixel tests open a hidden OpenGL window, so they need a macOS GUI session.
 
+### Before a merge: local CI
+
+`scripts/ci_local.sh` is the merge gate. It checks the exact commit in a throwaway checkout,
+installs every environment from `uv.lock`, and runs what the GitHub workflows run:
+- ruff, pyright and the GL-free tests, type-checked and then unchecked, on Python 3.11 and
+  3.13;
+- the API map, the build and the slow agent-class tests;
+- the docs, rendered from their frozen output.
+
+A page whose `.qmd` changed without a re-render fails it, naming the page. It ends with
+`LOCAL CI PASSED <sha>`.
+
+```bash
+scripts/ci_local.sh                 # HEAD
+scripts/ci_local.sh --full          # also the gpu, audio and slow tests
+scripts/ci_local.sh --post 1a2b3c4  # and record a `local-ci` status on GitHub
+```
+
 ## Licence
 
 Kiln is licensed under the [PolyForm Noncommercial License 1.0.0](https://github.com/slegroux/kiln/blob/main/LICENSE).
