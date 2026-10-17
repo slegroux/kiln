@@ -56,6 +56,8 @@ website:
             href: tutorials/images.qmd
           - text: "Pixels and screen"
             href: tutorials/pixels.qmd
+          - text: "Video and webcam"
+            href: tutorials/video.qmd
           - text: "Offscreen drawing"
             href: tutorials/offscreen.qmd
           - text: "Shaders"
@@ -566,6 +568,8 @@ quartodoc:
             - TextureFilter
             - TextureWrap
             - save_screen
+            - Video
+            - Webcam
     - title: Fbo
       desc: Drawing offscreen into an Fbo and reusing it as a texture.
       contents:

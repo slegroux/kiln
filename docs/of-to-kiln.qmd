@@ -397,6 +397,16 @@ Kiln name in full; it is generated from the docstrings.
 | `GL_NEAREST`, `GL_LINEAR`, `GL_LINEAR_MIPMAP_LINEAR`, ... | `kiln.TextureFilter` | `NEAREST`, `LINEAR` and the four `*_MIPMAP_*` filters, with the GL values. |
 | `GL_CLAMP_TO_EDGE`, `GL_REPEAT`, `GL_MIRRORED_REPEAT` | `kiln.TextureWrap` | `CLAMP_TO_EDGE`, `REPEAT`, `MIRRORED_REPEAT`, with the GL values. |
 
+### Video and camera
+
+Needs the "video" extra: `pip install "kiln-gl[video]"` (macOS 14 or later). The
+[Video and webcam tutorial](tutorials/video.qmd) walks through both.
+
+| oF | Kiln | Notes |
+|---|---|---|
+| `ofVideoPlayer` | `kiln.Video` | Plays on Kiln's clock and needs no `update` call: the frame shown is uploaded on first use in each frame. A slow `draw` skips frames instead of slowing the video. `play`, `pause`, `stop`, `time` (seconds, set it to seek), `speed`, `loop`, `duration`, `playing`, `ended`, `new_frame`, `pixels` (RGBA numpy), `texture`, `draw`. No sound track. |
+| `ofVideoGrabber` | `kiln.Webcam` | Opens the camera by name (`Webcam.list_devices()`), on a worker thread, so the sketch never waits; shows the newest frame. Same `pixels`, `texture`, `draw` and `new_frame` as `Video`. A camera that sends only black frames (macOS permission) warns. |
+
 ### Offscreen drawing
 
 | oF | Kiln | Notes |
@@ -1359,12 +1369,11 @@ Kiln takes inspiration from oF's `ofShader` and changes it where a simpler API e
 
 ### Not yet implemented
 
-Kiln 0.1 draws in 2D and puts the GPU in reach (images, Fbos, shaders, meshes, Vbos,
+Kiln draws in 2D and puts the GPU in reach (images, video, Fbos, shaders, meshes, Vbos,
 instancing). These openFrameworks features do not exist yet:
 
 - `ofPolyline` (custom shapes take its curves and beziers, but there is no polyline object)
 - 3D drawing, cameras and lights
-- Video playback and camera capture (`ofVideoPlayer`, `ofVideoGrabber`)
 - Sound files, addons and touch events (microphone input does exist: `kiln.mic`)
 - Windows and Linux (macOS on Apple Silicon only)
 

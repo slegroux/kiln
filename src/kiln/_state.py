@@ -50,6 +50,12 @@ frame_start = start_time
 frame_num = 0
 frame_rate = 0.0
 last_frame_time = 0.0
+# The pinned frames per second inside ``kiln.testing.pinned_clock``, or None: a Video then
+# waits for the exact frame instead of showing the newest one decoded.
+clock_pinned: float | None = None
+# Counts the Apps a window has started running, so per-frame state can tell runs apart
+# (frame numbers start again at 0 in each).
+run_id = 0
 # Target frames per second enforced by the frame limiter; 0 means unlimited.
 target_fps = 0.0
 # Absolute perf_counter time the current frame should end by; 0 means "anchor
@@ -168,7 +174,10 @@ def drain_inbox() -> None:
 
 
 def start_frame_loop() -> None:
-    """Forgets the ``kiln.clock.fixed_steps`` accumulators when a window starts running an App."""
+    """Forgets the ``kiln.clock.fixed_steps`` accumulators when a window starts running an
+    App, and counts the run in ``run_id``."""
+    global run_id
+    run_id += 1
     fixed_clocks.clear()
 
 
