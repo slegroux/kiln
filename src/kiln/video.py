@@ -216,8 +216,10 @@ class _Decoder:
     """A Video's worker thread: decodes ahead into ``ring``, from ``at`` seconds on.
 
     It shares, under ``cond``: ``ring`` (``(position, rgba)`` pairs in decode order, at
-    most ``_RING``), ``seek_to`` (a seek it hasn't made yet, or None), ``done`` (the end
-    of the file, not looping), ``error``, ``stopping``; and, read without the lock,
+    most ``_RING``), ``seek_to`` (a seek it hasn't made yet, or None), ``landed_at`` (the
+    target of the last frame it pushed as a seek's landing, the last frame at or before
+    it: pushed once the frame after it is decoded), ``done`` (the end of the file, not
+    looping), ``error``, ``stopping``; and, read without the lock,
     ``wanted`` (the position the main thread shows: frames before it need no conversion)
     and ``loop``. A position is seconds from the video's start, plus ``duration`` per lap
     when looping, so looped frames keep their order. It never touches the Video.
@@ -239,6 +241,7 @@ class _Decoder:
         self.ring: deque = deque()
         self.peak = 0  # the most frames the ring has held
         self.seek_to: float | None = None if start is not None else at
+        self.landed_at: float | None = None
         self.done = False
         self.error: BaseException | None = None
         self.stopping = False
@@ -271,20 +274,29 @@ class _Decoder:
             ) from error
         return self._container.decode(stream)
 
-    def _push(self, position: float, frame: Any, lands: bool = False) -> None:
-        """Converts ``frame`` to read-only RGBA, upright, and adds it to the ring, waiting
-        while it is full. A seek made meanwhile drops it, unless it ``lands`` the seek under
-        way: the main thread shows that one first."""
+    def _push(self, position: float, frame: Any, lands: float | None = None) -> tuple[float, Any]:
+        """Converts ``frame`` to read-only RGBA, upright, adds it to the ring (see ``_put``)
+        and returns it, as ``(position, rgba)``."""
         rgba = frame.to_ndarray(format="rgba")
         if self._info.turns:
             rgba = np.ascontiguousarray(np.rot90(rgba, self._info.turns))
         rgba.flags.writeable = False
+        item = (position, rgba)
+        self._put(item, lands)
+        return item
+
+    def _put(self, item: tuple[float, Any], lands: float | None = None) -> None:
+        """Adds a frame to the ring, waiting while it is full. A seek made meanwhile drops
+        it, unless it is the landing of the seek under way, to ``lands``: the main thread
+        shows that one first."""
         with self.cond:
             while len(self.ring) >= _RING and not self.stopping and self.seek_to is None:
                 self.cond.wait()
-            if self.stopping or (self.seek_to is not None and not lands):
+            if self.stopping or (self.seek_to is not None and lands is None):
                 return  # stopped, or the main thread seeked: the frame is stale
-            self.ring.append((position, rgba))
+            self.ring.append(item)
+            if lands is not None:
+                self.landed_at = lands
             self.peak = max(self.peak, len(self.ring))
             self.cond.notify_all()
 
@@ -302,7 +314,9 @@ class _Decoder:
         gop = 0.0  # the longest gap between keyframes seen
         catch_up = True  # off once a seek ahead fails (a file that can't seek)
         later: float | None = None  # a seek waiting for the one under way to land
-        landed = False  # the frame of the last seek's target is in the ring
+        landed = False  # the frame of the last seek's target went to the ring
+        # That frame, while it is the last one pushed and ``pending`` the one after it.
+        landing: tuple[float, Any] | None = None
         try:
             while True:
                 with self.cond:
@@ -314,11 +328,15 @@ class _Decoder:
                         later, self.seek_to = self.seek_to, None
                 # A seek waits for the one under way to land, so that seeking every frame
                 # (a scrub) shows each landing instead of starting again each time.
-                under_way = frames is not None and (key_at is None or last <= skip_until + info.eps)
-                if later is not None and under_way and abs(later - skip_until) <= info.eps:
-                    later = None  # on its way there already
+                under_way = frames is not None and not landed
+                if later is not None and abs(later - skip_until) <= info.eps:
+                    if under_way:
+                        later = None  # on its way there already
+                    elif landing is not None:  # just landed: the frame again, not a seek
+                        self._put(landing, lands=skip_until)
+                        later = None
                 if later is not None and not under_way:
-                    to, later = later, None
+                    to, later, landing = later, None, None
                     # Ahead of the frames decoded, with no keyframe known in between (or,
                     # not knowing the GOP, within a second): decode on to it rather than
                     # start again from the keyframe.
@@ -338,8 +356,9 @@ class _Decoder:
                 frame = queued if queued is not None else next(frames, None)
                 queued = None
                 if frame is None:  # the end of the file
+                    landing = None
                     if pending is not None:
-                        self._push(*pending, lands=not landed)
+                        self._push(*pending, lands=None if landed else skip_until)
                         pending, landed = None, True
                     if info.duration <= 0 and lap_frames:  # the header gave none: learn it
                         info.duration = last + step
@@ -369,11 +388,13 @@ class _Decoder:
                 # The frame before is skipped, not converted, when this one already
                 # replaces it: at or before a seek's target, or the time shown. Behind the
                 # time shown, it still goes in an empty ring: the newest frame to show.
+                fresh = None
                 if pending is not None and position > skip_until + info.eps:
                     if position > wanted + info.eps or not self.ring:
-                        self._push(*pending, lands=not landed)
+                        item = self._push(*pending, lands=None if landed else skip_until)
+                        fresh = None if landed else item
                         landed = True
-                pending = (position, frame)
+                landing, pending = fresh, (position, frame)
                 # Fallen behind by more than a second, with a keyframe in between: seek
                 # ahead to the time shown rather than decode every frame up to it. Not
                 # with a seek waiting: the main thread sets it before ``wanted``.
@@ -394,7 +415,7 @@ class _Decoder:
                         catch_up = False  # it can't seek: decode on
                         continue
                     skip_until, pending, lap, lap_frames = wanted, None, to_lap, 0
-                    key_at = stamp = None
+                    key_at = stamp = landing = None
                     landed = False
         except Exception as error:
             with self.cond:
@@ -522,6 +543,8 @@ class Video(_Frames):
         # (the last exact pick's), or None: not known.
         self._shown_at: float | None = None
         self._exact_to: float | None = None
+        # The furthest position read since the last seek: frames up to it may be dropped.
+        self._reach = 0.0
         self._decoder: _Decoder | None = None
         self._start_decoder(container, stream, (frames, first))
         _register(self)
@@ -539,6 +562,7 @@ class Video(_Frames):
         self._lap = 0
         self._first = True
         self._shown_at = self._exact_to = None
+        self._reach = self._time
         if start is None and self._time <= 0.0:
             start = (container.decode(stream), None)  # at the start already: no seek
         decoder = _Decoder(container, stream, self._info, self._time, self._loop, start)
@@ -594,6 +618,7 @@ class Video(_Frames):
             return
         position, eps = self._position(), self._info.eps
         decoder.wanted = position
+        self._reach = max(self._reach, position)
         with decoder.cond:
             ring = decoder.ring
             if len(ring) >= 2 and ring[1][0] <= position + eps:
@@ -620,6 +645,7 @@ class Video(_Frames):
         decoder = self._running()
         position, eps = self._position(), self._info.eps
         decoder.wanted = position
+        self._reach = max(self._reach, position)
         pinned = _state.clock_pinned is not None
         # Live, it waits only while there is nothing to show: after a seek the frame
         # before stays up until the new one is decoded.
@@ -630,6 +656,8 @@ class Video(_Frames):
         # With nothing to show (the first read, or a seek), the first frame decoded shows
         # even if it starts after the position.
         anything = self._rgba is None or self._seeked
+        # At the target of the last seek, its landing frame is the exact one.
+        at_target = self._lap == 0 and abs(position - self._target) <= eps
         deadline = time.monotonic() + wait
         with decoder.cond:
             ring = decoder.ring
@@ -638,8 +666,22 @@ class Video(_Frames):
                     shown = ring.popleft()
                 decoder.cond.notify_all()
                 # Exact once a later frame is decoded (or the file ends): only then is the
-                # frame shown the last one at or before the position.
-                exact = bool(ring) or decoder.done
+                # frame shown the last one at or before the position. Or once the frame
+                # shown is the landing of the seek to the position: frames after it in the
+                # ring come after the target.
+                at = shown[0] if shown is not None else self._shown_at
+                landed = decoder.landed_at
+                exact = (
+                    bool(ring)
+                    or decoder.done
+                    or (
+                        at_target
+                        and at is not None
+                        and at <= position + eps
+                        and landed is not None
+                        and abs(landed - position) <= eps
+                    )
+                )
                 remaining = deadline - time.monotonic()
                 if exact or (shown is not None and not pinned) or remaining <= 0:
                     break
@@ -651,6 +693,7 @@ class Video(_Frames):
                 f"Video {self._path!r}: decoding failed: {decoder.error}"
             ) from decoder.error
         if pinned and not exact:
+            self._picked = -1  # a read again in this frame waits again
             raise TimeoutError(
                 f"Video {self._path!r}: the decoder didn't reach {position:.3f} s within "
                 f"{_PINNED_WAIT:g} s"
@@ -666,7 +709,7 @@ class Video(_Frames):
     def _seek(self, at: float) -> None:
         """Shows the frame at ``at`` seconds from the next read on."""
         decoder = self._decoder
-        self._time = self._target = at
+        self._time = self._target = self._reach = at
         self._lap = 0
         self._ended = False
         self._dirty = self._first = True
@@ -734,6 +777,8 @@ class Video(_Frames):
         of up to a second decodes on from where the decoder is, as playing does, and
         setting the time it already has does nothing, so setting ``time`` every frame
         (scrubbing, a slider) never makes the decoder start again from the keyframe.
+        Under ``kiln.testing.pinned_clock`` every new time is a seek, and reading waits
+        for its exact frame, so a render shows the same frames on every run.
         """
         self._advance()
         return self._time
@@ -747,26 +792,32 @@ class Video(_Frames):
         d = self._info.duration
         at = min(max(seconds, 0.0), d) if d > 0 else max(seconds, 0.0)
         eps, now = self._info.eps, self._position()
+        if not self._ended and abs(at - self._time) <= eps:
+            return  # the same time: a slider held still
         position = self._lap * d + (min(at, d - 2 * eps) if d > 0 else at)
         shown_at, exact_to = self._shown_at, self._exact_to
-        if not self._ended and (
-            abs(at - self._time) <= eps  # the same time: a slider held still
-            # The target of the seek under way (playing moved the time on since).
-            or (self._seeked and self._lap == 0 and abs(at - self._target) <= eps)
-            or now - eps <= position <= now + _CATCH_UP  # a step forward, as playing makes
-            # The frame shown is this time's (a slider held still while it plays).
-            or (
-                exact_to is not None
-                and shown_at is not None
-                and shown_at - eps <= position <= exact_to + eps
+        # Live, no seek back to a keyframe where the decoder can go on from where it is.
+        # A pinned clock always seeks: the frame then never depends on the decoder's timing.
+        if (
+            self._ended
+            or _state.clock_pinned is not None
+            or not (
+                # The target of the seek under way (playing moved the time on since).
+                (self._seeked and self._lap == 0 and abs(at - self._target) <= eps)
+                # A step forward, as playing makes, past every frame the reads may have dropped.
+                or max(now, self._reach) - eps <= position <= now + _CATCH_UP
+                # The frame shown is this time's (a slider held still while it plays).
+                or (
+                    exact_to is not None
+                    and shown_at is not None
+                    and shown_at - eps <= position <= exact_to + eps
+                )
             )
         ):
-            # No seek back to a keyframe: the decoder goes on from where it is.
-            if abs(at - self._time) > eps:
-                self._time = at
-                self._dirty = self._first = True
+            self._seek(at)
             return
-        self._seek(at)
+        self._time = at
+        self._dirty = self._first = True
 
     @property
     def speed(self) -> float:
