@@ -1,0 +1,308 @@
+"""kiln.agents.Fluid: a solved flow with wrapping edges (stir, drag, step, curl, carrying)."""
+
+import math
+
+import numpy as np
+import pytest
+from conftest import raises_bad_type
+
+from kiln import agents
+
+WORLD = (1280.0, 800.0)
+
+
+def centres(flow):
+    """The cell centres of a flow, (n, 2) in the order of ``flow.vectors.reshape(-1, 2)``."""
+    nx, ny = flow.shape
+    x = (np.arange(nx) + 0.5)[:, None] * flow.cell[0] + np.zeros(ny)
+    y = (np.arange(ny) + 0.5)[None, :] * flow.cell[1] + np.zeros((nx, 1))
+    return np.stack([x.ravel(), y.ravel()], axis=1)
+
+
+def energy(flow):
+    return 0.5 * float((flow._wakes**2).sum()) * flow.cell[0] * flow.cell[1]
+
+
+def taylor_green(shape=(128, 128), amplitude=200.0, **kwargs):
+    """A fluid on a square world holding one Taylor-Green vortex, made by stirring."""
+    size = 1280.0
+    water = agents.Fluid(shape, (size, size), **kwargs)
+    pos = centres(water)
+    k = 2 * math.pi / size
+    u = amplitude * np.sin(k * pos[:, 0]) * np.cos(k * pos[:, 1])
+    v = -amplitude * np.cos(k * pos[:, 0]) * np.sin(k * pos[:, 1])
+    water.stir(pos, np.stack([u, v], axis=1))
+    return water
+
+
+def centroid(weights, pos):
+    return (pos * weights[:, None]).sum(axis=0) / weights.sum()
+
+
+# A Fluid is a FlowField.
+
+
+def test_wrap_a_fluid_is_a_flow_field_with_the_same_methods():
+    water = agents.Fluid((16, 10), WORLD)
+    assert isinstance(water, agents.FlowField)
+    assert water.shape == (16, 10) and water.cell == (80.0, 80.0) and water.edge.value == "wrap"
+    assert water.viscosity == water.wake_diffusion == 0.75 * 80.0 * 80.0
+    assert water.vorticity == 0.28 and water.wake_decay == 0.08
+    assert "Fluid 16x10 over 1280x800" in repr(water)
+    water.viscosity = 3.0
+    assert water.wake_diffusion == 3.0
+    water.viscosity = None
+    assert water.viscosity == 0.75 * 80.0 * 80.0
+    assert agents.Fluid((4, 4), WORLD, viscosity=2.0, vorticity=0.3).viscosity == 2.0
+
+
+def test_wrap_closed_edges_are_not_supported_yet():
+    with pytest.raises(ValueError, match="closed walls"):
+        agents.Fluid((8, 8), WORLD, edge="closed")
+    water = agents.Fluid((8, 8), WORLD)
+    with pytest.raises(ValueError, match="closed walls"):
+        water.edge = agents.FieldEdge.CLOSED
+    assert water.edge is agents.FieldEdge.WRAP
+
+
+@pytest.mark.parametrize(
+    "args, kwargs, match",
+    [
+        (((1, 8), WORLD), {}, "2 or more cells"),
+        (((8, 8), WORLD), {"edge": "torus"}, "torus"),
+        (((8, 8), WORLD), {"viscosity": -1.0}, "wake_diffusion"),
+        (((8, 8), WORLD), {"vorticity": -0.1}, "vorticity"),
+        (((8, 8), WORLD), {"vorticity": math.inf}, "vorticity"),
+        (((8, 8), WORLD), {"wake_decay": -1.0}, "wake_decay"),
+        (((8, 0), WORLD), {}, "shape"),
+        (((8, 8), (0.0, 10.0)), {}, "extent"),
+    ],
+)
+def test_wrap_a_bad_fluid_is_refused(args, kwargs, match):
+    with raises_bad_type(ValueError, match):
+        agents.Fluid(*args, **kwargs)
+
+
+def test_wrap_step_and_curl_refuse_bad_arguments():
+    water = agents.Fluid((8, 8), WORLD)
+    for dt in (-1.0, math.inf, math.nan):
+        with raises_bad_type(ValueError, "dt"):
+            water.step(dt)
+    with raises_bad_type(ValueError, "t must be finite"):
+        water.step(0.1, t=math.nan)
+    water.vectors[0, 0] = (math.nan, 0.0)
+    with pytest.raises(ValueError, match="finite everywhere"):
+        water.step(0.1)
+    with raises_bad_type(ValueError, "positions"):
+        water.curl(np.zeros((3, 3)))
+    with raises_bad_type(ValueError, "finite"):
+        water.curl(np.array([[math.nan, 0.0]]))
+    with pytest.raises(ValueError, match="vorticity"):
+        water.vorticity = -1.0
+
+
+def test_wrap_a_zero_step_moves_the_clock_but_not_the_water():
+    water = agents.Fluid((8, 8), WORLD)
+    water.stir(np.array([[100.0, 100.0]]), (30.0, 0.0))
+    before = water.sample(np.array([[100.0, 100.0]]))
+    water.step(0.0, t=5.0)
+    np.testing.assert_array_equal(water.sample(np.array([[100.0, 100.0]])), before)
+
+
+# The solver.
+
+
+def test_wrap_the_projection_leaves_no_divergence():
+    rng = np.random.default_rng(4)
+    water = agents.Fluid((128, 80), WORLD, vorticity=0.0)
+    water.stir(rng.uniform(0, WORLD, (400, 2)), rng.normal(0, 60, (400, 2)))
+    wakes = water._wakes  # what the step takes in, on the faces, as the step takes it
+    cw, ch = water.cell
+    face_u = 0.5 * (np.roll(wakes[..., 0], 1, 0) + wakes[..., 0])
+    face_v = 0.5 * (np.roll(wakes[..., 1], 1, 1) + wakes[..., 1])
+    before = (np.roll(face_u, -1, 0) - face_u) / cw + (np.roll(face_v, -1, 1) - face_v) / ch
+    water.step(1 / 60)
+    after = water._divergence()
+    assert np.abs(before).max() > 1.0  # a push is not divergence-free: that was worth fixing
+    assert np.abs(after).max() <= 1e-4 * np.abs(before).max()
+    assert np.abs(after).max() < 1e-9
+
+
+def test_wrap_a_step_keeps_the_flow_divergence_free_with_a_current():
+    water = agents.Fluid((64, 40), WORLD)
+    water.current()
+    rng = np.random.default_rng(5)
+    for _ in range(30):
+        water.drag(rng.uniform(0, WORLD, (50, 2)), rng.normal(0, 60, (50, 2)), 1 / 60)
+        water.step(1 / 60)
+    assert np.abs(water._divergence()).max() < 1e-9
+
+
+@pytest.mark.slow
+def test_wrap_taylor_green_keeps_its_energy_for_two_seconds():
+    water = taylor_green(vorticity=0.0, wake_decay=0.0)
+    start = energy(water)
+    for _ in range(120):
+        water.step(1 / 60)
+    assert 0.9 <= energy(water) / start <= 1.0
+    assert np.abs(water._divergence()).max() < 1e-9
+
+
+@pytest.mark.slow
+def test_wrap_the_confinement_does_not_blow_a_vortex_up():
+    water = taylor_green(vorticity=0.28, wake_decay=0.0)
+    start = energy(water)
+    for _ in range(120):
+        water.step(1 / 60)
+    assert 0.9 <= energy(water) / start <= 1.2
+
+
+def test_wrap_viscosity_damps_a_shear_wave_at_its_exact_rate():
+    water = agents.Fluid((16, 32), (160.0, 320.0), viscosity=40.0, vorticity=0.0, wake_decay=0.0)
+    pos = centres(water)
+    ky = 2 * math.pi * 2 / 320.0  # two waves across
+    water.stir(pos, np.stack([np.sin(ky * pos[:, 1]), np.zeros(len(pos))], axis=1))
+    for dt in (0.1, 2.0, 0.3):  # any dt
+        before = np.abs(water._wakes[..., 0]).max()
+        water.step(dt)
+        rate = (2 * math.cos(2 * math.pi * 2 / 32) - 2) / 10.0**2  # the grid's Laplacian
+        assert np.abs(water._wakes[..., 0]).max() == pytest.approx(
+            before * math.exp(40.0 * rate * dt), rel=1e-9
+        )
+
+
+def test_wrap_wake_decay_is_a_friction_on_the_whole_flow():
+    water = agents.Fluid((8, 8), WORLD, wake_decay=0.5, vorticity=0.0)
+    water.stir(centres(water), (10.0, 0.0))  # the same push everywhere: a uniform flow
+    for _ in range(60):
+        water.step(1 / 60)
+    np.testing.assert_allclose(water.sample(np.array([[300.0, 300.0]])), [[10 * math.exp(-0.5), 0]])
+    still = agents.Fluid((8, 8), WORLD, wake_decay=0.0, vorticity=0.0)
+    still.stir(centres(still), (10.0, 0.0))
+    for _ in range(60):
+        still.step(1 / 60)
+    np.testing.assert_allclose(still.sample(np.array([[300.0, 300.0]])), [[10.0, 0]], rtol=1e-9)
+
+
+def test_wrap_curl_of_a_rigid_rotation_is_twice_its_rate():
+    water = agents.Fluid((40, 40), (400.0, 400.0))
+    omega = 0.7
+    pos = centres(water)
+    water.vectors.reshape(-1, 2)[:] = omega * np.stack(
+        [-(pos[:, 1] - 200.0), pos[:, 0] - 200.0], axis=1
+    )
+    probe = np.array([[200.0, 200.0], [150.0, 230.0], [263.3, 171.9]])
+    np.testing.assert_allclose(water.curl(probe), 2 * omega, rtol=1e-9)
+    assert water.curl(np.zeros((0, 2))).shape == (0,)
+    assert not agents.Fluid((8, 8), WORLD).curl(probe).any()
+
+
+def test_wrap_curl_reads_the_solved_part_too():
+    water = agents.Fluid((40, 40), (400.0, 400.0), vorticity=0.0)
+    pos = centres(water)
+    water.stir(pos, np.stack([-(pos[:, 1] - 200.0), pos[:, 0] - 200.0], axis=1) * 0.5)
+    here = np.array([[190.0, 210.0]])
+    assert water.curl(here)[0] == pytest.approx(1.0, rel=1e-9)
+    water.step(1 / 60)  # the rotation is not periodic, so only the middle can be trusted
+    assert 0.5 < water.curl(here)[0] < 1.5
+
+
+# The read paths.
+
+
+def test_wrap_follow_drift_and_a_carried_field_read_a_fluid():
+    water = agents.Fluid((32, 20), WORLD, vorticity=0.0, wake_decay=0.0)
+    water.stir(centres(water), (30.0, 0.0))
+    water.step(1 / 60)
+    pop = agents.Population(2, pos=np.array([[100.0, 100.0], [900.0, 500.0]]))
+    np.testing.assert_allclose(agents.drift(pop, water), [[30.0, 0.0]] * 2, atol=1e-9)
+    np.testing.assert_allclose(agents.follow(pop, water, 10.0), [[10.0, 0.0]] * 2, atol=1e-9)
+    ink = agents.Field((64, 40), WORLD)
+    ink.deposit(np.array([[400.0, 400.0]]), 1.0)
+    for _ in range(60):  # one second: 30 world units, a bit over a cell
+        water.step(1 / 60)
+        ink.step(1 / 60, flow=water)
+    middle = centroid(ink.values.ravel(), centres(ink))
+    assert abs(middle[0] - 430.0) < 2.0 and abs(middle[1] - 400.0) < 2.0
+
+
+class Drifter(agents.Agent):
+    dx: float = 0.0
+    dy: float = 0.0
+
+    def step(self, water):
+        self.dx, self.dy = agents.drift(self, water)
+
+
+def test_wrap_an_agent_class_senses_a_fluid():
+    water = agents.Fluid((16, 10), WORLD)
+    water.stir(centres(water), (7.0, -3.0))
+    water.step(1 / 60)
+    pos = np.array([[10.0, 10.0], [500.0, 300.0], [1200.0, 700.0]])
+    pop = Drifter.population(3, pos=pos)
+    Drifter.run(pop, water)
+    np.testing.assert_allclose(np.column_stack([pop.dx, pop.dy]), water.sample(pos))
+    assert pop.dx[0] == pytest.approx(7.0 * math.exp(-0.08 / 60), rel=1e-6)
+
+
+def test_wrap_the_current_carries_the_eddies():
+    water = agents.Fluid((64, 40), WORLD, vorticity=0.0, wake_decay=0.0)
+    water.vectors[..., 0] = 20.0  # a hand-written wind, steady
+    pos = centres(water)
+    blob = np.exp(-(((pos - [400.0, 400.0]) / 60.0) ** 2).sum(axis=1))
+    water.stir(pos, np.stack([blob * 40.0, np.zeros(len(pos))], axis=1))
+    for _ in range(60):
+        water.step(1 / 60)
+    # The jet's solved part moved 20 units downwind, whatever the pressure did to it.
+    speed = np.hypot(*water._wakes.reshape(-1, 2).T)
+    assert centroid(speed**2, pos)[0] > 400.0 + 10.0
+
+
+def test_wrap_a_stirred_jet_becomes_a_vortex_pair_that_travels_and_persists():
+    water = agents.Fluid((128, 80), WORLD, viscosity=10.0)
+    plain = agents.FlowField((128, 80), WORLD, wake_diffusion=10.0)
+    pos = centres(water)
+    jet = np.exp(-((((pos - [300.0, 400.0]) / 40.0) ** 2).sum(axis=1)))
+    for flow in (water, plain):
+        flow.stir(pos, np.stack([100.0 * jet, np.zeros(len(pos))], axis=1))
+    water.step(1 / 60)
+    plain.step(1 / 60)
+    start = centroid(np.abs(water.curl(pos)), pos)
+    water_start, plain_start = energy(water), energy(plain)
+    for _ in range(179):  # 3 s
+        water.step(1 / 60)
+        plain.step(1 / 60)
+    later = centroid(np.abs(water.curl(pos)), pos)
+    assert later[0] - start[0] > 25.0 and abs(later[1] - 400.0) < 1.0  # the pair swam on
+    assert energy(water) > 0.5 * water_start  # it kept most of its energy
+    assert energy(plain) < 0.05 * plain_start  # where a plain wake has faded away
+
+
+def test_wrap_a_drag_pulls_a_swimmers_water_into_a_wake_that_curls():
+    water = agents.Fluid((64, 40), WORLD, vorticity=0.28)
+    fish = np.array([[320.0, 400.0]])
+    for _ in range(60):
+        fish = fish + [[150.0 / 60, 0.0]]
+        water.drag(fish, np.array([[150.0, 0.0]]), 1 / 60)
+        water.step(1 / 60)
+    behind = water.curl(np.array([[290.0, 380.0], [290.0, 420.0]]))
+    assert behind[0] * behind[1] < 0 and np.abs(behind).min() > 0.005  # a swirl each side
+    assert np.abs(water._divergence()).max() < 1e-9
+
+
+def test_wrap_the_same_inputs_give_the_same_water():
+    def run():
+        rng = np.random.default_rng(8)
+        water = agents.Fluid((48, 30), WORLD)
+        water.current()
+        ink = agents.Field((96, 60), WORLD, channels=3, decay=0.17)
+        for _ in range(40):
+            water.drag(rng.uniform(0, WORLD, (60, 2)), rng.normal(0, 80, (60, 2)), 1 / 60)
+            water.step(1 / 60)
+            ink.deposit(rng.uniform(0, WORLD, (5, 2)), 1.0)
+            ink.step(1 / 60, flow=water)
+        return water.sample(centres(water)), ink.values.copy()
+
+    a, b = run(), run()
+    np.testing.assert_array_equal(a[0], b[0])
+    np.testing.assert_array_equal(a[1], b[1])

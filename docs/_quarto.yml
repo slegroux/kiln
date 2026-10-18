@@ -334,6 +334,8 @@ quartodoc:
               package: kiln
             - name: agents.FlowField
               package: kiln
+            - name: agents.Fluid
+              package: kiln
             - name: agents.FieldEdge
               package: kiln
     - title: Life and evolution

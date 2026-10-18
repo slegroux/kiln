@@ -1,0 +1,290 @@
+"""Fluid: a flow that is an incompressible fluid, so wakes curl into eddies that persist.
+
+A ``FlowField`` is a stirred field: nothing keeps it from piling up or thinning out. A
+``Fluid`` is a ``FlowField`` that is also solved, once per ``step``: what agents ``stir``
+and ``drag`` into it is carried by the flow itself, kept from piling up (the flow stays
+divergence-free), spread by viscosity and curled into vortices that outlast the swimmer
+that shed them::
+
+    water = agents.Fluid((128, 80), (1280, 800), viscosity=2.0, vorticity=0.3)
+    water.current()
+    ink = agents.Field((256, 160), (1280, 800), channels=3, decay=0.17)
+    for dt in kiln.clock.fixed_steps(60):
+        water.drag(fish.pos, fish.vel, dt)
+        fish.vel += agents.follow(fish, water, 40.0) * dt
+        water.step(dt)
+        ink.step(dt, flow=water)  # paint is an ordinary Field the fluid carries
+
+The maths is numpy's FFT and a few compiled stencil kernels (``_fluid``, numba, compiled
+at the first step).
+"""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+from numpy.typing import ArrayLike
+
+from kiln.agents.fields import Field, FieldEdge, FlowField, _check_dt
+
+
+class Fluid(FlowField):
+    """A ``FlowField`` that is solved as an incompressible fluid, with wrapping edges.
+
+    Everything that takes a flow takes a ``Fluid``: ``follow``, ``drift``, an agent class
+    that senses it, and ``Field.step(flow=water)``, which carries paint (or smoke, or
+    heat) on it. ``stir`` and ``drag`` work as on a ``FlowField``, and so do ``sample``,
+    ``vectors`` and ``current``. What differs is ``step``.
+
+    **Two parts.** The flow is the sum of the prescribed part, ``vectors`` (a ``current``,
+    or what you write into it), and the solved part, which holds the wakes. A ``Fluid``
+    keeps the solved part on a staggered grid of its own; ``sample``, ``follow`` and a
+    ``Field`` read it at the cell centres, as they read a ``FlowField``'s wakes. The
+    solved part is carried by the whole flow, current included, so eddies drift with the
+    current, but the pressure only acts on the solved part: the current is written by
+    you, not solved. (The current is a stream function's curl, so it is divergence-free
+    but for the soft cap on its speed; it needs no pressure of its own.)
+
+    **A step** (``step(dt)``) does, to the solved part:
+
+    1. take in what ``stir`` and ``drag`` added since the last step, and the confinement
+       force below;
+    2. advect it by the flow (limited MacCormack, stable for any ``dt``, sharp without
+       overshooting);
+    3. spread it by viscosity and fade it by ``wake_decay``;
+    4. project it: remove the divergence, so the velocity does not pile up or thin out. The
+       projection is an exact FFT solve of the grid's own pressure equation, so the
+       velocity is divergence-free to round-off, not to a tolerance.
+
+    Between steps the solved part is what ``stir`` and ``drag`` have added: a push is
+    read back whole at its cell until the step, which may turn part of it into pressure
+    (a push into a wall of water spreads sideways).
+
+    **Edges.** The grid wraps around its edges, like a torus. Closed walls are not
+    supported yet, and ``edge="closed"`` raises.
+
+    **Units.** ``wake_diffusion`` is the viscosity here: they are one number. ``wake_decay``
+    is a friction: the solved part loses ``1 - exp(-wake_decay * dt)`` of its velocity
+    each step, evenly everywhere, which also drains the uniform drift that
+    ``stir`` and ``drag`` can add to a torus (a ``Fluid`` doesn't push back on a net push
+    otherwise). The default, ``0.08`` a second, is og's "viscosity" of its aquatic look,
+    which was a friction too.
+
+    Args:
+        shape: The number of cells across and down, ``(nx, ny)``, each 2 or more.
+        extent: The world's width and height, in world units.
+        edge: ``FieldEdge.WRAP``, the only edge so far.
+        viscosity: How fast the velocity spreads, as a kinematic viscosity in world units
+            squared per second (``Field.diffusion``'s unit); 0 for none. It is exact for
+            any ``dt`` (spectral). Defaults to ``0.75`` cell areas a second, as
+            ``wake_diffusion`` does on a ``FlowField``, which keeps the smallest
+            vortices from fraying into the grid.
+        vorticity: How strongly the swirl that advection smooths out is put back
+            (vorticity confinement), 0 or more, in 1 / s: each step adds ``vorticity *
+            cell * w * dt`` of velocity, along the lines of the vortices, where ``w`` is the
+            curl. 0 for none. The default, ``0.28``, is og's aquatic look.
+        wake_decay: The friction on the solved part, per second; 0 for none.
+
+    Attributes:
+        shape: ``(nx, ny)``, the number of cells across and down.
+        extent: ``(width, height)`` of the world in world units.
+
+    Raises:
+        ValueError: If the shape or extent is not a 2D grid of 2 or more cells over a world
+            of some size, ``edge`` is not ``wrap``, or ``viscosity``, ``vorticity`` or
+            ``wake_decay`` is negative or not finite.
+    """
+
+    def __init__(
+        self,
+        shape: tuple[int, int],
+        extent: tuple[float, float],
+        *,
+        edge: FieldEdge | str = FieldEdge.WRAP,
+        viscosity: float | None = None,
+        vorticity: float = 0.28,
+        wake_decay: float = 0.08,
+    ):
+        super().__init__(shape, extent, edge=edge, wake_diffusion=viscosity, wake_decay=wake_decay)
+        nx, ny = self.shape
+        if min(nx, ny) < 2:
+            raise ValueError(f"a fluid needs 2 or more cells each way, got {self.shape}")
+        self.vorticity = vorticity
+        self._wakes = np.zeros_like(self._vectors)  # the solved part, at the cell centres
+        self._synced = np.zeros_like(self._vectors)  # what the solver last wrote there
+        self._u = np.zeros((nx, ny))  # x-velocity on the left face of each cell
+        self._v = np.zeros((nx, ny))  # y-velocity on the top face of each cell
+        self._scratch: tuple[np.ndarray, ...] | None = None  # made by the first step
+        cw, ch = self.cell
+        theta_x = (2 * np.pi / nx) * np.arange(nx)[:, None]
+        theta_y = (2 * np.pi / ny) * np.arange(ny // 2 + 1)[None, :]
+        # The grid's own divergence, gradient and Laplacian (their product) in Fourier space.
+        self._div_x = (np.exp(1j * theta_x) - 1) / cw
+        self._div_y = (np.exp(1j * theta_y) - 1) / ch
+        self._grad_x = (1 - np.exp(-1j * theta_x)) / cw
+        self._grad_y = (1 - np.exp(-1j * theta_y)) / ch
+        self._lap = (2 * np.cos(theta_x) - 2) / cw**2 + (2 * np.cos(theta_y) - 2) / ch**2
+        with np.errstate(divide="ignore"):
+            self._inv_lap = np.where(self._lap == 0, 0.0, 1.0 / self._lap)
+        self._damp: tuple[tuple[float, ...], np.ndarray] | None = None
+
+    @property
+    def edge(self) -> FieldEdge:
+        """The edges of the world: ``FieldEdge.WRAP``, the only one a ``Fluid`` has so far."""
+        return self._edge
+
+    @edge.setter
+    def edge(self, edge: FieldEdge | str) -> None:
+        edge = FieldEdge(edge)
+        if edge is not FieldEdge.WRAP:
+            raise ValueError(
+                f"a Fluid wraps around its edges so far; edge={edge.value!r} (closed walls) "
+                "is not supported yet"
+            )
+        self._edge = edge
+
+    @property
+    def viscosity(self) -> float:
+        """How fast the velocity spreads, in world units squared per second; 0 for none.
+
+        The same number as ``wake_diffusion``. Setting None gives the default, ``0.75``
+        cell areas a second.
+        """
+        return self.wake_diffusion
+
+    @viscosity.setter
+    def viscosity(self, rate: float | None) -> None:
+        self.wake_diffusion = rate
+
+    @property
+    def vorticity(self) -> float:
+        """How strongly swirl is put back each step, in 1 / s; 0 for none."""
+        return self._vorticity
+
+    @vorticity.setter
+    def vorticity(self, strength: float) -> None:
+        self._vorticity = Field._rate("vorticity", strength)
+
+    def curl(self, pos: ArrayLike) -> np.ndarray:
+        """The swirl of the flow at each position: ``dv/dx - du/dy`` of ``vectors`` plus the wakes.
+
+        It is twice the angular velocity of the water there, in radians per second, and
+        positive where the flow turns from +x toward +y (clockwise on screen, where y
+        points down). It is found at the cell centres by central differences, and
+        interpolated bilinearly between them, so a rigid rotation reads exactly: ``2 *
+        omega`` anywhere away from the edges. It is the value to bend light by (caustics),
+        or to colour a swirl.
+
+        Args:
+            pos: (n, 2) positions in world units.
+
+        Returns:
+            (n,) float64 curls, in 1 / s.
+
+        Raises:
+            ValueError: If the positions are not (n, 2) or not finite.
+        """
+        from kiln.agents import _fluid  # numba loads here, not when kiln.agents does
+
+        pos = self._points(pos)
+        index, weight = self._corners(pos)
+        cw, ch = self.cell
+        field = np.empty(self.shape)
+        _fluid.curl(np.ascontiguousarray(self._total()), field, 0.5 / cw, 0.5 / ch)
+        return np.einsum("ij,ij->j", field.ravel()[index], weight)
+
+    def step(self, dt: float, t: float | None = None) -> None:
+        """Advances the flow by ``dt`` seconds: the current, then the fluid.
+
+        The flow's own clock moves on and the current is rewritten, as a ``FlowField``'s
+        ``step`` does. Then the solved part takes in the wakes added by ``stir`` and
+        ``drag``, is carried by the flow, spread by the viscosity, faded by ``wake_decay``
+        and projected to be divergence-free (see the class). The first call compiles the
+        kernels (about 15 s) unless numba has them cached.
+
+        Args:
+            dt: The step length in seconds, 0 or more, and finite.
+            t: The time to step to, in seconds; None, the default, for the flow's own
+                clock.
+
+        Raises:
+            ValueError: If ``dt`` is negative or not finite, ``t`` is not finite, or the
+                flow is not finite everywhere.
+        """
+        _check_dt(dt)
+        if not math.isfinite(dt):
+            raise ValueError(f"dt must be finite to step a fluid, got {dt!r}")
+        if t is None:
+            self._t += dt
+        elif math.isfinite(t):
+            self._t = float(t)
+        else:
+            raise ValueError(f"t must be finite, got {t!r}")
+        if self._current is not None:
+            self._flow_now()
+        if dt == 0:
+            return
+        if not np.isfinite(self._vectors).all():
+            raise ValueError("a flow must be finite everywhere to step a fluid")
+        self._solve(float(dt))
+
+    def _solve(self, dt: float) -> None:
+        from kiln.agents import _fluid  # numba loads here, not when kiln.agents does
+
+        wakes = self._wakes
+        assert wakes is not None  # made by __init__
+        nx, ny = self.shape
+        cw, ch = self.cell
+        u, v = self._u, self._v
+        if self._scratch is None:
+            self._scratch = (
+                np.empty((nx, ny)),
+                np.empty((nx, ny)),
+                np.empty((nx, ny)),
+                np.empty((nx, ny)),
+                np.empty((nx, ny, 2)),
+            )
+        fwd, new_u, new_v, swirl, force = self._scratch
+        added = wakes - self._synced  # what stir and drag put there
+        if added.any():
+            _fluid.faces(added, u, v, 1.0)
+        if self._vorticity > 0:
+            _fluid.centre(u, v, force)
+            _fluid.curl(force, swirl, 0.5 / cw, 0.5 / ch)
+            _fluid.confine(
+                swirl, force, 0.5 / cw, 0.5 / ch, self._vorticity * math.sqrt(cw * ch) * dt
+            )
+            _fluid.faces(force, u, v, 1.0)
+        # The whole flow on the faces: the solved part, and the current from the centres.
+        vec = self._vectors
+        flow_u = u + 0.5 * (vec[..., 0] + np.roll(vec[..., 0], 1, 0))
+        flow_v = v + 0.5 * (vec[..., 1] + np.roll(vec[..., 1], 1, 1))
+        _fluid.advect(u, fwd, new_u, flow_u, flow_v, 0.0, 0.5, dt / cw, dt / ch)
+        _fluid.advect(v, fwd, new_v, flow_u, flow_v, 0.5, 0.0, dt / cw, dt / ch)
+        # Spread, fade and project in Fourier space, where all three are one multiply.
+        spectrum_u, spectrum_v = np.fft.rfft2(new_u), np.fft.rfft2(new_v)
+        key = (dt, self._wake_diffusion, self._wake_decay)
+        if self._damp is None or self._damp[0] != key:
+            self._damp = (key, np.exp((self._wake_diffusion * self._lap - self._wake_decay) * dt))
+        damp = self._damp[1]
+        spectrum_u *= damp
+        spectrum_v *= damp
+        pressure = (self._div_x * spectrum_u + self._div_y * spectrum_v) * self._inv_lap
+        spectrum_u -= self._grad_x * pressure
+        spectrum_v -= self._grad_y * pressure
+        u[:] = np.fft.irfft2(spectrum_u, s=(nx, ny))
+        v[:] = np.fft.irfft2(spectrum_v, s=(nx, ny))
+        _fluid.centre(u, v, wakes)
+        np.copyto(self._synced, wakes)
+
+    def _divergence(self) -> np.ndarray:
+        """The solver's own divergence of the faces, per cell, in 1 / s (for the tests)."""
+        cw, ch = self.cell
+        u, v = self._u, self._v
+        return (np.roll(u, -1, 0) - u) / cw + (np.roll(v, -1, 1) - v) / ch
+
+    def __repr__(self) -> str:
+        nx, ny = self.shape
+        w, h = self.extent
+        return f"<Fluid {nx}x{ny} over {w:g}x{h:g}>"
