@@ -9,6 +9,7 @@ mode, which runs the same rewritten leaves and tick as plain Python; a sample of
 compiled, on one core and on all cores.
 """
 
+import functools
 import importlib.util
 import inspect
 import math
@@ -191,6 +192,7 @@ def test_500_random_trees_match_py_trees_in_debug_mode(tmp_path, one_core):
     check_random_trees_in_debug_mode(tmp_path, 500)
 
 
+@functools.cache  # read by two parametrizations at collection
 def compiled_seeds():
     """The random trees compiled: the first COMPILED with a halt in py_trees and at most
     LEAVES leaves (a tree of 20 leaves and their halt hooks compiles in seconds)."""
@@ -205,7 +207,8 @@ def compiled_seeds():
     return seeds
 
 
-# Each compiles twice (one core, all cores). The first three are in the fast tier, the rest slow.
+# Each compiles twice (one core, all cores). The first three are in the fast tier, the rest slow;
+# they also check the overlay's counts against py_trees' nodes, on the same compiled class.
 @pytest.mark.parametrize(
     "seed",
     [
@@ -219,12 +222,22 @@ def test_random_trees_match_py_trees_compiled(tmp_path, monkeypatch, seed):
     kind = scripted(tmp_path, spec, debug=False)
     expected, log = reference(spec, script, range(n))
     want = expected_traces(log, range(n), range(TICKS))
+    counts = py_counts(spec, script, range(n)) if seed in compiled_seeds()[:3] else None
     for cores in (False, True):  # one core, then all cores: the same kernel's two loops
         monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
         pop = kind.population(n, uid=np.arange(n))
-        statuses, traces = run_ticks(kind, pop, script, range(TICKS))
+        view = kind.tree_view(pop)
+        statuses, traces = [], []
+        for t in range(TICKS):
+            out, trace = tick(kind, pop, t, script)
+            statuses.append(out)
+            traces.append(trace)
+            if counts is not None:  # the overlay: what py_trees' nodes returned, counted
+                np.testing.assert_array_equal(view.counts, counts[t], err_msg=f"tick {t}")
         np.testing.assert_array_equal(statuses, expected, err_msg=f"cores {cores}: {spec}")
         np.testing.assert_array_equal(traces, want, err_msg=f"cores {cores}: {spec}")
+    if counts is not None:
+        assert view.nodes == layout(spec) and view.counts.sum() > 0
     assert kind._step.kernel is not None and kind._step.kernel_cores is not None
 
 
@@ -1707,27 +1720,6 @@ def test_overlay_of_random_trees_counts_what_py_trees_nodes_return_in_debug_mode
     assert view.counts.sum() > 0
 
 
-# One compiled in the fast tier: each compiles twice (one core, all cores).
-@pytest.mark.parametrize(
-    "seed",
-    [
-        pytest.param(s, marks=[] if i < 1 else pytest.mark.slow)
-        for i, s in enumerate(compiled_seeds()[:3])
-    ],
-)
-def test_overlay_of_random_trees_counts_what_py_trees_nodes_return_compiled(
-    tmp_path, monkeypatch, seed
-):
-    n = 12
-    spec, script = random_case(seed, n)
-    kind = scripted(tmp_path, spec, debug=False)
-    expected = py_counts(spec, script, range(n))
-    for cores in (False, True):
-        monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
-        watched(kind, kind.population(n, uid=np.arange(n)), script, range(TICKS), expected)
-    assert kind._step.kernel is not None and kind._step.kernel_cores is not None
-
-
 def wide_spec():
     """38 nodes, two words of the record: twelve Sequences of two leaves under a Selector.
 
@@ -1741,7 +1733,10 @@ def wide_spec():
     return ("sel", False, [*seqs, ("leaf", 1, False)])
 
 
-@pytest.mark.parametrize("mode", ["one core", "all cores", "debug"])
+# Not on all cores: each agent writes its own words of the record, from the same tick lines
+# in prange as in range (the random trees check those on all cores), and that compile alone
+# took 8 s.
+@pytest.mark.parametrize("mode", ["one core", "debug"])
 def test_overlay_of_a_tree_of_more_than_31_nodes(tmp_path, monkeypatch, mode):
     n = 40
     spec = wide_spec()
