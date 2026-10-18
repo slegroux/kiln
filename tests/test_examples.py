@@ -24,8 +24,31 @@ from kiln.testing import (
     MouseScroll,
     render_frames,
 )
+from kiln.testing import pinned_clock as pin_clock
 
 SIZE = (1024, 768)
+
+
+# Tests that keep the real clock on purpose: the first measures the real pace; the second has
+# the mind's answers arrive on their own thread, in wall time, between paced frames, and
+# asserts how the two answers (one frame apart on the clock) land.
+REAL_TIME = {
+    "test_currents_holds_60_fps_at_1280_by_800",
+    "test_protagonist_never_pairs_a_new_x_with_an_old_y",
+}
+
+
+@pytest.fixture(autouse=True)
+def _frames_are_not_paced(request):
+    """Every render here runs on the pinned frame clock, so no frame sleeps to hold 60 fps.
+
+    The subprocess tests are fresh processes and so run live anyway.
+    """
+    if request.node.name in REAL_TIME:
+        yield
+        return
+    with pin_clock(60):
+        yield
 
 
 def not_blank(pixels: np.ndarray) -> bool:
@@ -203,34 +226,14 @@ def test_vbo_matches_mesh():
     assert (mesh[:hud] != vbo[:hud]).any()  # "Current mode" differs
 
 
+# Two fresh-Python runs of the real entry point, a visible window at the real pace for
+# 120 frames, exiting cleanly: the plain 2D + Gui path (09, via ``run_example``) and the
+# widest one (the showcase: sound, agents, shaders, every panel in one process). The other
+# examples run the same ``kiln.run``; what differs is their own code, which the in-process
+# tests below and above render, with the clock pinned and nothing paced.
 @pytest.mark.gpu
 @pytest.mark.slow
-@pytest.mark.parametrize(
-    "filename",
-    [
-        "05_image_loader.py",
-        "06_fbo_trails.py",
-        "07_shader.py",
-        "08_vbo.py",
-        "09_gui.py",
-        "16_flocking.py",
-        "17_predators.py",
-        "21_breathing.py",
-        "23_ecosystem.py",
-        "24_neuroevolution.py",
-        "26_chorus.py",
-        "27_paths.py",
-        "28_flow_field.py",
-        "30_foragers.py",
-        "31_currents.py",
-        "showcase.py",
-        "stress.py",
-        "abyss.py",
-        "pilgrim.py",
-        "14_drums.py",
-        "13_sfx.py",
-    ],
-)
+@pytest.mark.parametrize("filename", ["09_gui.py", "showcase.py"])
 def test_example_runs_120_frames_and_exits(filename):
     result = subprocess.run(
         [sys.executable, str(EXAMPLES / filename), "--frames", "120"],
@@ -239,6 +242,28 @@ def test_example_runs_120_frames_and_exits(filename):
         timeout=120,
     )
     assert result.returncode == 0, result.stderr
+
+
+# The examples that the subprocess list used to run and no other test here renders. (The
+# rest of that list, 05 06 07 08 13 14 16 17 21 23 24 30 31 and stress, each have an
+# in-process render in this file or in test_sound_pluck_sfx.py.)
+@pytest.mark.gpu
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    "filename, class_name",
+    [
+        ("26_chorus.py", "Chorus"),
+        ("27_paths.py", "Paths"),
+        ("28_flow_field.py", "FlowFieldExample"),
+        ("abyss.py", "Abyss"),
+        ("pilgrim.py", "Pilgrim"),
+    ],
+)
+def test_example_draws_30_frames(filename, class_name):
+    module = load_example(filename)
+    app = getattr(module, class_name)()
+    pixels = render_frames(app, frames=30, size=(module.W, module.H))
+    assert not_blank(pixels)
 
 
 @pytest.mark.gpu
@@ -1074,7 +1099,7 @@ def test_showcase_uses_sound():
     start = (
         f"import sys; sys.path.insert(0, {str(EXAMPLES)!r})\n"
         "import showcase\n"
-        "from kiln.testing import render_frames\n"
+        "from kiln.testing import pinned_clock, render_frames\n"
         "assert 'numba' not in sys.modules, 'importing the showcase imported numba'\n"
     )
     first = (
@@ -1083,14 +1108,16 @@ def test_showcase_uses_sound():
         "        assert 'numba' not in sys.modules, 'numba was imported before the agents'\n"
         "        super().setup_agents()\n"
         "        assert 'numba' in sys.modules, 'the agents ran without numba'\n"
-        "render_frames(Watched(), frames=120, size=(showcase.W, showcase.H))\n"
+        "with pinned_clock(60):\n"
+        "    render_frames(Watched(), frames=120, size=(showcase.W, showcase.H))\n"
     )
     without_agents = (
         "class NoAgents(showcase.Showcase):\n"
         "    def setup_agents(self): pass\n"
         "    def step_agents(self, dt): pass\n"
         "    def p_agents(self, mx, my, hover): pass\n"
-        "render_frames(NoAgents(), frames=120, size=(showcase.W, showcase.H))\n"
+        "with pinned_clock(60):\n"
+        "    render_frames(NoAgents(), frames=120, size=(showcase.W, showcase.H))\n"
         "assert 'numba' not in sys.modules, 'numba was imported'\n"
     )
     for code in (start + first, start + without_agents):

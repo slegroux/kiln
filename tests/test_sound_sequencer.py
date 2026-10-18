@@ -601,7 +601,7 @@ def test_256_hats_on_the_device_under_a_busy_draw_loop_jitter_at_most_one_sample
 
 @pytest.mark.gpu
 @pytest.mark.slow
-def test_the_sequencer_example_pulses_with_its_beat():
+def test_the_sequencer_example_pulses_with_its_beat(pinned_clock):
     from kiln.testing import render_frames
 
     module = load_example("18_sequencer.py")
