@@ -16,6 +16,7 @@ Run: uv run python examples/33_sprites.py [--frames N]
 """
 
 import math
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -71,9 +72,15 @@ class Sprites(kiln.App):
         kiln.window.title = "Sprites"
         kiln.clock.target_fps = 60
         kiln.window.background = CLAY
-        # The plate's figures, each turned along +X; the last is the pair of vessels sitting on a
-        # stain of the scan, a paper-coloured patch, so it is left out.
-        self.figures = kiln.cutout(PLATE)[:-1]
+        # The plate's figures, each turned along +X. Its scan edge makes cutout warn that it
+        # dropped some edge noise, which is what it is for.
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            figures = kiln.cutout(PLATE)
+        # The last of the 8 is the pair of vessels sitting on a stain of the scan, a
+        # paper-coloured patch, so it is left out; the count says the order is the one expected.
+        assert len(figures) == 8, f"expected 8 figures on the plate, found {len(figures)}"
+        self.figures = figures[:-1]
         rng = self.rng = np.random.default_rng(1987)
         heading = rng.uniform(0, 2 * np.pi, N)
         self.pop = Swimmer.population(

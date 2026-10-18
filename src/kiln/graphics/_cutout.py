@@ -74,29 +74,6 @@ def _rgb(pixels: np.ndarray) -> np.ndarray:
     return a
 
 
-def _scan_edges(painted: np.ndarray, band: int, k) -> np.ndarray:
-    """Marks the ink that hugs the page's edge in a long run: a scan edge or a fold.
-
-    Only ink inside the outer ``band`` pixels is looked at. A run of it joined along
-    the edge for more than a quarter of the page is marked, so it can't tie the figures
-    together; a figure that merely reaches into the band is shorter than that and stays.
-    """
-    h, w = painted.shape
-    inside = np.zeros((h, w), bool)
-    inside[band:-band, band:-band] = True
-    runs, n = k.label(painted & ~inside, True)
-    ys, xs = np.nonzero(runs)
-    which = runs[ys, xs]
-    low = np.full((n + 1, 2), max(h, w), np.int64)
-    high = np.zeros((n + 1, 2), np.int64)
-    for axis, pos in enumerate((ys, xs)):
-        np.minimum.at(low[:, axis], which, pos)
-        np.maximum.at(high[:, axis], which, pos)
-    long_run = (high - low + 1).max(axis=1) > 0.25 * min(h, w)
-    long_run[0] = False
-    return long_run[runs]
-
-
 def _reading_order(boxes: list[tuple[int, int, int, int]]) -> list[int]:
     """Sorts (x0, y0, x1, y1) boxes into rows, top to bottom, each row left to right.
 
@@ -162,7 +139,7 @@ def cutout(
     *,
     threshold: float = 0.1,
     min_area: float = 0.004,
-    holes: float = 0.01,
+    holes: float = 0.0002,
     border: float = 0.02,
     pad: int = 2,
 ) -> list[Image]:
@@ -184,7 +161,7 @@ def cutout(
     Small holes are filled: paper the ink encloses (a pinhole, a speck, a pale spot in
     a body) is part of the figure, while a larger gap (between tentacles, inside lace or
     a spiral) stays transparent, as does any gap open to the page. ``holes`` sets how
-    large "small" is.
+    large "small" is, against the page.
 
     The turn can't tell the head from the tail: a figure's head is at either end of
     its long axis. A figure is never turned by more than a quarter turn, so it is not
@@ -203,16 +180,19 @@ def cutout(
             pale washes.
         min_area: How much of the page a figure's ink must cover, as a share, to be
             kept; the rest (specks, page numbers, captions) is dropped.
-        holes: The largest hole to fill, as a share of the figure's area. The default,
-            1%, fills the specks in a solid body and keeps the gaps between a colony's
-            tentacles or inside a spiral (on a Haeckel plate those are about 0.5% to 2%
-            each, a body's pale rings and specks under 1%); raise it to fill more.
-            Gaps of a few pixels are closed whatever its value.
+        holes: The largest hole to fill, as a share of the page's area (so the same limit
+            holds for every figure, and for any resolution of the scan). The default,
+            0.02%, fills the specks in a solid body and keeps the gaps between a colony's
+            tentacles or the leaves of a stem (on a Haeckel plate those are 0.05% to 0.2%
+            of the page each, a body's pale rings and specks under 0.03%); raise it to fill
+            more. Gaps of a few pixels are closed whatever its value.
         border: The share of the page along each edge that is sampled for the paper
-            colour (at least one pixel). Ink there is kept, so a figure that touches the
-            page's edge is cut by it, not erased; only a region that touches the edge of
-            the image and spans nearly all of its width or height (a scan edge or a fold)
-            is dropped.
+            colour (at least one pixel), and where scan-edge noise is looked for. Ink there
+            stays part of the figure it touches, so a figure that reaches the page's edge is
+            cut by it, not erased; only a region whose ink lies at least 80% inside the
+            band (a scan edge, a fold, a figure that is all edge) is dropped, with a
+            RuntimeWarning. ``border=0`` drops nothing, and leaves scan-edge noise to join
+            the figures it touches.
         pad: Transparent pixels left around each figure.
 
     Returns:
@@ -255,15 +235,28 @@ def cutout(
     h, w = rgb.shape[:2]
     band = round(border * min(h, w))
     paper = _paper(rgb, max(1, band))
-    painted = _ink(_box_blur(rgb, _BLUR), paper) > threshold  # the blur finds the figures
+    blurred = _ink(_box_blur(rgb, _BLUR), paper)  # the blur finds the figures
+    painted = blurred > threshold
+    in_band = np.zeros((h, w), bool)
     if band:
-        painted &= ~_scan_edges(painted, band, k)
+        in_band[:band] = in_band[-band:] = True
+        in_band[:, :band] = in_band[:, -band:] = True
 
     reach = max(2, round(0.0015 * min(h, w)))  # strokes this close are one figure
-    labels, count = k.label(k.grow(painted, reach), True)
+    # Regions grow from the ink outside the band, so scan-edge noise in the band can't tie
+    # figures together. Band ink that runs on from a figure for up to the band's width
+    # belongs to it (if it is clearly ink, twice the threshold: the pale shading of a scan's
+    # edge is not), and the rest is a region of its own.
+    labels, count = k.label(k.grow(painted & ~in_band, reach), True)
+    labels = k.spread(labels, (blurred > 2 * threshold) & in_band, band)
+    rest = painted & in_band & (labels == 0)
+    extra, extras = k.label(k.grow(rest, reach) & (labels == 0), True)
+    labels = np.where(labels > 0, labels, extra + count * (extra > 0))
+    count += extras
     if count == 0:
         return []
     ink_count = np.bincount(labels[painted], minlength=count + 1)
+    band_count = np.bincount(labels[painted & in_band], minlength=count + 1)
     # The edges are measured on the unblurred page, within a pixel of where the blur found ink.
     ink = _ink(rgb, paper)
     painted = k.grow(painted, 1) & (ink > threshold)
@@ -274,10 +267,16 @@ def cutout(
     for index in range(1, count + 1):
         if ink_count[index] < min_area * h * w:
             continue
+        if band_count[index] >= 0.8 * ink_count[index]:
+            warnings.warn(
+                f"cutout(): dropped a region of {ink_count[index]} pixels of ink that lies "
+                "along the page edge (a scan edge or a fold)",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+            continue
         ys, xs = np.nonzero(labels == index)
         y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
-        if (x0 == 0 or y0 == 0 or x1 == w or y1 == h) and (x1 - x0 > 0.9 * w or y1 - y0 > 0.9 * h):
-            continue  # a scan edge or a fold along the page
         if len(ys) > 0.5 * h * w:
             warnings.warn(
                 "cutout(): one figure covers about half of the page. It needs light paper "
@@ -291,7 +290,7 @@ def cutout(
         own[m:-m, m:-m] = painted[y0:y1, x0:x1] & (labels[y0:y1, x0:x1] == index)
         closed = ~k.grow(~k.grow(own, close), close)  # close small gaps in the outline
         solid = closed | own
-        body = k.fill_holes(solid, int(holes * solid.sum()))
+        body = k.fill_holes(solid, int(holes * h * w))
         parts, n = k.label(body, True)
         areas = np.bincount(parts.ravel(), minlength=n + 1)[1:]  # scan noise leaves specks
         body = np.isin(parts, 1 + np.flatnonzero(areas >= 0.05 * areas.max()))[m:-m, m:-m]

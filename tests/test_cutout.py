@@ -1,6 +1,7 @@
 """kiln.cutout: figures cut off a scanned plate, on the CPU (no window)."""
 
 import math
+import warnings
 
 import numpy as np
 import pytest
@@ -121,25 +122,57 @@ def test_a_big_hole_stays_transparent_and_a_gap_open_to_the_page_does_too():
     assert (np.asarray(c_shape.pixels)[..., 3] > 127).mean() < 0.85  # the wedge is open
 
 
-def test_small_holes_are_filled_and_holes_sets_how_small():
+def test_small_holes_are_filled_and_holes_sets_how_small_against_the_page():
     def specks(draw):  # pinholes of paper: three in the solid ellipse, one in the ring's body
         for x, y in ((110, 95), (150, 80), (170, 110), (230, 330)):
             draw.ellipse((x - 7, y - 7, x + 7, y + 7), fill=PAPER)
 
     pixels, _ = plate(specks)
     image = kiln.Image.from_pixels(pixels)
-    default = kiln.cutout(image)
-    ring = np.asarray(default[2].pixels)[..., 3]
-    assert ring[330 - 260 + 2, 230 - 200 + 2] == 255  # a speck in a big body: 0.7%, filled
-    ellipse = np.asarray(default[0].pixels)[..., 3]
-    assert ellipse[95 - 60 + 2, 110 - 60 + 2] < 10  # 1.7% of the small ellipse: kept open
-    filled = np.asarray(kiln.cutout(image, holes=0.02)[0].pixels)[..., 3]
-    assert filled[95 - 60 + 2, 110 - 60 + 2] == 255
-    assert (filled > 127).sum() == pytest.approx(8975, rel=0.02)  # the whole ellipse
-    open_ring = kiln.cutout(image, holes=0.0)[2]
-    assert np.asarray(open_ring.pixels)[330 - 260 + 2, 230 - 200 + 2, 3] < 10
-    everything = np.asarray(kiln.cutout(image, holes=0.5)[2].pixels)[..., 3]
-    assert everything[everything.shape[0] // 2, everything.shape[1] // 2] == 255  # its hole too
+    speck = (95 - 60 + 2, 110 - 60 + 2)  # in the first figure
+    speck_in_ring = (330 - 260 + 2, 230 - 200 + 2)
+    # A speck is 154 pixels, 0.05% of this page: open at the default (0.02%) and at 0.
+    for holes in (None, 0.0):
+        figures = kiln.cutout(image) if holes is None else kiln.cutout(image, holes=holes)
+        assert np.asarray(figures[0].pixels)[(*speck, 3)] < 10
+    filled = kiln.cutout(image, holes=0.0006)  # 0.06%: now small
+    assert np.asarray(filled[0].pixels)[(*speck, 3)] == 255
+    assert (np.asarray(filled[0].pixels)[..., 3] > 127).sum() == pytest.approx(8975, rel=0.02)
+    assert np.asarray(filled[2].pixels)[(*speck_in_ring, 3)] == 255
+    ring = np.asarray(filled[2].pixels)[..., 3]
+    assert ring[ring.shape[0] // 2, ring.shape[1] // 2] < 10  # the ring's hole (1.3%) is not
+    everything = np.asarray(kiln.cutout(image, holes=0.02)[2].pixels)[..., 3]
+    assert everything[everything.shape[0] // 2, everything.shape[1] // 2] == 255
+
+
+def haeckel():
+    from pathlib import Path
+
+    path = (
+        Path(__file__).resolve().parent.parent / "docs/assets/images/haeckel-siphonophorae-59.jpg"
+    )
+    return np.asarray(PILImage.open(path).convert("RGB"))
+
+
+def paper_share(figure):
+    """The share of a figure's opaque pixels that are pale and grey, like the paper."""
+    px = np.asarray(figure.pixels).astype(int)
+    rgb = px[..., :3][px[..., 3] > 127]
+    return ((rgb.max(axis=1) - rgb.min(axis=1) < 25) & (rgb.max(axis=1) > 170)).mean()
+
+
+def test_the_default_keeps_the_gaps_of_the_colonys_lace_open():
+    image = kiln.Image.from_pixels(haeckel())
+    with pytest.warns(RuntimeWarning, match="page edge"):  # the plate's scan-edge noise
+        default = kiln.cutout(image)
+    with pytest.warns(RuntimeWarning):
+        open_gaps = kiln.cutout(image, holes=0.0)
+        slabs = kiln.cutout(image, holes=0.001)
+    colony = max(range(len(default)), key=lambda i: default[i].width)
+    # The lace's gaps (0.02% to 0.09% of the page each) stay paper-coloured and transparent:
+    # filling them would add many points of opaque paper.
+    assert paper_share(default[colony]) - paper_share(open_gaps[colony]) < 0.035
+    assert paper_share(slabs[colony]) - paper_share(open_gaps[colony]) > 0.045
 
 
 def test_the_edge_is_feathered():
@@ -192,12 +225,46 @@ def test_figures_that_touch_the_page_edge_are_cut_by_it_not_erased():
         assert any(abs(f.width - 85) <= 2 and abs(f.height - 64) <= 2 for f in figures)
 
 
-def test_a_scan_edge_along_the_page_is_dropped():
+def test_a_scan_edge_along_the_page_is_dropped_with_a_warning():
     def stripe(draw):
         draw.rectangle((0, 0, 7, H), fill=(40, 40, 40))  # a dark scan edge down the left side
 
     pixels, _ = plate(stripe)
-    assert len(kiln.cutout(kiln.Image.from_pixels(pixels))) == 3
+    with pytest.warns(RuntimeWarning, match="along the page edge"):
+        assert len(kiln.cutout(kiln.Image.from_pixels(pixels))) == 3
+
+
+def test_the_plates_scan_edge_noise_is_removed_and_long_figures_are_not():
+    source = haeckel()
+    with pytest.warns(RuntimeWarning, match="along the page edge"):
+        assert len(kiln.cutout(kiln.Image.from_pixels(source))) == 8
+    # The same plate cropped 35 pixels off the bottom: the colony now touches the edge.
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        cropped = kiln.cutout(kiln.Image.from_pixels(source[:1495].copy()))
+        full = kiln.cutout(kiln.Image.from_pixels(source))
+        no_border = kiln.cutout(kiln.Image.from_pixels(source), border=0.0)
+    assert len(cropped) == 8
+    assert max(f.width for f in cropped) > 1000  # the colony
+    # border=0 leaves the edge noise in: figures may join, but none is dropped.
+    mass = lambda figures: sum((np.asarray(f.pixels)[..., 3] > 127).sum() for f in figures)  # noqa: E731
+    assert mass(no_border) >= 0.9 * mass(full)
+
+
+def test_a_tall_figure_running_off_the_page_and_one_lying_on_its_edge_are_kept():
+    picture = PILImage.new("RGB", (W, H), PAPER)
+    draw = ImageDraw.Draw(picture)
+    draw.rectangle((100, 0, 140, int(0.95 * H)), fill=(150, 60, 40))  # 95% of the page, off the top
+    draw.rectangle(
+        (220, H - 25, 560, H - 1), fill=(40, 100, 60)
+    )  # an eel, 25 px, on the bottom edge
+    pixels = np.asarray(picture)
+    figures = kiln.cutout(kiln.Image.from_pixels(pixels))
+    assert len(figures) == 2
+    stem, eel = sorted(figures, key=lambda f: -f.width)  # the stem is the longer
+    assert abs(stem.width - (int(0.95 * H) + 1) - 4) <= 3  # the whole stem, turned along x
+    assert abs(eel.height - 25 - 4) <= 3  # its full height, not what is outside the band
+    assert abs(eel.width - 341 - 4) <= 3
 
 
 def test_a_printed_ground_warns():

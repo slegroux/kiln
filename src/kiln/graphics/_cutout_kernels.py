@@ -50,20 +50,48 @@ def label(mask: np.ndarray, eight: bool) -> tuple[np.ndarray, int]:
 
 @njit(cache=True)
 def grow(mask: np.ndarray, radius: int) -> np.ndarray:
-    """Dilates a boolean mask by a (2 * radius + 1) square."""
+    """Dilates a boolean mask by a disk of the given radius (in pixels)."""
     h, w = mask.shape
-    tmp = np.zeros((h, w), np.bool_)
-    out = np.zeros((h, w), np.bool_)
+    reach = np.empty(radius + 1, np.int64)  # how far the disk reaches sideways at each row
+    for dy in range(radius + 1):
+        reach[dy] = int(np.floor(np.sqrt(radius * radius + radius - dy * dy + 0.0)))
+    diff = np.zeros((h, w + 1), np.int32)
     for y in range(h):
         for x in range(w):
             if mask[y, x]:
-                for k in range(max(0, x - radius), min(w, x + radius + 1)):
-                    tmp[y, k] = True
+                for dy in range(-radius, radius + 1):
+                    yy = y + dy
+                    if 0 <= yy < h:
+                        r = reach[abs(dy)]
+                        diff[yy, max(0, x - r)] += 1
+                        diff[yy, min(w, x + r + 1)] -= 1
+    out = np.zeros((h, w), np.bool_)
     for y in range(h):
+        run = 0
         for x in range(w):
-            if tmp[y, x]:
-                for k in range(max(0, y - radius), min(h, y + radius + 1)):
-                    out[k, x] = True
+            run += diff[y, x]
+            out[y, x] = run > 0
+    return out
+
+
+@njit(cache=True)
+def spread(labels: np.ndarray, allowed: np.ndarray, steps: int) -> np.ndarray:
+    """Lets labelled regions flow over the ``allowed`` unlabelled pixels, ``steps`` pixels deep."""
+    h, w = labels.shape
+    out = labels.copy()
+    for _ in range(steps):
+        before = out.copy()
+        for y in range(h):
+            for x in range(w):
+                if out[y, x] == 0 and allowed[y, x]:
+                    if y > 0 and before[y - 1, x]:
+                        out[y, x] = before[y - 1, x]
+                    elif y < h - 1 and before[y + 1, x]:
+                        out[y, x] = before[y + 1, x]
+                    elif x > 0 and before[y, x - 1]:
+                        out[y, x] = before[y, x - 1]
+                    elif x < w - 1 and before[y, x + 1]:
+                        out[y, x] = before[y, x + 1]
     return out
 
 
