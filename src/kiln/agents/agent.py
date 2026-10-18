@@ -852,14 +852,9 @@ def _raise(
         elif len(sites) > 1:
             found = None
         else:
-            found, guess = _compile.replay(step, rows, arrays, args, want, done)
+            found = _compile.replay(step, rows, arrays, args, want, done)
             if error is None and found is not None and len(_checks.own_sites(step, found)) > 1:
                 error, found = found, None  # on all cores: say what it was, without a line
-            elif error is None and found is None and guess is not None:
-                # From where the run left an agent: said only if the step's own raise or
-                # assert says it, in words written out; never its line.
-                sites = _checks.own_sites(step, guess)
-                error = guess if sites and all(written for *_, written in sites) else None
         message = _checks.stopped(step, found, error)
         hint = found is not None and _checks.python_only(found)  # only a line: not the error
         kind = type(found) if found is not None and not hint else type(error or RuntimeError())

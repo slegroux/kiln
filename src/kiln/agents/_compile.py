@@ -287,6 +287,81 @@ def calls_parallel(step: Step) -> bool:
     return _parallel(step.one.__globals__, frozenset(_names(step.one.__code__)), set())
 
 
+# Python's and numpy's own generators: compiled, a step draws from numba's copy of them, so
+# its replay as plain Python draws other numbers. self.random() (_rng) draws the same in both.
+_GENERATORS = (random.Random, np.random.RandomState, np.random.Generator, np.random.BitGenerator)
+
+
+def _generator(value, names: frozenset) -> bool:
+    """Whether ``value``, looked up with ``names``, is one of those generators or draws from one."""
+    if isinstance(value, types.ModuleType):
+        name = value.__name__
+        return (
+            name == "random"
+            or name.startswith("numpy.random")
+            or (name == "numpy" and "random" in names)
+        )
+    module = getattr(value, "__module__", None) or ""
+    owner = getattr(value, "__self__", None)  # random.random, np.random.normal: bound methods
+    return (
+        isinstance(value, _GENERATORS)
+        or isinstance(owner, _GENERATORS)
+        or module == "random"
+        or module.startswith("numpy.random")
+    )
+
+
+# numpy's functions that read an array passed whole in C, with no hook a ``_Watched`` sees:
+# not dispatched through __array_function__, and making a plain array of a subclass.
+_OPAQUE = frozenset(
+    map(id, (np.asarray, np.array, np.ascontiguousarray, np.asfortranarray, np.frombuffer))
+)
+
+
+def _opaque(value, names: frozenset) -> bool:
+    return id(value) in _OPAQUE
+
+
+def _reaches(space: dict, names: frozenset, seen: set, hit: Callable) -> bool:
+    """Whether code looking up ``names`` in ``space``, or code it calls, reaches a ``hit``."""
+    for name in names:
+        value = space.get(name)
+        module = isinstance(value, types.ModuleType)
+        key = (id(value), names) if module else id(value)  # as _parallel walks them
+        if value is None or key in seen:
+            continue
+        seen.add(key)
+        if hit(value, names):
+            return True
+        inner = value.py_func if isinstance(value, CPUDispatcher) else value
+        if isinstance(inner, types.FunctionType):
+            if _reaches(inner.__globals__, frozenset(_names(inner.__code__)), seen, hit):
+                return True
+        elif module and _reaches(vars(value), names, seen, hit):
+            return True
+    return False
+
+
+def _step_reaches(step: Step, hit: Callable) -> bool:
+    if step.parts:
+        return any(_step_reaches(part, hit) for part in step.parts)
+    return _reaches(step.one.__globals__, frozenset(_names(step.one.__code__)), set(), hit)
+
+
+def draws_globally(step: Step) -> bool:
+    """Whether the step, or a function it calls, draws from Python's or numpy's generators.
+
+    Its replay can't be trusted to take the branches the run took (``replay``).
+    """
+    return _step_reaches(step, _generator)
+
+
+def reads_opaquely(step: Step) -> bool:
+    """Whether the step, or a function it calls, may read an array whole where no
+    ``_Watched`` hook sees it (``np.asarray``, ``np.array``: ``_OPAQUE``)."""
+    return _step_reaches(step, _opaque)
+
+
 def _passed(step: Step) -> list:
     """The loop's parameters after the count: what the step reads, then run's arguments.
 
@@ -945,32 +1020,52 @@ def _copy(value):
     return value.copy() if isinstance(value, np.ndarray) else value
 
 
+# The ndarray members that read every cell, or hand out its memory, past __getitem__ and
+# numpy's function and ufunc hooks: the replay logs each as a read of the whole array.
+_WHOLE = frozenset(
+    ("flat", "item", "tolist", "tobytes", "nonzero", "searchsorted", "sort", "partition")
+    + ("data", "ctypes", "view", "base", "__array__")
+)
+
+
 class _Watched(np.ndarray):
     """A copy that the replay of an agent the run marked ``WROTE`` reads through.
 
     A read of a cell the replay hasn't written itself is put in ``log``: the run may have
     written that cell before its error, and the replay would then not read what the run
-    read. ``x[i] += 1`` reads, then writes. A numpy function or ufunc given the array, or a
-    view of it made by a method (``x.T``), reads every cell. What a read returns is a plain
-    array, which is read freely.
+    read. ``x[i] += 1`` reads, then writes. A numpy function or ufunc given the array, a
+    member in ``_WHOLE`` (``x.item(i)``, ``x.sort()``), the array as another's index
+    (``y[x]``, ``y`` watched too), or an array made from it by a method (``x.T``,
+    ``x.copy()``) reads every cell. An array made from it is a ``_Watched`` with ``mine``
+    None, read freely, as is what a read returns: a plain array or a scalar. An array the
+    run didn't write is watched too (``mine`` all True), only so that its index is seen.
+    numpy's own C code reading the buffer isn't seen: ``y[x]`` with ``y`` an array of the
+    step's own, or the array passed whole to an ``@njit`` function.
     """
 
-    mine: np.ndarray | None  # the cells the replay wrote; None for a view of one
+    mine: np.ndarray | None  # the cells the replay wrote; None for an array made from one
     log: list
 
     def __array_finalize__(self, obj):
         self.mine, self.log = None, getattr(obj, "log", [])
-        if getattr(obj, "mine", None) is not None:
+        if isinstance(obj, _Watched):
             _plain(obj)
 
+    def __getattribute__(self, name):
+        if name in _WHOLE:
+            _plain(self)
+        return super().__getattribute__(name)
+
     def __getitem__(self, index):
-        got = self.view(np.ndarray)[index]
+        index = _plain(index)  # an array as an index: read whole
+        got = np.ndarray.view(self, np.ndarray)[index]
         if self.mine is not None and not self.mine[index].all():
             self.log.append(index)
         return got
 
     def __setitem__(self, index, value):
-        self.view(np.ndarray)[index] = value
+        index = _plain(index)
+        np.ndarray.view(self, np.ndarray)[index] = _plain(value)
         if self.mine is not None:
             self.mine[index] = True
 
@@ -983,24 +1078,31 @@ class _Watched(np.ndarray):
 
 
 def _plain(value):
-    """``value`` with every ``_Watched`` array in it plain, each logged as read whole."""
+    """``value`` with every ``_Watched`` array in it plain, each logged as read whole.
+
+    An array made from a watched one (``mine`` None) isn't logged: making it was.
+    """
     if isinstance(value, _Watched):
-        if value.mine is None or not value.mine.all():
+        if value.mine is not None and not value.mine.all():
             value.log.append(...)
-        return value.view(np.ndarray)
+        return np.ndarray.view(value, np.ndarray)  # past __getattribute__
     if isinstance(value, (tuple, list)):
         return type(value)(_plain(v) for v in value)
     return value
 
 
-def _watched(value, log: list):
-    """``value``'s arrays, inside tuples too, read through ``_Watched`` with ``log``."""
+def _watched(value, log: list, tainted: bool):
+    """``value``'s arrays, inside tuples too, read through ``_Watched`` with ``log``.
+
+    Each read of a ``tainted`` array's cell is logged until the replay writes it; another
+    array's never are.
+    """
     if isinstance(value, tuple):
-        return tuple(_watched(v, log) for v in value)
+        return tuple(_watched(v, log, tainted) for v in value)
     if not isinstance(value, np.ndarray):
         return value
     out = value.view(_Watched)
-    out.mine, out.log = np.zeros(value.shape, np.bool_), log
+    out.mine, out.log = np.full(value.shape, not tainted), log
     return out
 
 
@@ -1011,7 +1113,7 @@ def replay(
     args: tuple,
     want: Exception | None = None,
     done: np.ndarray | None = None,
-) -> tuple[Exception | None, Exception | None]:
+) -> Exception | None:
     """The step as plain Python, agent by agent, on copies: what the first failing one raised.
 
     The compiled step names no line when it fails while it runs; this finds it. Nothing
@@ -1026,8 +1128,22 @@ def replay(
     so its replay starts from where the run left it, not from where it started. Its error
     counts only if the replay read none of the cells the run may have written
     (``Step.taints``) before writing it itself: then it read what the run read, and met
-    the same line. Otherwise it is passed over: with no other error no line is said, and
-    the first such error is given apart, whose kind can be said.
+    the same line. Otherwise it is passed over, whether its replay raised or not.
+
+    Where the run started an agent, those it never started aren't replayed: the run's error
+    is one of the started ones' (on all cores each of them failed in the run), and an agent
+    the run never reached would name a line the run never ran. So an agent passed over, cut
+    short by an error only Python raises, or raising nothing it wants, leaves no line.
+
+    A step that draws from Python's or numpy's generators (``random.random()``,
+    ``np.random``; ``draws_globally``) isn't replayed: compiled, it drew other numbers.
+    An agent the run marked ``WROTE`` is passed over when its taint holds an argument of
+    run's and the step reaches ``np.asarray``, ``np.array`` or the like
+    (``reads_opaquely``), which read an array whole in C, past every hook.
+    What the replay can't see: a write through another name (``p = self.pos; p[0] = 1``,
+    ``np.copyto``, ``out=``) or in a helper, which sets no mark, and a read numpy or
+    numba makes in C (an ``@njit`` helper given the array, ``y[x]`` with ``y`` the step's
+    own; ``_Watched``).
 
     Args:
         step: The rewritten step.
@@ -1042,37 +1158,40 @@ def replay(
 
     Returns:
         The error, with its traceback; else the first error only Python raises; or None.
-        Then the first error of an agent passed over for reading what the run may have
-        written, or None.
     """
     arrays = [_copy(a) for a in arrays]
     args = _copy(args)
     marks = (np.zeros_like(done),) if step.stored and done is not None else ()  # its own
     names = step.passed[len(marks) :]  # what each of arrays and args is
     states = random.getstate(), np.random.get_state()
-    hint = guess = None  # the first error only Python raises; the first passed over
+    hint = None  # the first error only Python raises
+    started = done is not None and bool(((done != 0) & (done != FINISHED)).any())
     try:
+        if draws_globally(step):  # beartype may draw as it checks: inside the try
+            return None
+        opaque = set(names[len(arrays) :]) if reads_opaquely(step) else set()  # run's args
         for row in range(rows) if isinstance(rows, int) else rows:
             mark = 0 if done is None else int(done[row])
+            if started and mark == 0:  # never started: it may name a line the run never ran
+                continue
             log: list = []  # what the replay read that the run may have written
             given = [*arrays, *args]
             if mark >= WROTE:
                 k = mark - WROTE - 1
                 taint = step.taints[k] if 0 <= k < len(step.taints) else step.stored
-                given = [_watched(v, log) if name in taint else v
+                given = [_watched(v, log, name in taint)
                          for name, v in zip(names, given, strict=True)]  # fmt: skip
+                if not opaque.isdisjoint(taint):  # np.asarray(arg) would read it unseen
+                    log.append(...)
             try:
                 step.one(int(row), *marks, *given)
             except Exception as error:
-                only = _checks.python_only(error)
                 wanted = want is None or (type(error) is type(want) and str(error) == str(want))
-                if log:  # it may not have read what the run read: its kind, never its line
-                    guess = guess or (error if wanted and not only else None)
-                elif only:
+                if not log and _checks.python_only(error):
                     hint = hint or error
-                elif wanted:
-                    return error, guess
-        return hint, guess
+                elif not log and wanted:  # with log, it may not have read what the run read
+                    return error
+        return hint
     finally:
         random.setstate(states[0])
         np.random.set_state(states[1])

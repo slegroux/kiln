@@ -50,6 +50,9 @@ DONE = "_kiln_done"  # (n,) int8: each agent's marks, which the loop sets (_comp
 # array passed to run: the agent's row may no longer be as the run found it, which the
 # replay that finds an error's line checks (_compile.replay). WROTE says the step may have
 # written any of them; WROTE + 1 + k, that the last mark it set was the k-th (Step.taints).
+# No mark is set inside a loop, only before it: a field a loop stores into counts as
+# written from there to the end of the step, so a later error whose replay reads it is
+# said without its line.
 WROTE = 3
 # The closure variables a tree's leaf returns through: its status, or a condition's bool,
 # checked (_tree.status, _tree.test) and turned into 0, 1 or 2.
@@ -652,7 +655,11 @@ def _mark(body: list, tables: set, units: list, marked: bool, numbered: bool) ->
             mark = ast.copy_location(ast.Assign([mine], ast.Constant(value)), line)
             stores = [n for n in ast.walk(line) if isinstance(n, ast.Subscript)
                       and isinstance(n.ctx, ast.Store)]  # fmt: skip
-            once = isinstance(line, (ast.Assign, ast.AugAssign, ast.AnnAssign)) and len(stores) == 1
+            once = (  # not `a[i] = b, c = v`, whose second target may raise after a[i] stored
+                isinstance(line, (ast.Assign, ast.AugAssign, ast.AnnAssign))
+                and len(getattr(line, "targets", [line])) == 1
+                and len(stores) == 1
+            )
             out += [line, mark] if once else [mark, line]
             ast.fix_missing_locations(mark)
             units.append((names, k if value > WROTE else None))
