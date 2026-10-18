@@ -590,6 +590,7 @@ class Plain(agents.Agent):
         self.u += dt
 
 
+@pytest.mark.kiln_messages
 @pytest.mark.parametrize("kind", [NoRng, Plain])
 @pytest.mark.parametrize(
     "rng",

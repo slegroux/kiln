@@ -64,6 +64,7 @@ def test_knobs_returns_one_parameter_per_knob_keyed_by_path():
     assert row.parameters() == (app.a, app.b, app.c) and row.height == 70
 
 
+@pytest.mark.kiln_messages
 def test_the_api_validates():
     class Make(kiln.App):
         def setup(self):

@@ -356,6 +356,7 @@ def test_volume_is_clamped_and_does_not_blank_the_analysis():
         kiln.master.volume = 1.0
 
 
+@pytest.mark.kiln_messages
 def test_bands_must_be_an_int():
     with raises_bad_type(ValueError, match="bands", param="bands"):
         kiln.master.spectrum(8.5)

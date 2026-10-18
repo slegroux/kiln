@@ -351,6 +351,7 @@ def test_the_panel_stays_inside_the_segment_budget_with_and_without_a_tip(
     assert len(kinds[-1]) <= 4  # the tooltip adds its own two
 
 
+@pytest.mark.kiln_messages
 def test_bad_arguments_raise():
     class Bad(kiln.App):
         def setup(self):

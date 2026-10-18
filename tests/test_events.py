@@ -328,6 +328,7 @@ def test_bad_simulated_event_raises():
         MouseMove(1)  # typed events validate arity when constructed
 
 
+@pytest.mark.kiln_messages
 def test_the_old_event_tuples_are_refused():
     # ``(frame, name, *args)`` went in 0.2.0: the typed events are the one form
     olds = ([(0, "mouse_move", 5, 6)], [(0, "mouse_press")], [(1, "key_press", 27)])

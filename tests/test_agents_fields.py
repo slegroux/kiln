@@ -25,6 +25,7 @@ def test_a_field_starts_empty_and_names_its_cells():
     assert "8x4 over 80x20" in repr(food)
 
 
+@pytest.mark.kiln_messages
 @pytest.mark.parametrize(
     "args, kwargs, match",
     [
@@ -619,6 +620,7 @@ def test_follow_steers_along_the_wakes_too():
     np.testing.assert_allclose(agents.follow(pop, flow, 10.0), [[0.0, 5.0]])
 
 
+@pytest.mark.kiln_messages
 def test_stir_drag_and_wake_rates_are_checked():
     flow = agents.FlowField((4, 4), extent=(4.0, 4.0))
     pos = np.ones((3, 2))
@@ -763,6 +765,7 @@ def test_a_current_keeps_its_own_clock_or_the_time_given():
     assert (fresh.vectors == (1.0, 0.0)).all()
 
 
+@pytest.mark.kiln_messages
 def test_a_current_checks_its_settings_and_step_its_time():
     flow = agents.FlowField((4, 4), (400.0, 400.0))
     for bad, match in [
@@ -870,6 +873,7 @@ def test_advect_loads_numba_at_the_first_step_with_a_flow_only():
     subprocess.run([sys.executable, "-c", code], check=True)
 
 
+@pytest.mark.kiln_messages
 def test_advect_comes_before_decay_and_needs_a_flow_field():
     flow = agents.FlowField((4, 1), (4.0, 1.0))
     flow.vectors[:] = (1.0, 0.0)
@@ -899,6 +903,7 @@ def test_advect_comes_before_decay_and_needs_a_flow_field():
 # Fields with channels.
 
 
+@pytest.mark.kiln_messages
 def test_a_field_with_channels_holds_one_amount_per_channel():
     paint = agents.Field((8, 4), extent=(80.0, 20.0), channels=3)
     assert paint.channels == 3 and paint.values.shape == (8, 4, 3)

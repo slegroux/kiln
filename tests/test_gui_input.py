@@ -897,6 +897,7 @@ def test_a_gui_needs_a_running_app():
         kiln.Gui()
 
 
+@pytest.mark.kiln_messages
 def test_slider_kinds_and_bad_ranges():
     out = {}
 

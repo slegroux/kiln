@@ -1229,6 +1229,7 @@ def test_a_class_with_neither_step_nor_tree_says_so():
         Idle.run(Idle.population(2))
 
 
+@pytest.mark.kiln_messages
 def test_run_still_checks_its_population(one_core):
     with raises_bad_type(TypeError, match="Drone.run takes the agents", param="pop"):
         Drone.run(np.zeros(3), 0.1)
@@ -1877,6 +1878,7 @@ def test_overlay_of_a_lone_leaf_an_empty_population_and_before_the_first_run(one
     assert view.counts.tolist() == [[0, 0, 2]]
 
 
+@pytest.mark.kiln_messages
 def test_overlay_of_a_class_without_a_tree_or_of_no_population_is_refused():
     with pytest.raises(TypeError, match="Swimmer has no tree to view"):
         Swimmer.tree_view(Swimmer.population(2))

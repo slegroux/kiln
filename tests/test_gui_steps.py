@@ -170,6 +170,7 @@ def test_a_preset_round_trips(tmp_path):
     assert app.grid.patterns["kick"] == PATTERN and app.grid.kind == "grid"
 
 
+@pytest.mark.kiln_messages
 def test_steps_checks_its_arguments():
     class Check(kiln.App):
         def setup(self):

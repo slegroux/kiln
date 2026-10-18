@@ -119,6 +119,7 @@ def test_a_range_keeps_low_first_and_inside_its_bounds():
     assert r._to_json() == [4.0, 4.0]
 
 
+@pytest.mark.kiln_messages
 def test_the_api_validates_and_keys_by_path():
     class Make(kiln.App):
         def setup(self):

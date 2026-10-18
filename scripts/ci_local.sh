@@ -4,8 +4,9 @@
 # GitHub Actions stopped running when the repo went private (2026-10-16: the free plan's
 # minutes ran out), so this is the merge gate instead. It repeats what the three workflows
 # check, step for step:
-#   ci.yml              ruff, pyright, the GL-free tests (type-checked, then unchecked), the
-#                       API map, the Python version and the build, on Python 3.11 and 3.13
+#   ci.yml              ruff, pyright, the GL-free tests (type-checked on 3.13; on 3.11 all
+#                       collected, the `kiln_messages` ones run unchecked), the API map, the
+#                       Python version and the build, on Python 3.11 and 3.13
 #   ci-agents-slow.yml  the slow agent-class tests, on Python 3.13
 #   docs.yml            the API reference, every page rendered from its frozen output, the
 #                       gallery tests
@@ -100,12 +101,13 @@ print "local CI for $short in $work (logs: $logs)"
 git -C "$root" worktree add --detach --quiet "$work" "$sha"
 cd "$work"
 
-# ci.yml. One environment per Python, side by side, so neither re-syncs the other. Each
-# Python runs the GL-free tests once, in one of the two modes: type-checked on 3.13, and
-# unchecked on 3.11, which is how sketches run and the only way Kiln's own messages for a
-# wrong type are reached. Together they cover both Pythons and both modes. The tests run in
-# $workers processes, a file to each (so tests that share a module's state stay together),
-# except the `perf` timing guards, which run alone after them.
+# ci.yml. One environment per Python, side by side, so neither re-syncs the other. 3.13 runs
+# the GL-free tests type-checked, in $workers processes, a file to each (so tests that share a
+# module's state stay together). 3.11 runs them unchecked, which is how sketches run and the
+# only way Kiln's own messages for a wrong type are reached; but only the tests marked
+# `kiln_messages` mean something there, so 3.11 collects the whole selection (every test file
+# imports and parametrizes on 3.11) and runs just those. The `perf` timing guards run alone
+# after, on both.
 ci="not gpu and not audio and not slow"
 if (( tests )); then
   for py in 3.13 3.11; do
@@ -126,8 +128,15 @@ if (( tests )); then
     else
       mode=(unchecked env KILN_TYPECHECK=0)
     fi
-    step "tests-${mode[1]}-$py" "${(@)mode[2,-1]}" uv run --no-sync pytest -q \
-      -m "$ci and not perf" -n "$workers" --dist loadfile
+    if [[ $py == 3.13 ]]; then
+      step "tests-${mode[1]}-$py" "${(@)mode[2,-1]}" uv run --no-sync pytest -q \
+        -m "$ci and not perf" -n "$workers" --dist loadfile
+    else
+      step "collect-$py" "${(@)mode[2,-1]}" uv run --no-sync pytest -q --collect-only \
+        -m "$ci and not perf"
+      step "tests-${mode[1]}-$py" "${(@)mode[2,-1]}" uv run --no-sync pytest -q \
+        -m "$ci and not perf and kiln_messages" -n "$workers" --dist loadfile
+    fi
     step "perf-$py" "${(@)mode[2,-1]}" uv run --no-sync pytest -q -m "$ci and perf"
   done
   step build uv build --wheel --out-dir "$work/dist"

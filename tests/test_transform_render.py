@@ -271,6 +271,7 @@ def test_style_rejects_an_unknown_setting():
     render(draw)
 
 
+@pytest.mark.kiln_messages
 def test_style_rejects_a_non_style():
     def draw():
         with raises_bad_type(TypeError, match="Style or None", param="s"):

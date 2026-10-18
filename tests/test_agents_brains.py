@@ -223,6 +223,7 @@ def test_rays_read_one_block_per_kind_then_per_field_and_never_see_their_own_bod
     assert hunter.shape == (1, 1)
 
 
+@pytest.mark.kiln_messages
 def test_a_field_tip_past_the_world_follows_the_fields_edge():
     pop = agents.Population(1, pos=[(95.0, 50.0)], vel=[(1.0, 0.0)])
     field = agents.Field((10, 10), (100, 100))
@@ -236,6 +237,7 @@ def test_a_field_tip_past_the_world_follows_the_fields_edge():
         agents.rays(pop, 1, 0.1, 30.0, fields=(flow,))
 
 
+@pytest.mark.kiln_messages
 def test_an_agent_inside_a_body_reads_one_and_rays_check_their_arguments():
     pop, radii = one_seer((1.0, 0.0), 5.0, heading=(-1.0, 0.0))
     assert agents.rays(pop, 3, np.pi, 50.0, kinds=("food",), radii=radii)[0].tolist() == [1, 1, 1]

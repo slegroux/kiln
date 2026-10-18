@@ -297,6 +297,7 @@ def test_flat_matrix_values_are_glsl_column_order_and_reads_give_them_back():
     assert np.allclose(m3, np.ravel(M3.T)) and v2 == (0.25, 0.5) and b1 is True and which == 11
 
 
+@pytest.mark.kiln_messages
 def test_bad_uniform_values_raise_clear_errors():
     def setup(app):
         s = kiln.Shader(PROBE)
@@ -507,6 +508,7 @@ def test_a_glsl_error_raises_shader_error_naming_the_users_line():
     assert str(e).startswith("Your material doesn't compile:\n  line 3:")
 
 
+@pytest.mark.kiln_messages
 def test_a_material_without_shade_or_with_unsupported_samplers_is_refused():
     with pytest.raises(kiln.ShaderError, match="defines no shade"):
         kiln.Shader("vec4 colour(Material m) { return m.color; }")

@@ -187,6 +187,7 @@ def test_an_old_id_releases_nothing_after_the_note_restarted():
     assert held(synth) == [440.0]
 
 
+@pytest.mark.kiln_messages
 def test_polyphony_is_validated_and_settable():
     synth = kiln.Synth(polyphony=4)
     assert synth.polyphony == 4

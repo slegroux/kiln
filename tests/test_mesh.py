@@ -68,6 +68,7 @@ def test_primitive_mode_values_are_their_lower_case_names():
     assert kiln.PrimitiveMode.POINTS.name == "POINTS"
 
 
+@pytest.mark.kiln_messages
 def test_non_integer_indices_raise():
     with pytest.raises(TypeError, match="integers"):
         kiln.Mesh(indices=[0.7, 1.9])

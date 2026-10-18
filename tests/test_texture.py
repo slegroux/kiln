@@ -210,6 +210,7 @@ def test_nearest_magnifies_a_checker_into_hard_blocks_and_linear_blurs_it():
     assert np.abs(nearest - linear).max() > 100
 
 
+@pytest.mark.kiln_messages
 def test_filters_take_enum_members_or_names_and_reject_unknown_ones():
     def setup(app):
         texture = kiln.Texture(4, 4)

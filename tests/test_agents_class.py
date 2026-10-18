@@ -700,6 +700,7 @@ def test_a_step_takes_slices_of_a_two_axis_field(kind):
     assert pop.vel.tolist() == [[20.0, 20.0], [60.0, 40.0]]
 
 
+@pytest.mark.kiln_messages
 def test_run_names_what_is_wrong_with_its_inputs():
     pop = Forager.population(3)
     with raises_bad_type(

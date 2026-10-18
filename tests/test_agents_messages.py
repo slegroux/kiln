@@ -318,6 +318,7 @@ def test_a_message_radius_past_the_sensed_one_warns_once_per_instance():
 # --- errors
 
 
+@pytest.mark.kiln_messages
 def test_bad_sends_name_the_problem():
     pop, msgs = make(payload={"pitch": float})
     with pytest.raises(ValueError, match="not a topic"):

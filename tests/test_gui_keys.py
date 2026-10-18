@@ -335,6 +335,7 @@ def test_the_keys_hold_no_parameter_and_are_not_saved(tmp_path):
     assert tmp_path.joinpath("p.json").read_text().strip() in ("{}", "{\n}")
 
 
+@pytest.mark.kiln_messages
 def test_arguments_are_checked():
     gui = {}
 
