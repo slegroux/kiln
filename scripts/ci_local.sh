@@ -11,7 +11,7 @@
 #   docs.yml            the API reference, every page rendered from its frozen output, the
 #                       gallery tests
 # What CI adds over a run in your own checkout is a clean one: the commit is checked out
-# into a throwaway worktree, so an untracked or uncommitted file can't make it pass, and
+# into a checkout reset to it (untracked files removed), so nothing uncommitted can make it pass, and
 # every environment is installed from uv.lock (`uv sync --locked`), which also fails when the
 # lock is out of date. A docs page whose .qmd changed without a local re-render is re-run by
 # Quarto; GitHub's runners can't open a window, so CI failed there. This Mac can, so instead
@@ -29,7 +29,7 @@
 #
 # It prints one line per step and `LOCAL CI PASSED <sha>` at the end, and exits nonzero on
 # the first failure, naming the step and its log. Logs stay in $KILN_CI_LOGS (default
-# ~/.cache/kiln-ci/<sha>), the throwaway worktree is removed on exit.
+# ~/.cache/kiln-ci/<sha>); the checkout stays at ~/.cache/kiln-ci/checkout for the next run.
 set -euo pipefail
 
 self=$0
@@ -65,12 +65,19 @@ sha=$(git -C "$root" rev-parse --verify "$rev^{commit}")
 short=${sha[1,7]}
 logs=${KILN_CI_LOGS:-$HOME/.cache/kiln-ci}/$short
 mkdir -p "$logs"
-work=$(mktemp -d "${TMPDIR:-/tmp}/kiln-ci-$short.XXXXXX")
-
-cleanup() {
-  git -C "$root" worktree remove --force "$work" 2>/dev/null || rm -rf "$work"
-}
-trap cleanup EXIT
+# One checkout, kept at a fixed path and reset to the commit each run, not a new one per run:
+# numba keys its caches on a source file's path and modification time, so a fresh checkout
+# compiles everything cold (about 20 s per pytest call, more for the agent classes). `git
+# checkout` rewrites only the files that differ, and `git clean` removes everything untracked
+# but the environments, which `uv sync --locked` puts back exactly. One run at a time: a lock.
+cache=${KILN_CI_LOGS:-$HOME/.cache/kiln-ci}
+work=$cache/checkout
+lock=$cache/lock
+if ! mkdir "$lock" 2>/dev/null; then
+  print -u2 "another local CI run holds $lock (if none is running, remove it)"
+  exit 1
+fi
+trap 'rm -rf "$lock"' EXIT
 
 if [[ -n $(git -C "$root" status --porcelain) && $rev == HEAD ]]; then
   print "note: uncommitted changes in $root are not tested; only commit $short is"
@@ -98,8 +105,17 @@ step() {  # name, command...: runs one step, quietly, logging to $logs/<name>.lo
 }
 
 print "local CI for $short in $work (logs: $logs)"
-git -C "$root" worktree add --detach --quiet "$work" "$sha"
+if git -C "$work" rev-parse --git-dir >/dev/null 2>&1; then
+  git -C "$work" checkout --detach --force --quiet "$sha"
+  git -C "$work" clean -ffdxq -e '/.venv-*'
+else
+  rm -rf "$work"
+  git -C "$root" worktree prune
+  git -C "$root" worktree add --detach --quiet "$work" "$sha"
+fi
 cd "$work"
+[[ $(git rev-parse HEAD) == "$sha" && -z $(git status --porcelain) ]] || {
+  print -u2 "the checkout at $work isn't a clean $short"; exit 1; }
 
 # ci.yml. One environment per Python, side by side, so neither re-syncs the other. 3.13 runs
 # the GL-free tests type-checked, in $workers processes, a file to each (so tests that share a
@@ -111,7 +127,7 @@ cd "$work"
 ci="not gpu and not audio and not slow"
 if (( tests )); then
   for py in 3.13 3.11; do
-    # Numba's caches outlive the throwaway worktree, one per Python: a cold cache costs every
+    # Numba's caches outlive the run, one per Python: a cold cache costs every
     # gate about 2 minutes of compiling. A cache built from other sources is never used, as
     # numba keys it on the source file and Kiln on its layout stamp.
     export UV_PYTHON=$py UV_PROJECT_ENVIRONMENT="$work/.venv-$py" \

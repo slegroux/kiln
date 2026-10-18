@@ -353,7 +353,7 @@ The pixel tests open a hidden OpenGL window, so they need a macOS GUI session.
 
 ### Before a merge: local CI
 
-`scripts/ci_local.sh` is the merge gate. It checks the exact commit in a throwaway checkout and
+`scripts/ci_local.sh` is the merge gate. It checks the exact commit in a clean checkout (reset to it, untracked files removed) and
 installs every environment from `uv.lock`. It runs what the GitHub workflows run:
 - ruff, pyright and the GL-free tests, type-checked on Python 3.13; on 3.11 every test is
   collected (it imports) and the ones marked `kiln_messages`, which assert Kiln's own messages
