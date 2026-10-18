@@ -422,6 +422,7 @@ def test_the_device_list_leaves_out_screens_and_microphones(monkeypatch):
 def test_a_hung_camera_open_does_not_block_the_device_list(monkeypatch):
     import av
 
+    monkeypatch.delenv("KILN_CAMERA", raising=False)  # conftest's "none" would list nothing
     release = threading.Event()
     inside = threading.Event()
 
