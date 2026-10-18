@@ -298,7 +298,7 @@ class Field(_Grid):
         self.regrowth = regrowth
         self._values = np.zeros(self.shape if channels == 1 else (*self.shape, self._channels))
         self._spare: np.ndarray | None = None  # what a step with a flow carries from
-        self._images: list | None = None  # two, drawn in turn
+        self._image = None  # the Image it draws, made at the first draw
         self._pixels: np.ndarray | None = None
 
     @staticmethod
@@ -607,10 +607,9 @@ class Field(_Grid):
         under it (``Blend.ADD``, whatever the blend mode; the blend mode is as it was
         afterwards), so empty cells leave the scene as it is. ``kiln.tint`` dims it.
 
-        It uploads the cells, as 8-bit pixels, at every call, to one of two textures in
-        turn, and so doesn't wait for the GPU to finish the last frame's draw of the
-        field before writing this one's. Draw it once a frame: a second draw in the same
-        frame, or a GPU more than a frame behind, can still make it wait.
+        It uploads the cells, as 8-bit pixels, at every call. The picture takes turns
+        between several GPU images (see ``Texture.upload``), so an upload doesn't wait for
+        the GPU to finish the last frames' draws of the field.
 
         It draws as ``Image.draw`` does: ``(x, y)`` is the top-left corner, or the
         centre after ``rect_mode(RectMode.CENTER)``, and the current transform
@@ -656,10 +655,9 @@ class Field(_Grid):
             amount = np.maximum(self._values.transpose(1, 0, 2), 0.0)
             light = -np.expm1(amount * (-1.0 / scale))
             pixels[..., :3] = np.rint(light * 255.0)  # rounded: faint paint fades, not cut
-        if self._images is None:
-            self._images = [Image(), Image()]
-        self._images.reverse()  # the other texture than the last draw's
-        image = self._images[0]
+        if self._image is None:
+            self._image = Image()
+        image = self._image
         image.pixels = pixels
         size = (self.extent[0] if w is None else w, self.extent[1] if h is None else h)
         if self._channels == 1:

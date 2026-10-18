@@ -1046,7 +1046,7 @@ def test_a_colour_field_scale_must_be_above_0():
             paint.draw(scale=scale)
 
 
-def test_successive_draws_upload_into_two_images_in_turn(monkeypatch):
+def test_successive_draws_upload_into_one_image(monkeypatch):
     from kiln.graphics.image import Image
 
     drawn = []  # (image, its pixels) at each draw, without a window
@@ -1059,19 +1059,39 @@ def test_successive_draws_upload_into_two_images_in_turn(monkeypatch):
             field.values[:] = k
             field.draw()
         images = [image for image, _ in drawn]
-        assert images[0] is images[2] and images[1] is images[3] and images[0] is not images[1]
+        assert all(image is images[0] for image in images)
         levels = [int(pixels[0, 0, -1 if channels == 1 else 0]) for _, pixels in drawn]
         assert levels == sorted(levels) and len(set(levels)) == 4  # each its frame's cells
 
 
 @pytest.mark.gpu
+def test_a_field_drawn_every_frame_holds_one_image_and_its_spares():
+    from kiln.graphics.texture import _SPARES
+
+    held = []
+
+    class Scene(kiln.App):
+        def setup(self):
+            self.paint = agents.Field((8, 8), (64.0, 64.0))
+
+        def draw(self):
+            self.paint.values[:] += 0.1
+            self.paint.draw()
+            held.append(1 + len(self.paint._image._texture._spares))
+
+    render_frames(Scene(), frames=10, size=(64, 64))
+    assert held[-1] == 1 + _SPARES
+
+
+@pytest.mark.gpu
 @pytest.mark.perf
 @pytest.mark.gpu_heavy
-def test_a_field_drawn_every_frame_does_not_wait_for_the_gpu_as_one_texture_does():
+def test_a_field_drawn_every_frame_does_not_wait_for_the_gpu_as_one_texture_does(monkeypatch):
     """The paint is drawn first, as a background, then a heavy draw on top, at 60 fps. Once
-    more with a single texture as the control: uploading into the texture the GPU is still
-    drawing from waits for that work. Skipped where the control doesn't wait (a GPU that
-    finishes the heavy draw well within a frame)."""
+    more with the texture rotation off as the control: uploading into the texture the GPU is
+    still drawing from waits for that work. Skipped where the control doesn't wait (a GPU
+    that finishes the heavy draw well within a frame)."""
+    from kiln.graphics import texture as texture_module
 
     class Heavy(kiln.App):
         def __init__(self, one_texture):
@@ -1079,8 +1099,6 @@ def test_a_field_drawn_every_frame_does_not_wait_for_the_gpu_as_one_texture_does
 
         def setup(self):
             self.paint = agents.Field((320, 100), (1280.0, 800.0), channels=3)
-            if self.one_texture:
-                self.paint._images = [kiln.Image()] * 2
             self.discs = np.random.default_rng(13).uniform(0, [1280, 800], (3000, 2))
             self.took, self.frames, self.last = [], [], None
 
@@ -1101,7 +1119,10 @@ def test_a_field_drawn_every_frame_does_not_wait_for_the_gpu_as_one_texture_does
     took, frame = {}, {}
     for one in (True, False):
         scene = Heavy(one)
-        render_frames(scene, frames=180, size=(1280, 800), fps=60)
+        with monkeypatch.context() as patch:
+            if one:
+                patch.setattr(texture_module, "_DRAWN_FRAMES", -1)  # no rotation
+            render_frames(scene, frames=180, size=(1280, 800), fps=60)
         took[one] = np.median(scene.took[30:]) * 1e3
         frame[one] = np.median(scene.frames[30:]) * 1e3
     print(f"\nfield draw median: one texture {took[True]:.2f} ms, two {took[False]:.2f} ms")

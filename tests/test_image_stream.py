@@ -79,9 +79,11 @@ def upload_ms(images: int, cadence=CADENCES["every frame"]) -> tuple[float, floa
 
 @pytest.fixture(scope="module")
 def control():
-    """The update time with nothing to wait for: images taking turns, so the GPU is never
-    still reading the one written."""
-    return upload_ms(IMAGES)
+    """The update time with nothing to wait for: plain images taking turns (rotation off, so
+    its own cost is not in the baseline), so the GPU is never still reading the one written."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(texture_module, "_DRAWN_FRAMES", -1)
+        return upload_ms(IMAGES)
 
 
 @pytest.mark.slow
@@ -302,3 +304,58 @@ def test_a_streamed_texture_is_sampled_by_mesh_draws_inside_with():
 
     pixels = render_app(draw, setup=setup, frames=6, size=(8, 8))[0]
     assert int(pixels[4, 4, 0]) == 20 * 5 + 10
+
+
+def test_a_texture_sampled_only_by_a_shader_uniform_rotates_and_shows_the_latest_pixels():
+    sample = """
+    uniform sampler2D photo;
+    vec4 shade(Material m) {
+        return texture(photo, m.uv) * m.color;
+    }
+    """
+    held = []
+
+    def setup(app):
+        app.shader = kiln.Shader(sample)
+        app.texture = kiln.Texture()
+        app.texture.upload(solid(5))
+        app.shader["photo"] = app.texture
+
+    def draw(app):
+        app.texture.upload(solid(10 * _state.frame_num + 10))
+        with app.shader:
+            kiln.rect(0, 0, 16, 16)
+        held.append(1 + len(app.texture._spares))
+
+    frames = []
+    render_app(draw, setup=setup, frames=8, size=(16, 16), on_frame=frames.append)
+    assert held == [1, 2, 3, 3, 3, 3, 3, 3]
+    assert [int(frame[8, 8, 0]) for frame in frames] == [10 * n + 10 for n in range(8)]
+
+
+def test_a_texture_kept_across_two_windows_streams_in_each():
+    shared = kiln.Texture()
+    infos = []
+
+    def draw(app):
+        shared.upload(solid(_state.frame_num + 1))
+        shared.draw(0, 0)
+        if _state.frame_num == 5:
+            infos.append((1 + len(shared._spares), len(_state.renderer.streaming)))
+
+    for _ in range(2):  # the second window is a new renderer: the old images went with it
+        render_app(draw, frames=8)
+    assert infos == [(IMAGES, 1)] * 2
+    assert distinct_images(shared) == IMAGES
+
+
+def test_releasing_a_streamed_texture_takes_it_out_of_the_sweep():
+    def draw(app):
+        app.texture.upload(solid(_state.frame_num))
+        app.texture.draw(0, 0)
+        if _state.frame_num == 4:
+            app.texture.release()
+            app.tracked = len(_state.renderer.streaming)
+
+    _, app = render_app(draw, setup=lambda app: setattr(app, "texture", kiln.Texture()), frames=8)
+    assert app.tracked == 0

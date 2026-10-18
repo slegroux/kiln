@@ -20,7 +20,8 @@ _SKIP = object()
 # measured (a 300x100 image, the GPU two frames behind): with 2 images in turn the write
 # still waits about 1 ms, with 3 it costs 0.05 ms.
 _SPARES = 2
-# A texture drawn this many frames ago or fewer may still be read by the GPU.
+# A texture drawn this many frames ago or fewer may still be read by the GPU: a lag of 2
+# frames was measured, and one more is margin.
 _DRAWN_FRAMES = 3
 # Frames without an upload after which a streaming texture gives its spare images back.
 _IDLE_FRAMES = 8
@@ -236,7 +237,8 @@ class Texture:
         format: The TextureFormat.
     """
 
-    # The frame a draw last sampled the texture (set by Renderer2D.open_segment).
+    # The frame a draw last sampled the texture (set by Renderer2D.open_segment and
+    # Shader._segment_state).
     _drawn = None
 
     def __init__(
@@ -782,11 +784,11 @@ class Texture:
         if slot is None:
             return
         r = self._renderer
+        r.streaming.discard(self)  # pure Python: fine for a renderer that is not current
         if r is _state.renderer:  # otherwise the window closed and took the image with it
             if r.bound_texture is self:
                 r.bound_texture = None
             r.flush_if_used(self)
-            r.streaming.discard(self)
             r.textures.release(slot)
             for spare in self._spares:
                 r.textures.release(spare)
