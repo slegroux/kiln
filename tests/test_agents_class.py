@@ -2099,6 +2099,44 @@ def test_an_agent_cut_short_ends_the_replay_of_those_never_started(monkeypatch, 
         assert "math domain error as plain Python" in said
 
 
+@numba.njit
+def seed_numbas_random(seed):  # compiled, random.random() draws from numba's own generator
+    random.seed(seed)
+
+
+class DrawsThenOverreaches(agents.Agent):
+    y: float = 0.0
+    u: float = -1.0
+
+    def step(self, arr, bad):
+        u = random.random()  # numba's generator in the run, Python's in a replay
+        self.u = u
+        if self.id == bad and u < 0.5:
+            self.y = arr[20]
+        if self.id == bad and u >= 0.5:
+            self.y = arr[30]
+
+
+@pytest.mark.parametrize("cores", [False, True])
+def test_a_step_that_draws_from_pythons_random_gets_no_line(monkeypatch, cores):
+    # With these seeds, on one core, agent 7 drew under 0.5 and failed on arr[20]; a replay
+    # draws from Python's generator, over 0.5, and used to name arr[30], which never ran.
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
+    kind = DrawsThenOverreaches
+    pop = kind.population(6_000 if cores else 64)
+    states = random.getstate()
+    seed_numbas_random(1)
+    random.seed(1001)
+    try:
+        with pytest.raises(
+            Exception, match=r"\): an .*; run the class with debug=True to see"
+        ) as got:
+            kind.run(pop, np.zeros(3), 7)
+    finally:
+        random.setstate(states)
+    assert cores or (type(got.value) is IndexError and pop.u[7] < 0.5)  # the run took arr[20]
+
+
 class WritesThenOverreaches(agents.Agent):
     x: float = 0.0
     y: float = 0.0
@@ -3244,8 +3282,8 @@ class Treed(agents.Agent):
 
 class Oops(agents.Agent):
     def step(self, dt):
-        x = random.random()  # Python's own, in the replay: put back as it was
-        self.pos[2] = x
+        x = dt * 2.0
+        self.pos[2] = x  # its replay, which beartype may draw in: put back as it was
 """
 
 

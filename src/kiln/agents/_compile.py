@@ -287,6 +287,59 @@ def calls_parallel(step: Step) -> bool:
     return _parallel(step.one.__globals__, frozenset(_names(step.one.__code__)), set())
 
 
+# Python's and numpy's own generators: compiled, a step draws from numba's copy of them, so
+# its replay as plain Python draws other numbers. self.random() (_rng) draws the same in both.
+_GENERATORS = (random.Random, np.random.RandomState, np.random.Generator, np.random.BitGenerator)
+
+
+def _generator(value, names: frozenset) -> bool:
+    """Whether ``value``, looked up with ``names``, is one of those generators or draws from one."""
+    if isinstance(value, types.ModuleType):
+        name = value.__name__
+        return (
+            name == "random"
+            or name.startswith("numpy.random")
+            or (name == "numpy" and "random" in names)
+        )
+    module = getattr(value, "__module__", None) or ""
+    owner = getattr(value, "__self__", None)  # random.random, np.random.normal: bound methods
+    return (
+        isinstance(value, _GENERATORS)
+        or isinstance(owner, _GENERATORS)
+        or module == "random"
+        or module.startswith("numpy.random")
+    )
+
+
+def _draws(space: dict, names: frozenset, seen: set) -> bool:
+    for name in names:
+        value = space.get(name)
+        module = isinstance(value, types.ModuleType)
+        key = (id(value), names) if module else id(value)  # as _parallel walks them
+        if value is None or key in seen:
+            continue
+        seen.add(key)
+        if _generator(value, names):
+            return True
+        inner = value.py_func if isinstance(value, CPUDispatcher) else value
+        if isinstance(inner, types.FunctionType):
+            if _draws(inner.__globals__, frozenset(_names(inner.__code__)), seen):
+                return True
+        elif module and _draws(vars(value), names, seen):
+            return True
+    return False
+
+
+def draws_globally(step: Step) -> bool:
+    """Whether the step, or a function it calls, draws from Python's or numpy's generators.
+
+    Its replay can't be trusted to take the branches the run took (``replay``).
+    """
+    if step.parts:
+        return any(draws_globally(part) for part in step.parts)
+    return _draws(step.one.__globals__, frozenset(_names(step.one.__code__)), set())
+
+
 def _passed(step: Step) -> list:
     """The loop's parameters after the count: what the step reads, then run's arguments.
 
@@ -1060,6 +1113,13 @@ def replay(
     the run never reached would name a line the run never ran. So an agent passed over, cut
     short by an error only Python raises, or raising nothing it wants, leaves no line.
 
+    A step that draws from Python's or numpy's generators (``random.random()``,
+    ``np.random``; ``draws_globally``) isn't replayed: compiled, it drew other numbers.
+    What the replay can't see: a write through another name (``p = self.pos; p[0] = 1``,
+    ``np.copyto``, ``out=``) or in a helper, which sets no mark, and a read numpy or
+    numba makes in C (an ``@njit`` helper given the array, ``y[x]`` with ``y`` the step's
+    own; ``_Watched``).
+
     Args:
         step: The rewritten step.
         rows: The agents to run again: their rows (those the compiled run started and
@@ -1082,6 +1142,8 @@ def replay(
     hint = None  # the first error only Python raises
     started = done is not None and bool(((done != 0) & (done != FINISHED)).any())
     try:
+        if draws_globally(step):  # beartype may draw as it checks: inside the try
+            return None
         for row in range(rows) if isinstance(rows, int) else rows:
             mark = 0 if done is None else int(done[row])
             if started and mark == 0:  # never started: it may name a line the run never ran
