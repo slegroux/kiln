@@ -2069,6 +2069,36 @@ def test_an_agent_that_stored_nothing_before_its_error_gets_its_line(monkeypatch
     assert not isinstance(seen[0], IndexError) if cores else True
 
 
+class CutShortThenOverreaches(agents.Agent):
+    y: float = 0.0
+    z: float = 0.0
+
+    def step(self, arr, bad):
+        r = math.sqrt(self.id - bad - 0.5)  # agent bad: nan compiled, ValueError in Python
+        if self.id == bad:
+            self.y = arr[int(r != r) + 20]  # agent bad's error
+        if self.id > bad:
+            self.z = arr[self.id - bad + 30]  # the agents after it, which one core never runs
+
+
+@pytest.mark.parametrize("cores", [False, True])
+def test_an_agent_cut_short_ends_the_replay_of_those_never_started(monkeypatch, cores):
+    # Agent 7's replay stops at the square root, before its error. Agent 8, which the run
+    # never started, would name the last line, which one core never ran: only the square
+    # root is said, as where Python stopped. On all cores the threads' first agents, which
+    # the run started, did fail on the last line, and replay as they started.
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
+    kind = CutShortThenOverreaches
+    with pytest.raises(IndexError) as got:
+        kind.run(kind.population(6_000), np.zeros(3), 7)
+    said, last = str(got.value), "self.z = arr[self.id - bad + 30]"
+    if cores:
+        assert last in said and "index 31 " not in said  # not agent 8's
+    else:
+        assert last not in said and "arr[int(r != r) + 20]" not in said
+        assert "math domain error as plain Python" in said
+
+
 class WritesThenOverreaches(agents.Agent):
     x: float = 0.0
     y: float = 0.0

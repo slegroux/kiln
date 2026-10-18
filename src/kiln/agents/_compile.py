@@ -1053,11 +1053,12 @@ def replay(
     so its replay starts from where the run left it, not from where it started. Its error
     counts only if the replay read none of the cells the run may have written
     (``Step.taints``) before writing it itself: then it read what the run read, and met
-    the same line. Otherwise it is passed over, whether its replay raised or not, and the
-    agents the run never started are no longer replayed: the run's error may well be that
-    agent's, on a line its replay can't tell, and an agent the run never reached would
-    name a line the run never ran. Those the run started are still replayed: on all cores
-    each of them failed in the run.
+    the same line. Otherwise it is passed over, whether its replay raised or not.
+
+    Where the run started an agent, those it never started aren't replayed: the run's error
+    is one of the started ones' (on all cores each of them failed in the run), and an agent
+    the run never reached would name a line the run never ran. So an agent passed over, cut
+    short by an error only Python raises, or raising nothing it wants, leaves no line.
 
     Args:
         step: The rewritten step.
@@ -1079,11 +1080,11 @@ def replay(
     names = step.passed[len(marks) :]  # what each of arrays and args is
     states = random.getstate(), np.random.get_state()
     hint = None  # the first error only Python raises
-    over = False  # an agent was passed over: none the run never started is replayed
+    started = done is not None and bool(((done != 0) & (done != FINISHED)).any())
     try:
         for row in range(rows) if isinstance(rows, int) else rows:
             mark = 0 if done is None else int(done[row])
-            if over and mark == 0:  # never started: it may name a line the run never ran
+            if started and mark == 0:  # never started: it may name a line the run never ran
                 continue
             log: list = []  # what the replay read that the run may have written
             given = [*arrays, *args]
@@ -1100,7 +1101,6 @@ def replay(
                     hint = hint or error
                 elif not log and wanted:  # with log, it may not have read what the run read
                     return error
-            over = over or bool(log)  # raised or not, its run's error may be anywhere in it
         return hint
     finally:
         random.setstate(states[0])
