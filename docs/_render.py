@@ -284,6 +284,7 @@ class BlobCamera:
         grey += self.rng.integers(-2, 3, grey.shape)
         rgba = np.repeat(np.clip(grey, 0, 255).astype(np.uint8)[..., None], 4, axis=2)
         rgba[..., 3] = 255
+        rgba.flags.writeable = False
         return rgba
 
     @property
@@ -324,7 +325,7 @@ class BlobCamera:
 # Instruments made on a docs page never open the audio device.
 os.environ.setdefault("KILN_AUDIO", "offline")
 # ...and no real camera is opened.
-os.environ.setdefault("KILN_CAMERA", "none")
+os.environ["KILN_CAMERA"] = "none"
 
 _SOUND_MEDIA = Path("media")  # relative to the page: Quarto runs cells in its folder
 _sound = {"page": "sound", "count": 0, "clip": None}
