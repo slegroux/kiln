@@ -26,6 +26,7 @@ queue, whose pushes keep the GIL) and writes that synth's pitch bend, and it kee
 from a thread of its own. Inputs, outputs and clocks close when the App ends.
 """
 
+import os
 import threading
 import time
 from collections import deque
@@ -276,7 +277,8 @@ class _RtMidiOutPort:
             del midi_out
 
 
-# The backend in use; None until the first port is listed or opened. Tests put a fake here.
+# The backend in use; None until the first port is listed or opened. Tests put a fake here
+# (``kiln._midi_fake.install``), or ``KILN_MIDI_BACKEND=fake`` picks one with a few ports.
 _backend: _Backend | None = None
 # The open inputs, outputs and clocks, closed when an App ends.
 _open: set = set()
@@ -294,7 +296,12 @@ dropped = 0
 def _get_backend() -> _Backend:
     global _backend
     if _backend is None:
-        _backend = _RtMidiBackend()
+        if os.environ.get("KILN_MIDI_BACKEND") == "fake":
+            from kiln._midi_fake import FakeBackend
+
+            _backend = FakeBackend()
+        else:
+            _backend = _RtMidiBackend()
     return _backend
 
 

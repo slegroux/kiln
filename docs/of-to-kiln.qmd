@@ -504,6 +504,24 @@ behaviour differences below.
 | `ofSoundPlayer::setPan` | `kiln.Sample.pan` | -1 to 1, equal power, glided. |
 | `ofSoundPlayer::isPlaying` | `kiln.Sample.playing` | A property. |
 | none | `kiln.Sample.duration` | The file's length in seconds. |
+| `ofxMidiIn` | `kiln.MidiInput` | `MidiInput(name)` opens an input by name, or a unique part of it, and listens at once; closed when the App ends. The latest state is on it: `cc[n]` (0 to 1), `notes` (held, `{note: velocity}`), `bend`. Needs the midi extra (`pip install "kiln-gl[midi]"`). |
+| `ofxMidiIn::listInPorts`, `ofxMidiIn::getInPortList` | `kiln.midi.inputs` | `kiln.midi.inputs()` is the list of names. |
+| `ofxMidiOut::listOutPorts`, `ofxMidiOut::getOutPortList` | `kiln.midi.outputs` | `kiln.midi.outputs()` is the list of names. |
+| `ofxMidiIn::closePort` | `kiln.MidiInput.close` | |
+| `ofxMidiListener::newMidiMessage` | `App.midi_received` | `midi_received(message)` gets every message on the main thread, in order, before `update`; no listener to add. |
+| `ofxMidiMessage` | `kiln.MidiMessage` | `type` is a string (`"note_on"`, `"control_change"`, `"pitch_bend"`, `"clock"`, `"sysex"` ...), `channel` is 1 to 16, and `value` is 0 to 1 (a bend -1 to 1), with `note`, `control`, `program`, `position`, `raw` and `time`. |
+| `ofxMidiOut` | `kiln.MidiOutput` | `MidiOutput(name)` opens an output by name. |
+| `ofxMidiOut::openVirtualPort` | `kiln.MidiOutput.virtual` | `MidiOutput.virtual("Kiln")`: a port other programs see as an input. |
+| `ofxMidiOut::sendNoteOn` | `kiln.MidiOutput.note_on` | `note_on(note, velocity=1.0, channel=1)`: velocity 0 to 1. |
+| `ofxMidiOut::sendNoteOff` | `kiln.MidiOutput.note_off` | |
+| `ofxMidiOut::sendControlChange` | `kiln.MidiOutput.control_change` | `control_change(control, value, channel=1)`: value 0 to 1. |
+| `ofxMidiOut::sendPitchBend` | `kiln.MidiOutput.pitch_bend` | -1 to 1. |
+| `ofxMidiOut::sendProgramChange` | `kiln.MidiOutput.program_change` | |
+| `ofxMidiOut::closePort` | `kiln.MidiOutput.close` | |
+| `ofxMidiClock` | `kiln.MidiClock` | `MidiClock(output, bpm=120)` leads from a timer thread of its own; `MidiClock(input)` follows. Both give `bpm`, `beat`, `phase` and `playing`, with `start`, `stop`, `resume` and `seek`. |
+| none | `kiln.MidiOutput.all_notes_off` | Releases every note, on one channel or all. |
+| none | `kiln.Synth.play` | `play(midi_input, channel=1, bend_range=2.0)`: notes and pitch bend reach the engine from the MIDI thread, without waiting for a frame. |
+| none | `kiln.Synth.map` | `map(midi_input, {cc: setting})` turns controllers into settings, spread over each one's range; `map(input, "cutoff")` and `map(input)` learn the controller. |
 | STK `Instrmnt` | `kiln.Instrument` | The base class of every instrument. |
 | STK `Instrmnt::noteOn` | `kiln.Instrument.note_on` | `note_on(freq, velocity=1.0)`. |
 | STK `Instrmnt::noteOff` | `kiln.Instrument.note_off` | `note_off(freq=None, velocity=0.0)`. |

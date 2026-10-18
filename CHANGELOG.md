@@ -12,6 +12,16 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 
 ### Added
 
+- MIDI: `kiln.MidiInput`, `MidiMessage`, `MidiOutput` and `MidiClock`, with `kiln.midi.inputs()` and
+  `outputs()`, over python-rtmidi (the `midi` extra: `pip install "kiln-gl[midi]"`; nothing loads
+  until a port is listed or opened). `App.midi_received(message)` gets every message on the main
+  thread, in order; an input keeps `cc`, `notes` and `bend`. `Synth.play(input)` plays a synth from
+  a keyboard from the MIDI thread, without waiting for a frame, with pitch bend; `Synth.map(input,
+  {cc: setting})` turns knobs into settings, with MIDI learn (`map(input, "cutoff")`, `map(input)`)
+  and a taper on times and detune. `MidiOutput` sends notes, controllers, bend and program changes,
+  to a port or a virtual one (Ableton over the IAC Driver); `MidiClock(output)` leads at a steady
+  tempo from a thread of its own, `MidiClock(input)` follows. The MIDI tutorial, examples 35 and 36,
+  and `KILN_MIDI_BACKEND=fake` (a backend with no hardware) go with it.
 - `agents.Agent`: a subclass declares its fields with types (`energy: float = 1.5`) and a
   `step(self, ...)` for one agent. `Cls.population(n, ...)` makes a `Population` with those
   fields, and `Cls.run(pop, ...)` runs every agent's step, compiled with numba and kept on
