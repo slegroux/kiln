@@ -197,7 +197,7 @@ def test_import_and_class_load_no_numba_until_the_first_run(tmp_path):
     child(tmp_path / "imports.py", tmp_path / "cache", tmp_path)
 
 
-def check_the_cache_through(tmp_path, edits):
+def check_the_cache_through(tmp_path, edits, timed=False):
     cache = tmp_path / "cache"
     seen = []
     for what, v in edits:
@@ -210,7 +210,8 @@ def check_the_cache_through(tmp_path, edits):
         assert result == wanted, f"{what}: stale result, {seen}"
         if what == "nothing changed":
             assert hits > 0, f"{what}: missed the cache, {seen}"
-            assert seconds < GATE_S, f"{what}: warm first step took {seconds:.2f} s"
+            if timed:  # a seconds gate flakes in the parallel tier: the perf test checks it
+                assert seconds < GATE_S, f"{what}: warm first step took {seconds:.2f} s"
         else:
             assert hits == 0, f"{what}: loaded a kernel from before the change, {seen}"
 
@@ -219,6 +220,11 @@ def test_cache_cold_misses_warm_hits_and_an_edit_gives_the_new_result(tmp_path):
     # First run, nothing changed, the environment, another module's constant, a helper in
     # another file, a numpy float32 constant: one of each route to a stale kernel.
     check_the_cache_through(tmp_path, [EDITS[i] for i in (0, 1, 2, 3, 4, 7)])
+
+
+@pytest.mark.perf  # serial, after the parallel run: a wall-clock gate flakes beside 5 workers
+def test_a_warm_first_step_is_fast(tmp_path):
+    check_the_cache_through(tmp_path, EDITS[:2], timed=True)
 
 
 @pytest.mark.slow  # twelve fresh Pythons: every kind of global a step can read
