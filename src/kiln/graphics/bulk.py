@@ -329,31 +329,38 @@ def images(
             or an array of shape (n,) or (n, 1); None is 0.
         amp: With ``bend``, how far each image is bent, one number or an array of shape
             (n,) or (n, 1), from 0 (straight, exactly the flat image) to 1; values
-            outside that are clipped. None is 1.
+            outside that are clipped. None is 0.5.
 
-    **Bends.** The motions come from the meshes of the dreamfauna project, in the image's
-    own frame, in units of its length (its drawn width): x along the body with the head
-    at the +x end of the drawn image, y across. An image whose drawing faces left is
+    **Bends.** Adapted from the motion of the meshes of the dreamfauna project, in the
+    image's own frame, in units of its length (its drawn width): x along the body with the
+    head at the +x end of the drawn image, y across. An image whose drawing faces left is
     mirrored with a negative width (``size=-w``), which puts its head at +x; the bend
     follows the head, not the picture. There is no pivot: bends are about the centre
-    and the long axis.
+    and the long axis. As ``phase`` grows the motion runs forward: a wave from the head
+    to the tail, a pulse from the centre out. Phases are wrapped to a turn before they
+    are drawn, so a clock that runs for days stays exact.
 
-    - ``"wave"``: a wave travels from the head to the tail, ``sin(phase - 3.1 x)``, the
+    - ``"wave"``: a wave travels from the head to the tail, ``sin(phase + 3.1 x)``, the
       head almost still. At ``amp`` 1 the tail's tip moves sideways by 0.235 of the
       length (0.03 at the head end, rising to 0.08 mid-body and 0.235 at the tail),
       and a little along the body (0.022 at the tail).
-    - ``"pulse"``: a bell at the +x end contracts across the body (by up to 0.28 of
-      its width at ``amp`` 1) and swings along it by 0.07 length, while the rim and the
-      parts behind lag in phase (``sin(phase - 1.15 x + 2.4 |y|)``); the tendrils at the
-      -x end sway sideways by up to 0.145 length and trail by 0.036.
+    - ``"pulse"``: a top-view pulse, the whole figure contracting toward its centre and
+      relaxing, like a medusa seen from above. The scale at a distance r from the centre
+      (in lengths) is ``1 - 0.25 amp (0.5 + 0.5 sin(phase - 2 r))``: at ``amp`` 1 the
+      deepest contraction is a quarter of the distance, the figure is never drawn larger
+      than its image, and the rim lags: a point half a length out is a radian behind the
+      centre.
     - ``"flap"``: the two halves, either side of the long axis, hinge toward it by up to
       0.50 rad (0.76 at the tips) and open again, the tips lagging the roots by 0.42
       rad, with a small second harmonic; the body moves along its axis by 0.009 length.
+      It shows on wide figures and little on long thin ones, whose halves are close to
+      the axis.
 
     Each image is drawn on a grid of 24 x 12 cells, enough that the bend is smooth to
     well under a pixel at 500 pixels long. The edge coverage, tint, matrix, blend mode
     and pixel ratio are those of a flat image. A bent call does not run under a
-    material (``Shader``).
+    material (``Shader``). A bent call and a flat call of the same image are two draws,
+    so group them: a sketch that alternates them draws once per switch.
 
     Raises:
         ValueError: If an argument has the wrong shape or is None where a value is needed;
@@ -423,7 +430,7 @@ def images(
     col = _colors(color, n, r.style._tint_rgba)
     if bend is not None:
         turn = _per_shape("phase", 0.0 if phase is None else phase, n, allow_pairs=False)[:, 0]
-        strength = _per_shape("amp", 1.0 if amp is None else amp, n, allow_pairs=False)[:, 0]
+        strength = _per_shape("amp", 0.5 if amp is None else amp, n, allow_pairs=False)[:, 0]
     if n == 0:
         return
 
@@ -449,7 +456,7 @@ def images(
     # A bent sprite is its record and a parameter record (see "Bent images" in renderer.py).
     records = np.zeros((n, 2, FLOATS_PER_INSTANCE), dtype=np.float32)
     records[:, 0] = block
-    records[:, 1, 0] = turn
+    records[:, 1, 0] = np.mod(turn, 2 * np.pi)  # a float32 would lose a large phase
     records[:, 1, 1] = np.clip(strength, 0.0, 1.0)
     records[:, 1, 2] = _BENDS[bend]
     if r.open_batch != BEND or r.open_texture is not texture:

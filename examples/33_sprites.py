@@ -8,9 +8,10 @@ agent's position, turned to its heading, at its own size and tinted by how crowd
 Which end of a figure is its head can't be known, so some swim backwards.
 
 The figures move: ``bend="wave"`` sends a wave down the long figures from head to tail, and
-``bend="pulse"`` makes the round medusae beat. Each agent has its own phase, which advances
-with its speed, and bends as far as it is fast (``amp``), so a swimmer at rest barely moves
-and a darting one thrashes. (Another example gives agents a body clock of their own.)
+``bend="pulse"`` makes the round medusae breathe, contracting toward their centres. Each
+agent has its own phase, which advances with its speed, and bends as far as it is fast
+(``amp``), so a swimmer at rest barely moves and a darting one thrashes. (Another example
+gives agents a body clock of their own.)
 
 Each agent follows the three rules of Craig Reynolds' boids (1987).
 
@@ -115,6 +116,7 @@ class Sprites(kiln.App):
                 Swimmer.run(self.pop, dt, *self.mouse, rng=self.rng)
                 speed = np.hypot(*self.pop.vel.T)
                 self.phase += math.tau * (BEATS + BEAT_SPEED * speed) * dt
+                self.phase %= math.tau  # images() wraps it too; this keeps the numbers small
 
     def draw(self):
         pop = self.pop

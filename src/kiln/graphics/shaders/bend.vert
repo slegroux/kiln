@@ -12,7 +12,9 @@
 // bend. The varyings are tex.vert's and are those of the undisplaced quad, so tex.frag's
 // edge coverage is measured on the straight image and the bend only moves its pixels.
 //
-// The bends come from the motion of dreamfauna's meshes (mesh.vert). They work in the
+// The bends are adapted from the motion of dreamfauna's meshes (mesh.vert), with the sign
+// of the travelling terms turned so that a growing phase moves a wave from the head to the
+// tail (og's moved the other way) and the rim of a pulse lags its centre. They work in the
 // sprite's own frame, in units of its length (its width |x1 - x0|): x along the body
 // with the head at +x (the right of the drawn quad, so a mirrored image keeps its head
 // at +x), y across, the centre at the origin. At amp 0 every bend leaves a vertex where
@@ -37,30 +39,25 @@ vec4 record_texel(int index, int i) {
     return texelFetch(kiln_records, first + ivec2(i, 0), 0);
 }
 
-// A travelling wave from the head (+x) down the body to the tail, the head almost still.
-// At amp 1 the tail tip (x = -0.5) is moved sideways by 0.235 of the length.
+// A travelling wave from the head (+x) down the body to the tail, the head almost still:
+// the crest of sin(phase + 3.1 x) moves toward -x as the phase grows. At amp 1 the tail
+// tip (x = -0.5) is moved sideways by 0.235 of the length.
 vec2 wave(vec2 p, float phase, float amp) {
-    float a = phase - p.x * 3.1;
+    float a = phase + p.x * 3.1;
     float tail = smoothstep(-0.06, 0.52, -p.x);
     float body = smoothstep(-0.44, 0.30, -p.x);
     return vec2(cos(a) * amp * tail * 0.022, sin(a) * amp * (0.030 + body * 0.050 + tail * 0.155));
 }
 
-// A bell at +x that contracts across the body while its rim and the trailing parts
-// lag in phase, and tendrils at -x that sway.
+// A top-view pulse: the whole figure contracts toward its centre and relaxes. The scale
+// at distance r from the centre is 1 - 0.25 amp (0.5 + 0.5 sin(phase - 2 r)): at amp 1 the
+// deepest contraction is a quarter, and the rim reaches each stage later than the centre,
+// which leads (the crest of the sin moves outward as the phase grows). The figure never
+// grows past its drawn size.
 vec2 pulse(vec2 p, float phase, float amp) {
-    float lateral = abs(p.y);
-    float a = phase - p.x * 1.15 + lateral * 2.4;
-    float s = sin(a);
-    float bell = smoothstep(-0.22, 0.46, p.x);
-    float tentacle = smoothstep(-0.04, 0.62, -p.x);
-    float tendril = tentacle * (0.28 + 0.72 * smoothstep(0.010, 0.34, lateral));
-    vec2 q = p;
-    q.y *= 1.0 - s * amp * bell * 0.28;
-    q.x += s * amp * bell * 0.070;
-    q.x -= (1.0 - s) * amp * tentacle * 0.036;
-    q.y += sin(a * 1.35 - q.x * 3.0) * amp * tendril * 0.145;
-    return q - p;
+    float r = length(p);
+    float scale = 1.0 - 0.25 * amp * (0.5 + 0.5 * sin(phase - 2.0 * r));
+    return p * (scale - 1.0);
 }
 
 // Two wings hinged along the long axis, folding toward it and opening again, the tips

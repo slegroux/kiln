@@ -27,23 +27,15 @@ def smoothstep(a, b, x):
 def displacement(bend, x, y, phase, amp):
     """(dx, dy) in units of the sprite's length, at (x, y) in the same units."""
     if bend == "wave":
-        a = phase - x * 3.1
+        a = phase + x * 3.1
         tail = smoothstep(-0.06, 0.52, -x)
         body = smoothstep(-0.44, 0.30, -x)
         return np.cos(a) * amp * tail * 0.022, np.sin(a) * amp * (
             0.030 + body * 0.050 + tail * 0.155
         )
     if bend == "pulse":
-        lateral = np.abs(y)
-        a = phase - x * 1.15 + lateral * 2.4
-        s = np.sin(a)
-        bell = smoothstep(-0.22, 0.46, x)
-        tentacle = smoothstep(-0.04, 0.62, -x)
-        tendril = tentacle * (0.28 + 0.72 * smoothstep(0.010, 0.34, lateral))
-        qx = x + s * amp * bell * 0.070 - (1.0 - s) * amp * tentacle * 0.036
-        qy = y * (1.0 - s * amp * bell * 0.28)
-        qy = qy + np.sin(a * 1.35 - qx * 3.0) * amp * tendril * 0.145
-        return qx - x, qy - y
+        scale = 1.0 - 0.25 * amp * (0.5 + 0.5 * np.sin(phase - 2.0 * np.hypot(x, y)))
+        return x * (scale - 1.0), y * (scale - 1.0)
     lateral = np.abs(y)
     side = np.where(y < 0, -1.0, 1.0)
     wing = smoothstep(0.055, 0.24, lateral)
@@ -177,17 +169,17 @@ def test_amp_zero_is_exactly_the_flat_image(bend):
 
 @pytest.mark.parametrize("bend", BEND_NAMES)
 def test_phase_and_amp_are_per_sprite(bend):
-    centres = [(90.0, 60.0), (270.0, 60.0), (90.0, 200.0), (270.0, 200.0)]
+    centres = [(90.0, 70.0), (270.0, 70.0), (90.0, 210.0), (270.0, 210.0)]
     phases = [0.3, 2.0, 3.5, 5.0]
     amps = [1.0, 0.5, 0.0, 0.8]
 
     def draw(app):
-        kiln.images(app.coded, centres, 110, None, None, bend, phases, amps)
+        kiln.images(app.coded, centres, 90, None, None, bend, phases, amps)
 
     pixels, _ = render_sprites(draw)
     for centre, phase, amp in zip(centres, phases, amps, strict=True):
         error = check_against_reference(
-            pixels, bend, centre=centre, width=110, height=110, angle=0.0, phase=phase, amp=amp
+            pixels, bend, centre=centre, width=90, height=90, angle=0.0, phase=phase, amp=amp
         )
         assert error.max() <= 0.012
 
@@ -265,12 +257,26 @@ def test_a_bent_sprite_keeps_the_tint_the_blend_and_the_pixel_ratio_of_a_flat_on
 
 
 def test_the_edge_of_a_bent_sprite_is_anti_aliased():
-    def draw(app):
-        kiln.images(app.coded, [(180.3, 130.6)], 200, None, None, "wave", 1.0, 0.7)
+    """A solid white sprite on black: the boundary has partial coverage, as the flat edge does."""
 
-    pixels, _ = render_sprites(draw)
-    alpha = pixels[..., :3].astype(int).sum(axis=2)
-    assert ((alpha > 30) & (alpha < 400)).sum() > 100  # edge pixels have partial coverage
+    def setup(app):
+        app.solid = kiln.Image.from_pixels(np.full((64, 64, 4), 255, np.uint8))
+
+    def bent(app):
+        kiln.images(app.solid, [(180.3, 150.6)], 200, None, None, "wave", 1.0, 0.7)
+
+    def flat(app):
+        kiln.images(app.solid, [(180.3, 150.6)], 200, [0.3])
+
+    def partial(draw):
+        pixels, _ = render_sprites(draw, setup=setup)
+        level = pixels[..., 0].astype(int)
+        return ((level > 15) & (level < 240)).sum(), (level >= 240).sum()
+
+    edge, body = partial(bent)
+    flat_edge, _ = partial(flat)
+    assert edge >= 0.5 * flat_edge and edge > 300  # a boundary's worth of partial pixels
+    assert body > 5000
 
 
 # --- One draw, the segment, the stamp --------------------------------------------------
@@ -341,7 +347,7 @@ def test_phase_and_amp_shapes_are_checked(argument):
         render_sprites(call)
 
 
-def test_amp_outside_zero_to_one_is_clipped_and_phase_and_amp_default():
+def test_amp_outside_zero_to_one_is_clipped_and_amp_defaults_to_half():
     def clipped(app):
         kiln.images(app.coded, [(180, 150)], 200, None, None, "wave", 0.0, 3.0)
 
@@ -351,10 +357,16 @@ def test_amp_outside_zero_to_one_is_clipped_and_phase_and_amp_default():
     def defaults(app):
         kiln.images(app.coded, [(180, 150)], 200, bend="wave")
 
+    def half(app):
+        kiln.images(app.coded, [(180, 150)], 200, None, None, "wave", 0.0, 0.5)
+
     a, _ = render_sprites(clipped)
     b, _ = render_sprites(one)
     c, _ = render_sprites(defaults)
-    assert np.array_equal(a, b) and np.array_equal(b, c)
+    d, _ = render_sprites(half)
+    assert np.array_equal(a, b)
+    assert np.array_equal(c, d)  # amp defaults to 0.5
+    assert not np.array_equal(c, b)
 
 
 def test_a_bend_under_a_material_raises():
@@ -379,3 +391,113 @@ def test_no_bend_draws_exactly_as_before():
 
     render_sprites(draw)
     assert seen["kinds"] == [TEX]
+
+
+# --- Direction, the hinge, large phases ---------------------------------------------------
+
+
+def centre_row_profile(pixels, row_fraction=0.5, centre=(180, 150), width=240):
+    """For each sprite column, where the colour says the sprite's centre row landed.
+
+    Returns (s, y): the texture's horizontal coordinate at each column, and the screen y at
+    which the green (vertical coordinate) is row_fraction there.
+    """
+    left = centre[0] - width // 2
+    out_s, out_y = [], []
+    for col in range(left + 4, left + width - 4):
+        g = pixels[:, col, 1].astype(float) / 255.0
+        rows = np.nonzero(np.abs(g - row_fraction) < 0.012)[0]
+        rows = rows[(pixels[rows, col, 0] > 0)]
+        if len(rows):
+            out_s.append(pixels[rows, col, 0].mean() / 255.0)
+            out_y.append(rows.mean())
+    return np.array(out_s), np.array(out_y)
+
+
+def wave_node(phase):
+    """Where along the body (in lengths, +x is the head) the wave crosses the body's axis.
+
+    The first crossing from the head side, in the tail half where the envelope is large.
+    """
+
+    def draw(app):
+        kiln.images(app.coded, [(180, 150)], 240, None, None, "wave", phase, 1.0)
+
+    pixels, _ = render_sprites(draw)
+    s, y = centre_row_profile(pixels)
+    x = s - 0.5
+    inside = (x > -0.45) & (x < 0.0)
+    x, side = x[inside][::-1], y[inside][::-1] - 150  # from the head side to the tail
+    flip = np.nonzero(np.sign(side[1:]) != np.sign(side[:-1]))[0]
+    return x[flip[0]]
+
+
+def test_the_wave_travels_from_the_head_to_the_tail_as_the_phase_grows():
+    """The wave's nodes move toward -x (the tail) as the phase increases."""
+    nodes = [wave_node(0.4 + 0.15 * i) for i in range(5)]
+    assert nodes[-1] < nodes[0] - 0.12  # about 0.15 * 4 / 3.1 = 0.19 lengths
+    assert all(b < a for a, b in zip(nodes, nodes[1:], strict=False))
+
+
+def centre_row_landing(pixels, s_wanted, centre_x=180, width=240):
+    """The screen x, in lengths from the centre, where the texture's coordinate s landed."""
+    left = centre_x - width // 2
+    row = pixels[150, left + 2 : left + width - 2, 0].astype(float) / 255.0
+    column = int(np.argmin(np.abs(row - s_wanted)))
+    return (left + 2 + column + 0.5 - centre_x) / width
+
+
+def test_the_pulse_runs_from_the_centre_out_the_rim_lags():
+    """Each point contracts most when sin(phase - 2 r) peaks: a larger r, later."""
+    steps = 48
+    peak = {}
+    for r in (0.1, 0.4):
+        inward = []
+        for phase in np.linspace(0, 2 * np.pi, steps, endpoint=False):
+
+            def draw(app, phase=phase):
+                kiln.images(app.coded, [(180, 150)], 240, None, None, "pulse", phase, 1.0)
+
+            pixels, _ = render_sprites(draw)
+            inward.append(r - centre_row_landing(pixels, 0.5 + r))
+        peak[r] = int(np.argmax(inward))
+    # The rim at r = 0.4 peaks 2 * (0.4 - 0.1) = 0.6 rad after r = 0.1: 4.6 of 48 steps.
+    lag = (peak[0.4] - peak[0.1]) % steps
+    assert 2 <= lag <= 8
+
+
+def test_the_flap_hinge_puts_a_line_across_the_wing_where_the_reference_says():
+    side = 400
+    stripes = np.full((side, side, 4), 255, np.uint8)
+    stripes[378:383, :, :3] = 0  # a dark line 0.95 of the way down: y = +0.45 length
+    stripes[17:22, :, :3] = 0  # and its twin: y = -0.45
+
+    def setup(app):
+        app.line = kiln.Image.from_pixels(stripes)
+
+    phase = math.pi / 2 + 0.42  # the tips at full angle
+
+    def draw(app):
+        kiln.images(app.line, [(220, 220)], side, None, None, "flap", phase, 1.0)
+
+    pixels, _ = render_sprites(draw, size=(440, 440), setup=setup, bg=(128, 128, 128))
+    column = pixels[:, 220, :3].astype(int).sum(axis=1)
+    dark = np.nonzero(column < 60)[0]
+    lower, upper = dark[dark > 220].mean(), dark[dark < 220].mean()
+    for found, y in ((lower, 0.45), (upper, -0.45)):
+        moved = displacement("flap", np.array([0.0]), np.array([y]), phase, 1.0)[1][0]
+        assert abs(found - (220 + (y + moved) * side)) <= 2
+    # The line really moved by the hinge, about 30 pixels, or the check above is empty.
+    assert abs(lower - (220 + 0.45 * side)) > 15
+
+
+def test_a_huge_phase_draws_like_the_same_phase_in_one_turn():
+    for bend in BEND_NAMES:
+
+        def draw_bend(phase, bend=bend):
+            def draw(app):
+                kiln.images(app.coded, [(180, 150)], 240, None, None, bend, phase, 1.0)
+
+            return render_sprites(draw)[0].astype(int)
+
+        assert np.abs(draw_bend(0.7) - draw_bend(0.7 + 2 * math.pi * 1e5)).max() <= 1
