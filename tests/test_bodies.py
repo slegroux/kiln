@@ -631,7 +631,7 @@ def test_a_rhythm_on_the_heard_clock_draws_with_the_phase_voices_plays():
 
 def test_a_rhythm_from_a_reloaded_module_is_named_in_the_error():
     class Rhythm:  # what a reload of kiln.agents.rhythm leaves behind
-        pass
+        __module__ = "kiln.agents.rhythm"
 
     def draw(app):
         kiln.images(app.coded, [(10, 10)], 20, None, None, "wave", Rhythm())

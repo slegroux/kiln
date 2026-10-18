@@ -41,6 +41,7 @@ from kiln import agents
 W, H = 1280, 800
 N = 300  # swimmers in the flock
 VOICED = 10  # how many are heard at once, the fastest
+CREDIT = "Renard, Poissons, 1719, and Haeckel, Kunstformen der Natur, 1904: public domain"
 IMAGES = Path(__file__).resolve().parent.parent / "docs/assets/images"
 
 # THE PICTURES, all in this one table: what to cut, which figures to keep and how each is worn.
@@ -85,7 +86,7 @@ def voice():
 class Swimmer(agents.Agent):
     wears: int = 0  # which figure it wears
     crowd: float = 0.0  # how crowded the swimmer is, 0 to 1, eased
-    beat_rate: float = 0.0  # body cycles a second, which the school's Rhythm reads
+    beat_rate: float = 0.0  # body cycles a second, which the flock's Rhythm reads
     pitch: float = 220.0  # its voice's note, Hz
     pan: float = 0.0  # where it is heard, -1 left to 1 right
 
@@ -149,8 +150,8 @@ class Sprites(kiln.App):
         self.beat = agents.Rhythm(self.pop, rate="beat_rate", rng=rng)  # seen and heard
         self.voices = agents.Voices(self.pop, voice=voice, foreground=VOICED, bank=0, crowd=False)
         self.voices.bind(amp=self.beat, cutoff=(self.beat, 400.0, 3000.0), pitch="pitch", pan="pan")
-        # Each swimmer's length, in proportion to its figure's size on the plate, softened.
-        lengths = np.array([length * math.sqrt(f.width / 600) for f, _, _, length in self.figures])
+        # Each swimmer's length, in points: its figure's own, a little different for each.
+        lengths = np.array([length for _, _, _, length in self.figures])
         self.length = lengths[wears] * rng.uniform(0.8, 1.4, N)
         self.mouse = (math.nan, math.nan)
         self.paused = False
@@ -184,16 +185,16 @@ class Sprites(kiln.App):
                 amp=amp[mine],
             )
         if self.caption:
+            title = "Sprites"
+            line = f"{N} agents in {len(self.figures)} cut-out figures, one flock, tails beating"
+            credit = CREDIT
+            # The bitmap font is 8 pixels a character, twice that for the title.
+            width = max(16 * len(title), 8 * len(line), 8 * len(credit)) + 24
             with kiln.style():  # a backing, so the credit reads over a dense flock
                 kiln.blend(kiln.Blend.ALPHA)
                 kiln.fill(*CLAY, 215)
-                kiln.rect(12, H - 62, 760, 56)
-            caption(
-                "Sprites",
-                f"{N} agents in {len(self.figures)} cut-out figures, one flock, tails beating as"
-                " heard",
-                "Renard, Poissons, 1719, and Haeckel, Kunstformen der Natur, 1904: public domain",
-            )
+                kiln.rect(12, kiln.window.height - 58, width, 56)
+            caption(title, line, credit)
 
     def mouse_moved(self, x, y):
         self.mouse = (x, y)

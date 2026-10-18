@@ -332,7 +332,10 @@ def images(
             population of n agents, whose phase (in cycles) is read now, at the drawn
             time, and turned into radians: the clock a ``Voices`` bound to the same
             rhythm plays by, so the picture follows what is heard. Its rate is the
-            sketch's to set, per agent (``pop["beat_rate"] = 0.12 * speed``).
+            sketch's to set, per agent (``pop["beat_rate"] = 0.12 * speed``). For a subset of
+            a population (one figure of a mixed flock), pass
+            ``math.tau * rhythm.phase()[mask]``: a rhythm reads one time per frame, so every
+            subset is read at the same clock.
         amp: With ``bend``, how far each image is bent, one number or an array of shape
             (n,) or (n, 1), from 0 (straight, exactly the flat image) to 1; values
             outside that are clipped. None is 0.5.
@@ -438,7 +441,11 @@ def images(
         # A Rhythm is the agents module's: found through sys.modules, so that drawing without
         # one never imports kiln.agents (and a Rhythm can only exist once it has been).
         rhythm_class = getattr(sys.modules.get("kiln.agents.rhythm"), "Rhythm", ())
-        if type(phase).__name__ == "Rhythm" and not isinstance(phase, rhythm_class):
+        if (
+            type(phase).__name__ == "Rhythm"
+            and type(phase).__module__ == "kiln.agents.rhythm"
+            and not isinstance(phase, rhythm_class)
+        ):
             raise TypeError(
                 "images(): phase is a Rhythm of another kiln.agents.rhythm module (reloaded?); "
                 "make the Rhythm again"
