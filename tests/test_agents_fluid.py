@@ -679,3 +679,42 @@ def test_wrap_a_worker_thread_steps_water_beside_an_agent_class_on_all_cores(tmp
     # numba's workqueue layer aborts the process (-6) if two threads launch kernels at once.
     assert done.returncode == 0, done.stderr[-600:]
     assert "survived" in done.stdout
+
+
+STEP_INSIDE_AN_AGENT = """
+import numba
+import numpy as np
+from kiln import agents
+
+@numba.njit(parallel=True)
+def helper(x):
+    s = 0.0
+    for i in numba.prange(4):
+        s += x
+    return s
+
+class Stepper(agents.Agent, debug=True):
+    def step(self, water, dt: float):
+        self.vel *= helper(1.0) * 0.0 + 1.0  # a parallel helper: run holds the lock
+        water.step(dt)  # and the Fluid takes it again, on the same thread
+
+water = agents.Fluid((96, 96), (960.0, 960.0))  # advection on all cores
+pop = Stepper.population(2, pos=np.zeros((2, 2)))
+Stepper.run(pop, water, 1 / 60)
+print("stepped")
+"""
+
+
+@pytest.mark.slow
+def test_wrap_a_debug_step_steps_a_large_fluid_without_deadlock(tmp_path):
+    import subprocess
+    import sys
+
+    script = tmp_path / "step_inside_an_agent.py"
+    script.write_text(STEP_INSIDE_AN_AGENT)  # a class is rewritten from its file
+    # With a non-reentrant lock this hangs forever: run holds it while the step runs.
+    done = subprocess.run(
+        [sys.executable, str(script)], capture_output=True, text=True, timeout=120, check=False
+    )
+    assert done.returncode == 0, done.stderr[-600:]
+    assert "stepped" in done.stdout
