@@ -1,5 +1,6 @@
 """The ripple pool example: the wave simulation, the water's look and the camera as its source."""
 
+import os
 import time
 
 import numpy as np
@@ -514,3 +515,137 @@ def test_camera_that_sends_only_black_for_a_second_gives_way_to_the_mouse(capsys
     said = capsys.readouterr().err
     assert said.count("the mouse stirs the water") == 1
     assert "black" in said
+
+
+# --- the real camera ----------------------------------------------------------------------
+
+LIVE_SECONDS = 12.0  # how long the scene runs once the camera's first frame is in
+LIVE_WARMUP = 15  # frames left out of the numbers: shaders, textures and the camera warming up
+LIVE_DEVICE = os.environ.get("KILN_CAMERA", "none")  # a name; "none" is the tests' switch
+if LIVE_DEVICE == "none":
+    LIVE_DEVICE = "EMEET PIXY"
+
+
+@pytest.mark.camera
+@gpu
+def test_the_pool_on_the_real_camera_keeps_up_and_answers_within_a_few_frames(monkeypatch):
+    """The real scene on the real camera for ten-odd seconds; nobody has to move.
+
+    Needs the device (env KILN_CAMERA names it, default "EMEET PIXY"), macOS camera
+    permission and ``KILN_BACKGROUND=1`` (the suite sets it). Run it with ``-s`` to see the
+    numbers it prints; they go into the plan's log:
+    ``uv run pytest tests/test_ripple_pool.py -q -s -m camera``.
+
+    The latency measured is the pipeline's part of motion-to-ripple: from the moment the
+    camera's worker has a frame ready (the array, stamped on the worker thread) to the end
+    of the frame in which the scene has put that frame's force into the water and run a
+    simulation step with it. The sensor, the USB link and the display after it are not in it.
+    """
+    pytest.importorskip("av")
+    monkeypatch.delenv("KILN_CAMERA", raising=False)  # conftest's "none" hides every camera
+    names = kiln.Webcam.list_devices()
+    if not any(LIVE_DEVICE.lower() in name.lower() for name in names):
+        pytest.skip(f"no camera named {LIVE_DEVICE!r}: {names}")
+
+    arrived_at: dict[int, float] = {}  # the camera worker's frame count -> when it was ready
+    real_open = video_module._open_camera
+
+    class Stamped:
+        """The camera the worker reads, noting when each of its frames comes out."""
+
+        def __init__(self, source):
+            self.source, self.count = source, 0
+            self.name = source.name
+
+        def read(self):
+            frame = self.source.read()
+            if frame is not None:
+                self.count += 1
+                arrived_at[self.count] = time.perf_counter()
+            return frame
+
+        def close(self):
+            self.source.close()
+
+    monkeypatch.setattr(video_module, "_open_camera", lambda *a: Stamped(real_open(*a)))
+
+    class Live(pool.RipplePool):
+        def setup(self):
+            super().setup()
+            self.pending: list[float] = []  # frames whose force is in, not yet stepped
+            self.latency: list[float] = []  # seconds, frame ready to its force in a step
+            self.arrivals: list[float] = []
+            self.work: list[float] = []  # milliseconds of update + draw per frame
+            self.wall: list[float] = []  # milliseconds between frames
+            self.stepped = 0
+            self.started = self.first_at = self.frame_start = 0.0
+            step = self.sim.step
+
+            def counted(*args):
+                self.stepped += 1
+                step(*args)
+
+            self.sim.step = counted
+
+        def open_camera(self):
+            return kiln.Webcam(LIVE_DEVICE)
+
+        def watch(self):
+            camera = self.camera
+            fresh = camera.new_frame  # picks the newest frame, as watch will see it
+            slot = camera._capture.slot if fresh else None
+            before = self.seen
+            super().watch()
+            if slot is not None and self.seen != before:  # its force went to the water
+                self.pending.append(arrived_at[slot[0]])
+                self.arrivals.append(time.perf_counter())
+
+        def update(self):
+            self.frame_start = time.perf_counter()
+            self.stepped = 0
+            super().update()
+            if not self.first_at and self.arrivals:
+                self.first_at = time.perf_counter()
+            if self.first_at and time.perf_counter() - self.first_at > LIVE_SECONDS:
+                kiln.exit()
+
+        def draw(self):
+            super().draw()
+            now = time.perf_counter()
+            if self.stepped and self.pending:
+                self.latency.extend(now - t for t in self.pending)
+                self.pending.clear()
+            if self.first_at:
+                self.work.append((now - self.frame_start) * 1000)
+                self.wall.append(kiln.clock.dt * 1000)
+
+    app = Live()
+    kiln.run(app, pool.W, pool.H, title="ripple pool camera test")
+
+    assert isinstance(app.camera, kiln.Webcam), "the pool gave up on the camera"
+    assert len(app.arrivals) > LIVE_WARMUP + 30, "the camera delivered almost nothing"
+    span = app.arrivals[-1] - app.arrivals[0]
+    fps = (len(app.arrivals) - 1) / span
+    work = np.array(app.work[LIVE_WARMUP:])
+    wall = np.array(app.wall[LIVE_WARMUP:])
+    late = np.array(app.latency[LIVE_WARMUP:]) * 1000
+    frame_ms = 1000 / 60
+    print(
+        f"\nripple pool on {LIVE_DEVICE!r}"
+        f"\n  camera frames reaching the water: {len(app.arrivals)} in {span:.1f} s = {fps:.1f} fps"
+        f"\n  scene work per frame: median {np.median(work):.2f} ms,"
+        f" p95 {np.percentile(work, 95):.2f} ms, max {work.max():.2f} ms ({len(work)} frames)"
+        f"\n  wall time per frame: median {np.median(wall):.2f} ms,"
+        f" p95 {np.percentile(wall, 95):.2f} ms"
+        f"\n  camera frame ready to its force in the water (pipeline, not sensor or display):"
+        f" median {np.median(late):.1f} ms, p95 {np.percentile(late, 95):.1f} ms,"
+        f" max {late.max():.1f} ms ({len(late)} frames)"
+    )
+    assert fps >= 25, f"{fps:.1f} camera frames a second reached the water"
+    assert np.median(work) <= 1000 / 60, f"median scene work {np.median(work):.2f} ms"
+    # A frame waits for the next update (up to one frame), its mask and upload run in that
+    # update (under one), and the steps follow in the same frame: about 1.5 frames. Three
+    # frames at 60 fps leaves room for the median; a frame that meets one hitch (a garbage
+    # collection, the camera's thread holding the GIL) may take two more.
+    assert np.median(late) < 3 * frame_ms, f"median latency {np.median(late):.1f} ms"
+    assert late.max() < 6 * frame_ms, f"worst latency {late.max():.1f} ms"
