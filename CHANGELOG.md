@@ -64,6 +64,11 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   water or wind carries it; `dx, dy = agents.drift(self, flow)` in a class step, compiled.
 - `examples/31_currents.py` and the Agents tutorial's "Currents and trails" section: motes
   and a school drifting in a current, dragging it, their glaze carried on it.
+- `agents.Fluid(shape, extent, edge="wrap", viscosity=None, vorticity=0.28, wake_decay=0.08)`:
+  a `FlowField` that is solved as an incompressible fluid, with wrapping or closed (free-slip)
+  edges, so wakes curl into eddies that persist. Everything that takes a flow takes it;
+  `fluid.curl(pos)` gives the swirl at positions. `examples/34_fluid.py`: a school's wakes
+  carry paint, and each fish's tail beat is seen and heard.
 - Fields carried by a flow: `field.step(dt, flow=flow)` advects the field on a `FlowField`
   (its vectors plus its wakes) before diffusion, decay and regrowth: semi-Lagrangian,
   compiled with numba at the first step with a flow, about 0.2 ms a step at 160 x 100 cells.

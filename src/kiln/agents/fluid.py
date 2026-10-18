@@ -6,14 +6,25 @@ and ``drag`` into it is carried by the flow itself, kept from piling up (the flo
 divergence-free), spread by viscosity and curled into vortices that outlast the swimmer
 that shed them::
 
-    water = agents.Fluid((128, 80), (1280, 800))
+    water = agents.Fluid((128, 80), (1280, 800), edge="closed")
     water.current()
-    ink = agents.Field((256, 160), (1280, 800), channels=3, decay=0.17)
+    ink = agents.Field((256, 160), (1280, 800), channels=3, decay=0.17, edge="closed")
+    swirl = agents.Field((128, 80), (1280, 800), channels=3, edge="closed")
     for dt in kiln.clock.fixed_steps(60):
         water.drag(fish.pos, fish.vel, dt)
         fish.vel += agents.follow(fish, water, 40.0) * dt
         water.step(dt)
+        ink.deposit(fish.pos, 1.0 * dt)
         ink.step(dt, flow=water)  # paint is an ordinary Field the fluid carries
+
+Drawn every frame, the paint is ``ink.draw()``. The swirl is a ``Field`` of the same
+grid filled from ``curl`` at its cell centres (``centre`` here is their (n, 2) positions),
+red where the water turns one way and blue where it turns the other::
+
+    curl = water.curl(centre).reshape(swirl.shape)
+    swirl.values[..., 0] = np.maximum(curl, 0.0)
+    swirl.values[..., 2] = np.maximum(-curl, 0.0)
+    swirl.draw(scale=5.0)
 
 The maths is numpy's FFT and a few compiled stencil kernels (``_fluid``, numba, compiled
 at the first step).

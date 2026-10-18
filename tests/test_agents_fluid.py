@@ -1,12 +1,16 @@
 """kiln.agents.Fluid: a solved flow with wrapping edges (stir, drag, step, curl, carrying)."""
 
 import math
+import os
+import time
 
 import numpy as np
 import pytest
 from conftest import raises_bad_type
 
+import kiln
 from kiln import agents
+from kiln.testing import render_frames
 
 WORLD = (1280.0, 800.0)
 
@@ -718,3 +722,47 @@ def test_wrap_a_debug_step_steps_a_large_fluid_without_deadlock(tmp_path):
     )
     assert done.returncode == 0, done.stderr[-600:]
     assert "stepped" in done.stdout
+
+
+@pytest.mark.gpu
+@pytest.mark.perf
+def test_draw_dye_and_curl_every_frame_within_a_frame():
+    """A closed Fluid with 200 agents dragging it, its dye (a colour Field it carries) and
+    its curl (a colour Field filled from ``curl``) both drawn every frame, at 60 fps: the
+    p95 of a frame's own work (the steps, the fill and the draws) stays under a frame."""
+
+    class Tank(kiln.App):
+        def setup(self):
+            self.rng = np.random.default_rng(17)
+            self.water = agents.Fluid((128, 80), WORLD, edge="closed")
+            self.water.current()
+            self.ink = agents.Field((256, 160), WORLD, channels=3, decay=0.17, edge="closed")
+            self.swirl = agents.Field((128, 80), WORLD, channels=3, edge="closed")
+            self.centres = centres(self.swirl)
+            self.pos = self.rng.uniform(0, WORLD, (200, 2))
+            self.vel = self.rng.normal(0, 60, (200, 2))
+            self.work = []
+
+        def draw(self):
+            start = time.perf_counter()
+            self.pos = (self.pos + self.vel / 60) % WORLD
+            self.water.drag(self.pos, self.vel, 1 / 60)
+            self.water.step(1 / 60)
+            self.ink.deposit(self.pos, 0.05)
+            self.ink.step(1 / 60, flow=self.water)
+            curl = self.water.curl(self.centres).reshape(self.swirl.shape)
+            self.swirl.values[..., 0] = np.maximum(curl, 0.0)
+            self.swirl.values[..., 2] = np.maximum(-curl, 0.0)
+            kiln.background(0)
+            self.swirl.draw(scale=5.0)
+            self.ink.draw(scale=0.6)
+            self.work.append(time.perf_counter() - start)
+
+    scene = Tank()
+    render_frames(scene, frames=300, size=(1280, 800), fps=60)
+    work = np.array(scene.work[60:]) * 1e3  # past the compile and the first uploads
+    print(
+        f"\nfluid frame work median {np.median(work):.2f} ms, p95 {np.percentile(work, 95):.2f} ms,"
+        f" load {os.getloadavg()[0]:.1f}"
+    )
+    assert np.percentile(work, 95) <= 1000 / 60

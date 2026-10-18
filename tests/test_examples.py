@@ -686,6 +686,22 @@ def test_currents_carry_the_motes_the_school_and_their_glaze(pinned_clock):
 
 @pytest.mark.gpu
 @pytest.mark.gpu_heavy
+def test_fluid_wakes_curl_into_eddies_that_carry_paint_and_sound(pinned_clock):
+    module = load_example("34_fluid.py")
+    app = module.FluidTank()
+    render_frames(app, frames=181, size=(module.W, module.H))  # three seconds of steps
+    assert (app.paint.values.sum(axis=(0, 1)) > 0).all()  # paint in all three channels
+    assert np.abs(app.water._wakes).max() > 1.0 and np.abs(app.water._divergence()).max() < 1e-6
+    assert (app.fish.pos >= 0).all() and (app.fish.pos <= (module.W, module.H)).all()
+    # The fish beat their tails at a rate that follows their speed, and the voices play that.
+    np.testing.assert_allclose(
+        app.fish.beat_rate, module.BEAT * np.linalg.norm(app.fish.vel, axis=1), rtol=0.5
+    )
+    assert (app.voices.ids >= 0).sum() == module.VOICED
+
+
+@pytest.mark.gpu
+@pytest.mark.gpu_heavy
 @pytest.mark.perf
 def test_currents_holds_60_fps_at_1280_by_800():
     module = load_example("31_currents.py")
@@ -1105,6 +1121,7 @@ def test_showcase_names_every_public_api():
         "follow": "flow fields; the panel has none: examples/28_flow_field.py",
         "drift": "currents; the panel has none: examples/31_currents.py",
         "FlowField": "flow fields; the panel has none: examples/28_flow_field.py",
+        "Fluid": "a solved flow; the panel has none: examples/34_fluid.py",
         "follow_path": "paths; the panel has none: examples/27_paths.py",
         # The panel is silent; these sound, so the multimodal-agents tutorial and two
         # examples show them (docs/tutorials/multimodal-agents.qmd).
