@@ -287,6 +287,17 @@ class Window:
         return _window().size
 
     @property
+    def pixel_size(self) -> tuple[int, int]:
+        """The window size ``(width, height)`` in pixels: ``size`` times the display's pixel
+        ratio, so twice ``size`` on a Retina display.
+
+        Size an ``Fbo`` that covers the whole window with it, so it isn't blurred on a
+        Retina display. Under ``kiln.testing.render_frames(pixel_ratio=...)`` it follows
+        the ratio given.
+        """
+        return _window("kiln.window.pixel_size")._target_size()
+
+    @property
     def title(self) -> str:
         """The window title."""
         return _window().title

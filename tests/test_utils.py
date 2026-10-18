@@ -18,6 +18,7 @@ class Probe(kiln.App):
     def setup(self):
         self.frame_nums.append(("setup", kiln.clock.frame))
         self.info["size"] = (kiln.window.width, kiln.window.height, kiln.window.size)
+        self.info["pixel_size"] = kiln.window.pixel_size
 
     def update(self):
         self.frame_nums.append(("update", kiln.clock.frame))
@@ -49,6 +50,10 @@ def test_window_size_functions():
     app = Probe()
     render_frames(app, size=(120, 80))
     assert app.info["size"] == (120, 80, (120, 80))
+    assert app.info["pixel_size"] == (120, 80)
+    retina = Probe()
+    render_frames(retina, size=(120, 80), pixel_ratio=2)
+    assert retina.info["size"][2] == (120, 80) and retina.info["pixel_size"] == (240, 160)
 
 
 @pytest.mark.gpu

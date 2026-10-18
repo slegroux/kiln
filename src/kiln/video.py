@@ -1125,7 +1125,9 @@ class Webcam(_Frames):
         """The names of the cameras, in the order the system lists them.
 
         A name, or part of one, is what ``Webcam(device)`` takes. Screen capture devices
-        are left out.
+        are left out. With ``KILN_CAMERA=none`` in the environment the list is empty and
+        no camera is touched: set it for tests and scripted renders, so they never open
+        the real camera (a sketch then falls back to what it does without one).
 
         Raises:
             ImportError: The "video" extra is not installed.
