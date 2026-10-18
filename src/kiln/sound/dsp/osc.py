@@ -300,8 +300,8 @@ def sync_residual(x, value, kink):
     """The PolyBLEP and PolyBLAMP residuals of a reset ``x`` correction widths away.
 
     ``x`` is the sample's time minus the reset's, in units of the corrections' width
-    (``dt`` as ``sync_jump`` was given it), from -1 to 1; outside, nothing. ``value`` and
-    ``kink`` are ``sync_jump``'s steps. They are the residuals ``poly_blep`` and
+    (``dt`` as ``sync_steps`` was given it), from -1 to 1; outside, nothing. ``value`` and
+    ``kink`` are ``sync_steps``'s steps. They are the residuals ``poly_blep`` and
     ``poly_blamp`` add at a waveform's own corners, centred on the reset instead.
     """
     if x <= -1.0 or x >= 1.0:
@@ -314,7 +314,7 @@ def sync_residual(x, value, kink):
 
 
 @njit(**_JIT)
-def sync_reset(number, t, wrapped, tau, dt, width):
+def sync_reset(number, t, tau, dt, width):
     """The corrections a hard-sync reset adds to the four 8x samples around it.
 
     The slave's phase jumps from ``t`` to 0 at ``tau`` (0 to 1] of the way from sample
@@ -323,32 +323,39 @@ def sync_reset(number, t, wrapped, tau, dt, width):
     ``m + 1`` and ``m + 2``. Returns the corrections to add to those four, in order.
 
     Each sample gets the reset's PolyBLEP and PolyBLAMP residuals (``sync_steps``),
-    minus what the band-limited wave already holds. After the reset its phase passes 0,
-    so it corrects its own cycle-start step there. Before it, a phase close to 1 had
-    begun correcting a cycle start that never comes, unless it came (``wrapped``: the
-    slave started a cycle of its own just before the reset, ``t`` past it). The same
-    goes for the corners inside the cycle (``_inner_edge``: the pulse's other edge, the
-    triangle's peak): one just ahead of ``t`` had begun and is undone, one just behind
-    it is finished after the reset, where the wave's phase no longer sees it.
+    minus what the band-limited wave holds by its phase alone, which jumps at the reset:
+
+    - its own cycle start: the next one, ``1 - t`` ahead, never comes, so the samples
+      before the reset lose its correction's start; the last one, ``t`` behind, is
+      still owed its tail after the reset; and after the reset the wave corrects a
+      cycle start at the reset itself, which the reset's own residuals replace;
+    - each corner inside the cycle (``_inner_edge``: the pulse's other edge, the
+      triangle's peak), as it lies from ``t`` in the old cycle and from 0 in the new
+      one: a corner just ahead of ``t`` never comes, one just behind it is owed its
+      tail, one just after the new cycle's start is owed its head before the reset,
+      and one just before the new cycle's end had its tail added after the reset by a
+      wave that reads phases cyclically, for a corner that never came.
+
+    The residuals use this sample's ``dt`` for all four samples: under heavy audio-rate
+    FM the slave's increment differs a little from sample to sample, and so does the
+    true width of its corrections.
 
     Args:
         number: The slave's waveform number (a shape, or ``MIX`` + bits).
         t: The slave's phase at the reset, [0, 1).
-        wrapped: Whether the slave's own cycle start fell between sample ``m`` and the
-            reset (``t`` is then the phase since it).
         tau: Where the reset falls, as a fraction of the sample step after ``m``.
         dt: The slave's phase increment per sample.
         width: Its pulse width.
     """
     wide = 2.0 * dt
     jump, kink, own_jump, own_kink = sync_steps(number, t, wide, width)
-    # Where its own cycle start was (wrapped) or would have been, from the reset, in widths.
-    own = -t / wide if wrapped else (1.0 - t) / wide
     x = -0.5 - 0.5 * tau  # sample m - 1, in correction widths from the reset
-    c0 = _sync_sample(x, own, wrapped, jump, kink, own_jump, own_kink)
-    c1 = _sync_sample(x + 0.5, own, wrapped, jump, kink, own_jump, own_kink)
-    c2 = _sync_sample(x + 1.0, own, wrapped, jump, kink, own_jump, own_kink)
-    c3 = _sync_sample(x + 1.5, own, wrapped, jump, kink, own_jump, own_kink)
+    ahead = (1.0 - t) / wide  # the old cycle's next start, never reached
+    behind = t / wide  # its last start
+    c0 = _sync_sample(x, ahead, behind, jump, kink, own_jump, own_kink)
+    c1 = _sync_sample(x + 0.5, ahead, behind, jump, kink, own_jump, own_kink)
+    c2 = _sync_sample(x + 1.0, ahead, behind, jump, kink, own_jump, own_kink)
+    c3 = _sync_sample(x + 1.5, ahead, behind, jump, kink, own_jump, own_kink)
     bits = number - MIX if number >= MIX else 1 << number
     late = number >= MIX  # a mix's pulse is high late in the cycle
     norm = 1.0
@@ -360,14 +367,22 @@ def sync_reset(number, t, wrapped, tau, dt, width):
     for shape in range(SHAPES):
         if (bits >> shape) & 1:
             at, step, turn = _inner_edge(shape, width, late)
-            d = (at - t) / wide  # widths from the reset: ahead (never comes) or behind
-            if at >= 0.0 and -2.0 < d < 2.0:
-                step *= norm
-                turn *= norm * wide
-                c0 += _inner_fix(x, d, step, turn)
-                c1 += _inner_fix(x + 0.5, d, step, turn)
-                c2 += _inner_fix(x + 1.0, d, step, turn)
-                c3 += _inner_fix(x + 1.5, d, step, turn)
+            if at < 0.0:
+                continue
+            step *= norm
+            turn *= norm * wide
+            d = at - t  # the corner from the old phase, the nearer way round
+            if d > 0.5:
+                d -= 1.0
+            elif d < -0.5:
+                d += 1.0
+            d /= wide
+            head = at / wide  # the new cycle's corner after its start
+            tail = (1.0 - at) / wide  # and before its end
+            c0 += _inner_fix(x, d, head, tail, step, turn)
+            c1 += _inner_fix(x + 0.5, d, head, tail, step, turn)
+            c2 += _inner_fix(x + 1.0, d, head, tail, step, turn)
+            c3 += _inner_fix(x + 1.5, d, head, tail, step, turn)
     return c0, c1, c2, c3
 
 
@@ -386,32 +401,35 @@ def _inner_edge(shape, width, late):
 
 
 @njit(**_JIT)
-def _inner_fix(x, d, step, turn):
-    """An inner corner ``d`` widths from the reset, at a sample ``x`` widths from it.
+def _inner_fix(x, d, head, tail, step, turn):
+    """An inner corner's fix at a sample ``x`` widths from the reset (``sync_reset``).
 
-    Ahead (``d`` > 0), the samples before the reset had begun its correction: undone.
-    Behind, the samples after the reset still owe the rest of it: added.
+    ``d`` is the corner from the old phase (ahead > 0, behind < 0), ``head`` and ``tail``
+    from the new cycle's start and end, all in widths.
     """
-    if d > 0.0:
-        if x < 0.0:
-            return -sync_residual(x - d, step, turn)
-        return 0.0
-    if x >= 0.0:
-        return sync_residual(x - d, step, turn)
-    return 0.0
+    r = 0.0
+    if x < 0.0:
+        if d > 0.0:  # ahead: the samples before the reset had begun its correction
+            r -= sync_residual(x - d, step, turn)
+        if head < 1.0:  # just after the new start: its correction begins before the reset
+            r += sync_residual(x - head, step, turn)
+    else:
+        if d <= 0.0:  # behind: the samples after the reset still owe its tail
+            r += sync_residual(x - d, step, turn)
+        if tail < 1.0:  # the new wave read it, cyclically, as just behind: not so
+            r -= sync_residual(x + tail, step, turn)
+    return r
 
 
 @njit(**_JIT)
-def _sync_sample(x, own, wrapped, jump, kink, own_jump, own_kink):
+def _sync_sample(x, ahead, behind, jump, kink, own_jump, own_kink):
     """``sync_reset``'s correction for one sample ``x`` widths from the reset."""
     r = sync_residual(x, jump, kink)
-    if x < 0.0:
-        if not wrapped:  # undo the start of a correction for a cycle start that never comes
-            r -= sync_residual(x - own, own_jump, own_kink)
+    if x < 0.0:  # the old cycle's next start never comes: undo its correction's head
+        r -= sync_residual(x - ahead, own_jump, own_kink)
     else:
         r -= sync_residual(x, own_jump, own_kink)  # the wave corrects a step at 0 itself
-        if wrapped:  # but its own cycle start came earlier, at ``own``
-            r += sync_residual(x - own, own_jump, own_kink)
+        r += sync_residual(x + behind, own_jump, own_kink)  # the last start's tail is owed
     return r
 
 

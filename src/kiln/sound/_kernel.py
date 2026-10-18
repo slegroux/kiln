@@ -198,10 +198,12 @@ Controls, at ``P_CTRL + A_*`` (``_shared``; ``Synth`` documents units and ranges
     28 lfo_to_cutoff, 29 lfo_to_pwm, 30 glide, then Pluck's own 31 and 32, and the
     rhythm: 33 rate, 34 depth_amp, 35 depth_cutoff, 36 phase at sample 0, 37 wave,
     38 osc3_wave, 39 osc3_level, 40 osc3_detune, 41 osc3_track, 42 osc1_octave,
-    43 osc2_octave, 44 osc3_octave, and 59 the pitch bend (semitones; ``Synth.play``
-    writes it)
+    43 osc2_octave, 44 osc3_octave, 45 sync, 46 osc2_to_osc1, 47 osc2_to_pwm,
+    48 osc2_to_cutoff, 49 filter_env_to_osc1, 50 filter_env_to_pwm, 51 osc3_to_pitch,
+    52 osc3_to_cutoff, and 59 the pitch
+    bend (semitones; ``Synth.play`` writes it)
 
-State slots, from ``V_STATE`` (111 of the 128):
+State slots, from ``V_STATE`` (112 of the 128):
 
     | Slots  | Holds                                                             |
     |--------|-------------------------------------------------------------------|
@@ -243,6 +245,7 @@ State slots, from ``V_STATE`` (111 of the 128):
     |        | and cutoff; filter env to osc1 and PWM; osc3 to pitch and cutoff) |
     |106..109| sync: osc1's two delayed 8x samples, then the reset's corrections |
     |        | still owed to the next two                                        |
+    | 110    | whether the last chunk synced (off to on restarts 106..109)       |
     | 119    | glided pitch bend, semitones                                      |
 
 The voice stops (``V_ACTIVE`` 0) when its release is below ``SILENT`` (-90 dBFS at
@@ -506,6 +509,7 @@ S_L3 = 97  # osc3's glided level
 S_DET3 = 98  # and detune (outside SMOOTHED, so the slots before keep their places)
 S_MOD = 99  # the modulation depths, glided (7 slots, in MODS order)
 S_SYNC = 106  # hard sync: osc1's two delayed samples and two corrections to come
+S_SYNC_ON = 110  # 1 if the voice's last chunk was synced
 S_BEND = 119  # the glided pitch bend, semitones (past every classic-synth slot)
 S_END = 120
 FILTER_SLOTS = 6
@@ -607,13 +611,17 @@ HALF_POWER = 1.0 / math.sqrt(2.0)  # a stereo file's channel before its hard-pan
 
 @njit(**_JIT)
 def _exp2(x):
-    """``2 ** x`` for the per-sample exponential FM, ``|x|`` up to 8: inline arithmetic.
+    """``2 ** x`` for the per-sample exponential FM: inline arithmetic, ``x`` clamped to +-16.
 
     ``(2 ** (x / 8)) ** 8``: the 7th-order Taylor series of ``exp(x ln 2 / 8)``, squared
     three times. A call to ``pow`` there would cost the loop around it its registers;
-    this costs ten multiply-adds. Relative error under 2e-6 up to ``|x|`` 6 (0.003 cents),
-    under 3e-5 at 8 (0.05 cents): far under the oscillators' drift.
+    this costs ten multiply-adds. The routes reach about 11 octaves at their extremes (a
+    mix's peaks above 1 at full depth). Relative error under 2e-6 up to ``|x|`` 6 (0.003
+    cents), 2e-5 at 8 (0.03 cents), 3e-4 at 11 (0.6 cents) and 1e-2 at the clamp, 16
+    (16 cents, where osc1 is already pinned at 0.45 sr upward or near 0 Hz downward).
+    Past 16 the series would stop rising: the clamp keeps it monotonic.
     """
+    x = min(max(x, -16.0), 16.0)
     f = x * (LN2 / 8.0)
     p = 1.0 + f * (1.0 + f * (0.5 + f * (C3 + f * (C4 + f * (C5 + f * (C6 + f * C7))))))
     p = p * p
@@ -875,6 +883,10 @@ def _render_analog(block, v, n, sr, k_glide, t0):
     yb = block[sy + 1]  # one ago,
     yc1 = block[sy + 2]  # and the reset corrections still to add to the next two
     yc2 = block[sy + 3]
+    prime = sync and block[s + S_SYNC_ON] == 0.0  # sync just came on: nothing in the line
+    if prime:
+        yc1 = 0.0
+        yc2 = 0.0
     use3 = l3 != 0.0 or t_l3 != 0.0 or from3  # osc3 off (and no modulator): skipped whole
     if not use3:
         det3 = t_det3  # nothing to glide from when it comes on
@@ -958,7 +970,9 @@ def _render_analog(block, v, n, sr, k_glide, t0):
         width = min(max(pw + lw * mod, 0.02), 0.98)
         step = (width - width0) / OVERSAMPLE  # ramp the width across the sub-samples
         fc = cut + r_cut + fea * fenv + lc * mod + kt * (pitch - LOG2_C4)
-        g = flt.prewarp(2.0 ** min(max(fc, 3.3), cut_max), sr4)
+        g = 0.0
+        if not cmod:  # with cutoff modulation the loop works it out per 4x sample
+            g = flt.prewarp(2.0 ** min(max(fc, 3.3), cut_max), sr4)
         gain_in = DRIVE_BASE * math.exp(drive_in * drive)
         gain_out = VOICE_GAIN / (DRIVE_BASE * math.exp(0.5 * drive_in * drive))
 
@@ -1006,16 +1020,19 @@ def _render_analog(block, v, n, sr, k_glide, t0):
                         # Osc1 plays two 8x samples late, so a reset can still correct
                         # the two samples before it as well as the two after
                         # (osc.sync_reset: PolyBLEP and PolyBLAMP, centred on it).
+                        if prime:  # start the delay line at osc1's own value, no jump
+                            ya = v1
+                            yb = v1
+                            prime = False
                         v1 += yc1
                         yc1 = yc2
                         yc2 = 0.0
                         if ph2 + da >= 1.0:  # osc2 starts a cycle before the next sample
                             tau = (1.0 - ph2) / da  # how far into this sample, (0, 1]
                             at = ph1 + tau * db  # osc1's phase at the reset
-                            wrapped = at >= 1.0  # osc1 began a cycle of its own first
-                            if wrapped:
+                            if at >= 1.0:  # osc1 began a cycle of its own first
                                 at -= 1.0
-                            cb, cv, c1, c2 = osc.sync_reset(wave1, at, wrapped, tau, db, w1)
+                            cb, cv, c1, c2 = osc.sync_reset(wave1, at, tau, db, w1)
                             yb += cb
                             v1 += cv
                             yc1 += c1
@@ -1138,6 +1155,10 @@ def _render_analog(block, v, n, sr, k_glide, t0):
     block[sy + 1] = yb
     block[sy + 2] = yc1
     block[sy + 3] = yc2
+    if not sync:  # no reset corrections outlive sync
+        block[sy + 2] = 0.0
+        block[sy + 3] = 0.0
+    block[s + S_SYNC_ON] = 1.0 if sync else 0.0
     block[s + S_VEL] = _settle(vel, t_vel)
     block[s + S_BEND] = _settle(bend, t_bend)
     block[s + S_RHYTHM] = _settle(rda, t_rda)
