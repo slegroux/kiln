@@ -285,8 +285,9 @@ def render_frames(
     Three environment switches keep test runs to themselves; set them in your
     ``conftest.py`` (``os.environ.setdefault(...)``):
 
-    - ``KILN_BACKGROUND=1``: windows open as a background app, so a run never
-      takes focus from your terminal or editor.
+    - ``KILN_BACKGROUND=1``: visible windows too (``kiln.run`` in a test or a
+      script) open as a background app, so a run never takes focus from your
+      terminal or editor. ``render_frames``'s own windows are hidden already.
     - ``KILN_AUDIO=offline``: instruments never open the audio device.
     - ``KILN_CAMERA=none``: ``kiln.Webcam`` sees no camera, so none opens.
 
