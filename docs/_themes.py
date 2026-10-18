@@ -85,6 +85,11 @@ THEMES = {
             "Play a movie file and draw the live camera like a picture: playback controls, shaders and Fbos, and the frame as a numpy array.",
         ),
         Tutorial(
+            "ripple-pool",
+            "Ripples from the camera",
+            "A pool of water your movement ripples: the wave equation in a float Fbo, refraction and caustics, and `kiln.Motion` turning the camera into a force.",
+        ),
+        Tutorial(
             "offscreen",
             "Offscreen drawing",
             "Draw into an `Fbo` and reuse it: posters, feedback trails, float glow and ping-pong simulations.",
