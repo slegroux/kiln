@@ -42,8 +42,22 @@ W, H = 1280, 800
 N = 300  # swimmers in the flock
 VOICED = 10  # how many are heard at once, the fastest
 IMAGES = Path(__file__).resolve().parent.parent / "docs/assets/images"
-FISH_PLATE = IMAGES / "renard-1719-fish-23.jpg"
-MEDUSA_PLATE = IMAGES / "haeckel-narcomedusae-16.jpg"
+
+# THE PICTURES, all in this one table: what to cut, which figures to keep and how each is worn.
+# A plate is cut once, with its own ``cutout`` options, and ``count`` is how many figures it must
+# give (the table's indices are read off a contact sheet, so a changed count says the order is
+# not the one expected). Each figure: (plate, index on it, bend, side, length). ``side`` -1
+# mirrors the picture, for a drawing whose head is at its left; ``length`` is about how long a
+# swimmer wearing it is, in points.
+PLATES = {
+    "fish": dict(path=IMAGES / "renard-1719-fish-23.jpg", options={}, count=6),
+    "medusae": dict(path=IMAGES / "haeckel-narcomedusae-16.jpg", options={"holes": 0.002}, count=8),
+}
+FIGURES = [
+    *[("fish", i, "wave", -1, 70.0) for i in range(6)],  # Renard drew them all facing left
+    *[("medusae", i, "pulse", 1, 48.0) for i in (0, 2, 7)],  # round top views breathe
+    ("medusae", 4, "wave", -1, 56.0),  # a side view, bell at -X: swims bell first
+]
 SIGHT = 70.0  # how far a swimmer sees its neighbours, in points
 SPACE = 34.0  # the personal space it keeps
 SEPARATE, ALIGN, COHERE, WANDER = 3.0, 1.4, 0.3, 90.0
@@ -107,23 +121,21 @@ class Sprites(kiln.App):
         kiln.window.title = "Sprites"
         kiln.clock.target_fps = 60
         kiln.window.background = CLAY
-        # Each figure: its image, how it bends, which way round it is drawn (-1 mirrors it) and
-        # about how long a swimmer wearing it is. The plates' scan edges make cutout warn that
-        # it dropped some edge noise, which is what it is for. Which figures are which is read
-        # off the contact sheets, so the counts say the order is the one expected.
+        # The plates' scan edges make cutout warn that it dropped some edge noise, which is
+        # what it is for.
+        cut = {}
         with warnings.catch_warnings():
             warnings.filterwarnings(
                 "ignore", message=r"cutout\(\): dropped a region", category=RuntimeWarning
             )
-            fish = kiln.cutout(FISH_PLATE)
-            medusae = kiln.cutout(MEDUSA_PLATE, holes=0.002)
-        assert len(fish) == 6, f"expected 6 fish on the plate, found {len(fish)}"
-        assert len(medusae) == 8, f"expected 8 medusae on the plate, found {len(medusae)}"
-        self.figures = [(image, "wave", -1, 70.0) for image in fish]
-        # Three round top views breathe; the side view with trailing tentacles (bell at -X)
-        # swims bell first. The others (two merged medusae, a pale detail...) are left out.
-        self.figures += [(medusae[i], "pulse", 1, 48.0) for i in (0, 2, 7)]
-        self.figures += [(medusae[4], "wave", -1, 56.0)]
+            for name, plate in PLATES.items():
+                cut[name] = kiln.cutout(plate["path"], **plate["options"])
+                assert len(cut[name]) == plate["count"], (
+                    f"expected {plate['count']} figures on {name}, found {len(cut[name])}"
+                )
+        self.figures = [
+            (cut[name][i], bend, side, length) for name, i, bend, side, length in FIGURES
+        ]
         rng = self.rng = np.random.default_rng(1987)
         wears = rng.integers(0, len(self.figures), N)  # the figure each swimmer wears
         heading = rng.uniform(0, 2 * np.pi, N)
