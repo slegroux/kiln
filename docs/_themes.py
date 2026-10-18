@@ -161,6 +161,11 @@ THEMES = {
             "Play a synth from your sketch: notes, pitch, and a filter you can turn with the mouse.",
         ),
         Tutorial(
+            "classic-synths",
+            "Classic synths",
+            "Build the sound of the Minimoog, Juno-60, Prophet-5 and OB-X from oscillators, filters, sync, unison and presets.",
+        ),
+        Tutorial(
             "sfx",
             "Plucks and sound effects",
             "A bright plucked synth for melodies, and game-style sound effects from presets or a seed.",

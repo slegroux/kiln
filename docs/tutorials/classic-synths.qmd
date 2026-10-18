@@ -1,0 +1,378 @@
+---
+title: "Classic synths"
+---
+
+```{python}
+#| echo: false
+import sys
+sys.path.insert(0, "..")
+from _render import record, record_visual, sound_page, wait
+sound_page("classic-synths")
+```
+
+```{python}
+#| echo: false
+#| output: asis
+from _showcase import header
+header("classic-synths")
+```
+
+The analog synthesizers of the 1970s and 80s each had a sound you can name in one
+note. `kiln.Synth` has the parts to build four of them: a fat mono bass, a chorused
+pad, a tearing sync lead and a wide brass stack. This page builds each one step by
+step, one setting at a time, so you hear what each part adds. Every sound is "in the
+style of" an instrument: it is made from the same ideas, not copied from it.
+
+You should know the basics from [Sound](sound.qmd): `note_on`, `note_off`, `cutoff`
+and the envelopes. Each example is recorded, so press play under it.
+
+## In the style of the Minimoog
+
+The Minimoog is three oscillators into a ladder filter, played one note at a time.
+Start with one saw oscillator and the filter nearly closed:
+
+```{python}
+import kiln
+
+with record():
+    bass = kiln.Synth(polyphony=1)
+    bass.osc2_level = 0
+    bass.cutoff = 300
+    bass.note_on(55)
+    wait(0.8)
+    bass.note_off()
+    wait(0.3)
+```
+
+Add a second saw, a few cents apart. The two beat against each other, and the sound
+thickens:
+
+```{python}
+import kiln
+
+with record():
+    bass = kiln.Synth(polyphony=1)
+    bass.osc2_level, bass.detune = 0.85, 6.0
+    bass.cutoff = 300
+    bass.note_on(55)
+    wait(0.8)
+    bass.note_off()
+    wait(0.3)
+```
+
+The third oscillator is `osc3`. Give it a pulse wave, `osc3_octave = -1` to put it an
+octave down (each oscillator has `osc1_octave`, `osc2_octave` and `osc3_octave`, from
+-2 to +2), and turn it up with `osc3_level`:
+
+```{python}
+import kiln
+
+with record():
+    bass = kiln.Synth(polyphony=1)
+    bass.osc2_level, bass.detune = 0.85, 6.0
+    bass.osc3_wave, bass.osc3_octave = "pulse", -1
+    bass.osc3_level, bass.osc3_detune = 0.7, -4.0
+    bass.pulse_width = 0.4
+    bass.cutoff = 300
+    bass.note_on(55)
+    wait(0.8)
+    bass.note_off()
+    wait(0.3)
+```
+
+Now the filter. `filter_type = "ladder"` is the four-pole low-pass of the Minimoog, and
+`drive` pushes the oscillators into it so it saturates. A filter envelope that opens
+and closes the cutoff on every note makes the bass punch:
+
+```{python}
+import kiln
+
+with record(view="spectrogram"):
+    bass = kiln.Synth(polyphony=1)
+    bass.osc2_level, bass.detune = 0.85, 6.0
+    bass.osc3_wave, bass.osc3_octave = "pulse", -1
+    bass.osc3_level, bass.osc3_detune = 0.7, -4.0
+    bass.pulse_width = 0.4
+    bass.filter_type = "ladder"
+    bass.cutoff, bass.resonance, bass.drive = 260, 0.3, 0.55
+    bass.filter_env_amount = 3.4
+    bass.filter_attack, bass.filter_decay, bass.filter_sustain = 0.002, 0.26, 0.12
+    bass.glide = 0.03
+    for freq in (55, 55, 82.5, 55, 73.4, 55):
+        bass.note_on(freq)
+        wait(0.25)
+        bass.note_off()
+        wait(0.1)
+    wait(0.2)
+```
+
+`glide` slides from one note to the next. That is the whole bass: the preset
+`"mono_bass"` is this patch.
+
+## In the style of the Juno-60
+
+The Juno-60 has one oscillator that makes a saw and a pulse at the same time. Kiln
+writes a mixed wave with a plus sign, `"saw+pulse"`. A sub-oscillator an octave down
+adds weight. Here is the raw sound:
+
+```{python}
+import kiln
+
+with record():
+    pad = kiln.Synth(polyphony=6)
+    pad.osc1_wave, pad.osc2_level = "saw+pulse", 0
+    pad.sub_level, pad.pulse_width = 0.45, 0.4
+    pad.cutoff = 1700
+    for freq in (220, 277, 330):
+        pad.note_on(freq)
+    wait(1.5)
+    pad.note_off()
+    wait(0.3)
+```
+
+The Juno also has a high-pass filter, which removes the lowest part of the sound
+before the low-pass, so a chord stays clear. `highpass` is a frequency in hertz (`None`
+turns it off). A slow LFO on the pulse width, `lfo_to_pwm`, makes the pulse breathe:
+
+```{python}
+import kiln
+
+with record():
+    pad = kiln.Synth(polyphony=6)
+    pad.osc1_wave, pad.osc2_level = "saw+pulse", 0
+    pad.sub_level, pad.pulse_width = 0.45, 0.4
+    pad.highpass = 110
+    pad.filter_type, pad.cutoff = "lp24", 1700
+    pad.lfo_rate, pad.lfo_to_pwm = 0.45, 0.15
+    pad.attack, pad.release = 0.5, 1.6
+    for freq in (220, 277, 330):
+        pad.note_on(freq)
+    wait(2.0)
+    pad.note_off()
+    wait(0.5)
+```
+
+The last ingredient is the chorus, which is an effect: `kiln.Chorus(rate=0.863)` is the
+Juno's mode II (see [Effects](effects.qmd)):
+
+```{python}
+import kiln
+
+with record(stereo=True):
+    pad = kiln.Synth(polyphony=6)
+    pad.osc1_wave, pad.osc2_level = "saw+pulse", 0
+    pad.sub_level, pad.pulse_width = 0.45, 0.4
+    pad.highpass = 110
+    pad.filter_type, pad.cutoff = "lp24", 1700
+    pad.lfo_rate, pad.lfo_to_pwm = 0.45, 0.15
+    pad.attack, pad.release = 0.5, 1.6
+    pad.fx = [kiln.Chorus(rate=0.863, depth=1.0, mix=0.5)]
+    for freq in (220, 277, 330):
+        pad.note_on(freq)
+    wait(2.0)
+    pad.note_off()
+    wait(0.5)
+```
+
+One more Juno habit: its envelope can drive both the loudness and the filter. Set
+`amp_source = "filter"` and the filter envelope shapes the volume too, so the
+`filter_*` settings are the only envelope you need. `"amp"` is the usual one, and
+`"gate"` is on while the key is down and off when it is released, with a 5 ms ramp:
+
+```{python}
+import kiln
+
+with record(stereo=True):
+    strings = kiln.Synth(polyphony=6)
+    strings.osc1_wave, strings.osc2_level = "pulse", 0
+    strings.lfo_shape, strings.lfo_rate, strings.lfo_to_pwm = "triangle", 0.7, 0.38
+    strings.highpass, strings.cutoff = 240, 3800
+    strings.filter_type = "lp24"
+    strings.amp_source = "filter"
+    strings.filter_attack, strings.filter_release = 0.3, 0.9
+    strings.fx = [kiln.Chorus(rate=0.513, depth=1.0, mix=0.5)]
+    for freq in (220, 277, 330):
+        strings.note_on(freq)
+    wait(2.0)
+    strings.note_off()
+    wait(0.5)
+```
+
+## In the style of the Prophet-5
+
+The Prophet-5 has two oscillators and two ideas that make it sing: hard sync and
+Poly-Mod. **Sync** restarts oscillator 1 every time oscillator 2 completes a cycle.
+The pitch you hear is oscillator 2's, but the shape of the wave comes from
+oscillator 1. Push oscillator 1 up and the tone tears. `filter_env_to_osc1` sends
+the filter envelope to oscillator 1's pitch, in semitones, so each note sweeps.
+First without sync, then with it (`sync = True`):
+
+```{python}
+import kiln
+
+with record(view="spectrogram"):
+    lead = kiln.Synth(polyphony=1)
+    lead.osc1_wave, lead.osc2_wave = "saw", "pulse"
+    lead.osc2_level, lead.detune = 0.35, 0.0
+    lead.cutoff = 6000
+    lead.filter_env_to_osc1 = 19.0
+    lead.filter_decay, lead.filter_sustain = 0.7, 0.0
+    for synced in (False, True):
+        lead.sync = synced
+        lead.note_on(220)
+        wait(0.8)
+        lead.note_off()
+        wait(0.2)
+```
+
+That sweep is **Poly-Mod**: the filter envelope and oscillator 2 can both push
+other parts. Add a low-pass filter, a pulse in oscillator 2 and a melody, and the
+sweep becomes a lead:
+
+```{python}
+import kiln
+
+with record(view="spectrogram"):
+    lead = kiln.Synth(polyphony=4)
+    lead.osc1_wave, lead.osc2_wave = "saw", "pulse"
+    lead.osc1_octave, lead.osc2_level, lead.pulse_width = 1, 0.35, 0.3
+    lead.sync = True
+    lead.filter_env_to_osc1 = 19.0
+    lead.filter_type, lead.cutoff, lead.drive = "lp24", 2600, 0.35
+    lead.filter_env_amount, lead.filter_decay, lead.filter_sustain = 1.4, 0.7, 0.15
+    for freq in (220, 330, 294, 440):
+        lead.note_on(freq)
+        wait(0.5)
+        lead.note_off()
+        wait(0.1)
+    wait(0.3)
+```
+
+The other routes are `osc2_to_osc1` (oscillator 2 frequency-modulates oscillator 1,
+in semitones), `osc2_to_pwm`, `osc2_to_cutoff` (in octaves), `filter_env_to_pwm`,
+`osc3_to_pitch` and `osc3_to_cutoff`. A sine pair with oscillator 2 at 3.5 times the
+frequency, and a little FM, makes a bell:
+
+```{python}
+import kiln
+
+with record():
+    bell = kiln.Synth(polyphony=6)
+    bell.osc1_wave, bell.osc2_wave = "sine", "sine"
+    bell.osc2_octave, bell.detune = 1, 969.0   # 3.5 times the pitch
+    bell.osc2_level, bell.osc2_to_osc1 = 0.2, 5.0
+    bell.filter_type, bell.cutoff = "lp24", 900
+    bell.filter_env_amount, bell.filter_decay, bell.filter_sustain = 4.0, 0.35, 0.0
+    bell.attack, bell.decay, bell.sustain, bell.release = 0.001, 7.0, 0.0, 4.0
+    bell.note_on(330)
+    wait(3.0)
+```
+
+## In the style of the OB-X
+
+The OB-X is a wall of sound: two detuned saws per voice into a gentle 12 dB filter.
+`filter_type = "lp"` is that filter (and `"notch"` is its other face). One note
+sounds thin:
+
+```{python}
+import kiln
+
+with record():
+    brass = kiln.Synth(polyphony=8)
+    brass.osc2_level, brass.detune = 1.0, 9.0
+    brass.filter_type, brass.cutoff, brass.drive = "lp", 420, 0.45
+    brass.filter_env_amount, brass.filter_attack = 3.6, 0.09
+    brass.attack = 0.05
+    brass.note_on(220)
+    brass.note_on(277)
+    brass.note_on(330)
+    wait(1.5)
+    brass.note_off()
+    wait(0.5)
+```
+
+**Unison** plays every note as several voices, each a little out of tune. `unison`
+is how many, `unison_detune` is how far apart in cents, and `unison_spread` places
+them from left to right in the stereo field:
+
+```{python}
+import kiln
+
+with record(stereo=True):
+    brass = kiln.Synth(polyphony=8)
+    brass.osc2_level, brass.detune = 1.0, 9.0
+    brass.filter_type, brass.cutoff, brass.drive = "lp", 420, 0.45
+    brass.filter_env_amount, brass.filter_attack = 3.6, 0.09
+    brass.attack = 0.05
+    brass.unison, brass.unison_detune, brass.unison_spread = 2, 10.0, 0.5
+    brass.note_on(220)
+    brass.note_on(277)
+    brass.note_on(330)
+    wait(1.5)
+    brass.note_off()
+    wait(0.5)
+```
+
+Real analog voices are never identical: each has its own tuning, filter and
+envelope times. `tolerance` gives every voice its own small errors, from 0 (every
+voice the same) to 1 (about 10 cents of pitch, a quarter octave of cutoff, and
+envelope times 0.8 to 1.25 times as long). The voices rotate, so the same note
+played twice is slightly different:
+
+```{python}
+import kiln
+
+with record(stereo=True):
+    brass = kiln.Synth(polyphony=8)
+    brass.osc2_level, brass.detune = 1.0, 9.0
+    brass.filter_type, brass.cutoff, brass.drive = "lp", 420, 0.45
+    brass.filter_env_amount, brass.filter_attack = 3.6, 0.09
+    brass.attack = 0.05
+    brass.unison, brass.unison_detune, brass.unison_spread = 2, 10.0, 0.5
+    brass.tolerance = 0.5
+    for _ in range(3):
+        brass.note_on(220)
+        wait(0.6)
+        brass.note_off()
+        wait(0.2)
+    wait(0.3)
+```
+
+## Presets
+
+You don't have to type any of this. `kiln.Synth(preset="...")` builds the patch for
+you, and `kiln.sound.PRESETS` lists every name with a one-line description:
+
+```{python}
+import kiln
+
+for name, description in kiln.sound.PRESETS.items():
+    print(f"{name:13s} {description}")
+```
+
+The settings are ordinary controls, so a preset is a starting point. Change one
+afterwards as you would on any synth:
+
+```{python}
+import kiln
+
+with record(stereo=True):
+    pad = kiln.Synth(preset="chorus_pad")
+    pad.cutoff = 900          # darker than the preset
+    for freq in (196, 247, 294):
+        pad.note_on(freq)
+    wait(2.0)
+    pad.note_off()
+    wait(0.5)
+```
+
+## The voice budget
+
+All this has a price. Each synth sounds at most 16 voices' worth of work, and a
+patch that costs more per voice gets fewer notes. A unison of 4 uses 4 voices for
+every note, and the modulation routes, sync and the 24 dB filter make a voice dearer
+(a full Poly-Mod patch costs about 1.7 plain voices). Kiln works out how many notes
+fit and keeps `polyphony` below that, so a stolen note rings out instead of cutting
+off. `brass_stack` holds 8 notes and `wide_pad` 4. A heavy unison patch may hold just
+two. Ask for what you need, and for a thick chord on a heavy patch use a lower
+`unison`.

@@ -12,6 +12,18 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 
 ### Added
 
+- Classic synths: `Synth` can now build the sounds of the Minimoog, Juno-60, Prophet-5 and OB-X
+  families, in their style. A third oscillator (`osc3_wave`, `osc3_level`, `osc3_detune`,
+  `osc3_track`), `osc1_octave`, `osc2_octave` and `osc3_octave` (-2 to +2), and mixed waves
+  (`"saw+pulse"`, plus `"tri_saw"` and `"reverse_saw"`). Hard `sync`, band-limited, and the
+  Poly-Mod routes `osc2_to_osc1`, `osc2_to_pwm`, `osc2_to_cutoff`, `filter_env_to_osc1`,
+  `filter_env_to_pwm`, `osc3_to_pitch` and `osc3_to_cutoff`. `unison`, `unison_detune` and
+  `unison_spread`, and `tolerance` (each voice gets its own small errors). New filters:
+  `filter_type` gains `"notch"` and `"lp24"`, and there is a `highpass`. `amp_source` (`"amp"`,
+  `"filter"` or `"gate"`) picks what shapes the loudness. `kiln.Synth(preset="mono_bass")` and
+  `kiln.sound.PRESETS` give eight patches in the classics' style. A patch that costs more per
+  voice (unison, sync, the routes, `lp24`) holds fewer notes, within the same 16-voice budget.
+  The Classic synths tutorial builds each sound step by step.
 - MIDI: `kiln.MidiInput`, `MidiMessage`, `MidiOutput` and `MidiClock`, with `kiln.midi.inputs()` and
   `outputs()`, over python-rtmidi (the `midi` extra: `pip install "kiln-gl[midi]"`; nothing loads
   until a port is listed or opened). `App.midi_received(message)` gets every message on the main
