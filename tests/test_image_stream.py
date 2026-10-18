@@ -87,6 +87,7 @@ def control():
 
 
 @pytest.mark.slow
+@pytest.mark.gpu_heavy
 @pytest.mark.parametrize("name", CADENCES)
 def test_an_image_updated_while_drawn_costs_no_more_than_images_taking_turns(
     name, control, monkeypatch
