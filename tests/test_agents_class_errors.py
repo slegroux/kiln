@@ -522,7 +522,9 @@ class Grazer(Animal):
     "a local's type changes": dict(
         body="        x = 1.0\n        if self.energy > 0.5:\n            x = 'a'\n"
         "        self.energy = x  # here",
-        says="Cannot unify Literal\\[str\\]\\(a\\) and float64 for x",
+        # either order: 3.13's numba says the str first, 3.11's the float64
+        says=r"Cannot unify (Literal\[str\]\(a\) and float64|float64 and Literal\[str\]\(a\))"
+        " for x",
         debug_python="ValueError: could not convert string to float",
     ),
     "an attribute arrays don't have": dict(
