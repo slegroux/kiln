@@ -421,7 +421,7 @@ def test_a_decoder_error_raises_at_the_next_read(clip, monkeypatch):
             video.release()
 
 
-def live_frames(video, seconds):
+def live_frames(video, seconds, scale=None):
     """Plays ``video`` on Kiln's live clock, without a window, for ``seconds`` of wall time,
     each frame about 16 ms long. Returns per frame (wall time, video time, frame shown,
     seconds the read took)."""
@@ -432,7 +432,7 @@ def live_frames(video, seconds):
     start = last = time.perf_counter()
     n = 0
     while last - start < seconds:
-        time.sleep(SCALE / 60)
+        time.sleep((SCALE if scale is None else scale) / 60)
         now = time.perf_counter()
         n += 1
         _state.frame_num, _state.last_frame_time = n, now - last
@@ -464,16 +464,19 @@ def test_a_busy_draw_drops_frames_instead_of_slowing_the_video(long_clip, monkey
         video.release()
 
 
+@pytest.mark.perf  # a read-time bound: serial, after the parallel run
 def test_live_reads_never_wait_for_a_slow_decoder(tmp_path, slow_decoder, monkeypatch):
     """A decoder slower than real time (50 ms a frame on a 30 fps clip): reads stay
-    instant, time follows the clock, and the frame shown lags by a bounded amount."""
-    slow_decoder(0.05 * SCALE)
-    monkeypatch.setattr(video_module, "_CATCH_UP", 0.5 * SCALE)
+    instant, time follows the clock, and the frame shown lags by a bounded amount. At real
+    time, not scaled: a scaled decoder is no longer behind the clock, and a read that waited
+    for one frame would then pass the bound."""
+    slow_decoder(0.05)
+    monkeypatch.setattr(video_module, "_CATCH_UP", 0.5)
     monkeypatch.setattr(_state, "frame_num", 0)
-    clip = write_clip(tmp_path / "slow.mp4", frames=60)
+    clip = write_clip(tmp_path / "slow.mp4", frames=120)  # 4 s: longer than the 2.5 s played
     video = kiln.Video(clip)
     try:
-        rows = live_frames(video, 2.5 * SCALE)
+        rows = live_frames(video, 2.5, scale=1.0)
     finally:
         video.release()
     reads = sorted(took for _, _, _, took in rows)
@@ -487,8 +490,8 @@ def test_live_reads_never_wait_for_a_slow_decoder(tmp_path, slow_decoder, monkey
     lags = [t - n / 30 for _, t, n, _ in rows]
     print(f"lag of the frame shown: max {max(lags):.2f} s, last {lags[-1]:.2f} s")
     # It falls behind by up to _CATCH_UP, then seeks ahead (a GOP of 12 frames to decode).
-    assert max(lags) < (0.5 + 12 * 0.05) * SCALE + 0.3 * SCALE + 0.03
-    assert rows[-1][2] >= 45 * SCALE  # it kept moving: 0.5 s would be frame 15
+    assert max(lags) < (0.5 + 12 * 0.05) + 0.3 + 0.03
+    assert rows[-1][2] >= 45  # it kept moving: 0.5 s would be frame 15
 
 
 def test_a_pinned_clock_waits_for_the_exact_frame_of_a_slow_decoder(clip, slow_decoder):
@@ -575,7 +578,8 @@ DECODE = SCALE * 0.01
 def assert_reads_never_wait(reads):
     """Reads that never wait for the decoder: under 5 ms, give or take one GIL switch (5 ms)
     while the worker converts a frame. Under 8 ms, so a wait for a seek's frames (12 or
-    more at DECODE) fails; the 40 ms decoder test below catches a wait for one frame."""
+    more at DECODE) fails. A wait for one frame (2 ms here) passes: the real-time 50 ms decoder
+    test and the 40 ms one catch that."""
     reads = sorted(reads)
     assert reads[int(0.95 * len(reads))] < 0.005 and reads[-1] < 0.008, reads
 
@@ -594,6 +598,7 @@ def set_time_every_frame(video, frame, times):
     return seen, reads
 
 
+@pytest.mark.perf  # a read-time bound: serial, after the parallel run
 def test_a_time_held_still_every_frame_never_waits(long_gop_clip, slow_decoder, frame):
     """A slider held still sets the same time every frame: one seek, and no read waits
     for it; the frame before stays up until the target is decoded."""
@@ -610,6 +615,7 @@ def test_a_time_held_still_every_frame_never_waits(long_gop_clip, slow_decoder, 
     assert seen == sorted(seen)
 
 
+@pytest.mark.perf  # a read-time bound: serial, after the parallel run
 def test_scrubbing_forward_every_frame_never_waits_and_moves_on(long_gop_clip, slow_decoder, frame):
     """Scrubbing one frame forward per frame on a clip with one keyframe: the decoder goes
     on from where it is instead of starting again from the keyframe each frame."""
@@ -626,6 +632,7 @@ def test_scrubbing_forward_every_frame_never_waits_and_moves_on(long_gop_clip, s
     assert len(set(seen)) >= 40 and seen[-1] >= 70, seen  # it kept up: the target ends at 74
 
 
+@pytest.mark.perf  # a read-time bound: serial, after the parallel run
 def test_scrubbing_back_every_frame_shows_each_seek_that_lands(long_clip, slow_decoder, frame):
     """Scrubbing one frame back per frame, each seek decoding up to a GOP (12 frames at
     10 ms, longer than a frame): a seek waits for the one under way to land, so pictures
@@ -645,6 +652,7 @@ def test_scrubbing_back_every_frame_shows_each_seek_that_lands(long_clip, slow_d
     assert len(set(later)) >= 8, seen  # about one landing per GOP decoded
 
 
+@pytest.mark.perf  # a read-time bound: serial, after the parallel run
 def test_a_time_held_still_while_playing_never_waits(long_clip, slow_decoder, frame, seeks):
     """``time`` set to the same value every frame of a playing video (the clock moves it
     on, the sketch sets it back): the frame stays that time's, and no read waits."""
@@ -720,6 +728,7 @@ def test_held_still_paused_seeks_once(long_gop_clip, slow_decoder, frame, seeks)
     assert seen[-1] == 45
 
 
+@pytest.mark.perf  # a read-time bound: serial, after the parallel run
 def test_scrubbing_back_on_a_long_gop_shows_seeks_landing(long_gop_clip, slow_decoder, frame):
     """Back one frame per frame on a clip with one keyframe: each seek decodes from frame 0
     (most of a second), so a seek waits for the one under way to land, and pictures come."""
@@ -737,6 +746,7 @@ def test_scrubbing_back_on_a_long_gop_shows_seeks_landing(long_gop_clip, slow_de
     assert set(later) <= set(targets) and len(set(later)) >= 2, seen
 
 
+@pytest.mark.perf  # a read-time bound: serial, after the parallel run
 def test_jumping_between_two_times_shows_both(long_gop_clip, slow_decoder, frame):
     """A/B compare: 0.3 s and 2.7 s in turn, every frame, on a clip with one keyframe."""
     slow_decoder(DECODE)
@@ -1159,12 +1169,17 @@ def test_live_loop_turned_off_as_it_wraps_moves_on(clip, container, frame):
             video_module._advance_all()
             time.sleep(0.03 * SCALE)
             seen.append(shown(video))
+        deadline = time.monotonic() + 10
+        while (seen[-1] != 15 or video._dirty) and time.monotonic() < deadline:
+            time.sleep(0.005)  # poll for the decoder to land frame 15, not a fixed sleep
+            seen.append(shown(video))
     finally:
         held[-1].go.set()
         video.release()
     assert seen[-1] == 15 and not video._dirty, seen
 
 
+@pytest.mark.perf  # a read-time bound: serial, after the parallel run
 def test_live_reads_never_wait_on_a_decoder_slower_than_a_frame(long_clip, slow_decoder, frame):
     """At 40 ms a frame, a read that waited for one frame would take more than 40 ms: held
     still, scrubbed forward and back, jumps, and held still while playing, no read takes
