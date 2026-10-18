@@ -12,6 +12,13 @@ sound_page("midi")
 
 ```{python}
 #| echo: false
+#| output: asis
+from _showcase import header
+header("midi")
+```
+
+```{python}
+#| echo: false
 # No hardware in the docs: Kiln's fake MIDI backend stands in for the ports, and
 # `fake.inject(...)` plays the controller. A real sketch needs none of this.
 from kiln._midi_fake import install

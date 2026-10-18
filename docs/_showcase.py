@@ -118,6 +118,7 @@ PANELS = {
             ("Sequencer", "sequencer"),
             ("Effects", "effects"),
             ("Audio-reactive", "audio-reactive"),
+            ("MIDI", "midi"),
             ("Making a track", "melodic-techno"),
         ],
         "click",
