@@ -44,7 +44,7 @@ def _frames_are_not_paced(request):
 
     The subprocess tests are fresh processes and so run live anyway.
     """
-    if request.node.name in REAL_TIME:
+    if request.node.originalname in REAL_TIME:
         yield
         return
     with pin_clock(60):
@@ -259,10 +259,10 @@ def test_example_runs_120_frames_and_exits(filename):
         ("pilgrim.py", "Pilgrim"),
     ],
 )
-def test_example_draws_30_frames(filename, class_name):
+def test_example_draws_120_frames(filename, class_name):
     module = load_example(filename)
     app = getattr(module, class_name)()
-    pixels = render_frames(app, frames=30, size=(module.W, module.H))
+    pixels = render_frames(app, frames=120, size=(module.W, module.H))
     assert not_blank(pixels)
 
 

@@ -13,6 +13,7 @@ import pytest
 
 # The creep guard that names a non-slow test over a second (KILN_SLOW_REPORT=1).
 pytest_plugins = ["_slow_report"]
+pytest.register_assert_rewrite("_class_helpers")  # imported by the test files before pytest sees it
 
 # Every call into Kiln is checked against its annotations (beartype.claw, which
 # kiln/__init__.py turns on), so an annotation that lies fails a test. Set before
@@ -105,7 +106,10 @@ def _sound_falls_silent(_sound_starts_from_silence):  # set up after it, torn do
         pytest.fail(
             f"{int(held.sum())} note(s) still held after the test: an instrument outlived it"
         )
-    if os.environ.get("KILN_TEST_TAILS"):  # opt-in: render the tails out, warn if > 2 s
+    if os.environ.get("KILN_TEST_TAILS", "").strip().lower() in (
+        "1",
+        "true",
+    ):  # opt-in: render the tails out, warn if > 2 s
         for _ in range(20):
             if not voices[:, shared.V_ACTIVE].any():
                 return
@@ -222,13 +226,21 @@ def render_module():
     return load_module("docs_render", DOCS / "_render.py")
 
 
+@pytest.hookimpl(tryfirst=True)  # before the -m expression selects
 def pytest_collection_modifyitems(config, items):
-    """Leaves out the ``sim``, ``network`` and ``camera`` tests unless the ``-m`` expression
+    """Marks every test that calls ``raises_bad_type`` as ``kiln_messages`` (the unchecked 3.11
+    run selects them), so the mark can't drift from the use.
+
+    Leaves out the ``sim``, ``network`` and ``camera`` tests unless the ``-m`` expression
     names them (``-m sim``, ``-m network``, ``-m camera``).
 
     A hook rather than ``-m "not sim"`` in addopts, because a ``-m`` on the command line
     (CI's ``-m "not gpu"``) replaces the one in addopts instead of adding to it.
     """
+    for item in items:
+        code = getattr(getattr(item, "function", None), "__code__", None)
+        if code is not None and "raises_bad_type" in code.co_names:
+            item.add_marker(pytest.mark.kiln_messages)
     for marker in ("sim", "network", "camera"):
         if marker in config.getoption("markexpr", ""):
             continue
