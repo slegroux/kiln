@@ -1236,6 +1236,9 @@ class Shader:
             for name, texture in state.textures.items():
                 _check_window(texture, name)
             used.update(state.textures.values())
+            now = _state.frame_num
+            for texture in state.textures.values():
+                texture._drawn = now  # the GPU may read it for a few frames
             if any(
                 getattr(state.textures.get(name), "_slot", None) is not slot
                 for name, slot in zip(state.program.samplers, state.slots, strict=True)
