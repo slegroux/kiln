@@ -9,6 +9,7 @@ import json
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 import numpy as np
@@ -33,12 +34,25 @@ class FakePort:
         self.callback = None
 
 
+class FakeOutPort:
+    def __init__(self, name):
+        self.name, self.sent, self.closed = name, [], False
+
+    def send(self, data):
+        assert not self.closed
+        self.sent.append(bytes(data))
+
+    def close(self):
+        self.closed = True
+
+
 class FakeBackend:
     """python-rtmidi's role: ports by name, and a callback fed from another thread."""
 
     def __init__(self, inputs, outputs=()):
         self._inputs, self._outputs = list(inputs), list(outputs)
         self.ports = []
+        self.out_ports = []
 
     def input_names(self):
         return list(self._inputs)
@@ -49,6 +63,16 @@ class FakeBackend:
     def open_input(self, index, callback):
         port = FakePort(self, index, callback)
         self.ports.append(port)
+        return port
+
+    def open_output(self, index):
+        port = FakeOutPort(self._outputs[index])
+        self.out_ports.append(port)
+        return port
+
+    def open_virtual_output(self, name):
+        port = FakeOutPort(name)
+        self.out_ports.append(port)
         return port
 
     def inject(self, data, index=0):
@@ -627,3 +651,131 @@ def test_map_with_no_setting_pairs_the_next_setting_and_controller(fake):
         fake.inject([0xB0, 19, 127])
         kiln.testing.drain_calls()
         assert synth.cutoff == 500.0 and synth.resonance == 1.0 and synth.attack == 20.0
+
+
+# --- output
+
+
+def test_output_sends_exact_bytes(fake):
+    with kiln.MidiOutput("IAC") as out:
+        assert out.name == "IAC Driver Bus 1" and "IAC" in repr(out)
+        out.note_on(60, 0.8)
+        out.note_on(61, velocity=1.0, channel=16)
+        out.note_off(60)
+        out.note_off(61, velocity=0.5, channel=2)
+        out.control_change(74, 0.5)
+        out.control_change(1, 2.0, channel=3)  # clamped
+        out.pitch_bend(0.0)
+        out.pitch_bend(-1.0)
+        out.pitch_bend(1.0, channel=10)
+        out.pitch_bend(0.25)
+        out.program_change(5)
+        out.program_change(127, channel=16)
+        out.all_notes_off(channel=4)
+    sent = fake.out_ports[0].sent
+    assert sent == [
+        bytes([0x90, 60, 102]),
+        bytes([0x9F, 61, 127]),
+        bytes([0x80, 60, 0]),
+        bytes([0x81, 61, 64]),
+        bytes([0xB0, 74, 64]),
+        bytes([0xB2, 1, 127]),
+        bytes([0xE0, 0, 64]),
+        bytes([0xE0, 0, 0]),
+        bytes([0xE9, 127, 127]),
+        bytes([0xE0, (8192 + 2048) & 0x7F, (8192 + 2048) >> 7]),
+        bytes([0xC0, 5]),
+        bytes([0xCF, 127]),
+        bytes([0xB3, 123, 0]),
+    ]
+    assert fake.out_ports[0].closed
+    # What the output sends, an input parses back to the same values.
+    parser = _Parser()
+    values = [m.value for data in sent for m in parser.feed(data, 0.0)]
+    assert values[:2] == [102 / 127, 1.0] and values[6:10] == [0.0, -1.0, 1.0, 2048 / 8191]
+
+
+def test_all_notes_off_on_every_channel_and_argument_errors(fake):
+    with kiln.MidiOutput("IAC") as out:
+        out.all_notes_off()
+        assert fake.out_ports[0].sent == [bytes([0xB0 | c, 123, 0]) for c in range(16)]
+        for call in (
+            lambda: out.note_on(128),
+            lambda: out.note_on(60, channel=0),
+            lambda: out.note_on(60, channel=17),
+            lambda: out.control_change(-1, 0.5),
+            lambda: out.program_change(128),
+        ):
+            with pytest.raises(ValueError):
+                call()
+    with pytest.raises(RuntimeError, match="closed"):
+        out.note_on(60)
+    out.close()  # twice is fine
+
+
+def test_virtual_output_and_app_end_closes_it(fake):
+    out = kiln.MidiOutput.virtual("Kiln")
+    assert out.name == "Kiln" and fake.out_ports[0].name == "Kiln"
+    out.control_change(1, 1.0)
+    _state.run_reset_hooks()
+    assert out.closed and fake.out_ports[0].closed
+    with pytest.raises(ValueError, match="no MIDI output"):
+        kiln.MidiOutput("SFC-60")  # an input, not an output
+
+
+def test_output_sends_whole_messages_from_many_threads(fake):
+    with kiln.MidiOutput("IAC") as out:
+
+        def send(channel):
+            for i in range(500):
+                out.control_change(i % 128, 0.5, channel=channel)
+
+        threads = [threading.Thread(target=send, args=(c,)) for c in range(1, 9)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+    sent = fake.out_ports[0].sent
+    assert len(sent) == 8 * 500 and all(len(data) == 3 for data in sent)
+    for channel in range(8):
+        mine = [data[1] for data in sent if data[0] == 0xB0 | channel]
+        assert mine == [i % 128 for i in range(500)]  # each thread's in its order
+
+
+@pytest.mark.midi
+def test_output_virtual_port_loopback_round_trips_1000_in_order(monkeypatch):
+    pytest.importorskip("rtmidi")
+    monkeypatch.setattr(midi, "_backend", None)  # the real backend
+    arrived = []
+    with kiln.MidiOutput.virtual("KilnOutTest") as out, MidiInput("KilnOutTest") as keys:
+        keys._listen("test", lambda m: arrived.append((time.perf_counter(), m)), thread=True)
+        sent_at = []
+        for i in range(1000):
+            sent_at.append(time.perf_counter())
+            if i % 3 == 0:
+                out.note_on(i % 128, ((i * 7) % 127 + 1) / 127, channel=i % 16 + 1)
+            elif i % 3 == 1:
+                out.control_change(i % 128, ((i * 5) % 128) / 127, channel=i % 16 + 1)
+            else:
+                out.pitch_bend((i % 200) / 100 - 1)
+            time.sleep(0.0005)
+        deadline = time.perf_counter() + 2.0
+        while len(arrived) < 1000 and time.perf_counter() < deadline:
+            time.sleep(0.01)
+    assert len(arrived) == 1000
+    for i, (_, message) in enumerate(arrived):
+        if i % 3 == 0:
+            assert (message.type, message.note, message.channel) == ("note_on", i % 128, i % 16 + 1)
+            assert message.value == ((i * 7) % 127 + 1) / 127
+        elif i % 3 == 1:
+            assert (message.type, message.control) == ("control_change", i % 128)
+            assert message.value == ((i * 5) % 128) / 127
+        else:
+            assert message.type == "pitch_bend"
+            assert message.value == pytest.approx((i % 200) / 100 - 1, abs=1 / 8191)
+    latency = np.array([t - s for (t, _), s in zip(arrived, sent_at, strict=True)]) * 1000
+    print(
+        f"\nloopback latency over 1000 messages: median {np.median(latency):.3f} ms, "
+        f"p99 {np.percentile(latency, 99):.3f} ms, max {latency.max():.3f} ms"
+    )
+    assert np.percentile(latency, 99) < 5.0

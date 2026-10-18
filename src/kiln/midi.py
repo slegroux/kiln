@@ -23,16 +23,18 @@ callback thread only parses the bytes and queues the message with ``kiln.call_so
 other Kiln state is touched off the main thread. An open input is closed when the App ends.
 """
 
+import threading
 import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
+from numbers import Integral
 from typing import Any, Protocol, runtime_checkable
 
 from kiln import _state
 from kiln.utils import call_soon
 
-__all__ = ["MidiInput", "MidiMessage", "inputs", "outputs"]
+__all__ = ["MidiInput", "MidiMessage", "MidiOutput", "inputs", "outputs"]
 
 _INSTALL_HINT = 'MIDI needs the midi extra: pip install "kiln-gl[midi]"'
 
@@ -188,6 +190,21 @@ class _Backend(Protocol):
         """Opens input ``index`` of ``input_names()``; calls ``callback(bytes)`` per delivery."""
         ...
 
+    def open_output(self, index: int) -> "_OutPort":
+        """Opens output ``index`` of ``output_names()``."""
+        ...
+
+    def open_virtual_output(self, name: str) -> "_OutPort":
+        """Creates an output port called ``name`` that other programs see as an input."""
+        ...
+
+
+@runtime_checkable
+class _OutPort(Protocol):
+    def send(self, data: bytes) -> None: ...
+
+    def close(self) -> None: ...
+
 
 class _RtMidiPort:
     def __init__(self, midi_in) -> None:
@@ -229,6 +246,31 @@ class _RtMidiBackend:
         midi_in.open_port(index)
         midi_in.set_callback(lambda event, _data: callback(event[0]))
         return _RtMidiPort(midi_in)
+
+    def open_output(self, index: int) -> _OutPort:
+        midi_out = self._rtmidi.MidiOut()
+        midi_out.open_port(index)
+        return _RtMidiOutPort(midi_out)
+
+    def open_virtual_output(self, name: str) -> _OutPort:
+        midi_out = self._rtmidi.MidiOut()
+        midi_out.open_virtual_port(name)
+        return _RtMidiOutPort(midi_out)
+
+
+class _RtMidiOutPort:
+    def __init__(self, midi_out) -> None:
+        self._midi_out = midi_out
+
+    def send(self, data: bytes) -> None:
+        if self._midi_out is not None:
+            self._midi_out.send_message(data)
+
+    def close(self) -> None:
+        midi_out, self._midi_out = self._midi_out, None
+        if midi_out is not None:
+            midi_out.close_port()
+            del midi_out
 
 
 # The backend in use; None until the first port is listed or opened. Tests put a fake here.
@@ -461,3 +503,188 @@ class MidiInput:
 
     def __repr__(self) -> str:
         return f"MidiInput({self.name!r}{', closed' if self.closed else ''})"
+
+
+def _channel(channel: int) -> int:
+    if not (isinstance(channel, Integral) and 1 <= channel <= 16):
+        raise ValueError(f"channel is 1 to 16, got {channel!r}")
+    return int(channel) - 1
+
+
+def _number(value: int, what: str) -> int:
+    if not (isinstance(value, Integral) and 0 <= value <= 127):
+        raise ValueError(f"{what} is 0 to 127, got {value!r}")
+    return int(value)
+
+
+def _byte(value: float) -> int:
+    """0 to 1 (clamped) as 0 to 127."""
+    return round(min(max(float(value), 0.0), 1.0) * 127)
+
+
+class MidiOutput:
+    """A MIDI output port: send notes, controllers, pitch bend and program changes.
+
+    Open a port by name (``kiln.midi.outputs()`` lists them), or make a virtual one that
+    other programs (Ableton Live, another sketch) see as a MIDI input::
+
+        out = kiln.MidiOutput("IAC Driver Bus 1")   # or kiln.MidiOutput.virtual("Kiln")
+        out.note_on(60, 0.8)
+        out.control_change(74, 0.5)
+        out.note_off(60)
+
+    Values are 0 to 1 (a pitch bend is -1 to 1), as ``MidiMessage`` reads them, and channels
+    are 1 to 16 (1 by default). Each call sends at once, from any thread: a worker or a
+    clock can send while the main thread does. The output closes when the App ends, or with
+    ``close()``, or at the end of a ``with`` block.
+
+    Attributes:
+        name: The port's name.
+        closed: Whether the port is closed.
+    """
+
+    def __init__(self, name: str) -> None:
+        """Opens the output called ``name``.
+
+        Args:
+            name: The port's name, or part of it (case does not matter) when only one
+                port has it.
+
+        Raises:
+            ValueError: No port matches, or more than one does. The message lists the ports.
+            ImportError: The ``midi`` extra is not installed (``pip install "kiln-gl[midi]"``).
+        """
+        backend = _get_backend()
+        names = list(backend.output_names())
+        index = _resolve(name, names, "output")
+        self._open(names[index], lambda: backend.open_output(index))
+
+    @classmethod
+    def virtual(cls, name: str) -> "MidiOutput":
+        """Makes a new output port called ``name``, which other programs list as an input.
+
+        It exists until it closes. (macOS and Linux; Windows has no virtual ports.)
+
+        Args:
+            name: The name other programs see, such as ``"Kiln"``.
+
+        Raises:
+            ImportError: The ``midi`` extra is not installed (``pip install "kiln-gl[midi]"``).
+        """
+        backend = _get_backend()
+        output = cls.__new__(cls)
+        output._open(name, lambda: backend.open_virtual_output(name))
+        return output
+
+    def _open(self, name: str, opener: Callable[[], _OutPort]) -> None:
+        self.name = name
+        self.closed = False
+        self._lock = threading.Lock()  # one message at a time, whole, from any thread
+        self._port = opener()
+        _open.add(self)
+        if _close_all not in _state.reset_hooks:
+            _state.reset_hooks.append(_close_all)
+
+    def _send(self, data: bytes) -> None:
+        with self._lock:
+            if self.closed:
+                raise RuntimeError(f"MIDI output {self.name!r} is closed")
+            self._port.send(data)
+
+    def note_on(self, note: int, velocity: float = 1.0, channel: int = 1) -> None:
+        """Starts a note.
+
+        Args:
+            note: The note number, 0 to 127 (60 is middle C).
+            velocity: 0 to 1 (clamped). A velocity that rounds to 0 is a note-off, by MIDI's rule.
+            channel: 1 to 16.
+
+        Raises:
+            ValueError: ``note`` is not 0 to 127, or ``channel`` not 1 to 16.
+        """
+        self._send(bytes((0x90 | _channel(channel), _number(note, "note"), _byte(velocity))))
+
+    def note_off(self, note: int, velocity: float = 0.0, channel: int = 1) -> None:
+        """Ends a note.
+
+        Args:
+            note: The note number, 0 to 127.
+            velocity: Release velocity, 0 to 1 (clamped); most instruments ignore it.
+            channel: 1 to 16.
+
+        Raises:
+            ValueError: ``note`` is not 0 to 127, or ``channel`` not 1 to 16.
+        """
+        self._send(bytes((0x80 | _channel(channel), _number(note, "note"), _byte(velocity))))
+
+    def control_change(self, control: int, value: float, channel: int = 1) -> None:
+        """Moves a controller: a knob, a fader, the mod wheel (1), a sustain pedal (64).
+
+        Args:
+            control: The controller number, 0 to 127.
+            value: 0 to 1 (clamped).
+            channel: 1 to 16.
+
+        Raises:
+            ValueError: ``control`` is not 0 to 127, or ``channel`` not 1 to 16.
+        """
+        data = (0xB0 | _channel(channel), _number(control, "control"), _byte(value))
+        self._send(bytes(data))
+
+    def pitch_bend(self, value: float, channel: int = 1) -> None:
+        """Bends the pitch: -1 (all the way down) to 1 (up), 0 at rest; clamped.
+
+        Args:
+            value: -1 to 1, sent with MIDI's 14 bits.
+            channel: 1 to 16.
+
+        Raises:
+            ValueError: ``channel`` is not 1 to 16.
+        """
+        value = min(max(float(value), -1.0), 1.0)
+        bend = 8192 + round(value * (8192 if value < 0 else 8191))
+        self._send(bytes((0xE0 | _channel(channel), bend & 0x7F, bend >> 7)))
+
+    def program_change(self, program: int, channel: int = 1) -> None:
+        """Picks a sound (a patch) on the instrument listening.
+
+        Args:
+            program: The program number, 0 to 127 (an instrument showing 1 to 128 shows
+                ``program + 1``).
+            channel: 1 to 16.
+
+        Raises:
+            ValueError: ``program`` is not 0 to 127, or ``channel`` not 1 to 16.
+        """
+        self._send(bytes((0xC0 | _channel(channel), _number(program, "program"))))
+
+    def all_notes_off(self, channel: int | None = None) -> None:
+        """Ends every note: sends all notes off (controller 123) on a channel, or on all 16.
+
+        Args:
+            channel: 1 to 16; None (the default) sends it on every channel.
+
+        Raises:
+            ValueError: ``channel`` is not 1 to 16 or None.
+        """
+        channels = range(16) if channel is None else (_channel(channel),)
+        for c in channels:
+            self._send(bytes((0xB0 | c, 123, 0)))
+
+    def close(self) -> None:
+        """Releases the port (a virtual one disappears). Closing twice does nothing."""
+        with self._lock:
+            if self.closed:
+                return
+            self.closed = True
+        _open.discard(self)
+        self._port.close()
+
+    def __enter__(self) -> "MidiOutput":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    def __repr__(self) -> str:
+        return f"MidiOutput({self.name!r}{', closed' if self.closed else ''})"

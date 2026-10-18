@@ -594,6 +594,8 @@ class Synth(Instrument):
         bend_range = float(bend_range)
         if not 0.0 <= bend_range <= 48.0:
             raise ValueError(f"bend_range is 0 to 48 semitones, got {bend_range}")
+        from kiln.sound.sequencer import note_to_freq as _freq
+
         block = _shared.block
         bend = _shared.param(self._slot, P_CTRL + A_BEND)
         held: dict[int, float] = {}  # key -> its note's id; only the input's thread uses it
@@ -691,11 +693,6 @@ class Synth(Instrument):
         for index, x in control.writes(number):
             _shared.block[_shared.param(self._slot, index)] = x
         _shared.publish()
-
-
-def _freq(note: int) -> float:
-    """The pitch of MIDI note ``note``, Hz (equal temperament, A4 = 69 = 440 Hz)."""
-    return 440.0 * 2.0 ** ((note - 69) / 12.0)
 
 
 def _from_controller(control: _Control, value: float):

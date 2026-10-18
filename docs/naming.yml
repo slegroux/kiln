@@ -828,6 +828,17 @@
 "midi.MAILBOX": "midi.MAILBOX"
 "Synth.play": "Synth.play"
 "Synth.map": "Synth.map"
+"MidiOutput": "MidiOutput"
+"MidiOutput.virtual": "MidiOutput.virtual"
+"MidiOutput.name": "MidiOutput.name"
+"MidiOutput.closed": "MidiOutput.closed"
+"MidiOutput.note_on": "MidiOutput.note_on"
+"MidiOutput.note_off": "MidiOutput.note_off"
+"MidiOutput.control_change": "MidiOutput.control_change"
+"MidiOutput.pitch_bend": "MidiOutput.pitch_bend"
+"MidiOutput.program_change": "MidiOutput.program_change"
+"MidiOutput.all_notes_off": "MidiOutput.all_notes_off"
+"MidiOutput.close": "MidiOutput.close"
 
 # --- names that are new in 0.2.0 (no old name)
 _new: ["window", "mouse", "keys", "clock", "clock.step_time", "tint", "style", "Style.tint", "mic", "master.time", "master.display_latency", "Rhythm", "Rhythm.pop", "Rhythm.rate", "Rhythm.depth", "Rhythm.wave", "Rhythm.name", "Rhythm.anchor", "Rhythm.phase", "Rhythm.value", "Voices", "Voices.pop", "Voices.foreground", "Voices.bank", "Voices.crowd", "Voices.hold", "Voices.margin", "Voices.instruments", "Voices.ids", "Voices.bank_ids", "Voices.bind", "Voices.update", "Voices.play_calls", "Voices.call_ids", "Voices.call_time", "Voices.calls_dropped", "offline.rendering", "Wave", "Wave.SINE", "Wave.TRIANGLE", "Wave.SAW", "Wave.SQUARE", "Messages", "Messages.pop", "Messages.topics", "Messages.payload", "Messages.send", "Messages.deliver", "Messages.count", "Messages.inbox", "Inbox", "Inbox.recipient", "Inbox.sender_id", "Inbox.distance", "Inbox.columns", "Minds", "Minds.pop", "Minds.describe", "Minds.persona", "Minds.budget", "Minds.every", "Minds.on", "Minds.min_interval", "Minds.per_minute", "Minds.timeout", "Minds.model", "Minds.calls_failed", "Minds.ids", "Minds.thinking", "Minds.answer_age", "Minds.possess", "Minds.release", "Minds.wake", "Minds.update", "Minds.snapshot", "MindError"]

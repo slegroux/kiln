@@ -289,9 +289,10 @@ if TYPE_CHECKING:
     from kiln.midi import (
         MidiInput,  # noqa: F401
         MidiMessage,  # noqa: F401
+        MidiOutput,  # noqa: F401
     )
 
-_MIDI_NAMES = ("MidiInput", "MidiMessage")
+_MIDI_NAMES = ("MidiInput", "MidiMessage", "MidiOutput")
 _SOUND_NAMES = (
     "Clap",
     "Cowbell",
