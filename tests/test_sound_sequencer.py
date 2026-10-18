@@ -509,6 +509,19 @@ def test_a_reset_forgets_the_hits_of_a_stopped_sequencer():
     assert seq.heard() == []
 
 
+def test_a_reset_forgets_the_hits_of_a_running_sequencer():
+    from kiln.sound import offline
+
+    seq = Sequencer(bpm=120)
+    seq.pattern(Recorder(one_shot=True), "x")
+    render(5.0)
+    seq.start()
+    render(0.5)
+    offline._reset()  # no stop(): it is stopped by the reset
+    render(6.0)
+    assert seq.heard() == []
+
+
 def test_an_empty_pattern_removes_the_instrument():
     seq = Sequencer(bpm=120)
     drum = Recorder(one_shot=True)
