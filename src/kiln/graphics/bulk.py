@@ -11,7 +11,9 @@ shape makes a stroked bulk call build about 4x slower than an unstroked one.
 ``images`` builds textured-quad records instead (the TEX layout in ``renderer.py``).
 """
 
+import sys
 import warnings
+from typing import Any
 
 import numpy as np
 from numpy.typing import ArrayLike
@@ -326,7 +328,11 @@ def images(
             ``"pulse"`` or ``"flap"`` draws each one on a grid bent by that motion,
             still in one draw (see below).
         phase: With ``bend``, where each image is in its cycle: one angle in radians
-            or an array of shape (n,) or (n, 1); None is 0.
+            or an array of shape (n,) or (n, 1); None is 0. Or an ``agents.Rhythm`` of a
+            population of n agents, whose phase (in cycles) is read now, at the drawn
+            time, and turned into radians: the clock a ``Voices`` bound to the same
+            rhythm plays by, so the picture follows what is heard. Its rate is the
+            sketch's to set, per agent (``pop["beat_rate"] = 0.12 * speed``).
         amp: With ``bend``, how far each image is bent, one number or an array of shape
             (n,) or (n, 1), from 0 (straight, exactly the flat image) to 1; values
             outside that are clipped. None is 0.5.
@@ -429,6 +435,17 @@ def images(
         c, s = np.cos(a), np.sin(a)
     col = _colors(color, n, r.style._tint_rgba)
     if bend is not None:
+        # A Rhythm is the agents module's: found through sys.modules, so that drawing without
+        # one never imports kiln.agents (and a Rhythm can only exist once it has been).
+        rhythm_class = getattr(sys.modules.get("kiln.agents.rhythm"), "Rhythm", ())
+        if isinstance(phase, rhythm_class):
+            rhythm: Any = phase
+            if len(rhythm.pop) != n:
+                raise ValueError(
+                    f"images(): phase is a Rhythm of {len(rhythm.pop)} agents but there are "
+                    f"{n} images; draw one image per agent"
+                )
+            phase = rhythm.phase() * (2 * np.pi)  # cycles, at the drawn time, to radians
         turn = _per_shape("phase", 0.0 if phase is None else phase, n, allow_pairs=False)[:, 0]
         strength = _per_shape("amp", 0.5 if amp is None else amp, n, allow_pairs=False)[:, 0]
     if n == 0:

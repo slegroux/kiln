@@ -501,3 +501,129 @@ def test_a_huge_phase_draws_like_the_same_phase_in_one_turn():
             return render_sprites(draw)[0].astype(int)
 
         assert np.abs(draw_bend(0.7) - draw_bend(0.7 + 2 * math.pi * 1e5)).max() <= 1
+
+
+# --- A Rhythm as the phase ----------------------------------------------------------------
+
+
+@pytest.mark.usefixtures("pinned_clock")
+def test_a_rhythm_as_the_phase_draws_what_its_phase_in_radians_draws():
+    from kiln import agents
+
+    holder = {}
+
+    def setup(app):
+        holder["pop"] = agents.Population(3, beat_rate=np.array([0.8, 1.7, 3.1]))
+        holder["beat"] = agents.Rhythm(
+            holder["pop"], rate="beat_rate", rng=np.random.default_rng(3)
+        )
+
+    seen = []
+
+    def radians(app):
+        seen.append(holder["beat"].phase())
+        return seen[-1] * 2 * np.pi
+
+    left, right, _ = two_halves_with(setup, lambda app: holder["beat"], radians)
+    assert left.any() and np.abs(left - right).max() <= 1
+    # The phases differ and have moved, so the picture is not trivially equal.
+    assert np.ptp(seen[-1]) > 0.05 and not np.allclose(seen[-1], seen[0])
+
+
+def two_halves_with(setup, phase_left, phase_right):
+    centres = np.array([(60.0, 60.0), (60.0, 150.0), (60.0, 240.0)])
+
+    def make(app):
+        setup(app)
+
+    def draw(app):
+        kiln.images(app.coded, centres, 80, None, None, "wave", phase_left(app), 0.9)
+        kiln.images(app.coded, centres + (180, 0), 80, None, None, "wave", phase_right(app), 0.9)
+
+    pixels, app = render_sprites(draw, size=(320, 300), setup=make, frames=40)
+    # Each sprite is 80 wide, wave-bent by up to 19 pixels: take 120 columns around each.
+    return pixels[:, :120].astype(int), pixels[:, 180:300].astype(int), app
+
+
+@pytest.mark.usefixtures("pinned_clock")
+def test_a_rhythm_of_the_wrong_size_raises():
+    from kiln import agents
+
+    def setup(app):
+        app.pop = agents.Population(5)
+        app.beat = agents.Rhythm(app.pop, rate=1.0)
+
+    def draw(app):
+        kiln.images(app.coded, np.zeros((3, 2)) + 50, 30, None, None, "wave", app.beat)
+
+    with pytest.raises(ValueError, match="Rhythm of 5 agents but there are 3 images"):
+        render_sprites(draw, setup=setup)
+
+
+def test_drawing_without_a_rhythm_does_not_import_the_agents():
+    import subprocess
+    import sys
+
+    code = (
+        "import sys, numpy as np, kiln\n"
+        "assert 'kiln.agents.rhythm' not in sys.modules\n"
+        "import kiln.graphics.bulk\n"
+        "assert 'kiln.agents.rhythm' not in sys.modules\n"
+    )
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+
+
+def test_the_phase_rate_follows_the_speed_the_sketch_sets():
+    """beat_rate = 0.12 * speed, set in the agents' step over fixed steps: the phase advances
+    in proportion to each agent's speed, and a resting agent keeps its phase."""
+    from kiln import agents
+
+    class Swimmer(agents.Agent):
+        beat_rate: float = 0.0
+
+        def step(self, dt):
+            vx, vy = self.vel[0], self.vel[1]  # pyright: ignore[reportAttributeAccessIssue]
+            self.beat_rate = 0.12 * math.sqrt(vx * vx + vy * vy)
+
+    speeds = np.array([0.0, 6.0, 12.0, 25.0, 50.0])
+    pop = Swimmer.population(5, vel=np.column_stack([speeds, np.zeros(5)]))
+    beat = agents.Rhythm(pop, rate="beat_rate", rng=np.random.default_rng(5))
+    dt = 1 / 60
+    for i in range(60):
+        Swimmer.run(pop, dt)
+        beat.anchor(time=i * dt)
+    # The rate has been the same since the first step: read the phase over a stretch short
+    # enough that the fastest agent (6 cycles a second) has not come round.
+    gain = (beat.phase(time=2.0) - beat.phase(time=1.9)) % 1.0
+    assert gain[0] == 0.0  # a resting agent keeps its phase
+    per_speed = gain[1:] / speeds[1:]
+    assert per_speed.max() / per_speed.min() - 1 < 0.01  # proportional to speed, within 1%
+    assert per_speed.mean() == pytest.approx(0.12 * 0.1, rel=0.01)  # cycles: 0.12 per point
+
+
+def test_a_rhythm_on_the_heard_clock_draws_with_the_phase_voices_plays():
+    from kiln import agents
+    from kiln.sound import offline
+
+    def setup(app):
+        app.pop = agents.Population(3, beat_rate=np.array([0.8, 1.7, 3.1]))
+        app.beat = agents.Rhythm(app.pop, rate="beat_rate", rng=np.random.default_rng(3))
+        app.voices = agents.Voices(app.pop, foreground=1, bank=0, crowd=False)
+        app.voices.bind(amp=app.beat)
+
+    clocks = []
+
+    def phases(app):
+        clocks.append(app.beat._clock)
+        return app.beat
+
+    def radians(app):
+        return app.beat.phase() * 2 * np.pi
+
+    with offline.rendering():
+        left, right, app = two_halves_with(setup, phases, radians)
+        for synth in app.voices.instruments:  # pyright: ignore[reportAttributeAccessIssue]
+            synth.note_off()
+    assert set(clocks) == {"sound"}  # the rhythm runs on the heard clock, as the voices do
+    assert np.abs(left - right).max() <= 1

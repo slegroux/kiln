@@ -26,12 +26,26 @@ Robert E. Tod, 1937, accession 37.191.1. It is in the public domain (CC0), via
 the Met's Open Access program (https://www.metmuseum.org/art/collection/search/39666),
 centre-cropped and resized from the Met's photograph DP-32251-001.jpg.
 
-The plate used by 33_sprites.py is
-docs/assets/images/haeckel-siphonophorae-59.jpg: Ernst Haeckel, "Siphonophorae",
-plate 59 of Kunstformen der Natur (Leipzig and Vienna: Bibliographisches Institut,
-1899-1904), in the public domain (the author died in 1919; Wikimedia Commons marks the file
-"Public domain"). Resized from https://commons.wikimedia.org/wiki/File:Haeckel_Siphonophorae_59.jpg
-to 1100 pixels wide.
+The pictures used by 33_sprites.py are two plates under docs/assets/images/:
+
+- renard-1719-fish-23.jpg: Louis Renard (after Samuel Fallours), "Poissons, ecrevisses et crabes
+  de diverses couleurs et figures extraordinaires que l'on trouve autour des isles Moluques et
+  sur les cotes des terres australes" (Amsterdam, 1719), plate 23 of the first edition (image 23
+  of 126), Bibliotheque nationale de France, Gallica ark:/12148/btv1b84573724, BnF Estampes
+  PETFOL-JB-61. In the public domain (published 1719, Renard died in 1746; Wikimedia Commons
+  tags it PD-old-100-expired, PD-France and CC-PD-Mark). Cropped to the page and downscaled to
+  1200 pixels wide from the Commons file
+  https://commons.wikimedia.org/wiki/File:Poissons,_%C3%A9crevisses_et_crabes_de_diverses_couleurs_et_figures_extraordinaires_que_l%27on_trouve_autour_des_%C3%AEles_Moluques_et_sur_les_c%C3%B4tes_des_terres_australes_(...)_-_(estampes)_(1ere_%C3%A9dition)_-..._-_btv1b84573724_(023_of_126).jpg
+- haeckel-narcomedusae-16.jpg: Ernst Haeckel, "Narcomedusae", plate 16 of Kunstformen der Natur
+  (1899-1904), in the public domain (the author died in 1919; Wikimedia Commons tags it
+  PD-old-100-expired and CC-PD-Mark): https://commons.wikimedia.org/wiki/File:Haeckel_Narcomedusae.jpg.
+  Cropped 2% on each side and downscaled to 1100 pixels wide.
+
+The plate used by tests/test_cutout.py is docs/assets/images/haeckel-siphonophorae-59.jpg:
+Ernst Haeckel, "Siphonophorae", plate 59 of Kunstformen der Natur (Leipzig and Vienna:
+Bibliographisches Institut, 1899-1904), in the public domain (the author died in 1919;
+Wikimedia Commons marks the file "Public domain"). Resized from
+https://commons.wikimedia.org/wiki/File:Haeckel_Siphonophorae_59.jpg to 1100 pixels wide.
 
 ---
 

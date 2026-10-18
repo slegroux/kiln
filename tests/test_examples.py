@@ -766,6 +766,32 @@ def test_neuroevolution_steps_fast_forwards_pauses_and_draws(pinned_clock, monke
 
 
 @pytest.mark.gpu
+def test_sprites_draw_and_sound_the_same_rhythm(pinned_clock):
+    """Example 33: each school's tails beat by a Rhythm on the heard clock, the one its
+    Voices plays, and the fastest swimmer of every school is heard."""
+    from kiln.sound import offline
+
+    module = load_example("33_sprites.py")
+    app = module.Sprites()
+    clocks, heard = [], []
+
+    def on_frame(_pixels):
+        offline.render(1 / 60)
+        clocks.append({beat._clock for beat in app.beats})
+        heard.append([int((v.ids >= 0).sum()) for v in app.voices])
+
+    with offline.rendering():
+        pixels = render_frames(app, frames=90, size=(module.W, module.H), on_frame=on_frame)
+        for voices in app.voices:
+            for synth in voices.instruments:
+                synth.note_off()
+    assert not_blank(pixels)
+    assert clocks[1:] == [{"sound"}] * 89
+    assert heard[-1] == [1] * len(app.figures)
+    assert len(app.figures) == 10 and sum(len(s) for s in app.schools) == 300
+
+
+@pytest.mark.gpu
 @pytest.mark.gpu_heavy
 def test_breathing_hears_the_nearest_eight_and_passes_their_voices_on(pinned_clock):
     """Example 21: of 64 embers the 8 most salient to the mouse are heard (within the hold
