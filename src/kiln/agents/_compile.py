@@ -650,7 +650,8 @@ def _constant(test: ast.expr, glob: dict, local: frozenset) -> bool | None:
 
 def _varying(fn: ast.FunctionDef, me: str) -> set:
     """The names whose value may differ from one agent to the next: the agent, and what is
-    worked out from it (``d = self.pos[0] - 5``, ``for other in self.neighbours``).
+    worked out from it (``d = self.pos[0] - 5``, ``for other in self.neighbours``), or set
+    where it decides (``hungry = True`` inside ``if self.energy < 1.0:``).
 
     What the module and run's arguments hold is the same for every agent of a run.
     """
@@ -660,13 +661,22 @@ def _varying(fn: ast.FunctionDef, me: str) -> set:
         grown = False
         for node in ast.walk(fn):
             if isinstance(node, (ast.Assign, ast.AugAssign, ast.AnnAssign, ast.NamedExpr)):
-                source = node.value
+                sources = [node.value]
                 targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            elif isinstance(node, (ast.For, ast.comprehension)):
-                source, targets = node.iter, [node.target]
+            elif isinstance(node, ast.comprehension):
+                sources, targets = [node.iter], [node.target]
+            # What a branch or a loop's body sets is set for the agents its test lets in only.
+            elif isinstance(node, (ast.If, ast.While, ast.For)):
+                sources = [node.iter if isinstance(node, ast.For) else node.test]
+                targets = _set_in([*node.body, *node.orelse])
+                targets += [node.target] if isinstance(node, ast.For) else []
+            elif isinstance(node, ast.IfExp):
+                sources, targets = [node.test], _set_in([node.body, node.orelse])
+            elif isinstance(node, ast.BoolOp):  # the right of and, or: (k := 1.0)
+                sources, targets = node.values[:-1], _set_in(node.values[1:])
             else:
                 continue
-            read = {n.id for n in ast.walk(source) if isinstance(n, ast.Name)} if source else set()
+            read = {n.id for s in sources if s for n in ast.walk(s) if isinstance(n, ast.Name)}
             if not read & names:
                 continue
             for target in targets:  # a[i] = self.x changes what a holds, for the next agent
@@ -677,6 +687,17 @@ def _varying(fn: ast.FunctionDef, me: str) -> set:
                     names |= new
                     grown = True
     return names
+
+
+def _set_in(nodes: list) -> list:
+    """The targets that ``nodes`` store into: ``x``, ``a[i]``, ``(k := ...)``."""
+    kinds = (ast.Name, ast.Subscript, ast.Attribute)
+    return [
+        n
+        for node in nodes
+        for n in ast.walk(node)
+        if isinstance(n, kinds) and isinstance(n.ctx, ast.Store)
+    ]
 
 
 def _merge(
@@ -733,9 +754,15 @@ def _unset_after(
             unset = {k: v for k, v in unset.items() if k not in _binds(node.test)}  # (k := ...)
             constant = _constant(node.test, glob, local)
             if constant is not None:  # only one branch runs, as if the if weren't there
+                skipped = set().union(*map(_binds, node.orelse if constant else node.body))
                 unset = _unset_after(
                     node.body if constant else node.orelse, unset, depth, glob, local, varying
                 )
+                if unset is not None:  # what only the skipped branch sets is never set
+                    unset = {
+                        k: (depth, node.lineno) if v == _NEVER and k in skipped else v
+                        for k, v in unset.items()
+                    }
             else:
                 branches = [_unset_after(b, dict(unset), depth + 1, glob, local, varying)
                             for b in (node.body, node.orelse)]  # fmt: skip
@@ -772,9 +799,10 @@ def maybe_unset(step: Step) -> tuple[str, int, int] | None:
     can show counts: a local that one branch of an ``if`` sets and the other doesn't, set on
     no path before it, read after it on every path, with no other ``if``, loop or condition
     in between that may be tied to the first (``if near: ...``, ``elif d >= r:``, an early
-    ``return``), and the if's test must read the agent (``self``, or what is worked out
-    from it): a test of the module's values and run's arguments is the same for every
-    agent, worked out where it can be (``WIND > 0`` takes its branch), and otherwise may
+    ``return``), and the if's test must read the agent (``self``, what is worked out
+    from it, or set where it decides, ``_varying``): a test of the module's values and
+    run's arguments is the same for every agent, worked out where it can be (``WIND > 0``
+    takes its branch, and a local only the other sets is never set), and otherwise may
     always take its branch. A loop may run any number of times, so what it sets counts as
     set after it. So no step the walk of ``spliceable`` accepts is refused here.
 
