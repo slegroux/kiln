@@ -7,6 +7,11 @@ and ``kiln.images`` draws all the agents that wear the same figure in one call: 
 agent's position, turned to its heading, at its own size and tinted by how crowded it is.
 Which end of a figure is its head can't be known, so some swim backwards.
 
+The figures move: ``bend="wave"`` sends a wave down the long figures from head to tail, and
+``bend="pulse"`` makes the round medusae beat. Each agent has its own phase, which advances
+with its speed, and bends as far as it is fast (``amp``), so a swimmer at rest barely moves
+and a darting one thrashes. (Another example gives agents a body clock of their own.)
+
 Each agent follows the three rules of Craig Reynolds' boids (1987).
 
 Keys    space pause   h caption   esc quit
@@ -35,6 +40,9 @@ SEPARATE, ALIGN, COHERE, WANDER = 3.0, 1.4, 0.3, 90.0
 FEAR = 160.0  # how close the mouse must come before a swimmer flees
 CRUISE = 110.0  # points per second
 MAX_SPEED = 190.0
+BEATS = 0.9  # cycles of the body per second at rest...
+BEAT_SPEED = 0.025  # ...and more cycles a second for each point per second of speed
+JELLIES = (0, 1)  # the figures, in reading order, that are round medusae: they pulse
 CROWD = 10  # neighbours at which a swimmer is its brightest
 
 
@@ -95,6 +103,7 @@ class Sprites(kiln.App):
         # the round medusae are not dwarfed by the colony).
         extent = np.array([f.width for f in self.figures])[self.wears]
         self.width = 52 * np.sqrt(extent / 300) * rng.uniform(0.8, 1.4, N)
+        self.phase = rng.uniform(0, math.tau, N)  # where in its cycle each swimmer is
         self.mouse = (math.nan, math.nan)
         self.paused = False
         self.caption = True
@@ -104,14 +113,26 @@ class Sprites(kiln.App):
             if not self.paused:
                 self.pop.sense(SIGHT)
                 Swimmer.run(self.pop, dt, *self.mouse, rng=self.rng)
+                speed = np.hypot(*self.pop.vel.T)
+                self.phase += math.tau * (BEATS + BEAT_SPEED * speed) * dt
 
     def draw(self):
         pop = self.pop
         heading = np.arctan2(pop.vel[:, 1], pop.vel[:, 0])
         tint = 255 - pop.crowd[:, None] * np.array([0, 50, 110])  # a crowded swimmer warms
+        amp = np.clip(np.hypot(*pop.vel.T) / MAX_SPEED, 0.15, 1.0)  # faster, bigger strokes
         for i, figure in enumerate(self.figures):
             mine = self.wears == i  # one call for every swimmer wearing this figure
-            kiln.images(figure, pop.pos[mine], self.width[mine], heading[mine], tint[mine])
+            kiln.images(
+                figure,
+                pop.pos[mine],
+                self.width[mine],
+                heading[mine],
+                tint[mine],
+                bend="pulse" if i in JELLIES else "wave",
+                phase=self.phase[mine],
+                amp=amp[mine],
+            )
         if self.caption:
             caption(
                 "Sprites",

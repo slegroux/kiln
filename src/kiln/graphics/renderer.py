@@ -131,6 +131,27 @@ as ``kiln_bottom_up``, so Material.uv runs top-down on every texture.
 Under ``Blend.REPLACE`` texels are copied as they are, premultiplied or
 not, so a pass that writes data with REPLACE reads it back unchanged.
 
+Bent images (BEND)
+------------------
+
+``kiln.images(..., bend=)`` draws each sprite as two consecutive records of the same
+instance array, the 20-float TEX record above and a parameter record
+
+    [phase amp kind 0 | 0 ... 0]
+
+(kind 1 wave, 2 pulse, 3 flap). A BEND segment counts records, like TEX, so its
+``kiln_base`` is the first record and it draws ``count // 2`` instances. Each
+instance is a ``BEND_NX`` x ``BEND_NY`` grid of quads (``bend.vert``), drawn with
+``tex.frag``: the grid's vertices sit where the TEX quad would be, are moved by the
+bend, and carry the undisplaced quad's varyings, so the edge coverage, tint, texture
+clamping and pixel ratio are exactly the TEX path's. A BEND segment is keyed by the
+texture's ``TextureSlot`` like a TEX one, and its pipelines come from ``_build_tex``
+with ``bent=True``. It does not run materials. It was added as a batch of its own
+rather than through ``Vbo.set_attribute_data`` and instanced draws because those
+bind a user's raw program and its buffers, per draw, outside the segment and records
+machinery that keeps a sprite's tint, transform, blend and draw order exactly those
+of ``Image.draw``; and a sprite needs no vertex data of its own.
+
 Textured mesh batch (TMESH)
 ---------------------------
 
@@ -321,6 +342,7 @@ import re
 import warnings
 import weakref
 from array import array
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -352,6 +374,7 @@ TMESH = 5  # Mesh triangles with uv and smooth colour, counted in vertices (MESH
 CLEAR = 6  # an ordered clear of a segment's target; its blend slot holds the colour
 VBO = 7  # Vbo draws, counted in draw records (Renderer2D.vbo_draws)
 RAW = 8  # Vbo draws under a raw program (Shader.load), also records in Renderer2D.vbo_draws
+BEND = 9  # bent images: a TEX record plus a parameter record each, in the SDF instance array
 # The batches that run materials (see "Materials"), and how ShaderError names
 # them. Each one's fragment shader includes "kiln_material" and "kiln_shade",
 # and Shader compiles a material for every kind listed here: all but VBO
@@ -457,7 +480,14 @@ if RAW_VERTEX_PRELUDE == RAW_PRELUDE or any(
 ):
     raise ImportError("RAW_VERTEX_PRELUDE: sampling.glsl changed; update the biased-lookup regex")
 # The macros Kiln's shaders define ("kiln_kinds"); a material's code #undefs them.
-SHADER_MACROS = {**{k: int(v) for k, v in _KINDS.items()}, "RECORDS_PER_ROW": RECORDS_PER_ROW}
+# A bent image is a grid of BEND_NX x BEND_NY quads (see "Bent images").
+BEND_NX, BEND_NY = 24, 12
+SHADER_MACROS = {
+    **{k: int(v) for k, v in _KINDS.items()},
+    "RECORDS_PER_ROW": RECORDS_PER_ROW,
+    "BEND_NX": BEND_NX,
+    "BEND_NY": BEND_NY,
+}
 
 # The render target grows in steps of this many pixels per side, and shrinks
 # after this many frames at under half its area (see Renderer2D.resize).
@@ -1158,6 +1188,7 @@ class Renderer2D:
             SDF: self._sdf_len,
             MESH: self._mesh_len,
             TEX: self._sdf_len,
+            BEND: self._sdf_len,
             TMESH: self._mesh_len,
             VBO: self._vbo_len,
             RAW: self._vbo_len,
@@ -1188,6 +1219,7 @@ class Renderer2D:
         self._vbo_vert = (_SHADER_DIR / "vbo.vert").read_text()
         self._tex_vert = (_SHADER_DIR / "tex.vert").read_text()
         self._tex_frag = (_SHADER_DIR / "tex.frag").read_text()
+        self._bend_vert = (_SHADER_DIR / "bend.vert").read_text()
         # Permanent stand-ins that the pipeline templates are built against.
         self._placeholder = ctx.image((1, 1), "rgba8unorm")
         # What a material's unbound sampler2D reads: transparent black.
@@ -1208,6 +1240,7 @@ class Renderer2D:
         self.pipelines.register(SDF, self._build_sdf)
         self.pipelines.register(MESH, self._build_mesh)
         self.pipelines.register(TEX, self._build_tex)
+        self.pipelines.register(BEND, partial(self._build_tex, bent=True))
         self.pipelines.register(TMESH, self._build_tmesh)
         self.pipelines.register(VBO, self._build_vbo)
         self.pipelines.register(RAW, self._build_raw)
@@ -1418,12 +1451,12 @@ class Renderer2D:
         self._material_settings(MESH, shader, kwargs, target)
         return self.ctx.pipeline(template=template, **kwargs)
 
-    def _build_tex(self, blend, target, slot, shader, template):
+    def _build_tex(self, blend, target, slot, shader, template, bent=False):
         if template is None:
             return self._compile(
-                TEX,
+                BEND if bent else TEX,
                 shader,
-                vertex_shader=self._tex_vert,
+                vertex_shader=self._bend_vert if bent else self._tex_vert,
                 fragment_shader=self._tex_frag,
                 includes=self._includes,
                 layout=[
@@ -1434,8 +1467,8 @@ class Renderer2D:
                     self._records_sampler(self._placeholder),
                     {"type": "sampler", "binding": 1, "image": self._placeholder},
                 ],
-                topology="triangle_strip",
-                vertex_count=4,
+                topology="triangles" if bent else "triangle_strip",
+                vertex_count=BEND_NX * BEND_NY * 6 if bent else 4,
                 **self._template_settings(),
             )
         kwargs = self._target_settings(blend, target)
@@ -2237,8 +2270,8 @@ class Renderer2D:
                 pipeline.vertex_count = count
             else:
                 base[0] = first
-                pipeline.instance_count = count
-                if batch == TEX:  # the slot's current pixels (see "Textured quads")
+                pipeline.instance_count = count // 2 if batch == BEND else count
+                if batch == TEX or batch == BEND:  # the slot's current pixels ("Textured quads")
                     uniforms = pipeline.uniforms
                     view = uniforms.get("kiln_premultiplied")  # a material may not use it
                     if view is not None:
@@ -2292,7 +2325,7 @@ class Renderer2D:
             height *= 2
         # The SDF and TEX pipelines sample the records image. Records already
         # uploaded this frame have been drawn, so the new image needs none of them.
-        self.pipelines.release_where(lambda key: key[0] in (SDF, TEX))
+        self.pipelines.release_where(lambda key: key[0] in (SDF, TEX, BEND))
         self.ctx.release(self._records)
         self._records = self.ctx.image((_TEXELS_PER_ROW, height), "rgba32float")
 

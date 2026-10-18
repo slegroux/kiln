@@ -21,6 +21,7 @@ from kiln.graphics._style import RectMode
 from kiln.graphics.image import Image
 from kiln.graphics.renderer import (
     _INV255,
+    BEND,
     FLOATS_PER_INSTANCE,
     KIND_CIRCLE,
     KIND_ELLIPSE,
@@ -30,6 +31,10 @@ from kiln.graphics.renderer import (
     TEX,
 )
 from kiln.graphics.texture import Texture
+
+# The bends, by name, and the kind number the shader reads.
+_BENDS = {"wave": 1.0, "pulse": 2.0, "flap": 3.0}
+_BEND_NAMES = ", ".join(f'"{name}"' for name in _BENDS)
 
 # Column slots of the record (see the table in renderer.py).
 _MATRIX = slice(0, 6)
@@ -289,6 +294,9 @@ def images(
     size: ArrayLike | None = None,
     angle: ArrayLike | None = None,
     color: ArrayLike | None = None,
+    bend: str | None = None,
+    phase: ArrayLike | None = None,
+    amp: ArrayLike | None = None,
 ) -> None:
     """Draws one image many times in one call, each copy centred, sized, turned and tinted.
 
@@ -314,13 +322,54 @@ def images(
             in radians, clockwise on screen (y points down), like ``rotate``.
         color: None for the current ``tint``, one colour, or an array of shape
             (n, 3) or (n, 4), 0-255, tinting each image like ``tint``.
+        bend: None (the default) draws the images as above, flat. ``"wave"``,
+            ``"pulse"`` or ``"flap"`` draws each one on a grid bent by that motion,
+            still in one draw (see below).
+        phase: With ``bend``, where each image is in its cycle: one angle in radians
+            or an array of shape (n,) or (n, 1); None is 0.
+        amp: With ``bend``, how far each image is bent, one number or an array of shape
+            (n,) or (n, 1), from 0 (straight, exactly the flat image) to 1; values
+            outside that are clipped. None is 1.
+
+    **Bends.** The motions come from the meshes of the dreamfauna project, in the image's
+    own frame, in units of its length (its drawn width): x along the body with the head
+    at the +x end of the drawn image, y across. An image whose drawing faces left is
+    mirrored with a negative width (``size=-w``), which puts its head at +x; the bend
+    follows the head, not the picture. There is no pivot: bends are about the centre
+    and the long axis.
+
+    - ``"wave"``: a wave travels from the head to the tail, ``sin(phase - 3.1 x)``, the
+      head almost still. At ``amp`` 1 the tail's tip moves sideways by 0.235 of the
+      length (0.03 at the head end, rising to 0.08 mid-body and 0.235 at the tail),
+      and a little along the body (0.022 at the tail).
+    - ``"pulse"``: a bell at the +x end contracts across the body (by up to 0.28 of
+      its width at ``amp`` 1) and swings along it by 0.07 length, while the rim and the
+      parts behind lag in phase (``sin(phase - 1.15 x + 2.4 |y|)``); the tendrils at the
+      -x end sway sideways by up to 0.145 length and trail by 0.036.
+    - ``"flap"``: the two halves, either side of the long axis, hinge toward it by up to
+      0.50 rad (0.76 at the tips) and open again, the tips lagging the roots by 0.42
+      rad, with a small second harmonic; the body moves along its axis by 0.009 length.
+
+    Each image is drawn on a grid of 24 x 12 cells, enough that the bend is smooth to
+    well under a pixel at 500 pixels long. The edge coverage, tint, matrix, blend mode
+    and pixel ratio are those of a flat image. A bent call does not run under a
+    material (``Shader``).
 
     Raises:
-        ValueError: If an argument has the wrong shape or is None where a value is needed.
+        ValueError: If an argument has the wrong shape or is None where a value is needed;
+            if ``bend`` is not None, ``"wave"``, ``"pulse"`` or ``"flap"``; if ``phase``
+            or ``amp`` is given without ``bend``; or if ``bend`` is given under a material.
         TypeError: If ``image`` is not an Image or Texture.
         RuntimeError: No App is running, or the image was made in a window that has closed.
     """
     r = _state.renderer
+    if bend is None:
+        if phase is not None or amp is not None:
+            raise ValueError('images(): phase and amp need bend="wave", "pulse" or "flap"')
+    elif bend not in _BENDS:
+        raise ValueError(f"images(): bend must be None, {_BEND_NAMES}, got {bend!r}")
+    elif r.current_shader is not None:
+        raise ValueError("images(): bend does not run under a material (Shader)")
     if not isinstance(image, Image | Texture):  # without KILN_TYPECHECK
         raise TypeError(
             f"images() draws a kiln.Image or Texture, got {type(image).__name__} "
@@ -372,6 +421,9 @@ def images(
         a = _per_shape("angle", angle, n, allow_pairs=False)[:, 0]
         c, s = np.cos(a), np.sin(a)
     col = _colors(color, n, r.style._tint_rgba)
+    if bend is not None:
+        turn = _per_shape("phase", 0.0 if phase is None else phase, n, allow_pairs=False)[:, 0]
+        strength = _per_shape("amp", 1.0 if amp is None else amp, n, allow_pairs=False)[:, 0]
     if n == 0:
         return
 
@@ -389,6 +441,17 @@ def images(
     block[:, 10:14] = texture._uv
     block[:, 14:18] = col
     block[:, 18:20] = texture._uv_max
-    if r.open_batch != TEX or r.open_texture is not texture:
-        r.open_segment(TEX, texture)
-    r.instances.frombytes(block.data.cast("B"))
+    if bend is None:
+        if r.open_batch != TEX or r.open_texture is not texture:
+            r.open_segment(TEX, texture)
+        r.instances.frombytes(block.data.cast("B"))
+        return
+    # A bent sprite is its record and a parameter record (see "Bent images" in renderer.py).
+    records = np.zeros((n, 2, FLOATS_PER_INSTANCE), dtype=np.float32)
+    records[:, 0] = block
+    records[:, 1, 0] = turn
+    records[:, 1, 1] = np.clip(strength, 0.0, 1.0)
+    records[:, 1, 2] = _BENDS[bend]
+    if r.open_batch != BEND or r.open_texture is not texture:
+        r.open_segment(BEND, texture)
+    r.instances.frombytes(records.data.cast("B"))

@@ -332,6 +332,28 @@ def sprites_bulk_same(n):
     return prepare
 
 
+def sprites_bent(n):
+    """n sprites in one ``kiln.images`` call, each wave-bent with its own phase and amp."""
+
+    def prepare():
+        rng = np.random.default_rng(6)
+        xy = rng.uniform(0, SIZE, (n, 2))
+        size = rng.uniform(30, 60, n)
+        angle = rng.uniform(0, math.tau, n)
+        phase = rng.uniform(0, math.tau, n)
+        amp = rng.uniform(0.2, 1.0, n)
+        state = {}
+
+        def draw():
+            if not state:
+                state["image"] = kiln.Image.from_pixels(soft_dot())
+            kiln.images(state["image"], xy, size, angle, None, "wave", phase, amp)
+
+        return draw
+
+    return prepare
+
+
 def fbo_pass(n):
     """One Fbo pass: n circles drawn into an Fbo, which is then drawn full-window."""
 
@@ -503,6 +525,7 @@ SCENARIOS = [
     Scenario("10k same-texture sprites", sprites(10_000, 1), gate=True),
     Scenario("10k sprites, one images() call", sprites_bulk(10_000), gate=True),
     Scenario("10k sprites, images() as the loop draws", sprites_bulk_same(10_000)),
+    Scenario("2k bent sprites, one images() call", sprites_bent(2_000), gate=True),
     Scenario("1k sprites alternating 2 textures", sprites(1_000, 2)),
     Scenario("1 Fbo pass (10k circles in, 1 draw out)", fbo_pass(10_000)),
     Scenario("full-screen material (3-octave loop)", full_screen_material()),
