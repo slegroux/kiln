@@ -1015,3 +1015,50 @@ events = (
 show_video(example("09_gui.py").GuiExample(), frames=120, size=SIZE, fps=30, events=events, width=640, with_gui=True, poster="last")
 ```
 :::
+
+::: {.gallery-card}
+### Ripple pool
+
+A pool of water, rippled where you move in front of the camera. The damped wave equation runs on the
+GPU in a float texture, and its slope bends a photograph of a pool's floor (refraction) while its
+curvature gathers light into bright lines (caustics). Your movement, a mirrored difference between
+two camera frames, lifts the water: a moving person drags a wake, a person standing still makes
+none. The video has no camera in it: a bright blob crosses a stand-in camera's picture and leaves
+its wake, then the mouse takes over, as it does when there is no camera, and clicks and strokes
+ripple the water. Run it live with a camera (it needs the `video` extra and the operating
+system's permission to use it) and the water follows you. The floor is a CC0 photograph by
+Sisters.seamless, from
+[Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Baby_blue_aqua_mosaic_swimming_pool_square_seamless_tiled_floor_texture.jpg).
+
+```{python}
+#| echo: false
+from _render import BlobCamera
+
+pool = example("33_ripple_pool.py")
+
+
+class WakeThenMouse(pool.RipplePool):
+    """The stand-in camera for 1.5 s, then no camera: the mouse stirs the water."""
+
+    def update(self):
+        if self.camera is not None and kiln.clock.time > 1.5:
+            self.camera = None
+            self.motion = pool.Motion()
+            self.sim.set_force(self.motion.mask)
+        super().update()
+
+
+def crossing(t):
+    return (0.15 + 0.7 * min(t / 1.2, 1.0), 0.45 + 0.15 * math.sin(4 * t))
+
+
+# Mouse events count frames of the video's 30 fps clock: a stroke, then two clicks.
+events = [(50 + i, MouseMove(100 + 14 * i, 330 - 8 * i)) for i in range(18)]
+events += [(72, MousePress(x=430, y=120)), (73, MouseRelease()), (80, MousePress(x=180, y=150)), (81, MouseRelease())]
+show_video(WakeThenMouse(BlobCamera(crossing)), frames=105, size=(640, 400), fps=30, events=events, width=400, crf=32, poster="last")
+```
+
+The techniques: the [Ripples from the camera tutorial](tutorials/ripple-pool.qmd). Run it with
+`uv run python examples/33_ripple_pool.py`. Source:
+[`examples/33_ripple_pool.py`](https://github.com/slegroux/kiln/blob/main/examples/33_ripple_pool.py).
+:::

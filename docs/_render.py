@@ -254,6 +254,50 @@ def show_video(
     )
 
 
+# --- A camera for pages ------------------------------------------------------------
+
+
+class BlobCamera:
+    """A camera that sees a bright blob on a grey wall: what ``kiln.Webcam`` offers a sketch.
+
+    ``path(t)`` gives the blob's centre as fractions of the picture at time ``t`` in
+    seconds, or ``None`` for no blob; ``lamp(t)`` adds to the whole picture's brightness.
+    A picture comes with every frame of the clock (``new_frame``, ``pixels``), so a page's
+    animation is the same on every render; ``picture(t)`` gives the one at time ``t``.
+    No camera is opened.
+    """
+
+    def __init__(self, path, lamp=lambda t: 0, size=(320, 180)):
+        self.path, self.lamp, self.size = path, lamp, size
+        self.rng = np.random.default_rng(3)
+        self.yy, self.xx = np.mgrid[0 : size[1], 0 : size[0]]
+        self.rgba = self.picture(0.0)
+        self.frame = -1
+
+    def picture(self, t: float) -> np.ndarray:
+        """The RGBA picture at time ``t``: a grey wall, a blob, a little sensor noise."""
+        w, h = self.size
+        grey = np.full((h, w), 90.0) + self.lamp(t)
+        at = self.path(t)
+        if at is not None:
+            grey[(self.xx - at[0] * w) ** 2 + (self.yy - at[1] * h) ** 2 < (h / 7) ** 2] = 220.0
+        grey += self.rng.integers(-2, 3, grey.shape)
+        rgba = np.repeat(np.clip(grey, 0, 255).astype(np.uint8)[..., None], 4, axis=2)
+        rgba[..., 3] = 255
+        return rgba
+
+    @property
+    def new_frame(self) -> bool:
+        if kiln.clock.frame != self.frame:
+            self.frame, self.rgba = kiln.clock.frame, self.picture(kiln.clock.time)
+            return True
+        return False
+
+    @property
+    def pixels(self) -> np.ndarray:
+        return self.rgba
+
+
 # --- Sound -------------------------------------------------------------------------
 #
 # Sound cells render offline, with the same kernel the audio device runs, and save
