@@ -54,10 +54,9 @@ class Fluid(FlowField):
        overshooting);
     3. spread it by viscosity and fade it by ``wake_decay``;
     4. project it: remove the divergence, so the velocity does not pile up or thin out.
-       Wrapping, the projection is an exact FFT solve of the grid's own pressure equation,
-       so the velocity is divergence-free to round-off. Closed, it is a multigrid solve,
-       iterated to a residual of ``1e-4`` of the divergence (three V-cycles at 128 x 128),
-       so the divergence left is about that fraction of what it was.
+       The projection is an exact FFT solve of the grid's own pressure equation (closed,
+       on the divergence mirrored across the walls, a cosine transform), whatever the
+       size and the shape of the cells, so the velocity is divergence-free to round-off.
 
     Between steps the solved part is what ``stir`` and ``drag`` have added: a push is
     read back whole at its cell until the step, which may turn part of it into pressure
@@ -67,12 +66,12 @@ class Fluid(FlowField):
     a torus. With ``FieldEdge.CLOSED`` the edges are walls: no water goes through them, and
     it slips along them freely (free-slip: no friction from the wall, so no boundary layer
     to resolve, and a ``current`` that runs along the walls keeps running). Viscosity acts
-    on the water with that wall condition, as an implicit step, stable for any ``dt``. The
-    edge is chosen when the ``Fluid`` is made. Backtraces that cross a wall are taken at
-    the wall, as a ``FlowField`` samples its closed edge. The multigrid coarsens by 2
-    while both counts are even, down to about 16 x 16 cells, then solves exactly; counts
-    that are not even converge slower (they still stop at the residual, within 40 cycles),
-    and cells much taller than wide, or wider than tall, slow it too.
+    on the water with that wall condition, as a backward-Euler step, split by axis, so it
+    is stable for any ``dt`` but first order in it (a mode decays by ``1 / (1 + nu * dt *
+    k**2)`` rather than ``exp(-nu * dt * k**2)``: the same at the default viscosity, a
+    little less at a large ``nu * dt``). The edge is chosen when the ``Fluid`` is made.
+    Backtraces that cross a wall are taken at the wall, as a ``FlowField`` samples its
+    closed edge.
 
     **Units.** ``wake_diffusion`` is the viscosity here: they are one number. ``wake_decay``
     is a friction: the solved part loses ``1 - exp(-wake_decay * dt)`` of its velocity
@@ -87,7 +86,7 @@ class Fluid(FlowField):
         edge: ``FieldEdge.WRAP`` (the default) or ``FieldEdge.CLOSED``.
         viscosity: How fast the velocity spreads, as a kinematic viscosity in world units
             squared per second (``Field.diffusion``'s unit); 0 for none. It is stable for
-            any ``dt``: exact wrapping (spectral), implicit closed. Defaults to ``0.75`` cell
+            any ``dt``: exact wrapping (spectral), backward-Euler closed. Defaults to ``0.75`` cell
             areas a second, as ``wake_diffusion`` does on a ``FlowField``, which keeps
             the smallest vortices from fraying into the grid.
         vorticity: How strongly the swirl that advection smooths out is put back
@@ -133,12 +132,15 @@ class Fluid(FlowField):
         self._u = np.zeros((nx, ny) if self._wrap else (nx + 1, ny))
         self._v = np.zeros((nx, ny) if self._wrap else (nx, ny + 1))
         self._scratch: tuple[np.ndarray, ...] | None = None  # made by the first step
-        self._cycles = 0  # the V-cycles the last closed projection took
-        self._levels: list[dict] = []
         self._damp: tuple[tuple[float, ...], np.ndarray] | None = None
         cw, ch = self.cell
         if not self._wrap:
-            self._levels = self._multigrid()
+            # The Laplacian of the mirrored (2nx, 2ny) divergence, in Fourier space.
+            theta_x = (np.pi / nx) * np.arange(2 * nx)[:, None]
+            theta_y = (np.pi / ny) * np.arange(ny + 1)[None, :]
+            lap = (2 * np.cos(theta_x) - 2) / cw**2 + (2 * np.cos(theta_y) - 2) / ch**2
+            with np.errstate(divide="ignore"):
+                self._inv_lap = np.where(lap == 0, 0.0, 1.0 / lap)
             return
         theta_x = (2 * np.pi / nx) * np.arange(nx)[:, None]
         theta_y = (2 * np.pi / ny) * np.arange(ny // 2 + 1)[None, :]
@@ -163,87 +165,25 @@ class Fluid(FlowField):
             raise ValueError("a Fluid's edge is chosen when it is made, and can't change after")
         self._edge = edge
 
-    def _multigrid(self) -> list[dict]:
-        """The grids of the closed pressure solve, finest first, and an exact solve of the
-        coarsest when it is small enough to hold as a matrix."""
-        nx, ny = self.shape
-        cw, ch = self.cell
-        levels = []
-        wx, wy = 1.0 / cw**2, 1.0 / ch**2
-        while True:
-            levels.append(
-                {
-                    "p": np.zeros((nx, ny)),
-                    "b": np.zeros((nx, ny)),
-                    "r": np.zeros((nx, ny)),
-                    "wx": wx,
-                    "wy": wy,
-                    "exact": None,
-                }
-            )
-            if nx * ny <= 256 or nx % 2 or ny % 2:
-                break
-            nx, ny, wx, wy = nx // 2, ny // 2, wx / 4, wy / 4
-        coarse = levels[-1]
-        if nx * ny <= 1024:  # the pressure equation as a matrix: its pseudo-inverse is exact
-            n = nx * ny
-            matrix = np.zeros((n, n))
-            for i in range(nx):
-                for j in range(ny):
-                    for di, dj, w in ((-1, 0, wx), (1, 0, wx), (0, -1, wy), (0, 1, wy)):
-                        if 0 <= i + di < nx and 0 <= j + dj < ny:
-                            matrix[i * ny + j, (i + di) * ny + j + dj] += w
-                            matrix[i * ny + j, i * ny + j] -= w
-            values, vectors = np.linalg.eigh(matrix)
-            keep = np.abs(values) > 1e-9 * np.abs(values).max()  # all but the constant
-            coarse["exact"] = (vectors[:, keep] / values[keep]) @ vectors[:, keep].T
-        return levels
-
-    def _vcycle(self, level: int) -> None:
-        from kiln.agents import _fluid
-
-        grid = self._levels[level]
-        p, b, r, wx, wy = grid["p"], grid["b"], grid["r"], grid["wx"], grid["wy"]
-        if level == len(self._levels) - 1:
-            if grid["exact"] is not None:
-                p[:] = (grid["exact"] @ b.ravel()).reshape(p.shape)
-                return
-            for _ in range(40):  # too big and odd to coarsen further: smooth it
-                _fluid.smooth(p, b, wx, wy, 0)
-                _fluid.smooth(p, b, wx, wy, 1)
-            return
-        for _ in range(2):
-            _fluid.smooth(p, b, wx, wy, 0)
-            _fluid.smooth(p, b, wx, wy, 1)
-        _fluid.residual(p, b, wx, wy, r)
-        coarse = self._levels[level + 1]
-        _fluid.restrict(r, coarse["b"])
-        coarse["p"].fill(0.0)
-        self._vcycle(level + 1)
-        _fluid.prolong_add(p, coarse["p"])
-        for _ in range(2):
-            _fluid.smooth(p, b, wx, wy, 0)
-            _fluid.smooth(p, b, wx, wy, 1)
-
     def _project_closed(self) -> None:
-        """Removes the divergence from the faces: V-cycles on the pressure until its
-        residual is ``1e-4`` of the divergence (at most 40)."""
+        """Removes the divergence from the closed faces, exactly.
+
+        The pressure has no flux through the walls, so mirroring the divergence across
+        them makes the problem periodic, and the grid's own Laplacian is diagonal in the
+        mirrored array's Fourier modes (a cosine transform), whatever the size or the
+        shape of the cells.
+        """
         from kiln.agents import _fluid
 
         cw, ch = self.cell
-        top = self._levels[0]
-        p, b, r = top["p"], top["b"], top["r"]
-        _fluid.divergence(self._u, self._v, b, 1.0 / cw, 1.0 / ch)
-        start = math.sqrt(_fluid.norm2(b))
-        p.fill(0.0)
-        self._cycles = 0
-        while start > 0 and self._cycles < 40:
-            self._vcycle(0)
-            self._cycles += 1
-            _fluid.residual(p, b, top["wx"], top["wy"], r)
-            if math.sqrt(_fluid.norm2(r)) <= 1e-4 * start:
-                break
-        _fluid.subtract_gradient(self._u, self._v, p, 1.0 / cw, 1.0 / ch)
+        u, v = self._u, self._v
+        div = self._divergence()
+        mirrored = np.concatenate([div, div[::-1]], axis=0)
+        mirrored = np.concatenate([mirrored, mirrored[:, ::-1]], axis=1)
+        pressure = np.fft.irfft2(np.fft.rfft2(mirrored) * self._inv_lap, s=mirrored.shape)[
+            : div.shape[0], : div.shape[1]
+        ]
+        _fluid.subtract_gradient(u, v, pressure, 1.0 / cw, 1.0 / ch)
 
     @property
     def viscosity(self) -> float:
@@ -314,7 +254,7 @@ class Fluid(FlowField):
         Raises:
             ValueError: If ``dt`` is negative or not finite, ``t`` is not finite, the flow
                 is not finite everywhere, or it is so fast that a step carries it past
-                what a float can hold. Nothing is changed then.
+                what a float can hold (over 2**52 cells in a step). Nothing is changed then.
         """
         _check_dt(dt)
         if t is not None and not math.isfinite(t):
@@ -322,7 +262,7 @@ class Fluid(FlowField):
         flow = self._wakes if self._current is not None else self._total()  # else rewritten
         if not np.isfinite(flow).all():
             raise ValueError("a flow must be finite everywhere to step a fluid")
-        if not math.isfinite(dt * float(np.abs(flow).max(initial=0.0)) / min(self.cell)):
+        if not dt * float(np.abs(flow).max(initial=0.0)) / min(self.cell) < 2.0**52:
             raise ValueError(f"dt must be finite and the flow slow enough to carry, got {dt!r}")
         self._t = self._t + dt if t is None else float(t)
         if self._current is not None:

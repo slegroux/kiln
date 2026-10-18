@@ -1,7 +1,8 @@
 """The stencil kernels of ``agents.Fluid``, compiled: advection, the cell-centre sync, curl.
 
-``Fluid`` keeps its velocity on a staggered (MAC) grid of wrapping cells: ``u[i, j]`` is the
-x-velocity on the left face of cell ``(i, j)``, at ``(i * cw, (j + 0.5) * ch)``, and
+``Fluid`` keeps its velocity on a staggered (MAC) grid of cells, wrapping or closed:
+``u[i, j]`` is the x-velocity on the left face of cell ``(i, j)``, at
+``(i * cw, (j + 0.5) * ch)``, and
 ``v[i, j]`` the y-velocity on its top face, at ``((i + 0.5) * cw, j * ch)``. Positions in
 these kernels are in cells: ``(x, y)`` is ``(X / cw, Y / ch)``, and a face array sits at
 ``(i + ox, j + oy)`` for its offset ``(ox, oy)``.
@@ -104,8 +105,9 @@ def centre(u, v, out):
 @numba.njit(cache=True)
 def faces(c, u, v, scale, wrap):
     """Adds ``scale * c`` (a cell-centre field, (nx, ny, 2)) to the faces: each face takes
-    the mean of the two cells it lies between. The sum over the faces keeps the sum over
-    the cells. A wall's faces (``wrap`` False) take nothing."""
+    the mean of the two cells it lies between. Wrapping, the sum over the faces keeps the
+    sum over the cells; closed, a wall cell's share toward its wall is dropped, since a
+    wall's faces (``wrap`` False) take nothing."""
     nx, ny = c.shape[0], c.shape[1]
     lo_i = 0 if wrap else 1
     lo_j = 0 if wrap else 1
@@ -161,7 +163,7 @@ def confine(w, out, cw, ch, gain, wrap):
 
 
 # Closed walls: the staggered arrays are (nx + 1, ny) for u and (nx, ny + 1) for v, whose
-# outermost faces lie on the walls and stay 0.
+# outermost faces lie on the walls and stay 0. (The pressure is solved in Fourier space.)
 
 
 @numba.njit(cache=True)
@@ -225,81 +227,3 @@ def subtract_gradient(u, v, p, icw, ich):
     for i in range(nx):
         for j in range(1, ny):
             v[i, j] -= (p[i, j] - p[i, j - 1]) * ich
-
-
-@numba.njit(cache=True)
-def smooth(p, b, wx, wy, color):
-    """One red-black Gauss-Seidel sweep of the pressure equation ``sum w (p_nb - p) = b``
-    with no flux through the walls; ``color`` 0 or 1 picks the cells to update."""
-    nx, ny = p.shape
-    for i in range(nx):
-        for j in range((i + color) & 1, ny, 2):
-            s = 0.0
-            c = 0.0
-            if i > 0:
-                s += wx * p[i - 1, j]
-                c += wx
-            if i < nx - 1:
-                s += wx * p[i + 1, j]
-                c += wx
-            if j > 0:
-                s += wy * p[i, j - 1]
-                c += wy
-            if j < ny - 1:
-                s += wy * p[i, j + 1]
-                c += wy
-            p[i, j] = (s - b[i, j]) / c
-
-
-@numba.njit(cache=True)
-def residual(p, b, wx, wy, r):
-    """Writes into ``r`` what ``p`` leaves of ``b``: ``b - sum w (p_nb - p)``."""
-    nx, ny = p.shape
-    for i in range(nx):
-        for j in range(ny):
-            s = 0.0
-            if i > 0:
-                s += wx * (p[i - 1, j] - p[i, j])
-            if i < nx - 1:
-                s += wx * (p[i + 1, j] - p[i, j])
-            if j > 0:
-                s += wy * (p[i, j - 1] - p[i, j])
-            if j < ny - 1:
-                s += wy * (p[i, j + 1] - p[i, j])
-            r[i, j] = b[i, j] - s
-
-
-@numba.njit(cache=True)
-def restrict(r, out):
-    """Writes into ``out`` (half the size) the mean of each 2 x 2 block of ``r``."""
-    for i in range(out.shape[0]):
-        for j in range(out.shape[1]):
-            out[i, j] = 0.25 * (
-                r[2 * i, 2 * j]
-                + r[2 * i + 1, 2 * j]
-                + r[2 * i, 2 * j + 1]
-                + r[2 * i + 1, 2 * j + 1]
-            )
-
-
-@numba.njit(cache=True)
-def prolong_add(p, e):
-    """Adds to ``p`` the coarse correction ``e`` (half the size), interpolated bilinearly."""
-    mx, my = e.shape
-    for i in range(p.shape[0]):
-        ci = i >> 1
-        ni = min(max(ci - 1 if i % 2 == 0 else ci + 1, 0), mx - 1)
-        for j in range(p.shape[1]):
-            cj = j >> 1
-            nj = min(max(cj - 1 if j % 2 == 0 else cj + 1, 0), my - 1)
-            p[i, j] += (9.0 * e[ci, cj] + 3.0 * e[ni, cj] + 3.0 * e[ci, nj] + e[ni, nj]) / 16.0
-
-
-@numba.njit(cache=True)
-def norm2(a):
-    """The sum of squares of ``a``, in a fixed order."""
-    total = 0.0
-    for i in range(a.shape[0]):
-        for j in range(a.shape[1]):
-            total += a[i, j] * a[i, j]
-    return total
