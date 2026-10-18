@@ -56,13 +56,17 @@ def test_wrap_a_fluid_is_a_flow_field_with_the_same_methods():
     assert agents.Fluid((4, 4), WORLD, viscosity=2.0, vorticity=0.3).viscosity == 2.0
 
 
-def test_wrap_closed_edges_are_not_supported_yet():
-    with pytest.raises(ValueError, match="closed walls"):
-        agents.Fluid((8, 8), WORLD, edge="closed")
-    water = agents.Fluid((8, 8), WORLD)
-    with pytest.raises(ValueError, match="closed walls"):
-        water.edge = agents.FieldEdge.CLOSED
-    assert water.edge is agents.FieldEdge.WRAP
+def test_closed_the_edge_is_chosen_when_the_fluid_is_made():
+    wrap = agents.Fluid((8, 8), WORLD)
+    closed = agents.Fluid((8, 8), WORLD, edge="closed")
+    assert closed.edge is agents.FieldEdge.CLOSED and wrap.edge is agents.FieldEdge.WRAP
+    wrap.edge = "wrap"
+    closed.edge = agents.FieldEdge.CLOSED  # the same: nothing changes
+    with pytest.raises(ValueError, match="chosen when it is made"):
+        closed.edge = "wrap"
+    with pytest.raises(ValueError, match="chosen when it is made"):
+        wrap.edge = agents.FieldEdge.CLOSED
+    assert wrap.edge is agents.FieldEdge.WRAP
 
 
 @pytest.mark.parametrize(
@@ -412,13 +416,164 @@ def test_wrap_viscosity_damps_a_wave_along_x_on_non_square_cells_at_its_exact_ra
         )
 
 
+@pytest.mark.parametrize("wrap", [True, False])
 @pytest.mark.parametrize("sx", [0.3, 2.5, 17.0])
-def test_wrap_advection_makes_no_new_extrema(sx):
+def test_wrap_advection_makes_no_new_extrema(sx, wrap):
     from kiln.agents import _fluid
 
     rng = np.random.default_rng(9)
     src = (rng.uniform(size=(24, 16)) > 0.5).astype(float)  # a hard 0 / 1 pattern
     u, v = rng.normal(0, 1, (24, 16)), rng.normal(0, 1, (24, 16))
     out, fwd = np.empty_like(src), np.empty_like(src)
-    _fluid.advect(src, fwd, out, u, v, 0.0, 0.5, sx, sx)
+    _fluid.advect(src, fwd, out, u, v, 0.0, 0.5, sx, sx, wrap)
     assert out.min() >= 0.0 and out.max() <= 1.0
+
+
+# Closed walls.
+
+
+def closed_taylor_green(shape=(128, 128), amplitude=200.0, **kwargs):
+    """A fluid in a closed square box holding one half-wave vortex (free-slip compatible)."""
+    size = 1280.0
+    water = agents.Fluid(shape, (size, size), edge="closed", **kwargs)
+    pos = centres(water)
+    k = math.pi / size
+    u = amplitude * np.sin(k * pos[:, 0]) * np.cos(k * pos[:, 1])
+    v = -amplitude * np.cos(k * pos[:, 0]) * np.sin(k * pos[:, 1])
+    water.stir(pos, np.stack([u, v], axis=1))
+    return water
+
+
+def test_closed_no_water_goes_through_a_wall():
+    rng = np.random.default_rng(11)
+    water = agents.Fluid((64, 40), WORLD, edge="closed")
+    water.current()
+    for _ in range(20):
+        water.drag(rng.uniform(0, WORLD, (50, 2)), rng.normal(0, 80, (50, 2)), 1 / 60)
+        water.step(1 / 60)
+    assert not water._u[0].any() and not water._u[-1].any()
+    assert not water._v[:, 0].any() and not water._v[:, -1].any()
+    assert water._u.shape == (65, 40) and water._v.shape == (64, 41)
+
+
+def test_closed_the_pressure_solve_reaches_its_residual_in_four_v_cycles_at_128():
+    from kiln.agents import _fluid
+
+    rng = np.random.default_rng(12)
+    water = agents.Fluid((128, 128), (1280.0, 1280.0), edge="closed", vorticity=0.0)
+    water.stir(rng.uniform(0, 1280, (400, 2)), rng.normal(0, 60, (400, 2)))
+    water.step(1 / 60)
+    assert 1 <= water._cycles <= 4
+    top = water._levels[0]
+    # The residual it stopped at, against the divergence it started from.
+    assert math.sqrt(_fluid.norm2(top["r"])) <= 1e-4 * math.sqrt(_fluid.norm2(top["b"]))
+
+
+def test_closed_a_step_leaves_the_flow_nearly_divergence_free():
+    rng = np.random.default_rng(13)
+    water = agents.Fluid((128, 80), WORLD, edge="closed", vorticity=0.0)
+    water.stir(rng.uniform(0, WORLD, (400, 2)), rng.normal(0, 60, (400, 2)))
+    wakes = water._wakes.copy()
+    u = np.zeros((129, 80))
+    u[1:-1] = 0.5 * (wakes[:-1, :, 0] + wakes[1:, :, 0])
+    v = np.zeros((128, 81))
+    v[:, 1:-1] = 0.5 * (wakes[:, :-1, 1] + wakes[:, 1:, 1])
+    before = (u[1:] - u[:-1]) / 10.0 + (v[:, 1:] - v[:, :-1]) / 10.0
+    water.step(1 / 60)
+    assert np.abs(before).max() > 1.0
+    assert np.abs(water._divergence()).max() <= 1e-3 * np.abs(before).max()
+
+
+@pytest.mark.parametrize("shape, extent", [((33, 17), WORLD), ((64, 40), (1280.0, 400.0))])
+def test_closed_odd_sizes_and_non_square_cells_still_project(shape, extent):
+    rng = np.random.default_rng(14)
+    water = agents.Fluid(shape, extent, edge="closed")
+    water.stir(rng.uniform(0, extent, (100, 2)), rng.normal(0, 60, (100, 2)))
+    water.step(1 / 60)
+    assert water._cycles < 40
+    assert np.abs(water._divergence()).max() < 1e-2
+
+
+def test_closed_a_box_vortex_keeps_its_energy_for_two_seconds():
+    water = closed_taylor_green(vorticity=0.0, wake_decay=0.0)
+    water.step(1 / 60)
+    start = energy(water)
+    for _ in range(119):
+        water.step(1 / 60)
+    assert 0.9 <= energy(water) / start <= 1.0
+    assert not water._u[0].any() and abs(water._divergence()).max() < 1e-4 * 200 / 10
+
+
+def test_closed_viscosity_is_implicit_and_free_slip_at_the_walls():
+    from kiln.agents import _fluid
+
+    nx, ny, rx, ry = 16, 12, 3.0, 50.0  # r = nu * dt / h**2, far past explicit stability
+    i = np.arange(nx + 1)[:, None]
+    j = np.arange(ny)[None, :]
+    mode = np.sin(np.pi * 2 * i / nx) * np.cos(np.pi * 3 * (j + 0.5) / ny)  # 0 on the walls
+    mode[0] = mode[-1] = 0.0
+    u = mode.copy()
+    _fluid.diffuse(u, rx, ry, True)
+    factor = (
+        1
+        / (1 + rx * (2 - 2 * math.cos(np.pi * 2 / nx)))
+        / (1 + ry * (2 - 2 * math.cos(np.pi * 3 / ny)))
+    )
+    np.testing.assert_allclose(u, mode * factor, atol=1e-12)
+    assert not u[0].any() and not u[-1].any()  # the walls stay still
+    v = mode.T.copy()  # the same for the y faces, along y
+    _fluid.diffuse(v, ry, rx, False)
+    np.testing.assert_allclose(v, mode.T * factor, atol=1e-12)
+    flat = np.full((nx + 1, ny), 1.0)
+    flat[0] = flat[-1] = 0.0
+    keep = flat.copy()
+    _fluid.diffuse(keep, 0.0, 50.0, True)  # a flow along a wall with none across it:
+    np.testing.assert_allclose(keep, flat, atol=1e-12)  # free-slip makes no boundary layer
+
+
+def test_closed_a_wall_hugging_current_keeps_running_and_carries_a_vortex():
+    water = agents.Fluid((64, 40), WORLD, edge="closed")
+    water.current(speed=20.0)
+    water.stir(np.array([[640.0, 400.0]]), (300.0, 0.0))
+    for _ in range(180):
+        water.step(1 / 60)
+    assert np.abs(water._divergence()).max() < 1e-2
+    assert not water._u[0].any() and not water._v[:, -1].any()
+    # The current still runs along the walls: it is tangential there and read as before.
+    edge_flow = water.sample(np.array([[640.0, 5.0], [5.0, 400.0]]))
+    assert np.isfinite(edge_flow).all() and np.abs(edge_flow).max() > 0.0
+
+
+def test_closed_follow_and_a_carried_field_read_a_closed_fluid_and_stay_inside():
+    water = agents.Fluid((32, 20), WORLD, edge="closed", vorticity=0.0, wake_decay=0.0)
+    water.stir(centres(water), (30.0, 0.0))  # all pushed at the right wall
+    ink = agents.Field((64, 40), WORLD, edge="closed")
+    ink.deposit(np.array([[1100.0, 400.0]]), 1.0)
+    for _ in range(240):
+        water.step(1 / 60)
+        ink.step(1 / 60, flow=water)
+    assert ink.values.sum() == pytest.approx(1.0, rel=0.05)
+    pop = agents.Population(1, pos=np.array([[640.0, 400.0]]))
+    assert np.isfinite(agents.follow(pop, water, 10.0)).all()
+
+
+def test_closed_the_same_inputs_give_the_same_water():
+    def run():
+        rng = np.random.default_rng(15)
+        water = agents.Fluid((48, 30), WORLD, edge="closed")
+        water.current()
+        for _ in range(40):
+            water.drag(rng.uniform(0, WORLD, (60, 2)), rng.normal(0, 80, (60, 2)), 1 / 60)
+            water.step(1 / 60)
+        return water.sample(centres(water)), water._cycles
+
+    a, b = run(), run()
+    np.testing.assert_array_equal(a[0], b[0])
+    assert a[1] == b[1]
+
+
+def test_closed_a_bad_flow_is_refused_like_a_wrapping_one():
+    water = agents.Fluid((8, 8), WORLD, edge="closed")
+    water.vectors[0, 0] = (math.nan, 0.0)
+    with pytest.raises(ValueError, match="finite everywhere"):
+        water.step(0.1)

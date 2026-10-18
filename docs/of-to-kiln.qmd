@@ -755,8 +755,8 @@ per agent against a structure of arrays that you write one class for.
 | none | `kiln.agents.FlowField.current` | `flow.current(scale=480, speed=4.5, cap=16, wall=320, drift=5, drift_period=240)` makes it a slow curl-noise current that turns over time, along closed edges, softly capped; `current(None)` stops it. |
 | none | `kiln.agents.FlowField.wake_diffusion` | How fast the wakes spread, in world units squared per second. |
 | none | `kiln.agents.FlowField.wake_decay` | How fast the wakes fade, per second. |
-| none | `kiln.agents.Fluid` | A `FlowField` solved as an incompressible fluid with wrapping edges, so wakes curl into eddies that persist; everything that takes a flow takes it. `Fluid(shape, extent, *, edge=FieldEdge.WRAP, viscosity=None, vorticity=0.28, wake_decay=0.08)`. |
-| none | `kiln.agents.Fluid.edge` | The edges of the world: `FieldEdge.WRAP`, the only one so far. |
+| none | `kiln.agents.Fluid` | A `FlowField` solved as an incompressible fluid with wrapping or closed edges, so wakes curl into eddies that persist; everything that takes a flow takes it. `Fluid(shape, extent, *, edge=FieldEdge.WRAP, viscosity=None, vorticity=0.28, wake_decay=0.08)`. |
+| none | `kiln.agents.Fluid.edge` | The edges of the world, `FieldEdge.WRAP` or `CLOSED` (free-slip walls), chosen when it is made. |
 | none | `kiln.agents.Fluid.viscosity` | How fast the velocity spreads, in world units squared per second; the same number as `wake_diffusion`. |
 | none | `kiln.agents.Fluid.vorticity` | How strongly swirl is put back each step (vorticity confinement), in 1 / s; 0 for none. |
 | none | `kiln.agents.Fluid.curl` | `water.curl(pos)` is the swirl of the flow at each position, `dv/dx - du/dy`, in 1 / s. |

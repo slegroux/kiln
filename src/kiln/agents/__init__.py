@@ -11,8 +11,7 @@ holds amounts on a grid over the world (food, pheromone, paint) that agents depo
 and take, and that a flow can carry; a ``FlowField`` holds directions for ``follow`` and
 ``drift``, a current that turns over time, and the wakes agents stir; a ``Fluid`` is one that
 is solved, so wakes curl into eddies. They wrap round the world's
-edges, or are walled in with ``edge=FieldEdge.CLOSED`` (a ``Fluid`` only wraps, so
-far). A ``Genome`` gives every agent
+edges, or are walled in with ``edge=FieldEdge.CLOSED``. A ``Genome`` gives every agent
 genes in [0, 1] that map to traits; ``metabolize``, ``reproduce`` and ``die`` run the life
 cycle on an ``energy`` field, handing genes down with mutation and ``Crossover``, so
 traits evolve. ``Brains`` runs a small neural network per agent, its weights read
