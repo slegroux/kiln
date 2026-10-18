@@ -363,3 +363,20 @@ def test_releasing_a_streamed_texture_takes_it_out_of_the_sweep():
     assert len(old.streaming) == 1
     app.texture.release()  # the window is closed: its renderer is not the current one
     assert len(old.streaming) == 0
+
+
+def test_a_motion_texture_drawn_every_frame_rotates_as_its_pictures_arrive():
+    from test_motion import FakeCamera, sweep
+
+    motion = kiln.Motion(FakeCamera(sweep))
+    held = []
+
+    def draw(app):
+        motion.texture.draw(0, 0)
+        held.append(1 + len(motion._texture._spares))
+
+    from kiln.testing import pinned_clock
+
+    with pinned_clock(60):
+        render_app(draw, frames=20, size=(64, 64))
+    assert held[-1] == IMAGES
