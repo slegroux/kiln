@@ -279,11 +279,11 @@ def test_cache_version_is_pinned_to_the_rewrite():
     # cached by the old one aren't loaded, and pin the new digest and version here.
     text = "\n".join([_compile.loop_source(Forager._step, "loop"), Forager._step.rewritten])
     digest = hashlib.sha1(text.encode()).hexdigest()[:12]
-    assert (digest, _compile.VERSION) == ("0ab1539a387f", "11")
+    assert (digest, _compile.VERSION) == ("6962a7638bc8", "12")
     # Forager's lines run in the loop itself (_compile.spliced), on one core and on all
     spliced = [ast.unparse(_compile.spliced(Forager._step, "loop", c)) for c in (False, True)]
     digests = [hashlib.sha1(loop.encode()).hexdigest()[:12] for loop in spliced]
-    assert digests == ["d44479450102", "1d2c2fc54cb4"]
+    assert digests == ["5835d0108922", "48688d06c474"]
 
 
 class RangeParameter(agents.Agent):
@@ -2028,6 +2028,57 @@ def test_the_agents_the_run_never_started_are_replayed_too(monkeypatch, cores):
     assert not isinstance(seen[0], IndexError) if cores else True
 
 
+class WritesThenOverreaches(agents.Agent):
+    x: float = 0.0
+    y: float = 0.0
+
+    def step(self, arr, bad):
+        self.x += 1.0
+        if self.x > 1.5:
+            self.y = arr[int(self.x) + 8]  # only a replay from x = 1, not the run, gets here
+        if self.id == bad:
+            self.y = arr[self.id - bad + 20]
+
+
+@pytest.mark.parametrize("cores", [False, True])
+def test_an_agent_that_wrote_what_its_replay_reads_gets_no_line(monkeypatch, cores):
+    # The failing agent's self.x += 1.0 ran before its error, and its replay reads x again:
+    # from x = 1 it takes the other branch, so no line is said rather than a wrong one.
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
+    seen = raised(monkeypatch)
+    pop = WritesThenOverreaches.population(6_000)
+    with pytest.raises(Exception, match="run the class with debug=True to see the line") as got:
+        WritesThenOverreaches.run(pop, np.zeros(3), 7)
+    assert "arr[int(self.x) + 8]" not in str(got.value)
+    assert type(got.value) is (RuntimeError if cores else IndexError)
+    assert seen[0] is None if cores else True  # all cores dropped it: all cores' replay
+
+
+class LeafWritesThenOverreaches(agents.Agent):
+    x: float = 0.0
+    y: float = 0.0
+
+    @agents.leaf
+    def act(self, arr, bad):  # the same lines in a tree's leaf
+        self.x += 1.0
+        if self.x > 1.5:
+            self.y = arr[int(self.x) + 8]
+        if self.id == bad:
+            self.y = arr[self.id - bad + 20]
+        return agents.SUCCESS
+
+    tree = agents.Sequence(act)
+
+
+@pytest.mark.parametrize("cores", [False, True])
+def test_a_leaf_that_wrote_what_its_replay_reads_gets_no_line(monkeypatch, cores):
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
+    pop = LeafWritesThenOverreaches.population(6_000)
+    with pytest.raises(Exception, match="run the class with debug=True to see the line") as got:
+        LeafWritesThenOverreaches.run(pop, np.zeros(3), 7)
+    assert "arr[int(self.x) + 8]" not in str(got.value)
+
+
 def falls_back(what: str) -> type:
     """A fresh class with a hoisted read beside draws, a tree with memory, or neighbours."""
 
@@ -2683,18 +2734,18 @@ class WideStar(agents.Agent):
         self.f0 += add(*t)
 
 
-class Edge30(agents.Agent):  # 28 fields and dt: the loop's call has 30 arguments
+class Edge30(agents.Agent):  # the marks, 27 fields and dt: the loop's call has 30 arguments
+{fields(27)}
+
+    def step(self, dt):
+{bump(27)}
+
+
+class Edge31(agents.Agent):  # the marks, 28 fields and dt: 31, the first past the limit
 {fields(28)}
 
     def step(self, dt):
 {bump(28)}
-
-
-class Edge31(agents.Agent):  # 29 fields and dt: 31, the first past the limit
-{fields(29)}
-
-    def step(self, dt):
-{bump(29)}
 """
 
 
@@ -2813,7 +2864,7 @@ def test_a_call_numba_can_not_inline_is_said_on_the_class_line(monkeypatch, tmp_
     pop = many_start(module.Wide)
     pop.sense(4.0)
     match = (
-        r"Wide\.step \(.*\), line \d+: numba can't compile the call that passes the step its 42 "
+        r"Wide\.step \(.*\), line \d+: numba can't compile the call that passes the step its 43 "
         r"arrays and values \(.*\*args.*\), a limit of numba's rather than a mistake in the "
         r"class; split the fields between two classes, or pass run's arrays as one tuple, as "
         r"Wide\.run\(pop, \(a, b, c\)\), and unpack it in the step, as a, b, c = arrays \(a tuple "
@@ -2868,7 +2919,7 @@ def test_a_tree_call_numba_can_not_inline_names_that_calls_count(monkeypatch, tm
     pop = many_start(module.WideTree)
     match = (
         r"WideTree\.tree \(.*\), line \d+: numba can't compile the call that passes "
-        r"WideTree\.look its 34 arrays and values.*unpack it in the leaves"
+        r"WideTree\.look its 35 arrays and values.*unpack it in the leaves"
     )
     with pytest.raises(TypeError, match=match):
         module.WideTree.run(pop, 0.1, np.ones(WIDE))

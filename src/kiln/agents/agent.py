@@ -609,7 +609,7 @@ class Agent:
                         raise
         except Exception as error:
             if shared is args or not _has_array(args) or not _checks.writes_shared(error):
-                _raise(cls, step, error, n, _failing(pop, step, done, kept), arrays, args)
+                _raise(cls, step, error, n, _failing(pop, step, done, kept), arrays, args, done)
             # numba refused a write into an array the agents share. If it is one passed
             # to run(), the step runs on one core from now on, agent by agent, with the
             # arrays writable; if not, the same refusal comes back and is said.
@@ -621,7 +621,7 @@ class Agent:
                     with _compile.quiet(step, step.kernel):
                         step.kernel(n, done, *arrays, *args)
             except Exception as again:
-                _raise(cls, step, again, n, _failing(pop, step, done, kept), arrays, args)
+                _raise(cls, step, again, n, _failing(pop, step, done, kept), arrays, args, done)
             step.writes, step.kernel_cores = True, None  # all cores never runs it
             _compile.record_writes(step)
             return out
@@ -635,10 +635,10 @@ class Agent:
                 with _compile.quiet(step, step.kernel):
                     step.kernel(n, done, *arrays, *shared)
             except Exception as error:
-                _raise(cls, step, error, n, _failing(pop, step, done, kept), arrays, args)
+                _raise(cls, step, error, n, _failing(pop, step, done, kept), arrays, args, done)
             return out
         if cores and not (done == _compile.FINISHED).all():  # an agent's error, dropped by numba
-            _raise(cls, step, None, n, _failing(pop, step, done, kept), arrays, args)
+            _raise(cls, step, None, n, _failing(pop, step, done, kept), arrays, args, done)
         return out
 
 
@@ -808,6 +808,7 @@ def _raise(
     rows,
     arrays: list,
     args: tuple,
+    done: np.ndarray | None = None,
 ) -> NoReturn:
     """Raises what the kernel raised, as Kiln's message on the user's line where it can.
 
@@ -815,7 +816,8 @@ def _raise(
     (a steering function's argument out of its range), or an agent's step that stopped on
     all cores (``error`` None), is found again by running the step as plain Python on
     copies of the arrays, which names the line: ``rows`` are the agents the run didn't
-    finish, or the number of agents (``_failing``). ``n`` is the number of agents.
+    finish, or the number of agents (``_failing``), and ``done`` the run's marks. ``n`` is
+    the number of agents.
     """
     import numba  # loaded with the kernel
     from numba.core.errors import NumbaError
@@ -850,9 +852,14 @@ def _raise(
         elif len(sites) > 1:
             found = None
         else:
-            found = _compile.replay(step, rows, arrays, args, want)
+            found, guess = _compile.replay(step, rows, arrays, args, want, done)
             if error is None and found is not None and len(_checks.own_sites(step, found)) > 1:
                 error, found = found, None  # on all cores: say what it was, without a line
+            elif error is None and found is None and guess is not None:
+                # From where the run left an agent: said only if the step's own raise or
+                # assert says it, in words written out; never its line.
+                sites = _checks.own_sites(step, guess)
+                error = guess if sites and all(written for *_, written in sites) else None
         message = _checks.stopped(step, found, error)
         hint = found is not None and _checks.python_only(found)  # only a line: not the error
         kind = type(found) if found is not None and not hint else type(error or RuntimeError())
@@ -881,17 +888,17 @@ def _failing(
 ) -> int | np.ndarray:
     """The agents a failed run's error is looked for in: those it didn't finish, in order.
 
-    Those it started have their tree state put back as the run found it; those it never
-    started are as it found them. An agent the run finished is left out:
-    it would be stepped twice, from where the run left it, and could fail on a line the
-    run never reached. With no marks (debug) or no agent started, every agent, as their
+    Those it started (marked STARTED or WROTE) have their tree state put back as the run
+    found it; those it never started are as it found them. An agent the run finished is
+    left out: it would be stepped twice, from where the run left it, and could fail on a
+    line the run never reached. With no marks (debug) or no agent started, every agent, as their
     number: none has changed.
     """
     from kiln.agents import _compile  # loaded with the kernel
 
     if done is None or not done.any():
         return len(pop)
-    started = done == _compile.STARTED
+    started = (done != 0) & (done != _compile.FINISHED)
     if kept is not None:
         state = getattr(pop, cast(str, step.state))
         state[started] = kept[started]
