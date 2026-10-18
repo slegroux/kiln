@@ -522,7 +522,9 @@ class Grazer(Animal):
     "a local's type changes": dict(
         body="        x = 1.0\n        if self.energy > 0.5:\n            x = 'a'\n"
         "        self.energy = x  # here",
-        says="Cannot unify Literal\\[str\\]\\(a\\) and float64 for x",
+        # either order: 3.13's numba says the str first, 3.11's the float64
+        says=r"Cannot unify (Literal\[str\]\(a\) and float64|float64 and Literal\[str\]\(a\))"
+        " for x",
         debug_python="ValueError: could not convert string to float",
     ),
     "an attribute arrays don't have": dict(
@@ -713,8 +715,48 @@ def tiered(cases):
     return [pytest.param(c, marks=[] if i == 0 else pytest.mark.slow) for i, c in enumerate(cases)]
 
 
-@pytest.mark.parametrize("debug", MODES)
-@pytest.mark.parametrize("name", tiered(MISTAKES))
+# Mistakes refused before the step runs, by a check that ignores debug (the class's own
+# checks, the rewrite's, and run's checks before the kernel): the debug sketch takes the
+# compiled one's path to the same message, so it runs for one case per check only. Kept
+# per check: _checks.calls (the first case of each group), _checks._read (a list global),
+# _checks.fields (a misspelt field), _checks.forces (a force scaled as a whole),
+# _checks.steering_call (seek with self second), _checks.unset, _rewrite._inner (self in
+# a lambda), super(), _rewrite.visit_Call (print(self)), visit_Name (self in a
+# comprehension) and Agent._dtype (a list field). Found by which function raised.
+SAID_THE_SAME_IN_DEBUG = {
+    # _checks._read: a global the step reads
+    "kiln.mouse.x", "kiln.clock.time", "an object global", "a deque global",
+    "a class used as a namespace", "a misspelt global", "a missing import",
+    "a module attribute that isn't there", "a list inside a tuple global", "a dict global",
+    "keeping an id in a list",
+    # _checks.calls: a call numba can't make
+    "from kiln import circles", "kiln.agents.seek on a field", "seek on a field, imported by name",
+    "seek through an alias", "kiln.clamp", "kiln.noise", "kiln.random", "kiln.random_gaussian",
+    "np.linalg.norm", "np.dot", "@ on arrays",
+    # _checks.fields: what self.<name> is
+    "a field without an annotation", "a method through an alias", "a method call", "a property",
+    "a class constant through self", "an annotated name starting with _", "self.distance",
+    "an njit function kept in the class",
+    # _checks.forces, _checks.steering_call, _rewrite._inner, _rewrite.visit_Call, Agent._dtype
+    "a force added to a velocity",
+    "seek without its speed", "seek with a keyword it doesn't take", "wander with an rng",
+    "self in a function inside step",
+    "keeping self", "calling agents.metabolize", "getattr(self, ...)", "self passed by keyword",
+    "a list field after a docstring that names it", "a list field in a base class",
+}  # fmt: skip
+
+
+def tiered_modes(cases):
+    """``tiered``, each case compiled and in debug mode, but for SAID_THE_SAME_IN_DEBUG."""
+    return [
+        pytest.param(c, debug, marks=[] if i == 0 else pytest.mark.slow, id=f"{c}-{mode}")
+        for i, c in enumerate(cases)
+        for debug, mode in ((False, "compiled"), (True, "debug"))
+        if not (debug and c in SAID_THE_SAME_IN_DEBUG)
+    ]
+
+
+@pytest.mark.parametrize(("name", "debug"), tiered_modes(MISTAKES))
 def test_mistake_gets_kilns_message_on_its_line(results, name, debug):
     check_refused(results["mistake", name, debug], MISTAKES[name], debug)
 
@@ -727,7 +769,6 @@ def test_correct_step_runs(results, name, debug):
     assert stdout.startswith("ran"), stdout
 
 
-@pytest.mark.parametrize("debug", MODES)
-@pytest.mark.parametrize("name", tiered(REFUSED))
+@pytest.mark.parametrize(("name", "debug"), tiered_modes(REFUSED))
 def test_other_mistakes_are_refused_on_their_line(results, name, debug):
     check_refused(results["refused", name, debug], REFUSED[name], debug)

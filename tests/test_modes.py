@@ -116,6 +116,7 @@ def test_a_run_that_cannot_open_a_window_changes_no_setting(monkeypatch):
 # --- with a window ------------------------------------------------------------------------
 
 
+@pytest.mark.kiln_messages
 @pytest.mark.gpu
 def test_the_setters_take_members_strings_and_none():
     from kiln.testing import render_frames

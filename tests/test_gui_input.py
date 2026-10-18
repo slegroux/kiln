@@ -42,8 +42,6 @@ from kiln.testing import (
     render_frames,
 )
 
-pytestmark = pytest.mark.gpu
-
 BASELINE = Path(__file__).parent / "data" / "gui_no_gui_baseline.npz"
 SIZE = (400, 300)
 run = functools.partial(run_events, size=SIZE)
@@ -162,6 +160,7 @@ def write_baseline():
     np.savez_compressed(BASELINE, **data)
 
 
+@pytest.mark.gpu
 @pytest.mark.parametrize("ratio", [1, 2])
 def test_a_sketch_with_no_gui_matches_main(ratio):
     base = np.load(BASELINE)
@@ -174,6 +173,7 @@ def test_a_sketch_with_no_gui_matches_main(ratio):
     assert diff.max() <= 2
 
 
+@pytest.mark.gpu
 @pytest.mark.parametrize("ratio", [1, 2])
 def test_gui_hooks_are_inert_without_a_gui(ratio, monkeypatch):
     overlays = []
@@ -213,6 +213,7 @@ def presses(app):
     return [e for e in app.log if not e.startswith(("moved", "key"))]
 
 
+@pytest.mark.gpu
 def test_a_drag_across_the_slider_moves_value_from_min_to_max():
     app = Sketch()
     events = [
@@ -230,6 +231,7 @@ def test_a_drag_across_the_slider_moves_value_from_min_to_max():
     assert presses(app) == []
 
 
+@pytest.mark.gpu
 def test_a_press_on_the_panel_never_reaches_the_app_and_one_outside_does():
     app = Sketch()
     events = [
@@ -250,12 +252,14 @@ def test_a_press_on_the_panel_never_reaches_the_app_and_one_outside_does():
     assert presses(app) == ["pressed 300 200 0", "dragged 320 210 0", "released 320 210 0"]
 
 
+@pytest.mark.gpu
 def test_moves_always_reach_the_app():
     app = Sketch()
     run(app, [(0, MouseMove(ROW_X0 + 10, ROW_Y)), (1, MouseMove(100, HEADER_Y))])
     assert app.log == [f"moved {ROW_X0 + 10} {ROW_Y}", f"moved 100 {HEADER_Y}"]
 
 
+@pytest.mark.gpu
 def test_a_drag_the_app_began_stays_the_apps_over_the_panel():
     app = Sketch()
     events = [
@@ -276,6 +280,7 @@ def test_a_drag_the_app_began_stays_the_apps_over_the_panel():
     ]
 
 
+@pytest.mark.gpu
 def test_a_scroll_over_a_panel_is_the_panels():
     app = Sketch()
     events = [
@@ -305,6 +310,7 @@ def panel_pixels(pixels):
     return pixels[60:90, 18:24, :3].astype(int)
 
 
+@pytest.mark.gpu
 def test_tab_hides_and_shows_every_panel_and_still_reaches_key_pressed():
     seen = {}
 
@@ -341,6 +347,7 @@ def test_tab_hides_and_shows_every_panel_and_still_reaches_key_pressed():
     assert np.abs(panel_pixels(frames[6]) - background).max() > 3  # back
 
 
+@pytest.mark.gpu
 @pytest.mark.parametrize(
     "modifier",
     [kiln.Key.LEFT_SHIFT, kiln.Key.LEFT_CONTROL, kiln.Key.LEFT_ALT, kiln.Key.LEFT_SUPER],
@@ -358,6 +365,7 @@ def test_tab_with_a_modifier_is_an_ordinary_key(modifier):
     assert f"key {int(kiln.Key.TAB)}" in app.log  # the App still gets it
 
 
+@pytest.mark.gpu
 def test_esc_still_quits_with_a_panel_and_a_consuming_layer_keeps_it(monkeypatch):
     def frames_run(app):
         count = []
@@ -371,6 +379,7 @@ def test_esc_still_quits_with_a_panel_and_a_consuming_layer_keeps_it(monkeypatch
     assert frames_run(Sketch()) == (6, [])
 
 
+@pytest.mark.gpu
 def test_a_double_click_resets_to_the_default(pinned_clock):
     app = Sketch()
     x = ROW_X0 + 200
@@ -386,6 +395,7 @@ def test_a_double_click_resets_to_the_default(pinned_clock):
     assert app.amount.value == 0.5
 
 
+@pytest.mark.gpu
 def test_two_clicks_apart_are_two_jumps_not_a_double_click(pinned_clock):
     app = Sketch()
     x = ROW_X0 + 200
@@ -415,6 +425,7 @@ def drag_by(dx, shift):
     return app.amount.value - 60 / 240
 
 
+@pytest.mark.gpu
 def test_a_shift_drag_moves_one_tenth_as_far():
     plain = drag_by(80, shift=False)
     fine = drag_by(80, shift=True)
@@ -422,6 +433,7 @@ def test_a_shift_drag_moves_one_tenth_as_far():
     assert fine == pytest.approx(plain / 10)
 
 
+@pytest.mark.gpu
 def test_letting_go_of_shift_mid_drag_does_not_jump():
     app = Sketch()
     x0 = ROW_X0 + 120
@@ -437,6 +449,7 @@ def test_letting_go_of_shift_mid_drag_does_not_jump():
     assert app.amount.value == pytest.approx(0.5 + 10 / 240 + 24 / 240)
 
 
+@pytest.mark.gpu
 @pytest.mark.parametrize("how", ["tab", "code"])
 def test_hiding_a_panel_mid_drag_ends_the_drag(how):
     class Hide(Sketch):
@@ -461,6 +474,7 @@ def test_hiding_a_panel_mid_drag_ends_the_drag(how):
     assert presses(app) == ["pressed 300 250 0", "released 300 250 0"]
 
 
+@pytest.mark.gpu
 def test_a_gesture_follows_its_own_button():
     app = Sketch()
     events = [
@@ -483,6 +497,7 @@ def test_a_gesture_follows_its_own_button():
     assert presses(app) == ["pressed 300 250 0", "released 300 250 0"]
 
 
+@pytest.mark.gpu
 def test_the_header_moves_the_panel_and_keeps_it_in_the_window():
     app = Sketch()
     events = [
@@ -499,6 +514,7 @@ def test_the_header_moves_the_panel_and_keeps_it_in_the_window():
     assert (app.gui.x, app.gui.y) == (SIZE[0] - 260, 0)
 
 
+@pytest.mark.gpu
 def test_a_panel_comes_back_on_screen_after_the_window_shrinks():
     class Shrink(Sketch):
         def setup(self):
@@ -517,6 +533,7 @@ def test_a_panel_comes_back_on_screen_after_the_window_shrinks():
     assert (app.gui.x, app.gui.y) == (300 - 260, 220 - 38)
 
 
+@pytest.mark.gpu
 def test_the_chevron_collapses_the_panel():
     app = Sketch()
     chevron = (16 + 260 - 20, HEADER_Y)
@@ -533,6 +550,7 @@ def test_the_chevron_collapses_the_panel():
     assert np.abs(frames[-1][76:90, 200:210, :3].astype(int) - np.array(BG)).max() == 0
 
 
+@pytest.mark.gpu
 def test_hover_feedback_eases_in_by_the_frame_clock(pinned_clock):
     seen = []
 
@@ -558,6 +576,7 @@ class TwoPanels(Sketch):
         self.b_amount = self.b.slider("b", 0.5, 0.0, 1.0)
 
 
+@pytest.mark.gpu
 def test_a_click_raises_a_panel_and_the_top_one_takes_the_press():
     app = TwoPanels()
     overlap = (150, ROW_Y)  # A's row, under B's header
@@ -576,6 +595,7 @@ def test_a_click_raises_a_panel_and_the_top_one_takes_the_press():
     assert presses(app) == []
 
 
+@pytest.mark.gpu
 def test_hover_shows_on_the_topmost_panel_only(pinned_clock):
     app = TwoPanels()
     run(app, [(0, MouseMove(150, ROW_Y))], frames=10)  # A's row under B's header
@@ -585,6 +605,7 @@ def test_hover_shows_on_the_topmost_panel_only(pinned_clock):
     assert app.gui._rows[0].hover == 1.0
 
 
+@pytest.mark.gpu
 def test_remove_takes_a_panel_off_the_window():
     out = {}
 
@@ -611,6 +632,7 @@ def test_remove_takes_a_panel_off_the_window():
     assert app.values[-1] == 0.25
 
 
+@pytest.mark.gpu
 def test_panels_belong_to_their_window():
     seen = []
 
@@ -657,6 +679,7 @@ def paint(app, events, frames=12, **kwargs):
     return art, shown
 
 
+@pytest.mark.gpu
 @pytest.mark.parametrize("ratio", [1, 2])
 def test_hiding_the_panel_leaves_persistent_art_intact(ratio):
     art, _ = paint(Painting(panel=False), [], pixel_ratio=ratio)
@@ -667,6 +690,7 @@ def test_hiding_the_panel_leaves_persistent_art_intact(ratio):
     assert np.array_equal(kept, art)
 
 
+@pytest.mark.gpu
 def test_moving_the_panel_leaves_no_trail():
     art, _ = paint(Painting(panel=False), [])
     events = [
@@ -681,6 +705,7 @@ def test_moving_the_panel_leaves_no_trail():
     assert np.array_equal(shown[-1][old], art[old])
 
 
+@pytest.mark.gpu
 def test_the_panel_stays_translucent_over_persistent_art():
     _, shown = paint(Painting(), [], frames=40, with_gui=True)
     body = (slice(20, 96), slice(16, 276))
@@ -691,6 +716,7 @@ def test_the_panel_stays_translucent_over_persistent_art():
     assert np.ptp(stripes.sum(axis=1)) > 20
 
 
+@pytest.mark.gpu
 def test_a_sketch_with_no_visible_panel_makes_no_presentation_image():
     out = {}
 
@@ -720,6 +746,7 @@ def test_a_sketch_with_no_visible_panel_makes_no_presentation_image():
 # --- screenshots: the art, without panels ------------------------------------------------
 
 
+@pytest.mark.gpu
 def test_screenshots_are_the_art_without_panels(tmp_path):
     grabs = {}
 
@@ -756,6 +783,7 @@ def test_screenshots_are_the_art_without_panels(tmp_path):
 # --- drawing: segments, the user's state ------------------------------------------------
 
 
+@pytest.mark.gpu
 def test_the_panel_draws_in_window_points_whatever_state_the_sketch_left(monkeypatch):
     seen = {}
     original = GuiLayer.draw
@@ -816,6 +844,7 @@ def test_the_panel_draws_in_window_points_whatever_state_the_sketch_left(monkeyp
     assert np.array_equal(pixels, clean)
 
 
+@pytest.mark.gpu
 @pytest.mark.parametrize("last", ["circle", "custom shape"])
 def test_a_six_slider_panel_is_two_draws_within_the_budget(last, monkeypatch):
     kinds = []
@@ -870,6 +899,7 @@ def value_right_edge(frame):
     return ROW_X0 + ink.max() + 1
 
 
+@pytest.mark.gpu
 def test_the_value_text_stays_right_aligned_when_its_width_changes():
     class Grow(kiln.App):
         def setup(self):
@@ -897,6 +927,8 @@ def test_a_gui_needs_a_running_app():
         kiln.Gui()
 
 
+@pytest.mark.gpu
+@pytest.mark.kiln_messages
 def test_slider_kinds_and_bad_ranges():
     out = {}
 
@@ -916,6 +948,7 @@ def test_slider_kinds_and_bad_ranges():
     assert isinstance(out["float"].value, float)
 
 
+@pytest.mark.gpu
 def test_an_int_slider_only_yields_ints():
     values = []
 
@@ -973,6 +1006,7 @@ def test_parameter_rejects_nan_and_infinities(bad):
     assert (p.value, n.value, heard) == (0.5, 5, [])
 
 
+@pytest.mark.gpu
 def test_accent_takes_a_color_or_channels():
     out = {}
 

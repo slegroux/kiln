@@ -139,6 +139,7 @@ def test_a_refusal_names_the_function_it_holds():
                 return agents.SUCCESS
 
 
+@pytest.mark.kiln_messages
 def test_nodes_must_be_tree_nodes():
     with raises_bad_type(TypeError, match="agents.leaf"):
         Sequence(lambda self: S)
@@ -232,6 +233,7 @@ def test_a_name_set_on_a_node_after_the_class_is_made_is_not_seen():
     assert Again.tree_view(pop).nodes == ((0, "Sequence"), (1, "renamed"))
 
 
+@pytest.mark.kiln_messages
 @pytest.mark.parametrize("bad", [3, b"x", ["a"], 1.5])
 def test_a_name_must_be_a_str(bad):
     node = agents.is_kind("prey")

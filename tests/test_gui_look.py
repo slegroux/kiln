@@ -103,6 +103,7 @@ def test_format_applies_to_an_int_slider_too():
     assert gui_text["t"] == "1,500 px"
 
 
+@pytest.mark.kiln_messages
 @pytest.mark.parametrize("bad", ["{:q}", "{", "{0}{1}", 3])
 def test_a_bad_format_is_rejected_when_the_slider_is_made(bad):
     class Bad(kiln.App):

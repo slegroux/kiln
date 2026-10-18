@@ -17,8 +17,6 @@ from kiln.events import Key
 from kiln.gui import theme
 from kiln.testing import KeyPress, KeyRelease, MouseMove, MousePress, MouseRelease
 
-pytestmark = pytest.mark.gpu
-
 SIZE = (400, 300)
 run = functools.partial(run_events, size=SIZE)
 BG = (20, 24, 32)
@@ -58,6 +56,7 @@ def channels(color):
     return np.array(tuple(color), float)
 
 
+@pytest.mark.gpu
 def test_the_corners_of_the_square_are_white_black_and_the_pure_hue():
     h = hsv(ORANGE)[0]
     pure = np.array([*colorsys.hsv_to_rgb(h, 1, 1)]) * 255
@@ -74,6 +73,7 @@ def test_the_corners_of_the_square_are_white_black_and_the_pure_hue():
         assert app.color.value.a == 255, name
 
 
+@pytest.mark.gpu
 def test_clicks_past_the_square_clamp_to_its_edge():
     app = Picker()
     # Press inside, then drag far beyond the corner.
@@ -82,6 +82,7 @@ def test_clicks_past_the_square_clamp_to_its_edge():
     assert channels(app.color.value)[:3] == pytest.approx(pure, abs=1)
 
 
+@pytest.mark.gpu
 def test_dragging_the_hue_keeps_saturation_and_value():
     class Watch(Picker):
         def setup(self):
@@ -102,6 +103,7 @@ def test_dragging_the_hue_keeps_saturation_and_value():
     assert len({round(h, 2) for h, _, _ in app.seen}) >= 8  # and the hue really moved
 
 
+@pytest.mark.gpu
 def test_the_alpha_bar_runs_from_clear_to_opaque():
     results = {}
     for name, x in (("left", LEFT), ("middle", LEFT + 120), ("right", RIGHT)):
@@ -115,6 +117,7 @@ def test_the_alpha_bar_runs_from_clear_to_opaque():
         assert channels(color)[:3] == pytest.approx(tuple(ORANGE)[:3], abs=1)
 
 
+@pytest.mark.gpu
 def test_the_value_is_a_color_that_set_color_takes_directly():
     app = Picker()
     shot = []
@@ -126,6 +129,7 @@ def test_the_value_is_a_color_that_set_color_takes_directly():
     assert (r, g, b) == (255, 122, 69)
 
 
+@pytest.mark.gpu
 def test_a_color_or_channels_set_it_and_the_picker_follows():
     app = Picker()
     run(app, [(0, AWAY)], frames=2)
@@ -162,6 +166,7 @@ def test_json_round_trips_through_the_kind():
     assert p.value == kiln.Color(10, 20, 30, 40)
 
 
+@pytest.mark.gpu
 def test_a_picker_forgets_no_hue_when_the_colour_goes_grey():
     class Grey(Picker):
         def update(self):
@@ -178,6 +183,7 @@ def test_a_picker_forgets_no_hue_when_the_colour_goes_grey():
     assert channels(app.color.value)[:3] == pytest.approx(pure, abs=2)
 
 
+@pytest.mark.gpu
 def test_opening_grows_the_row_and_the_rows_below_move():
     class Watch(Picker):
         def setup(self):
@@ -197,6 +203,7 @@ def test_opening_grows_the_row_and_the_rows_below_move():
     assert app.heights[-1] == closed
 
 
+@pytest.mark.gpu
 def test_opening_and_closing_leaves_the_colour_and_the_row_below_takes_its_clicks():
     app = Picker()
     # Open, close, then click the slider that is back where it was (y 64 + 24 + 4 + 12).
@@ -205,6 +212,7 @@ def test_opening_and_closing_leaves_the_colour_and_the_row_below_takes_its_click
     assert app.after.value < 0.1
 
 
+@pytest.mark.gpu
 def test_the_cursor_follows_the_part_under_the_pointer():
     app = Picker()
     run(app, open_picker(), frames=4)
@@ -215,6 +223,7 @@ def test_the_cursor_follows_the_part_under_the_pointer():
     assert picker.cursor_at(100, ALPHA_Y) == "resize"
 
 
+@pytest.mark.gpu
 def test_works_in_a_folder_and_keys_by_path():
     class Folded(kiln.App):
         def setup(self):
@@ -231,6 +240,7 @@ def test_works_in_a_folder_and_keys_by_path():
         app.gui.color("fill", ORANGE)
 
 
+@pytest.mark.gpu
 def test_the_open_picker_adds_a_gradient_and_a_marks_segment_within_the_budget():
     from kiln.graphics.renderer import SDF, TEX, TMESH, Renderer2D
 
@@ -251,6 +261,7 @@ def test_the_open_picker_adds_a_gradient_and_a_marks_segment_within_the_budget()
     assert len(kinds[-1]) <= theme.SEGMENT_BUDGET
 
 
+@pytest.mark.gpu
 def test_the_gradients_are_drawn_where_they_say():
     h = hsv(ORANGE)[0]
     pure = np.array([*colorsys.hsv_to_rgb(h, 1, 1)]) * 255
@@ -272,6 +283,7 @@ def test_the_gradients_are_drawn_where_they_say():
     assert at(LEFT + 2 * width // 3, HUE_Y) == pytest.approx((0, 0, 255), abs=20)
 
 
+@pytest.mark.gpu
 def test_hiding_the_panel_ends_the_drag():
     app = Picker()
     run(app, open_picker() + [(3, MousePress(x=100, y=140))], frames=6)
@@ -300,25 +312,14 @@ def esc(frame):
     return [(frame, KeyPress(Key.ESCAPE)), (frame + 1, KeyRelease(Key.ESCAPE))]
 
 
-def test_esc_closes_an_open_picker_and_does_not_quit():
-    app = Counting()
-    run(app, open_picker() + esc(3), frames=10)
-    assert not app.gui._rows[0].open
-    assert app.frames == 10 and app.keys == []  # the window stayed open; the sketch heard nothing
-
-
+@pytest.mark.gpu
 def test_esc_with_no_picker_open_still_quits():
     app = Counting()
     run(app, open_picker() + click(3, 100, ROW_Y) + esc(6), frames=12)  # opened, then closed
     assert app.frames < 12
 
 
-def test_esc_with_the_picker_closed_from_the_start_quits():
-    app = Counting()
-    run(app, esc(2), frames=10)
-    assert app.frames < 10
-
-
+@pytest.mark.gpu
 def test_the_segment_budget_is_per_panel_with_a_picker_and_a_dropdown_open(monkeypatch):
     from kiln.graphics.renderer import Renderer2D
 

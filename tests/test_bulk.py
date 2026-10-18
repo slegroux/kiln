@@ -9,8 +9,6 @@ from _sketch import DrawSketch, render
 
 import kiln
 
-pytestmark = pytest.mark.gpu
-
 SIZE = (200, 160)
 
 
@@ -31,6 +29,7 @@ def same(immediate, bulk):
     assert np.array_equal(a, b)
 
 
+@pytest.mark.gpu
 @pytest.mark.parametrize("fill", [True, False])
 def test_circles_match_immediate(fill):
     xy, sizes, colors = make(1000)
@@ -55,6 +54,7 @@ def test_circles_match_immediate(fill):
     same(immediate, bulk)
 
 
+@pytest.mark.gpu
 def test_ellipses_match_immediate():
     xy, sizes, colors = make(1000, 2)
 
@@ -66,6 +66,7 @@ def test_ellipses_match_immediate():
     same(immediate, lambda: kiln.ellipses(xy, sizes / 2, colors))
 
 
+@pytest.mark.gpu
 @pytest.mark.parametrize("mode", [kiln.RectMode.CORNER, kiln.RectMode.CENTER])
 @pytest.mark.parametrize("fill", [True, False])
 def test_rectangles_match_immediate(mode, fill):
@@ -92,6 +93,7 @@ def test_rectangles_match_immediate(mode, fill):
     same(immediate, bulk)
 
 
+@pytest.mark.gpu
 def test_lines_match_immediate():
     xy, sizes, colors = make(1000, 4)
     p2 = xy + (sizes - 6) * 6
@@ -109,6 +111,7 @@ def test_lines_match_immediate():
     same(immediate, bulk)
 
 
+@pytest.mark.gpu
 def test_rgb_colors_are_opaque_and_single_color_broadcasts():
     xy = np.array([[50.0, 50.0], [120.0, 50.0]])
 
@@ -121,6 +124,7 @@ def test_rgb_colors_are_opaque_and_single_color_broadcasts():
     same(immediate, lambda: kiln.circles(xy, 10, np.array([[200, 100, 50]] * 2)))
 
 
+@pytest.mark.gpu
 def test_default_color_is_current_style_color():
     def immediate():
         kiln.fill(255, 0, 0)
@@ -133,6 +137,7 @@ def test_default_color_is_current_style_color():
     same(immediate, bulk)
 
 
+@pytest.mark.gpu
 def test_scalar_radius_broadcasts():
     xy, _, _ = make(50)
     same(
@@ -145,6 +150,7 @@ def test_scalar_radius_broadcasts():
     )
 
 
+@pytest.mark.gpu
 def test_transform_applies():
     xy, sizes, _ = make(100, 5)
 
@@ -165,6 +171,7 @@ def test_transform_applies():
     same(immediate, bulk)
 
 
+@pytest.mark.gpu
 def test_interleaving_preserves_order():
     def immediate():
         kiln.fill(255, 0, 0)
@@ -186,6 +193,7 @@ def test_interleaving_preserves_order():
     assert tuple(pixels[80, 125, :3]) == (0, 0, 255)
 
 
+@pytest.mark.gpu
 def test_blend_mode_is_respected():
     def immediate():
         kiln.blend(kiln.Blend.ADD)
@@ -202,11 +210,13 @@ def test_blend_mode_is_respected():
     same(immediate, bulk)
 
 
+@pytest.mark.gpu
 def test_empty_arrays_draw_nothing():
     pixels = render(lambda: kiln.circles(np.zeros((0, 2)), 5))
     assert (pixels[:, :, :3] == (10, 20, 30)).all()
 
 
+@pytest.mark.gpu
 @pytest.mark.parametrize(
     "call",
     [
@@ -232,6 +242,7 @@ def test_wrong_shapes_raise_value_error(call):
         render(call)
 
 
+@pytest.mark.gpu
 @pytest.mark.parametrize("n", [1, 2, 5])
 def test_one_size_pair_broadcasts_with_double_brackets(n):
     xy = np.column_stack([np.linspace(20, 160, n), np.full(n, 80.0)])
@@ -249,6 +260,7 @@ def test_one_size_pair_broadcasts_with_double_brackets(n):
     same(immediate, bulk)
 
 
+@pytest.mark.gpu
 def test_column_radius_and_size_arrays_are_accepted():
     xy, sizes, _ = make(50, 7)
 
@@ -292,6 +304,7 @@ STYLE_OFF = {
 }
 
 
+@pytest.mark.gpu
 @pytest.mark.parametrize("name", list(STYLE_OFF))
 @pytest.mark.parametrize("per_shape", [False, True])
 def test_explicit_colors_draw_with_fill_and_stroke_off(name, per_shape):
@@ -313,6 +326,7 @@ def test_explicit_colors_draw_with_fill_and_stroke_off(name, per_shape):
     same(immediate, bulk)
 
 
+@pytest.mark.gpu
 @pytest.mark.parametrize("name", list(STYLE_OFF))
 def test_no_color_with_fill_and_stroke_off_draws_nothing(name):
     def bulk():

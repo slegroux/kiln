@@ -12,8 +12,6 @@ from kiln import _window as kiln_window
 from kiln._window import GlfwWindow
 from kiln.testing import render_frames
 
-pytestmark = pytest.mark.gpu
-
 
 class RecordingApp(kiln.App):
     def __init__(self, bg=(30, 120, 200)):
@@ -34,6 +32,7 @@ class RecordingApp(kiln.App):
         self.calls.append("exit")
 
 
+@pytest.mark.gpu
 def test_lifecycle_order_and_background():
     app = RecordingApp()
     pixels = render_frames(app, frames=3, size=(64, 48))
@@ -43,11 +42,13 @@ def test_lifecycle_order_and_background():
     assert np.all(pixels == np.array([30, 120, 200, 255], dtype=np.uint8))
 
 
+@pytest.mark.gpu
 def test_default_background_is_of_gray():
     pixels = render_frames(kiln.App(), frames=1, size=(16, 16))
     assert np.all(pixels == np.array([60, 60, 60, 255], dtype=np.uint8))
 
 
+@pytest.mark.gpu
 def test_background_forms():
     class Gray(kiln.App):
         def draw(self):
@@ -62,6 +63,7 @@ def test_background_forms():
     assert np.all(render_frames(Sequence(), size=(8, 8)) == [10, 20, 30, 255])
 
 
+@pytest.mark.gpu
 def test_escape_through_registered_key_callback_closes_window():
     """ESC closes the window when sent through the callback registered with GLFW.
 
@@ -88,6 +90,7 @@ def test_zero_frames_is_an_error():
         render_frames(RecordingApp(), frames=0)
 
 
+@pytest.mark.gpu
 @pytest.mark.parametrize("error", [ZeroDivisionError, KeyboardInterrupt])
 def test_exit_runs_when_draw_raises(error):
     class Failing(RecordingApp):
@@ -102,6 +105,7 @@ def test_exit_runs_when_draw_raises(error):
     assert _state.window is None
 
 
+@pytest.mark.gpu
 def test_failed_renderer_construction_leaves_nothing_behind(monkeypatch):
     def broken_renderer(*args):
         raise RuntimeError("shader compile error")
@@ -114,6 +118,7 @@ def test_failed_renderer_construction_leaves_nothing_behind(monkeypatch):
     assert render_frames(RecordingApp(), size=(8, 8)).shape == (8, 8, 4)
 
 
+@pytest.mark.gpu
 def test_missing_gl_context_explains_the_gui_requirement(monkeypatch):
     monkeypatch.setattr(glfw, "create_window", lambda *args: None)
     with pytest.raises(RuntimeError, match="GUI session"):
@@ -121,6 +126,7 @@ def test_missing_gl_context_explains_the_gui_requirement(monkeypatch):
     assert _state.window is None
 
 
+@pytest.mark.gpu
 def test_a_newer_window_replaces_the_older_one():
     first = GlfwWindow(16, 16, visible=False, pixel_ratio=1.0)
     try:
@@ -137,6 +143,7 @@ def test_a_newer_window_replaces_the_older_one():
     assert render_frames(RecordingApp(), size=(8, 8)).shape == (8, 8, 4)
 
 
+@pytest.mark.gpu
 def test_framebuffer_following_target():
     window = GlfwWindow(32, 24, visible=False)
     try:
@@ -145,6 +152,7 @@ def test_framebuffer_following_target():
         window.close()
 
 
+@pytest.mark.gpu
 def test_zero_sized_resize_is_ignored():
     class Minimise(kiln.App):
         def draw(self):
@@ -157,6 +165,7 @@ def test_zero_sized_resize_is_ignored():
     assert sizes == [((32, 24), (32, 24))]
 
 
+@pytest.mark.gpu
 def test_on_frame_receives_every_frame():
     class Ramp(kiln.App):
         def setup(self):
@@ -172,6 +181,7 @@ def test_on_frame_receives_every_frame():
     assert np.array_equal(frames[-1], last)
 
 
+@pytest.mark.gpu
 def test_pixel_ratio_scales_target():
     pixels = render_frames(RecordingApp(), frames=1, size=(32, 24), pixel_ratio=2)
     assert pixels.shape == (48, 64, 4)
@@ -182,6 +192,7 @@ def test_drawing_outside_app_raises():
         kiln.background(0)
 
 
+@pytest.mark.gpu
 def test_glfw_is_initialised_once_per_process(monkeypatch):
     # Re-initialising GLFW after glfw.terminate() can hang on macOS, so many
     # windows in one process must share a single glfw.init().
@@ -202,12 +213,14 @@ def test_glfw_init_failure_explains_itself(monkeypatch):
     assert kiln_window._glfw_ready is False
 
 
+@pytest.mark.gpu
 def test_run_stops_after_the_requested_frames():
     app = RecordingApp()
     kiln.run(app, 32, 24, frames=3)
     assert app.calls == ["setup"] + ["update", "draw"] * 3 + ["exit"]
 
 
+@pytest.mark.gpu
 def test_iconified_window_pauses_the_loop(monkeypatch):
     # GLFW on macOS keeps a minimised window's framebuffer size, so the loop
     # must check the iconified attribute itself.
@@ -255,6 +268,7 @@ def test_iconified_window_pauses_the_loop(monkeypatch):
         window.close()
 
 
+@pytest.mark.gpu
 def test_ctrl_c_in_run_exits_quietly_after_app_exit(capsys):
     class Interrupted(RecordingApp):
         def update(self):

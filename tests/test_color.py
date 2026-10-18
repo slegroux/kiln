@@ -7,8 +7,6 @@ import kiln
 from kiln import Color
 from kiln.testing import render_frames
 
-pytestmark = pytest.mark.gpu
-
 
 def test_defaults_and_gray():
     assert tuple(Color()) == (255, 255, 255, 255)
@@ -105,12 +103,14 @@ class _CircleApp(kiln.App):
         kiln.circle(32, 32, 20)
 
 
+@pytest.mark.gpu
 def test_color_object_reaches_the_screen():
     pixels = render_frames(_CircleApp(Color(0, 0, 255), Color(255, 128, 0)), size=(64, 64))
     assert tuple(pixels[32, 32]) == (255, 128, 0, 255)
     assert tuple(pixels[2, 2]) == (0, 0, 255, 255)
 
 
+@pytest.mark.gpu
 def test_hex_color_reaches_the_screen():
     class HexApp(kiln.App):
         def draw(self):

@@ -434,13 +434,47 @@ def test_two_rhythms_need_two_names():
     agents.Rhythm(pop, rate=2.0, name="other")
 
 
-def test_importing_agents_does_not_import_numba():
-    code = (
-        "import kiln, sys; from kiln import agents; agents.Rhythm; agents.Wave;"
-        "p = agents.Population(3); r = agents.Rhythm(p, rate=1.0); r.anchor(); r.value();"
-        "assert 'numba' not in sys.modules"
-    )
-    subprocess.run([sys.executable, "-c", code], check=True)
+# One fresh Python, in stages, each asserting what is loaded once it is done. Modules only
+# accumulate, so a stage that loaded numba fails on its own line whatever ran before it.
+LAZY_IMPORTS = """
+import sys
+
+def unloaded(*names):
+    assert not any(n in sys.modules for n in names), [n for n in names if n in sys.modules]
+
+import kiln
+from kiln import agents
+agents.Voices
+unloaded("numba", "kiln.sound.instrument")  # Voices load sound only when made
+
+m, c = kiln.master, kiln.mic
+assert callable(m.level) and callable(c.spectrum)
+unloaded("numba")  # the sound objects
+
+agents.Messages, agents.Inbox
+unloaded("numba")
+
+agents.Rhythm, agents.Wave
+p = agents.Population(3)
+r = agents.Rhythm(p, rate=1.0)
+r.anchor()
+r.value()
+unloaded("numba")
+
+pop = agents.Population(2, intent=("goal",))
+agents.Minds(pop, describe={"goal": "x"}, think=lambda snapshot: None).possess(0)
+unloaded("kiln.agents._claude", "claude_agent_sdk")  # a scripted think: no backend, no SDK
+
+smoke = agents.Field((4, 4), (4.0, 4.0), diffusion=1.0, decay=0.1)
+smoke.step(0.1)
+unloaded("numba")  # a field without a flow
+smoke.step(0.1, flow=agents.FlowField((2, 2), (4.0, 4.0)))
+assert "numba" in sys.modules  # advect loads it at the first step with a flow
+"""
+
+
+def test_agents_and_the_sound_objects_load_numba_only_when_they_need_it():
+    subprocess.run([sys.executable, "-c", LAZY_IMPORTS], check=True)
 
 
 # --- the heard clock: sound in use

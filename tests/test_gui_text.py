@@ -183,12 +183,6 @@ def test_a_click_elsewhere_ends_editing():
     assert app.layer.focus is None and app.log == [("pressed", 380, 280)]
 
 
-def test_with_no_field_focused_esc_quits_and_tab_hides_the_panels():
-    app = Count()
-    run(app, keys(0, Key.TAB, Key.ESCAPE), frames=10)
-    assert not app.gui.visible and app.frames == 3
-
-
 def test_a_key_held_before_the_click_is_released_to_the_app():
     app = Text()
     events = [(0, KeyPress(ord("q")))] + click(1) + [(3, KeyRelease(ord("q")))]
