@@ -279,11 +279,11 @@ def test_cache_version_is_pinned_to_the_rewrite():
     # cached by the old one aren't loaded, and pin the new digest and version here.
     text = "\n".join([_compile.loop_source(Forager._step, "loop"), Forager._step.rewritten])
     digest = hashlib.sha1(text.encode()).hexdigest()[:12]
-    assert (digest, _compile.VERSION) == ("031308595611", "10")
+    assert (digest, _compile.VERSION) == ("0ab1539a387f", "11")
     # Forager's lines run in the loop itself (_compile.spliced), on one core and on all
     spliced = [ast.unparse(_compile.spliced(Forager._step, "loop", c)) for c in (False, True)]
     digests = [hashlib.sha1(loop.encode()).hexdigest()[:12] for loop in spliced]
-    assert digests == ["672ff58f0f14", "1d2c2fc54cb4"]
+    assert digests == ["d44479450102", "1d2c2fc54cb4"]
 
 
 class RangeParameter(agents.Agent):
@@ -1966,6 +1966,30 @@ def test_a_nan_cast_by_an_earlier_agent_is_not_the_error(monkeypatch, cores):
         CastsNanThenOverreaches.run(pop, np.arange(10.0), 5_990)
 
 
+class OverreachesWhenSteppedTwice(agents.Agent):
+    x: float = 0.0
+    y: float = 0.0
+
+    def step(self, arr, bad):
+        if self.x > 0.5:
+            self.y = arr[10]  # only an agent stepped twice gets here
+        if self.id == bad:
+            self.y = arr[20]
+        self.x += 1.0
+
+
+@pytest.mark.parametrize("cores", [False, True])
+def test_the_replay_steps_no_agent_the_run_had_stepped(monkeypatch, cores):
+    # On one core the replay ran the agents before the failing one again, from where the
+    # run left them, and named a line the run never reached.
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
+    pop = OverreachesWhenSteppedTwice.population(6_000)
+    at = OverreachesWhenSteppedTwice.step.__code__.co_firstlineno + 4
+    with pytest.raises(IndexError, match=rf"line {at}: `self.y = arr\[20\]`: an index is out of "
+                       r"range: index 20 is out of bounds"):  # fmt: skip
+        OverreachesWhenSteppedTwice.run(pop, np.zeros(3), 5_990)
+
+
 def falls_back(what: str) -> type:
     """A fresh class with a hoisted read beside draws, a tree with memory, or neighbours."""
 
@@ -2902,7 +2926,7 @@ def test_many_fields_at_the_limit_and_one_past_it(many, kind, arguments):
     cls.run(pop, 0.5)
     step = cls._step
     assert len(step.passed) + 1 == arguments
-    call = _compile.loop_source(step, "loop").splitlines()[-1]
+    call = _compile.loop_source(step, "loop").splitlines()[-2]  # before the agent's mark
     assert ("dt=_kiln_arg_0" in call) == (arguments > _rewrite.MOST)
     assert all(np.array_equal(getattr(pop, f), np.full(5, 0.5 + int(f[1:]) / 10))
                for f in many_fields(cls))  # fmt: skip

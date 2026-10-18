@@ -92,7 +92,7 @@ class Agent:
     ``for other in self.neighbours:`` loops over the agents ``pop.sense(radius)`` found
     near this one. ``other.<field>`` is that neighbour's field as it was when ``run``
     began, so every agent sees the others as they were, wherever the run has got to, and
-    ``other.distance`` is how far away it was sensed. An agent changes only itself: the
+    ``other.distance`` is how far away it was then. An agent changes only itself: the
     neighbours' fields can be read, not written::
 
         class Boid(agents.Agent):
@@ -107,8 +107,10 @@ class Agent:
         pop.sense(25.0)
         Boid.run(pop, dt)
 
-    ``self.neighbours`` are the agents found by the last ``pop.sense``: an agent that has
-    moved since sees the neighbours sensed then, so sense once a frame, before ``run``.
+    ``self.neighbours`` are the pairs found by the last ``pop.sense``: once the agents have
+    moved since, they are measured again where the agents are, a pair that drifted out of
+    the radius is dropped, and one that came closer is found only at the next ``sense``;
+    so sense once a frame, before ``run``.
 
     The steering functions called with ``self`` first give this agent's force, compiled
     with the step, as a tuple ``(fx, fy)``: take it apart to add forces up::
@@ -592,36 +594,38 @@ class Agent:
         out = np.zeros(len(pop), np.int8) if step.role == "tree" else None  # the root's status
         extras = [] if out is None else [out, *kinds]
         n, arrays = len(pop), [*columns, *olds, *lists, *extras]
-        done = np.zeros(n, np.int8) if cores else None  # each agent's marks (_compile.DONE)
-        # The tree's state as the run found it: an agent that fails on all cores is found
-        # again from where it started, not from a composite it finished on the way.
-        kept = getattr(pop, step.state).copy() if cores and step.state is not None else None
+        done = None if step.debug else np.zeros(n, np.int8)  # each agent's marks (_compile.DONE)
+        marks = () if done is None else (done,)
+        # The tree's state as the run found it: an agent that fails is found again from
+        # where it started, not from a composite it finished on the way.
+        kept = getattr(pop, step.state).copy() if marks and step.state is not None else None
         try:
             with threads, _compile.quiet(step, kernel):
                 try:
-                    kernel(n, *(() if done is None else (done,)), *arrays, *shared)
+                    kernel(n, *marks, *arrays, *shared)
                 except SystemError as error:  # omp, tbb: the agent's error, found below
                     all_done = done is not None and (done == _compile.FINISHED).all()
-                    if done is None or all_done or not _checks.dropped(error):
+                    if not cores or all_done or not _checks.dropped(error):
                         raise
         except Exception as error:
             if shared is args or not _has_array(args) or not _checks.writes_shared(error):
-                _raise(cls, step, error, n, arrays, args)
+                _raise(cls, step, error, _failing(pop, step, done, kept), arrays, args)
             # numba refused a write into an array the agents share. If it is one passed
             # to run(), the step runs on one core from now on, agent by agent, with the
             # arrays writable; if not, the same refusal comes back and is said.
             if step.kernel is None:
                 step.kernel = _compile.build(step, pinned=pinned)
+            done = np.zeros(n, np.int8)
             try:
                 with _ALL_CORES if parallel else contextlib.nullcontext():
                     with _compile.quiet(step, step.kernel):
-                        step.kernel(n, *arrays, *args)
+                        step.kernel(n, done, *arrays, *args)
             except Exception as again:
-                _raise(cls, step, again, n, arrays, args)
+                _raise(cls, step, again, _failing(pop, step, done, kept), arrays, args)
             step.writes, step.kernel_cores = True, None  # all cores never runs it
             _compile.record_writes(step)
             return out
-        if done is not None and n and not done.any():
+        if cores and n and not done.any():
             # No agent started: what numba hoisted out of the loop failed, such as a read
             # guarded by an if that is out of range. Every agent is as the run found it, so
             # the run is the one-core run's, error or not.
@@ -629,16 +633,12 @@ class Agent:
                 step.kernel = _compile.build(step, pinned=pinned)
             try:
                 with _compile.quiet(step, step.kernel):
-                    step.kernel(n, *arrays, *shared)
+                    step.kernel(n, done, *arrays, *shared)
             except Exception as error:
-                _raise(cls, step, error, n, arrays, args)
+                _raise(cls, step, error, _failing(pop, step, done, kept), arrays, args)
             return out
-        if done is not None and not (finished := done == _compile.FINISHED).all():
-            # an agent's error, dropped by numba
-            if kept is not None:
-                state = getattr(pop, cast(str, step.state))
-                state[~finished] = kept[~finished]
-            _raise(cls, step, None, np.flatnonzero(~finished), arrays, args)
+        if cores and not (done == _compile.FINISHED).all():  # an agent's error, dropped by numba
+            _raise(cls, step, None, _failing(pop, step, done, kept), arrays, args)
         return out
 
 
@@ -807,9 +807,9 @@ def _raise(
 
     numba's error is said in a line. An index out of range, a compiled ``ValueError``
     (a steering function's argument out of its range), or an agent's step that stopped on
-    all cores (``error`` None, ``rows`` the agents left undone), is found again by running
-    the step as plain Python on copies of the arrays, which names the line. ``rows`` is
-    the number of agents otherwise.
+    all cores (``error`` None), is found again by running the step as plain Python on
+    copies of the arrays, which names the line: ``rows`` are the agents the run started and
+    didn't finish, or the number of agents (``_failing``).
     """
     import numba  # loaded with the kernel
     from numba.core.errors import NumbaError
@@ -868,6 +868,27 @@ def _raise(
     if message is None:
         raise error
     raise TypeError(message) from error
+
+
+def _failing(
+    pop: Population, step: _rewrite.Step, done: np.ndarray | None, kept: np.ndarray | None
+) -> int | np.ndarray:
+    """The agents a failed run's error is looked for in: those it started and didn't finish.
+
+    Their tree state is put back as the run found it. The others are left out: an agent
+    the run stepped would be stepped twice, from where the run left it, and could fail on
+    a line the run never reached. With no marks (debug) or no agent started, every agent,
+    as their number: none has changed.
+    """
+    from kiln.agents import _compile  # loaded with the kernel
+
+    started = None if done is None else done == _compile.STARTED
+    if started is None or not started.any():
+        return len(pop)
+    if kept is not None:
+        state = getattr(pop, cast(str, step.state))
+        state[started] = kept[started]
+    return np.flatnonzero(started)
 
 
 def _flow(value):

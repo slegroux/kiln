@@ -5,9 +5,9 @@ lines, where they mean the same there (``spliceable``), or else calls the step, 
 inlines into it; a tree's loop runs the tick's lines itself, with the leaves inlined into
 it. The loop runs on one core, or on all of them (numba's ``prange``) for a large
 population; each is compiled the first time it is needed, and cached under a key of its
-own. Compiling takes a second or two, so numba keeps the result on disk, next to the
-sketch (``__pycache__``), and the next run of the sketch loads it. ``KILN_AGENTS_CACHE=0``
-turns that off.
+own. Compiling takes about a second to a few seconds (longer for a large tree), so numba
+keeps the result on disk, next to the sketch (``__pycache__``), and the next run of the
+sketch loads it. ``KILN_AGENTS_CACHE=0`` turns that off.
 
 numba's cache knows only the file a function is in, so the loop's name carries what else
 the kernel depends on: the rewritten step, the values of the globals it reads, and the
@@ -69,7 +69,7 @@ CACHE = os.environ.get("KILN_AGENTS_CACHE", "1").strip().lower() not in ("0", "f
 # Part of every cache key. Bump it when what a cached kernel does changes in a way the
 # rewritten step's text and the loop's source don't show (numba's options, how run passes
 # the columns): tests/test_agents_class.py pins it to the rewrite's and the loop's output.
-VERSION = "10"
+VERSION = "11"
 
 # The steering functions and the random draws for one agent are inlined into the steps that
 # call them, and numba doesn't see them change: their source is part of those steps'
@@ -80,10 +80,12 @@ _RNG = hashlib.sha1(inspect.getsource(_rng).encode()).hexdigest()
 PRANGE = "_kiln_prange"  # numba's prange, in the loop on all cores
 # On all cores numba drops an error raised in a thread (an index out of range): the rest of
 # that thread's agents are skipped, silently. So each agent marks itself: STARTED as its
-# step begins, FINISHED once it ends. numba also hoists a read it sees as the same for every
-# agent, such as arr[20] of an array passed to run, out of the loop and out of the ``if``
-# that guards it, so that it runs before any agent: where it is out of range, no agent
-# starts at all, though the step is correct (``Agent.run`` then runs it on one core).
+# step begins, FINISHED once it ends; on one core too, so the replay that finds an error's
+# line runs the failing agent only, not the ones the run had stepped already. numba also
+# hoists a read it sees as the same for every agent, such as arr[20] of an array passed to
+# run, out of the loop and out of the ``if`` that guards it, so that it runs before any
+# agent: where it is out of range, no agent starts at all, though the step is correct
+# (``Agent.run`` then runs it on one core).
 DONE = "_kiln_done"
 STARTED, FINISHED = 1, 2
 
@@ -306,9 +308,9 @@ def loop_source(step: Step, name: str, cores: bool = False) -> str:
 
     It calls the step for each agent; compiled, a tree's loop runs the tick's lines itself,
     which numba would otherwise copy into the loop whole, a copy that grows as the tree's
-    size times its number of variables. On all cores the loop is numba's ``prange``, takes
-    ``done`` after the count, and marks each agent started, then done (``STARTED``,
-    ``FINISHED``). A step whose lines keep their meaning in the loop runs them there
+    size times its number of variables. On all cores the loop is numba's ``prange``.
+    Compiled, it takes ``done`` after the count, and marks each agent started, then done
+    (``STARTED``, ``FINISHED``). A step whose lines keep their meaning in the loop runs them there
     instead (``spliced``).
     """
     passed = _passed(step)
@@ -318,13 +320,13 @@ def loop_source(step: Step, name: str, cores: bool = False) -> str:
         body = f"        {call(ONE, [ROW, *passed], (step.passed or [ROW])[-1])}"
     return _LOOP.format(
         name=name,
-        header=", ".join([COUNT, *([DONE] if cores else []), *passed]),
+        header=", ".join([COUNT, *([] if step.debug else [DONE]), *passed]),
         row=ROW,
         loop=PRANGE if cores else "range",
         count=COUNT,
-        start=f"        {DONE}[{ROW}] = {STARTED}\n" if cores else "",
+        start="" if step.debug else f"        {DONE}[{ROW}] = {STARTED}\n",
         body=body,
-        done=f"\n        {DONE}[{ROW}] = {FINISHED}" if cores else "",
+        done="" if step.debug else f"\n        {DONE}[{ROW}] = {FINISHED}",
     )
 
 
@@ -850,12 +852,12 @@ def spliced(step: Step, name: str, cores: bool = False) -> ast.Module:
     )
     each = "".join(f"        {b}\n" for b, p in zip(bind, step.params, strict=True) if p in stored)
     source = (
-        f"def _kiln_rows({', '.join([COUNT, *([DONE] if cores else []), *_passed(step)])}):\n"
+        f"def _kiln_rows({', '.join([COUNT, DONE, *_passed(step)])}):\n"
         f"{before}"
         f"    for {ROW} in {PRANGE if cores else 'range'}({COUNT}):\n"
-        + (f"        {DONE}[{ROW}] = {STARTED}\n" if cores else "")
-        + f"{each}        pass\n"
-        + (f"        {DONE}[{ROW}] = {FINISHED}\n" if cores else "")
+        f"        {DONE}[{ROW}] = {STARTED}\n"
+        f"{each}        pass\n"
+        f"        {DONE}[{ROW}] = {FINISHED}\n"
     )
     tree = ast.parse(source)
     for node in ast.walk(tree):
@@ -955,8 +957,9 @@ def replay(
 
     Args:
         step: The rewritten step.
-        rows: The agents to run again: their number, or their rows (on all cores, those
-            left undone, so the ones already stepped aren't stepped twice).
+        rows: The agents to run again: their rows (those the compiled run started and
+            didn't finish, so none it stepped is stepped twice), or their number when no
+            agent started.
         arrays: The columns, the neighbours' copies, the neighbour lists and the sensed
             radius, as passed.
         args: The step's own parameters, as passed.
@@ -1006,9 +1009,9 @@ def build(step: Step, cores: bool = False, pinned: object = FRESH, typed: bool =
             (``retyped``); such a kernel is never cached.
 
     Returns:
-        The kernel, called as ``kernel(n, *columns, *olds, *lists, *reach, *draws, *args)``,
-        and on all cores ``kernel(n, done, ...)``, with ``done`` an (n,) int8 array of zeros
-        in which it marks each agent ``STARTED``, then ``FINISHED``.
+        The kernel, called as ``kernel(n, done, *columns, *olds, *lists, *reach, *draws,
+        *args)``, with ``done`` an (n,) int8 array of zeros in which it marks each agent
+        ``STARTED``, then ``FINISHED``; in debug mode, without ``done``.
     """
     one = step.one
     # A raise or an assert written into the all-cores loop keeps numba from running it on
@@ -1111,7 +1114,7 @@ def retyped(step: Step, n: int, arrays: list, args: tuple) -> Exception | None:
     """
     from kiln.agents.agent import _read_only  # run passes run's arrays read-only
 
-    passed = (n, *arrays, *(_read_only(a) for a in args))
+    passed = (n, np.zeros(n, np.int8), *arrays, *(_read_only(a) for a in args))
     cached = step.cached  # build sets it for the kernel it makes
     try:
         kernel = build(step, pinned=None, typed=True)
