@@ -447,6 +447,7 @@ def centre_row_landing(pixels, s_wanted, centre_x=180, width=240):
     return (left + 2 + column + 0.5 - centre_x) / width
 
 
+@pytest.mark.slow
 def test_the_pulse_runs_from_the_centre_out_the_rim_lags():
     """Each point contracts most when sin(phase - 2 r) peaks: a larger r, later."""
     steps = 48

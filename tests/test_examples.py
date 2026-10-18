@@ -766,12 +766,13 @@ def test_neuroevolution_steps_fast_forwards_pauses_and_draws(pinned_clock, monke
 
 
 @pytest.mark.gpu
+@pytest.mark.slow
 def test_sprites_draw_and_sound_the_same_rhythm(pinned_clock):
-    """Example 33: one flock's tails beat by one Rhythm on the heard clock, the one its Voices
+    """Example 37: one flock's tails beat by one Rhythm on the heard clock, the one its Voices
     plays, and the ten fastest swimmers are heard; fish and medusae flock together."""
     from kiln.sound import offline
 
-    module = load_example("33_sprites.py")
+    module = load_example("37_sprites.py")
     app = module.Sprites()
     clocks, heard = [], []
 
@@ -1166,8 +1167,8 @@ def test_showcase_names_every_public_api():
         "Webcam": "the camera: the video tutorial and examples/32_webcam.py",
         # Motion reads a Video or a Webcam, so it needs the extra as they do; the pool shows it.
         "Motion": "the camera's movement: the ripple-pool tutorial and examples/33_ripple_pool.py",
-        "images": "one image drawn many times: examples/33_sprites.py",
-        "cutout": "a scanned plate cut into figures: examples/33_sprites.py",
+        "images": "one image drawn many times: examples/37_sprites.py",
+        "cutout": "a scanned plate cut into figures: examples/37_sprites.py",
     }
     missing = [name for name in names if name != "run" and name not in used | sound | {*elsewhere}]
     assert missing == []

@@ -53,7 +53,7 @@ Third-party material distributed with Kiln:
   plate 59 of Kunstformen der Natur (1899-1904), in the public domain (Wikimedia
   Commons, "Public domain"): https://commons.wikimedia.org/wiki/File:Haeckel_Siphonophorae_59.jpg.
   Resized to 1100 pixels wide.
-- docs/assets/images/kiln-shelf.jpg (about 1700 x 1200 pixels; used by examples/33_sprites.py
+- docs/assets/images/kiln-shelf.jpg (about 1700 x 1200 pixels; used by examples/37_sprites.py
   and the fired-bodies tutorial) is composited by scripts/make_shelf.py from ten museum
   photographs, fetched from the museums' open-access APIs. All are in the public domain and
   released as CC0 by their museums, and the composite is released the same way (CC0). Each

@@ -23,7 +23,7 @@ Each agent follows the three rules of Craig Reynolds' boids (1987).
 Keys    space pause   h caption   esc quit
 Mouse   move it near the swimmers to scatter them
 
-Run: uv run python examples/33_sprites.py [--frames N]
+Run: uv run python examples/37_sprites.py [--frames N]
 """
 
 import math

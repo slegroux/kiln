@@ -452,7 +452,7 @@ is an original piece, and it needs the sound extra.
 previous = sound_page("gallery-fired")  # this card's own clip: gallery-fired-1.mp4
 
 
-sprites = example("33_sprites.py")
+sprites = example("37_sprites.py")
 
 
 class Warm(sprites.Sprites):
@@ -477,8 +477,8 @@ read by the drawing and by `agents.Voices`
 **Controls.** Move the mouse near the swimmers to scatter them. `h` hides the caption, `esc`
 quits.
 
-Run it with `uv run python examples/33_sprites.py`. Source:
-[`examples/33_sprites.py`](https://github.com/slegroux/kiln/blob/main/examples/33_sprites.py).
+Run it with `uv run python examples/37_sprites.py`. Source:
+[`examples/37_sprites.py`](https://github.com/slegroux/kiln/blob/main/examples/37_sprites.py).
 :::
 
 ## Sound

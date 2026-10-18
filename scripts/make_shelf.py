@@ -1,7 +1,7 @@
 """Rebuilds docs/assets/images/kiln-shelf.jpg, the picture of ten museum objects.
 
 A dev-only script: it is not needed to use Kiln, only to rebuild or change the shelf that
-examples/33_sprites.py and the "Fired bodies" tutorial cut their figures from.
+examples/37_sprites.py and the "Fired bodies" tutorial cut their figures from.
 
     uv run python scripts/make_shelf.py [OUT.jpg]   # default: docs/assets/images/kiln-shelf.jpg
 

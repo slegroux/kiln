@@ -161,6 +161,7 @@ def paper_share(figure):
     return ((rgb.max(axis=1) - rgb.min(axis=1) < 25) & (rgb.max(axis=1) > 170)).mean()
 
 
+@pytest.mark.slow
 def test_the_default_keeps_the_gaps_of_the_colonys_lace_open():
     image = kiln.Image.from_pixels(haeckel())
     with pytest.warns(RuntimeWarning, match="page edge"):  # the plate's scan-edge noise
@@ -234,6 +235,7 @@ def test_a_scan_edge_along_the_page_is_dropped_with_a_warning():
         assert len(kiln.cutout(kiln.Image.from_pixels(pixels))) == 3
 
 
+@pytest.mark.slow
 def test_the_plates_scan_edge_noise_is_removed_and_long_figures_are_not():
     source = haeckel()
     with pytest.warns(RuntimeWarning, match="along the page edge"):

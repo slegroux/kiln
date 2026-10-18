@@ -28,7 +28,7 @@ page walks that path, one idea at a time:
    `agents.Voices` bound to the same rhythm plays them.
 
 The last step needs the sound extra: `pip install "kiln-gl[sound]"`. The finished sketch is
-[`examples/33_sprites.py`](https://github.com/slegroux/kiln/blob/main/examples/33_sprites.py),
+[`examples/37_sprites.py`](https://github.com/slegroux/kiln/blob/main/examples/37_sprites.py),
 and [Images](images.qmd) and [Multimodal agents](multimodal-agents.qmd) are the pages to read
 alongside.
 
@@ -356,7 +356,7 @@ from one to another as the speeds change.
 
 ## Where to go next
 
-- [`examples/33_sprites.py`](https://github.com/slegroux/kiln/blob/main/examples/33_sprites.py)
+- [`examples/37_sprites.py`](https://github.com/slegroux/kiln/blob/main/examples/37_sprites.py)
   is the finished piece: three hundred agents wearing ten figures, with a mouse that scatters
   them, a caption with its credits and ten voices.
 - [Images](images.qmd) covers `Image` and `Texture` drawing; [Instancing](instancing.qmd) draws one
