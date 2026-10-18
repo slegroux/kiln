@@ -24,6 +24,7 @@ other Kiln state is touched off the main thread. An open input is closed when th
 """
 
 import time
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Protocol, runtime_checkable
@@ -232,8 +233,17 @@ class _RtMidiBackend:
 
 # The backend in use; None until the first port is listed or opened. Tests put a fake here.
 _backend: _Backend | None = None
-# The open inputs, closed when an App ends.
+# The open inputs, outputs and clocks, closed when an App ends.
 _open: set = set()
+
+# Messages waiting for the main thread, oldest first, as (input, message): one queue for every
+# input, so they arrive in the order they came in. One drain at a time sits in the call_soon
+# queue (``_pending``), so with no App running to drain it nothing grows: past ``MAILBOX``
+# waiting messages the oldest is dropped, and counted in ``dropped``.
+MAILBOX = 1024
+_mailbox: deque = deque()
+_pending = False
+dropped = 0
 
 
 def _get_backend() -> _Backend:
@@ -244,9 +254,43 @@ def _get_backend() -> _Backend:
 
 
 def _close_all() -> None:
-    """Closes every open input; runs when an App ends."""
-    for midi_input in tuple(_open):
-        midi_input.close()
+    """Closes every open input, output and clock; runs when an App ends."""
+    global _pending
+    for port in tuple(_open):
+        port.close()
+    _mailbox.clear()
+    _pending = False  # the App's end drops the queued drain with the other calls
+
+
+def _post(midi_input: "MidiInput", message: MidiMessage) -> None:
+    """Queues ``message`` for the main thread (the backend's thread)."""
+    global _pending, dropped
+    if len(_mailbox) >= MAILBOX:
+        try:
+            _mailbox.popleft()
+            dropped += 1
+        except IndexError:  # the main thread emptied it meanwhile
+            pass
+    _mailbox.append((midi_input, message))
+    if not _pending:
+        _pending = True
+        call_soon(_drain)
+
+
+def _drain() -> None:
+    """Delivers the waiting messages, in order (the main thread, from call_soon)."""
+    global _pending
+    _pending = False  # first: a message posted from here on queues another drain
+    for _ in range(len(_mailbox)):
+        try:
+            midi_input, message = _mailbox.popleft()
+        except IndexError:  # the backend's thread dropped the oldest meanwhile
+            break
+        midi_input._deliver(message)
+
+
+def _raise(error: BaseException) -> None:
+    raise error
 
 
 def inputs() -> list[str]:
@@ -301,7 +345,9 @@ class MidiInput:
     ends, or with ``close()``, or at the end of a ``with`` block.
 
     Messages need a running App (or ``kiln.testing.drain_calls()`` in a test) to be
-    delivered on the main thread.
+    delivered on the main thread. Until then they wait, up to ``kiln.midi.MAILBOX``
+    (1024) of them across every input; past that the oldest are dropped and counted in
+    ``kiln.midi.dropped``.
 
     Attributes:
         name: The full name of the port that opened.
@@ -332,6 +378,11 @@ class MidiInput:
         self.bend = 0.0
         self.closed = False
         self._parser = _Parser()
+        # Listeners by owner, called with each message: on the backend's thread (Synth.play,
+        # MidiClock) or on the main thread just before midi_received (Synth.map). Each dict
+        # is replaced, never changed, so the backend's thread can read one without a lock.
+        self._on_thread: dict = {}
+        self._on_main: dict = {}
         _open.add(self)
         if _close_all not in _state.reset_hooks:
             _state.reset_hooks.append(_close_all)
@@ -341,13 +392,33 @@ class MidiInput:
             _open.discard(self)
             raise
 
+    def _listen(self, key: object, listener: Callable[[MidiMessage], None], thread: bool) -> None:
+        """Calls ``listener(message)`` for every message, replacing ``key``'s earlier one.
+
+        With ``thread`` it runs on the backend's thread, as each message is parsed: it must be
+        quick and touch nothing but the engine's event queue (whose pushes keep the GIL) and
+        its owner's own fields; an exception it raises is raised again on the main thread at
+        the next frame. Without, it runs on the main thread just before ``midi_received``.
+        """
+        hooks = dict(self._on_thread if thread else self._on_main)
+        hooks[key] = listener
+        if thread:
+            self._on_thread = hooks
+        else:
+            self._on_main = hooks
+
     def _on_bytes(self, data: "bytes | list[int]") -> None:
-        # The backend's thread: parse and queue, nothing else.
+        # The backend's thread: parse, run the thread's listeners, queue; nothing else.
         if self.closed:
             return
         when = time.perf_counter() - _state.start_time
         for message in self._parser.feed(data, when):
-            call_soon(self._deliver, message)
+            for listener in self._on_thread.values():
+                try:
+                    listener(message)
+                except Exception as error:  # surfaces on the main thread, as update's would
+                    call_soon(_raise, error)
+            _post(self, message)
 
     def _deliver(self, message: MidiMessage) -> None:
         # The main thread, from the frame's call_soon queue.
@@ -364,6 +435,8 @@ class MidiInput:
             self.notes.pop(note, None)
         elif kind == "pitch_bend" and value is not None:
             self.bend = value
+        for listener in self._on_main.values():
+            listener(message)
         app = _state.app
         if app is not None:
             app.midi_received(message)
@@ -377,6 +450,7 @@ class MidiInput:
             return
         self.closed = True
         _open.discard(self)
+        self._on_thread, self._on_main = {}, {}  # lets go of the synths it played and mapped
         self._port.close()
 
     def __enter__(self) -> "MidiInput":

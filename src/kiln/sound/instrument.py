@@ -11,6 +11,7 @@ from kiln.sound import _shared, effects
 from kiln.sound._bind import Bindable
 from kiln.sound._shared import (
     A_ATTACK,
+    A_BEND,
     A_CUTOFF,
     A_DECAY,
     A_DETUNE,
@@ -226,6 +227,9 @@ class Instrument(Bindable):
     """
 
     _KIND: int | None = None
+    # Synth.map's learning, while it waits for a setting and a controller to pair: [input,
+    # setting or None, controller or None]. None when not learning (always, but on a Synth).
+    _learning: list | None = None
     # The instrument's row in the shared block: unset until __init__ allocates it, None
     # once __del__ frees it; every read is in between.
     _slot: int
@@ -399,6 +403,12 @@ class Instrument(Bindable):
         for index, number in control.writes(value):
             _shared.block[_shared.param(self._slot, index)] = number
         _shared.publish()
+        if self._learning is not None:
+            self._learning[1] = name
+            self._learn()
+
+    def _learn(self) -> None:
+        """Binds the setting and the controller ``Synth.map`` is learning, once both are known."""
 
     def _control(self, name: str) -> _Control:
         control = self._controls().get(name)
@@ -549,6 +559,153 @@ class Synth(Instrument):
     lfo_to_cutoff = _Control(P_CTRL + A_LFO_TO_CUTOFF, 0.0, -8.0, 8.0, "Wah, octaves.")
     lfo_to_pwm = _Control(P_CTRL + A_LFO_TO_PWM, 0.0, -0.45, 0.45, "Pulse-width modulation.")
     glide = _Control(P_CTRL + A_GLIDE, 0.0, 0.0, 10.0, "Portamento time, seconds.")
+
+    _midi_maps: dict | None = None  # Synth.map's {input: {controller: setting}}
+
+    def play(self, midi_input, channel: int | None = 1, bend_range: float = 2.0) -> None:
+        """Plays this synth from a MIDI keyboard or controller: its notes and its pitch bend.
+
+        The notes go into the sound engine straight from the input's own thread, as they
+        arrive, without waiting for the next frame: a key sounds at the next audio buffer.
+        Each key starts a note at its pitch (equal temperament, A4 = 440 Hz) and velocity
+        (0 to 1), and its release ends that note. A pitch bend moves every note, held or
+        released, by up to ``bend_range`` semitones, gliding over about 5 ms; all notes off
+        (controller 123) and all sound off (120) release every note.
+
+            keys = kiln.MidiInput("TINYKEY")
+            synth = kiln.Synth(polyphony=6)
+            synth.play(keys)                 # channel 1; channel=None plays every channel
+
+        It plays for as long as the input is open (an input closes when the App ends);
+        calling ``play`` again with the same input replaces the channel and the range. The
+        input's messages still reach ``App.midi_received`` as usual.
+
+        Args:
+            midi_input: A ``kiln.MidiInput``.
+            channel: The channel to play from, 1 to 16; None plays every channel.
+            bend_range: How far a full pitch bend moves the pitch, semitones, 0 to 48
+                (default 2, the MIDI convention).
+
+        Raises:
+            ValueError: ``channel`` is not 1 to 16 or None, or ``bend_range`` not 0 to 48.
+        """
+        if channel is not None and channel not in range(1, 17):
+            raise ValueError(f"channel is 1 to 16, or None for every channel; got {channel!r}")
+        bend_range = float(bend_range)
+        if not 0.0 <= bend_range <= 48.0:
+            raise ValueError(f"bend_range is 0 to 48 semitones, got {bend_range}")
+        block = _shared.block
+        bend = _shared.param(self._slot, P_CTRL + A_BEND)
+        held: dict[int, float] = {}  # key -> its note's id; only the input's thread uses it
+
+        def on_message(message) -> None:  # the input's thread
+            kind = message.type
+            if channel is not None and message.channel != channel:
+                return
+            if kind == "note_on":
+                note = message.note
+                old = held.pop(note, None)
+                if old is not None:  # the same key again, with no release between
+                    self._note_off_at(0.0, _freq(note), old)
+                held[note] = self._note_on_at(0.0, _freq(note), message.value)
+            elif kind == "note_off":
+                old = held.pop(message.note, None)
+                if old is not None:
+                    self._note_off_at(0.0, _freq(message.note), old)
+            elif kind == "pitch_bend":
+                block[bend] = message.value * bend_range
+                _shared.publish()
+            elif kind == "control_change" and message.control in (120, 123):
+                held.clear()
+                self._note_off_at(0.0, None)
+
+        midi_input._listen((id(self), "play"), on_message, thread=True)
+
+    def map(self, midi_input, mapping: "dict[int, str] | str | None" = None) -> None:
+        """Lets a MIDI controller's knobs and faders turn this synth's settings.
+
+        A controller's value, 0 to 1, is spread over the setting's range: evenly, or evenly
+        in octaves for a setting that spans a thousandfold (``cutoff``, ``lfo_rate``); a
+        setting with options (``filter_type``) takes them in steps. Each move is written as
+        ``synth.cutoff = ...`` is, on the main thread just before ``App.midi_received``, so
+        it glides over about 5 ms. Mapping adds to what is mapped already, on any channel.
+
+            synth.map(sfc, {74: "cutoff", 71: "resonance", 73: "attack"})
+            synth.map(sfc, "cutoff")     # learn: the next controller moved turns cutoff
+            synth.map(sfc)               # learn: the next setting changed and the next
+                                         # controller moved, in either order, pair up
+
+        Learning without a setting pairs the next setting written, from code or from a
+        bound ``kiln.Gui`` control, with the next controller moved on ``midi_input``: touch
+        a knob on screen, then turn one on the controller. ``map`` again stops the learning.
+
+        Args:
+            midi_input: A ``kiln.MidiInput``.
+            mapping: ``{controller: setting}``, controllers 0 to 127; or a setting's name,
+                to learn the controller for it; or None, to learn both.
+
+        Raises:
+            ValueError: A setting this synth doesn't have, or a controller not 0 to 127.
+        """
+        if isinstance(mapping, str) or mapping is None:
+            if mapping is not None:
+                self._control(mapping)
+            self._learning = [midi_input, mapping, None]
+            mapping = {}
+        else:
+            self._learning = None
+            for cc, name in mapping.items():
+                if not (isinstance(cc, int) and 0 <= cc <= 127):
+                    raise ValueError(f"a controller is 0 to 127, got {cc!r}")
+                self._control(name)
+        if self._midi_maps is None:
+            self._midi_maps = {}
+        mapped = self._midi_maps.setdefault(midi_input, {})
+        mapped.update(mapping)
+
+        def on_message(message) -> None:  # the main thread
+            if message.type != "control_change":
+                return
+            learning = self._learning
+            if learning is not None and learning[0] is midi_input:
+                learning[2] = message.control
+                self._learn()
+            name = mapped.get(message.control)
+            if name is not None:
+                self._write_from_controller(name, message.value)
+
+        midi_input._listen((id(self), "map"), on_message, thread=False)
+
+    def _learn(self) -> None:
+        learning = self._learning
+        if learning is None or learning[1] is None or learning[2] is None:
+            return
+        self._learning = None
+        midi_input, name, cc = learning
+        assert self._midi_maps is not None  # map() made it before learning
+        self._midi_maps[midi_input][cc] = name  # the controller's next move writes it
+
+    def _write_from_controller(self, name: str, value: float) -> None:
+        """Writes ``name`` from a controller's 0..1 (not a setting change ``map(input)`` learns)."""
+        control, number = self._checked_control(name, _from_controller(self._control(name), value))
+        for index, x in control.writes(number):
+            _shared.block[_shared.param(self._slot, index)] = x
+        _shared.publish()
+
+
+def _freq(note: int) -> float:
+    """The pitch of MIDI note ``note``, Hz (equal temperament, A4 = 69 = 440 Hz)."""
+    return 440.0 * 2.0 ** ((note - 69) / 12.0)
+
+
+def _from_controller(control: _Control, value: float):
+    """A controller's ``value``, 0 to 1, spread over ``control``'s range (its options, in steps)."""
+    if isinstance(control, _Choice):
+        return control.choices[min(int(value * len(control.choices)), len(control.choices) - 1)]
+    low, high = control.low, control.high
+    if low > 0.0 and high >= 1000.0 * low:  # cutoff, lfo_rate: even in octaves
+        return low * (high / low) ** value
+    return low + value * (high - low)
 
 
 class _Macro(_Control):

@@ -11,12 +11,14 @@ import sys
 import threading
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 import kiln
 import kiln.testing
 from kiln import _state, midi
 from kiln.midi import MidiInput, MidiMessage, _Parser
+from kiln.sound import offline
 
 CAPTURE = Path(__file__).parent / "data" / "sfc60_capture.jsonl"
 
@@ -427,3 +429,201 @@ def test_virtual_port_loopback_round_trips_in_order(monkeypatch):
     finally:
         out.close_port()
         del out
+
+
+# --- the mailbox's bound
+
+
+def test_messages_with_nothing_draining_them_stay_bounded(fake):
+    dropped = midi.dropped
+    with MidiInput("SFC-60") as keys:
+        for i in range(3000):
+            fake.inject([0xB0, 1, i % 128])
+        assert len(midi._mailbox) == midi.MAILBOX
+        assert midi.dropped - dropped == 3000 - midi.MAILBOX
+        assert len(_state.inbox) == 1  # one drain waits, however many messages do
+        seen = []
+        keys._listen("test", seen.append, thread=False)
+        kiln.testing.drain_calls()
+    assert [m.value for m in seen] == [(i % 128) / 127 for i in range(3000 - midi.MAILBOX, 3000)]
+    assert len(midi._mailbox) == 0
+
+
+def test_a_thread_listener_error_is_raised_on_the_main_thread(fake):
+    def fails(message):
+        raise RuntimeError("boom")
+
+    with MidiInput("SFC-60") as keys:
+        keys._listen("test", fails, thread=True)
+        fake.inject([0xB0, 1, 2])  # no error here, on the backend's thread
+        with pytest.raises(RuntimeError, match="boom"):
+            kiln.testing.drain_calls()
+
+
+# --- Synth.play and Synth.map
+
+
+def _sine_synth(**settings):
+    synth = kiln.Synth(polyphony=4)
+    synth.osc1_wave = "sine"
+    synth.osc2_level = 0.0
+    synth.drift = 0.0
+    synth.cutoff = 20000.0
+    synth.drive = 0.0
+    for name, value in settings.items():
+        setattr(synth, name, value)
+    return synth
+
+
+def _frequency(audio, seconds):
+    mono = audio[:, 0].astype(np.float64)
+    crossings = np.count_nonzero((mono[:-1] < 0) & (mono[1:] >= 0))
+    return crossings / seconds
+
+
+def test_play_sounds_as_note_on_calls_at_those_times(fake):
+    synth = kiln.Synth(polyphony=4)
+    steps = [  # (MIDI bytes, then seconds rendered)
+        ([0x90, 60, 100], 0.1),
+        ([0x90, 64, 80], 0.05),
+        ([0x91, 67, 127], 0.05),  # channel 2: not played
+        ([0x80, 60, 0], 0.1),
+        ([0x90, 72, 127], 0.1),
+        ([0x90, 64, 0], 0.05),  # note-on velocity 0 releases
+        ([0xB0, 123, 0], 0.3),  # all notes off
+    ]
+    with MidiInput("SFC-60") as keys:
+        synth.play(keys, channel=1)
+        offline._reset()
+        played = []
+        for data, seconds in steps:
+            sender = threading.Thread(target=fake.inject, args=(data,))  # the MIDI thread
+            sender.start()
+            sender.join()
+            played.append(offline.render(seconds))  # no drain: the notes went straight in
+    offline._reset()
+    called = []
+
+    def freq(note):
+        return 440.0 * 2.0 ** ((note - 69) / 12)
+
+    for call, (_, seconds) in zip(
+        [
+            lambda: synth.note_on(freq(60), 100 / 127),
+            lambda: synth.note_on(freq(64), 80 / 127),
+            lambda: None,
+            lambda: synth.note_off(freq(60)),
+            lambda: synth.note_on(freq(72), 1.0),
+            lambda: synth.note_off(freq(64)),
+            lambda: synth.note_off(),
+        ],
+        steps,
+        strict=True,
+    ):
+        call()
+        called.append(offline.render(seconds))
+    played, called = np.concatenate(played), np.concatenate(called)
+    assert np.abs(played).max() > 0.01
+    np.testing.assert_array_equal(played, called)
+
+
+def test_play_channel_none_plays_every_channel_and_checks_arguments(fake):
+    synth = _sine_synth()
+    with MidiInput("SFC-60") as keys:
+        synth.play(keys, channel=None)
+        offline._reset()
+        fake.inject([0x9F, 69, 127])  # channel 16
+        assert np.abs(offline.render(0.1)).max() > 0.01
+        fake.inject([0x8F, 69, 0])
+        with pytest.raises(ValueError, match="channel"):
+            synth.play(keys, channel=0)
+        with pytest.raises(ValueError, match="bend_range"):
+            synth.play(keys, bend_range=49)
+
+
+@pytest.mark.parametrize("bend_range", [2.0, 12.0])
+def test_pitch_bend_moves_the_pitch_by_the_range(fake, bend_range):
+    synth = _sine_synth()
+    with MidiInput("SFC-60") as keys:
+        synth.play(keys, bend_range=bend_range)
+        offline._reset()
+        fake.inject([0x90, 69, 127])  # A4, 440 Hz
+        offline.render(0.1)
+        assert _frequency(offline.render(1.0), 1.0) == pytest.approx(440.0, abs=2.0)
+        fake.inject([0xE0, 127, 127])  # bent all the way up
+        offline.render(0.05)  # the 5 ms glide
+        up = 440.0 * 2.0 ** (bend_range / 12)
+        assert _frequency(offline.render(1.0), 1.0) == pytest.approx(up, abs=2.0)
+        fake.inject([0xE0, 0, 0])  # all the way down
+        offline.render(0.05)
+        down = 440.0 * 2.0 ** (-bend_range / 12)
+        assert _frequency(offline.render(1.0), 1.0) == pytest.approx(down, abs=2.0)
+        fake.inject([0x80, 69, 0])
+        fake.inject([0x90, 57, 127])  # a note struck while bent starts bent: A3 down
+        offline.render(0.003)
+        bent = 220.0 * 2.0 ** (-bend_range / 12)
+        assert _frequency(offline.render(1.0), 1.0) == pytest.approx(bent, abs=2.0)
+        fake.inject([0x80, 57, 0])
+
+
+def test_a_controller_sweep_moves_cutoff_across_its_range(fake):
+    synth = kiln.Synth()
+    with MidiInput("SFC-60") as keys:
+        synth.map(keys, {74: "cutoff", 71: "resonance", 70: "filter_type"})
+        values = []
+        for v in range(128):
+            fake.inject([0xB0, 74, v])
+            kiln.testing.drain_calls()
+            values.append(synth.cutoff)
+        assert values[0] == pytest.approx(20.0) and values[-1] == pytest.approx(20000.0)
+        assert values == sorted(values) and len(set(values)) == 128
+        assert values[64] == pytest.approx(20.0 * 1000.0 ** (64 / 127))  # even in octaves
+        fake.inject([0xB3, 71, 127])  # any channel
+        fake.inject([0xB0, 70, 0])
+        kiln.testing.drain_calls()
+        assert synth.resonance == 1.0 and synth.filter_type == "lp"
+        fake.inject([0xB0, 71, 32])
+        fake.inject([0xB0, 70, 127])
+        kiln.testing.drain_calls()
+        assert synth.resonance == pytest.approx(32 / 127) and synth.filter_type == "ladder"
+        fake.inject([0xB0, 70, 40])  # the second of four options: 40/127 is in [1/4, 1/2)
+        kiln.testing.drain_calls()
+        assert synth.filter_type == "bp"
+        with pytest.raises(ValueError, match="no control"):
+            synth.map(keys, {1: "nope"})
+        with pytest.raises(ValueError, match="0 to 127"):
+            synth.map(keys, {128: "cutoff"})
+
+
+def test_map_learns_the_next_controller_for_a_setting(fake):
+    synth = kiln.Synth()
+    with MidiInput("SFC-60") as keys:
+        synth.map(keys, "cutoff")
+        fake.inject([0xB0, 16, 127])
+        kiln.testing.drain_calls()
+        assert synth.cutoff == pytest.approx(20000.0)
+        fake.inject([0xB0, 17, 0])  # another knob: not learned
+        fake.inject([0xB0, 16, 0])
+        kiln.testing.drain_calls()
+        assert synth.cutoff == pytest.approx(20.0)
+
+
+def test_map_with_no_setting_pairs_the_next_setting_and_controller(fake):
+    synth = kiln.Synth()
+    with MidiInput("SFC-60") as keys:
+        synth.map(keys)
+        synth.resonance = 0.3  # the setting touched (code, or a bound Gui control)
+        fake.inject([0xB0, 17, 127])  # then the knob turned
+        kiln.testing.drain_calls()
+        assert synth.resonance == 1.0
+        synth.map(keys)
+        fake.inject([0xB0, 18, 0])  # the knob first, this time
+        kiln.testing.drain_calls()
+        synth.attack = 1.0
+        fake.inject([0xB0, 18, 127])
+        kiln.testing.drain_calls()
+        assert synth.attack == 20.0
+        synth.cutoff = 500.0  # learning has ended: no pairing
+        fake.inject([0xB0, 19, 127])
+        kiln.testing.drain_calls()
+        assert synth.cutoff == 500.0 and synth.resonance == 1.0 and synth.attack == 20.0
