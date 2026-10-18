@@ -602,7 +602,7 @@ def test_images_ignore_rect_mode_and_anchor():
     assert np.array_equal(plain, image_sketch(odd))
 
 
-def test_images_accept_an_fbo():
+def test_images_draw_an_fbo_texture():
     holder = {}
 
     def setup(app):
@@ -616,7 +616,7 @@ def test_images_accept_an_fbo():
             kiln.rect(0, 0, 12, 16)
             kiln.fill(0, 255, 0)
             kiln.rect(12, 0, 12, 4)
-        kiln.images(fbo, [(50.0, 50.0), (120.0, 90.0)], 40, [0.4, -0.7])
+        kiln.images(fbo.texture, [(50.0, 50.0), (120.0, 90.0)], 40, [0.4, -0.7])
 
     def loop():
         fbo = holder["fbo"]
@@ -637,8 +637,8 @@ def test_images_accept_an_fbo():
 
 
 def test_images_refuse_other_types_and_warn_for_an_unallocated_texture():
-    with pytest.raises(TypeError, match="Image, Texture or Fbo"):
-        render(lambda: kiln.images("fish.png", [(1, 1)]))
+    with pytest.raises(Exception, match="Image"):  # TypeError, or beartype's under KILN_TYPECHECK
+        render(lambda: kiln.images("fish.png", [(1, 1)]))  # pyright: ignore[reportArgumentType]
     with pytest.warns(RuntimeWarning, match=r"images\(\): the texture is not allocated"):
         render(lambda: kiln.images(kiln.Texture(), [(1, 1)]))
 

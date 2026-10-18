@@ -284,7 +284,7 @@ def lines(p1: ArrayLike, p2: ArrayLike, color: ArrayLike | None = None) -> None:
 
 
 def images(
-    image: object,  # an Image, Texture or Fbo: Fbo can't be imported here (a cycle)
+    image: Image | Texture,
     xy: ArrayLike,
     size: ArrayLike | None = None,
     angle: ArrayLike | None = None,
@@ -300,8 +300,8 @@ def images(
     ``images`` always centres).
 
     Args:
-        image: A loaded ``kiln.Image``, an allocated ``kiln.Texture`` or a ``kiln.Fbo``
-            (its texture).
+        image: A loaded ``kiln.Image`` or an allocated ``kiln.Texture`` (for an Fbo,
+            pass ``fbo.texture``).
         xy: Centres, an array of shape (n, 2). Each image turns about its centre.
         size: None for the image's own size. One width, or an array of shape (n,)
             or (n, 1) with one width per image (always widths, also when n is 2): the
@@ -317,16 +317,15 @@ def images(
 
     Raises:
         ValueError: If an argument has the wrong shape or is None where a value is needed.
-        TypeError: If ``image`` is not an Image, Texture or Fbo.
+        TypeError: If ``image`` is not an Image or Texture.
         RuntimeError: No App is running, or the image was made in a window that has closed.
     """
-    from kiln.graphics.fbo import Fbo  # here: fbo imports the graphics package this one loads
-
     r = _state.renderer
-    if isinstance(image, Fbo):
-        image = image.texture
-    if not isinstance(image, Image | Texture):
-        raise TypeError(f"images() draws a kiln.Image, Texture or Fbo, got {type(image).__name__}")
+    if not isinstance(image, Image | Texture):  # without KILN_TYPECHECK
+        raise TypeError(
+            f"images() draws a kiln.Image or Texture, got {type(image).__name__} "
+            "(for an Fbo, pass fbo.texture)"
+        )
     if isinstance(image, Image):
         texture = image._texture
         if texture._renderer is not r:  # the first draw in this window
