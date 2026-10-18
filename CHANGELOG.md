@@ -22,6 +22,8 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   to a port or a virtual one (Ableton over the IAC Driver); `MidiClock(output)` leads at a steady
   tempo from a thread of its own, `MidiClock(input)` follows. The MIDI tutorial, examples 35 and 36,
   and `KILN_MIDI_BACKEND=fake` (a backend with no hardware) go with it.
+- `kiln.window.pixel_size`: the window's size in pixels, twice `size` on Retina, to allocate an
+  `Fbo` that covers the window without blurring.
 - `agents.Agent`: a subclass declares its fields with types (`energy: float = 1.5`) and a
   `step(self, ...)` for one agent. `Cls.population(n, ...)` makes a `Population` with those
   fields, and `Cls.run(pop, ...)` runs every agent's step, compiled with numba and kept on

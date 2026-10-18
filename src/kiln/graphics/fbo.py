@@ -170,8 +170,8 @@ class Fbo:
     unit is one of its pixels, whatever the window's pixel ratio: a 200 x 200
     Fbo is 200 x 200 pixels on any display, and ``read`` returns
     exactly that. ``draw`` defaults to its size in points, so on a 2x display
-    it is magnified like a Texture; allocate it at twice the size and draw it
-    at half size for Retina-crisp results.
+    it is magnified like a Texture; allocate it at ``kiln.window.pixel_size``
+    and draw it at ``kiln.window.size`` for Retina-crisp results.
 
     An Fbo keeps its pixels until you clear them: the automatic background
     clears only the window. ``clear``, ``background`` and ``clear_alpha``

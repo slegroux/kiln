@@ -930,8 +930,8 @@ def _camera_names() -> list[str]:
     stall the sketch while a Webcam's worker lists the cameras.
 
     ``KILN_CAMERA=none`` in the environment lists no cameras, without touching the system
-    (a developer setting, like ``KILN_AUDIO=offline``: tests and docs renders set it so
-    that no run opens a real camera; any other value is not looked at here).
+    (tests and docs renders set it so that no run opens a real camera; any other value
+    is not looked at here).
     """
     if os.environ.get("KILN_CAMERA") == "none":
         return []
@@ -1125,7 +1125,10 @@ class Webcam(_Frames):
         """The names of the cameras, in the order the system lists them.
 
         A name, or part of one, is what ``Webcam(device)`` takes. Screen capture devices
-        are left out.
+        are left out. With ``KILN_CAMERA=none`` in the environment the list is empty and
+        no camera is touched: set it for tests and scripted renders, so they never open
+        the real camera. A ``Webcam`` made anyway raises "no camera found" at its first
+        read.
 
         Raises:
             ImportError: The "video" extra is not installed.

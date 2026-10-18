@@ -135,6 +135,14 @@ class Effect(Bindable):
     An effect is in one list at a time. It keeps its state (an echo still
     ringing, a reverb tail) while it stays in a list; a new effect starts silent.
 
+    Effects share one budget for the whole process: 64 at once, and memory for
+    about 16 delays or 40 reverbs (a flanger or a chorus takes a little; a phaser,
+    a drive or a bitcrush takes none). An effect gives its slot and memory back
+    when nothing refers to it any more, not when it leaves its list: one kept on
+    ``self``, in a list of your own, or by an app a test keeps after its run
+    still counts. Drop such references once you are done with them (in
+    ``App.exit``, say) when you build many apps in one process.
+
     Raises:
         ImportError: The "sound" extra is not installed.
         RuntimeError: Too many effects at once (64), or no effect memory left.

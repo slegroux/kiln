@@ -282,6 +282,17 @@ def render_frames(
     ``with_gui=True`` to get the frames as shown on screen, panels included
     (for pictures of a panel, as in the GUI tutorial).
 
+    Four environment switches keep test runs to themselves; set them in your
+    ``conftest.py`` (``os.environ.setdefault(...)``):
+
+    - ``KILN_BACKGROUND=1``: visible windows too (``kiln.run`` in a test or a
+      script) open as a background app, so a run never takes focus from your
+      terminal or editor. ``render_frames``'s own windows are hidden already.
+    - ``KILN_AUDIO=offline``: instruments never open the audio device.
+    - ``KILN_CAMERA=none``: ``kiln.Webcam`` sees no camera, so none opens.
+    - ``KILN_MIDI_BACKEND=fake``: ``kiln.midi`` lists a few fake ports and opens
+      no real one.
+
     Args:
         app: The App to run.
         frames: Number of frames to render, at least 1.
