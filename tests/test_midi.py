@@ -948,3 +948,38 @@ def test_reset_controllers_and_app_end_zero_the_bend(fake):
         fake.inject([0xE0, 127, 127])
     _state.run_reset_hooks()
     assert _shared.block[bend] == 0.0
+
+
+def test_closing_the_input_releases_its_notes_and_zeroes_the_bend(fake):
+    synth = _sine_synth()
+    bend = _shared.param(synth._slot, _shared.P_CTRL + _shared.A_BEND)
+    keys = MidiInput("SFC-60")
+    synth.play(keys)
+    offline._reset()
+    fake.inject([0x90, 60, 127])
+    fake.inject([0x90, 64, 127])
+    fake.inject([0xE0, 127, 127])
+    assert np.abs(offline.render(0.1)).max() > 0.01
+    assert _shared.block[bend] == 2.0
+    keys.close()
+    assert _shared.block[bend] == 0.0 and synth._midi_played == {}
+    offline.render(0.5)  # the release
+    assert np.abs(offline.render(0.1)).max() < 1e-4
+
+
+def test_a_second_play_carries_held_notes_and_rescales_the_bend(fake):
+    synth = _sine_synth()
+    bend = _shared.param(synth._slot, _shared.P_CTRL + _shared.A_BEND)
+    with MidiInput("SFC-60") as keys:
+        synth.play(keys)
+        offline._reset()
+        fake.inject([0x90, 60, 127])
+        fake.inject([0xE0, 0, 0])  # all the way down
+        offline.render(0.1)
+        assert _shared.block[bend] == -2.0
+        synth.play(keys, bend_range=12)
+        assert _shared.block[bend] == -12.0
+        assert np.abs(offline.render(0.1)).max() > 0.01  # still sounding
+        fake.inject([0x80, 60, 0])  # its key still releases it
+        offline.render(0.5)
+        assert np.abs(offline.render(0.1)).max() < 1e-4

@@ -563,6 +563,7 @@ class Synth(Instrument):
     glide = _Control(P_CTRL + A_GLIDE, 0.0, 0.0, 10.0, "Portamento time, seconds.")
 
     _midi_maps: dict | None = None  # Synth.map's {input: {controller: setting}}
+    _midi_played: dict | None = None  # Synth.play's {input: (held notes, [latest bend])}
 
     def play(self, midi_input, channel: int | None = 1, bend_range: float = 2.0) -> None:
         """Plays this synth from a MIDI keyboard or controller: its notes and its pitch bend.
@@ -579,8 +580,10 @@ class Synth(Instrument):
             synth.play(keys)                 # channel 1; channel=None plays every channel
 
         It plays for as long as the input is open (an input closes when the App ends);
-        calling ``play`` again with the same input replaces the channel and the range. The
-        input's messages still reach ``App.midi_received`` as usual.
+        closing the input releases the notes it holds and puts the bend back to 0. Calling
+        ``play`` again with the same input replaces the channel and the range: held notes
+        carry over (their keys still release them) and the bend held now is rescaled to the
+        new range. The input's messages still reach ``App.midi_received`` as usual.
 
         Args:
             midi_input: A ``kiln.MidiInput``.
@@ -600,33 +603,50 @@ class Synth(Instrument):
 
         block = _shared.block
         bend = _shared.param(self._slot, P_CTRL + A_BEND)
-        held: dict[int, float] = {}  # key -> its note's id; only the input's thread uses it
+        if self._midi_played is None:
+            self._midi_played = {}
+        # Per input, kept across a second play(): {(channel, key): note id} and the latest
+        # bend, -1 to 1. Only the input's thread changes them while it plays.
+        held, last_bend = self._midi_played.setdefault(midi_input, ({}, [0.0]))
+        block[bend] = last_bend[0] * bend_range  # a new range rescales the bend held now
+        _shared.publish()
 
         def on_message(message) -> None:  # the input's thread
             kind = message.type
             if channel is not None and message.channel != channel:
                 return
             if kind == "note_on":
-                note = message.note
-                old = held.pop(note, None)
+                key = (message.channel, message.note)
+                old = held.pop(key, None)
                 if old is not None:  # the same key again, with no release between
-                    self._note_off_at(0.0, _freq(note), old)
-                held[note] = self._note_on_at(0.0, _freq(note), message.value)
+                    self._note_off_at(0.0, _freq(message.note), old)
+                held[key] = self._note_on_at(0.0, _freq(message.note), message.value)
             elif kind == "note_off":
-                old = held.pop(message.note, None)
+                old = held.pop((message.channel, message.note), None)
                 if old is not None:
                     self._note_off_at(0.0, _freq(message.note), old)
             elif kind == "pitch_bend":
+                last_bend[0] = message.value
                 block[bend] = message.value * bend_range
                 _shared.publish()
             elif kind == "control_change" and message.control in (120, 123):
                 held.clear()
                 self._note_off_at(0.0, None)
             elif kind == "control_change" and message.control == 121:  # reset controllers
+                last_bend[0] = 0.0
                 block[bend] = 0.0
                 _shared.publish()
 
-        midi_input._listen((id(self), "play"), on_message, thread=True)
+        def on_close() -> None:  # the main thread, the port closed: let go of its notes
+            played = self._midi_played or {}
+            played.pop(midi_input, None)
+            for note_id in list(held.values()):
+                self._note_off_at(0.0, None, note_id)
+            held.clear()
+            block[bend] = 0.0
+            _shared.publish()
+
+        midi_input._listen((id(self), "play"), on_message, thread=True, on_close=on_close)
 
     def map(self, midi_input, mapping: "dict[int, str] | str | None" = None) -> None:
         """Lets a MIDI controller's knobs and faders turn this synth's settings.
