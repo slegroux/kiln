@@ -311,7 +311,19 @@ def _generator(value, names: frozenset) -> bool:
     )
 
 
-def _draws(space: dict, names: frozenset, seen: set) -> bool:
+# numpy's functions that read an array passed whole in C, with no hook a ``_Watched`` sees:
+# not dispatched through __array_function__, and making a plain array of a subclass.
+_OPAQUE = frozenset(
+    map(id, (np.asarray, np.array, np.ascontiguousarray, np.asfortranarray, np.frombuffer))
+)
+
+
+def _opaque(value, names: frozenset) -> bool:
+    return id(value) in _OPAQUE
+
+
+def _reaches(space: dict, names: frozenset, seen: set, hit: Callable) -> bool:
+    """Whether code looking up ``names`` in ``space``, or code it calls, reaches a ``hit``."""
     for name in names:
         value = space.get(name)
         module = isinstance(value, types.ModuleType)
@@ -319,15 +331,21 @@ def _draws(space: dict, names: frozenset, seen: set) -> bool:
         if value is None or key in seen:
             continue
         seen.add(key)
-        if _generator(value, names):
+        if hit(value, names):
             return True
         inner = value.py_func if isinstance(value, CPUDispatcher) else value
         if isinstance(inner, types.FunctionType):
-            if _draws(inner.__globals__, frozenset(_names(inner.__code__)), seen):
+            if _reaches(inner.__globals__, frozenset(_names(inner.__code__)), seen, hit):
                 return True
-        elif module and _draws(vars(value), names, seen):
+        elif module and _reaches(vars(value), names, seen, hit):
             return True
     return False
+
+
+def _step_reaches(step: Step, hit: Callable) -> bool:
+    if step.parts:
+        return any(_step_reaches(part, hit) for part in step.parts)
+    return _reaches(step.one.__globals__, frozenset(_names(step.one.__code__)), set(), hit)
 
 
 def draws_globally(step: Step) -> bool:
@@ -335,9 +353,13 @@ def draws_globally(step: Step) -> bool:
 
     Its replay can't be trusted to take the branches the run took (``replay``).
     """
-    if step.parts:
-        return any(draws_globally(part) for part in step.parts)
-    return _draws(step.one.__globals__, frozenset(_names(step.one.__code__)), set())
+    return _step_reaches(step, _generator)
+
+
+def reads_opaquely(step: Step) -> bool:
+    """Whether the step, or a function it calls, may read an array whole where no
+    ``_Watched`` hook sees it (``np.asarray``, ``np.array``: ``_OPAQUE``)."""
+    return _step_reaches(step, _opaque)
 
 
 def _passed(step: Step) -> list:
@@ -1002,7 +1024,7 @@ def _copy(value):
 # numpy's function and ufunc hooks: the replay logs each as a read of the whole array.
 _WHOLE = frozenset(
     ("flat", "item", "tolist", "tobytes", "nonzero", "searchsorted", "sort", "partition")
-    + ("data", "ctypes")
+    + ("data", "ctypes", "view", "base", "__array__")
 )
 
 
@@ -1036,14 +1058,14 @@ class _Watched(np.ndarray):
 
     def __getitem__(self, index):
         index = _plain(index)  # an array as an index: read whole
-        got = self.view(np.ndarray)[index]
+        got = np.ndarray.view(self, np.ndarray)[index]
         if self.mine is not None and not self.mine[index].all():
             self.log.append(index)
         return got
 
     def __setitem__(self, index, value):
         index = _plain(index)
-        self.view(np.ndarray)[index] = _plain(value)
+        np.ndarray.view(self, np.ndarray)[index] = _plain(value)
         if self.mine is not None:
             self.mine[index] = True
 
@@ -1063,7 +1085,7 @@ def _plain(value):
     if isinstance(value, _Watched):
         if value.mine is not None and not value.mine.all():
             value.log.append(...)
-        return value.view(np.ndarray)
+        return np.ndarray.view(value, np.ndarray)  # past __getattribute__
     if isinstance(value, (tuple, list)):
         return type(value)(_plain(v) for v in value)
     return value
@@ -1115,6 +1137,9 @@ def replay(
 
     A step that draws from Python's or numpy's generators (``random.random()``,
     ``np.random``; ``draws_globally``) isn't replayed: compiled, it drew other numbers.
+    An agent the run marked ``WROTE`` is passed over when its taint holds an argument of
+    run's and the step reaches ``np.asarray``, ``np.array`` or the like
+    (``reads_opaquely``), which read an array whole in C, past every hook.
     What the replay can't see: a write through another name (``p = self.pos; p[0] = 1``,
     ``np.copyto``, ``out=``) or in a helper, which sets no mark, and a read numpy or
     numba makes in C (an ``@njit`` helper given the array, ``y[x]`` with ``y`` the step's
@@ -1144,6 +1169,7 @@ def replay(
     try:
         if draws_globally(step):  # beartype may draw as it checks: inside the try
             return None
+        opaque = set(names[len(arrays) :]) if reads_opaquely(step) else set()  # run's args
         for row in range(rows) if isinstance(rows, int) else rows:
             mark = 0 if done is None else int(done[row])
             if started and mark == 0:  # never started: it may name a line the run never ran
@@ -1155,6 +1181,8 @@ def replay(
                 taint = step.taints[k] if 0 <= k < len(step.taints) else step.stored
                 given = [_watched(v, log, name in taint)
                          for name, v in zip(names, given, strict=True)]  # fmt: skip
+                if not opaque.isdisjoint(taint):  # np.asarray(arg) would read it unseen
+                    log.append(...)
             try:
                 step.one(int(row), *marks, *given)
             except Exception as error:

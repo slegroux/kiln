@@ -1018,8 +1018,7 @@ def test_a_deposit_goes_in_agent_order_on_either_side_of_all_cores(monkeypatch, 
 class DepositsThenOverreaches(agents.Agent):
     def step(self, grids):
         grids[0][0] += 1.0
-        x = random.random()
-        self.pos[2] = x
+        self.pos[2] = 0.5
 
 
 def test_finding_the_line_of_an_error_changes_nothing_the_user_holds():
@@ -1028,8 +1027,9 @@ def test_finding_the_line_of_an_error_changes_nothing_the_user_holds():
     random.seed(3)
     want = random.random()
     random.seed(3)
-    # Agent 0's replay reads the grid cell its run wrote: its line can't be told, and
-    # agent 1, which the run never started, isn't asked.
+    # Agent 0's replay deposits again, into its copy of the grid: the grid holds the
+    # kernel's one deposit, 2.0 had the replay written into it. The replay reads the cell
+    # the run wrote, so no line is said, and agent 1, which the run never started, isn't run.
     with pytest.raises(IndexError, match=r"\): an index is out of range .*debug=True to see"):
         DepositsThenOverreaches.run(pop, (grid,))
     assert grid.tolist() == [1.0, 0.0]  # the kernel's first agent, not the replay's too
@@ -2128,13 +2128,34 @@ def test_a_step_that_draws_from_pythons_random_gets_no_line(monkeypatch, cores):
     seed_numbas_random(1)
     random.seed(1001)
     try:
-        with pytest.raises(
-            Exception, match=r"\): an .*; run the class with debug=True to see"
-        ) as got:
-            kind.run(pop, np.zeros(3), 7)
+        with pytest.raises(IndexError, match=r"\): an .*; run the class with debug=True to see"):
+            kind.run(pop, np.zeros(3), 7)  # all cores: numba hoists arr[20], so one core runs
     finally:
         random.setstate(states)
-    assert cores or (type(got.value) is IndexError and pop.u[7] < 0.5)  # the run took arr[20]
+    assert cores or pop.u[7] < 0.5  # the run took arr[20]
+
+
+class ReadsAsArrayThenOverreaches(agents.Agent):
+    y: float = 0.0
+
+    def step(self, grid, arr, bad):
+        t = np.asarray(grid)[1]  # 0 in the run: read before agent bad writes it
+        if self.id == bad:
+            grid[1] = 7.0
+        if self.id == bad and t < 1.0:
+            self.y = arr[20]
+        if self.id == bad and t >= 1.0:
+            self.y = arr[30]  # where a replay from grid[1] = 7 goes
+
+
+@pytest.mark.parametrize("cores", [False, True])
+def test_an_agent_that_wrote_what_np_asarray_reads_gets_no_line(monkeypatch, cores):
+    # np.asarray reads the whole grid in C, past every hook of the replay's watched copy:
+    # the replay of agent 7, which wrote grid[1], would read 7 and name arr[30].
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
+    kind = ReadsAsArrayThenOverreaches
+    with pytest.raises(IndexError, match=r"\): an index is out of range .*debug=True to see"):
+        kind.run(kind.population(64), np.zeros(3), np.zeros(3), 7)
 
 
 class WritesThenOverreaches(agents.Agent):
@@ -2213,7 +2234,7 @@ def test_an_agent_passed_over_ends_the_replay_of_those_never_started(monkeypatch
         PassesOverThenNeverStarted.run(pop, np.zeros(10))
     said = str(got.value)
     if cores:
-        assert said.endswith("debug=True to see the line") or "arr[int(self.w) + 9]" in said
+        assert "arr[int(self.w) + 9]" in said  # from a thread's first agent, which did fail there
     else:
         assert said.endswith("run the class with debug=True to see the line")
     assert "arr[int(self.w) + 10]" not in said  # agent 0's line: its replay can't tell
@@ -2253,8 +2274,13 @@ def test_an_agent_passed_over_gives_no_kind_of_its_own(monkeypatch, cores):
         lambda a, b: b[a.astype(np.intp)[:2]],  # a plain array made from it: read whole there
         lambda a, b: b[_compile._watched(np.array([1, 2]), a.log, True)],  # as an index
         lambda a, b: b.__setitem__(slice(0, 2), a[0:2]),
+        lambda a, b: a.view(np.ndarray)[2],
+        lambda a, b: a.base[2],
     ],
-    ids=["nonzero", "searchsorted", "flat", "item", "tolist", "sort", "made", "index", "value"],
+    ids=[
+        *("nonzero", "searchsorted", "flat", "item", "tolist", "sort", "made", "index"),
+        *("value", "view", "base"),
+    ],
 )
 def test_a_watched_array_logs_a_read_past_getitem(read):
     log: list = []
