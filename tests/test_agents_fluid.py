@@ -627,3 +627,55 @@ def test_wrap_advecting_on_all_cores_gives_the_serial_values(edge, monkeypatch):
     parallel = run()
     monkeypatch.setattr(_fluid, "advect_parallel", _fluid.advect)
     np.testing.assert_array_equal(run(), parallel)
+
+
+STEP_BESIDE_AN_AGENT = """
+import sys, threading, time
+import numpy as np
+from kiln import agents
+if len(sys.argv) > 1:  # the control: this module's kernels without the lock
+    import contextlib
+    from kiln.agents import _cores
+    _cores._ALL_CORES = contextlib.nullcontext()
+
+class Swimmer(agents.Agent):
+    def step(self, dt: float):
+        self.vel *= 0.99
+        self.pos += self.vel * dt
+
+flow = agents.FlowField((128, 128), (1280.0, 1280.0))  # wrapping: all cores for the current
+flow.current()
+water = agents.Fluid((128, 128), (1280.0, 1280.0))     # advection on all cores too
+pop = Swimmer.population(8000, pos=np.random.default_rng(0).uniform(0, 1280, (8000, 2)))
+Swimmer.run(pop, 1 / 60)
+stop = False
+
+def worker():
+    while not stop:
+        flow.step(1 / 60)
+        water.step(1 / 60)
+
+thread = threading.Thread(target=worker)
+thread.start()
+start = time.time()
+while time.time() - start < 2.0:
+    Swimmer.run(pop, 1 / 60)  # all cores, from 5,000 agents
+stop = True
+thread.join()
+print("survived")
+"""
+
+
+@pytest.mark.slow
+def test_wrap_a_worker_thread_steps_water_beside_an_agent_class_on_all_cores(tmp_path):
+    import subprocess
+    import sys
+
+    script = tmp_path / "step_beside_an_agent.py"
+    script.write_text(STEP_BESIDE_AN_AGENT)  # a class is rewritten from its file
+    done = subprocess.run(
+        [sys.executable, str(script)], capture_output=True, text=True, timeout=120, check=False
+    )
+    # numba's workqueue layer aborts the process (-6) if two threads launch kernels at once.
+    assert done.returncode == 0, done.stderr[-600:]
+    assert "survived" in done.stdout

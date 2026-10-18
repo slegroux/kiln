@@ -871,13 +871,14 @@ class FlowField(_Grid):
         stops it: ``vectors`` keep the current as it was last written, and steps leave
         them alone.
 
-        **Cost.** A step evaluates the noise on every cell corner (compiled, at the first
-        step), so it grows with the number of cells: about 0.7 ms at 128 x 128 cells
-        closed, and about 1.3 ms wrapped, where four copies of the noise are blended and
-        a grid of 2,500 corners or more uses all cores. Numba's parallel kernels abort
-        the process on macOS if two Python threads run them at once, so don't step a
-        wrapping ``FlowField`` with a current on a worker thread while an ``Agent`` step
-        runs on another.
+        **Cost.** A step evaluates the noise on every cell corner, so it grows with the
+        number of cells: about 0.7 ms at 128 x 128 cells closed, and about 1.3 ms wrapped,
+        where four copies of the noise are blended and a grid of 2,500 corners or more
+        (about 49 x 49 cells) uses all cores. The kernel compiles at the first call of
+        ``current()``: a second or two cold, about 0.25 s from numba's cache. Kiln's own
+        parallel kernels take turns, so a current may be stepped on a worker thread beside
+        an ``Agent`` step; your own ``numba.njit(parallel=True)`` code on another thread
+        can still abort the process on macOS.
 
         Args:
             scale: The size of the eddies, in world units, above 0; None stops the
@@ -928,8 +929,14 @@ class FlowField(_Grid):
         push = drift * math.sin(2 * math.pi * t / period)
         wrap = self._edge is FieldEdge.WRAP
         psi = np.empty((nx + 1, ny + 1))
-        stream = _current.stream_parallel if wrap and psi.size >= 2500 else _current.stream
-        stream(psi, self._cell, np.asarray(self.extent), t, scale, speed, wall, push, wrap)
+        args = (psi, self._cell, np.asarray(self.extent), t, scale, speed, wall, push, wrap)
+        if wrap and psi.size >= 2500:  # all cores, one launch at a time in the process
+            from kiln.agents._cores import _ALL_CORES
+
+            with _ALL_CORES:
+                _current.stream_parallel(*args)
+        else:
+            _current.stream(*args)
         _current.curl(self._vectors, psi, self._cell, cap, push, wrap)
 
     def step(self, dt: float, t: float | None = None) -> None:
