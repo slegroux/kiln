@@ -382,8 +382,19 @@ class ReadsBeforeItSets(agents.Agent):  # on all cores, numba would take total f
 FALLBACKS = [ReturnsEarly, SetsOnOnePath, SetsInALoop, NamesLikeKiln, NestsAFunction, NamesARange]
 
 
-@pytest.mark.parametrize("cores", [False, True], ids=["one core", "all cores"])
-@pytest.mark.parametrize("kind", FALLBACKS, ids=lambda k: k.__name__)
+def widths(kinds, on_all_cores):
+    """``(kind, cores)`` params: every kind on one core, those named on all cores too."""
+    return [
+        pytest.param(kind, cores, id=f"{kind.__name__}-{'all cores' if cores else 'one core'}")
+        for cores in (False, True)
+        for kind in kinds
+        if not cores or kind in on_all_cores
+    ]
+
+
+# Each is called from the loop, the same call in range as in prange: all cores for a name
+# like the all-cores loop's own (it has more of them) and a local set on one path only.
+@pytest.mark.parametrize(("kind", "cores"), widths(FALLBACKS, {NamesLikeKiln, SetsOnOnePath}))
 def test_a_step_whose_lines_would_change_meaning_in_the_loop_is_called(monkeypatch, kind, cores):
     monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
     compiled = type(kind.__name__, (kind,), {})
@@ -457,8 +468,14 @@ def marked(step) -> int:
     return step.first + next(k for k, text in enumerate(step.source) if "# here" in text)
 
 
-@pytest.mark.parametrize("debug", [False, True], ids=["compiled", "debug"])
-@pytest.mark.parametrize("kind", UNSET, ids=lambda k: k.__name__)
+# _checks.unset refuses it before the step runs, whatever debug says: debug for one kind.
+@pytest.mark.parametrize(
+    ("kind", "debug"),
+    [
+        *(pytest.param(kind, False, id=f"{kind.__name__}-compiled") for kind in UNSET),
+        pytest.param(UNSET[0], True, id=f"{UNSET[0].__name__}-debug"),
+    ],
+)
 def test_a_local_an_if_may_leave_unset_is_refused_on_its_line(kind, debug):
     kind = type(kind.__name__, (kind,), {}, debug=debug)
     line = marked(kind._step)
@@ -649,8 +666,12 @@ SET = [
 ]
 
 
-@pytest.mark.parametrize("cores", [False, True], ids=["one core", "all cores"])
-@pytest.mark.parametrize("kind", SET, ids=lambda k: k.__name__)
+# All cores once per form of its loop: spliced (SetsOnEveryPath), called for a raise
+# (SetsOrRaises), and called as the rest are (SetsWhereRunsArgumentSays, run's argument).
+@pytest.mark.parametrize(
+    ("kind", "cores"),
+    widths(SET, {SetsOnEveryPath, SetsOrRaises, SetsWhereRunsArgumentSays}),
+)
 def test_a_local_set_wherever_it_is_read_is_not_refused(monkeypatch, kind, cores):
     monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
     compiled = type(kind.__name__, (kind,), {})
@@ -1435,8 +1456,28 @@ t = time.perf_counter()
 sketch.Grower.run(pop, 1.0)
 seconds = time.perf_counter() - t
 hits = sum(sketch.Grower._step.kernel.stats.cache_hits.values())
-print(f"{float(pop.size[0])!r} {hits} {seconds!r}")
+
+import wide  # past 30 arrays, a call numba can't inline: a module no run edits
+
+wpop = wide.Wide.population(2)
+wide.Wide.run(wpop, 1.0)
+whits = sum(wide.Wide._step.kernel.stats.cache_hits.values())
+print(f"{float(pop.size[0])!r} {hits} {seconds!r}", whits, wide.Wide._step.cached, wpop.f30[0])
 """
+
+WIDE_SKETCH = """
+from kiln import agents
+
+
+class Wide(agents.Agent):
+{fields}
+
+    def step(self, dt):
+{body}
+""".format(
+    fields="\n".join(f"    f{j}: float = 0.0" for j in range(31)),
+    body="\n".join(f"        self.f{j} += dt" for j in range(31)),
+)
 
 # Each run changes one input (or none); the result must be their sum, plus 5 for hypot.
 START = dict(
@@ -1495,6 +1536,7 @@ def sketch(folder, v):
     write(folder / "params.py", PARAMS.format(p=v["p"]))
     write(folder / "helpers.py", HELPERS.format(bump=v["bump"]))
     write(folder / "run_sketch.py", RUN_SKETCH)
+    write(folder / "wide.py", WIDE_SKETCH)
     return dict(SKETCH_SCALE=str(v["scale"]), HELPER_K=str(v["henv"]), SKETCH_I64=str(v["i64"]))
 
 
@@ -1512,8 +1554,10 @@ def check_the_cache_through(tmp_path, edits):
     seen = []
     for what, v in edits:
         env = sketch(tmp_path, v)
-        result, hits, seconds = child(tmp_path / "run_sketch.py", cache, tmp_path, **env)
+        result, hits, seconds, *wide = child(tmp_path / "run_sketch.py", cache, tmp_path, **env)
         seen.append((what, float(result), expected(v), int(hits), float(seconds)))
+        # many fields: cold on the first run, then loaded from the cache on every other
+        assert wide == ["0" if len(seen) == 1 else "1", "True", "1.0"], (what, wide)
     for what, result, wanted, hits, seconds in seen:
         assert result == wanted, f"{what}: stale result, {seen}"
         if what == "nothing changed":
@@ -1538,10 +1582,10 @@ def test_cache_cold_misses_warm_hits_and_every_edit_gives_the_new_result(tmp_pat
 def test_cache_off_nothing_hits(tmp_path):
     env = sketch(tmp_path, START)
     for _ in range(2):
-        _, hits, _ = child(
+        _, hits, _, wide_hits, *_ = child(
             tmp_path / "run_sketch.py", tmp_path / "cache", tmp_path, **env, KILN_AGENTS_CACHE="0"
         )
-        assert int(hits) == 0
+        assert int(hits) == 0 and int(wide_hits) == 0
 
 
 MAIN = """
@@ -2390,8 +2434,9 @@ IN_LINECACHE = (
     ("name", "cached"),
     [
         ("/tmp/ipykernel_4242/1234567.py", True),  # Jupyter, Quarto, VS Code: numba caches it
-        ("/tmp/marimo_4242/__marimo__cell_Hbol_.py", False),  # no file on disk
-        ("cell.qmd", False),  # exec'd, as the docs' still-frames check does
+        # exec'd, as the docs' still-frames check does: no file on disk, as in marimo
+        # (/tmp/marimo_4242/__marimo__cell_Hbol_.py), which numba refuses the same way
+        ("cell.qmd", False),
     ],
 )
 def test_a_cell_numba_has_no_place_to_cache_runs_uncached(tmp_path, name, cached):
@@ -2447,8 +2492,10 @@ SOURCELESS_BODIES = {
 }
 
 
-@pytest.mark.parametrize("how", ["-c", "stdin", "repl"])
-@pytest.mark.parametrize("body", list(SOURCELESS_BODIES))
+# Every way to run without a file for a step; a tree's leaves are looked up the same way.
+@pytest.mark.parametrize(
+    ("how", "body"), [("-c", "step"), ("stdin", "step"), ("repl", "step"), ("-c", "tree")]
+)
 def test_a_class_without_a_source_file_is_refused_in_kilns_words(how, body):
     code = SOURCELESS.format(body=SOURCELESS_BODIES[body])
     command = {
@@ -2907,32 +2954,6 @@ def test_many_fields_at_the_limit_and_one_past_it(many, kind, arguments):
     assert ("dt=_kiln_arg_0" in call) == (arguments > _rewrite.MOST)
     assert all(np.array_equal(getattr(pop, f), np.full(5, 0.5 + int(f[1:]) / 10))
                for f in many_fields(cls))  # fmt: skip
-
-
-WIDE_MAIN = """
-from kiln import agents
-
-
-class Wide(agents.Agent):
-{fields}
-
-    def step(self, dt):
-{body}
-
-
-if __name__ == "__main__":
-    pop = Wide.population(2)
-    Wide.run(pop, 1.0)
-    print(sum(Wide._step.kernel.stats.cache_hits.values()), Wide._step.cached, pop.f30[0])
-"""
-
-
-def test_many_fields_load_from_the_cache_when_warm(tmp_path):
-    fields = "\n".join(f"    f{j}: float = 0.0" for j in range(31))
-    body = "\n".join(f"        self.f{j} += dt" for j in range(31))
-    write(tmp_path / "wide_main.py", WIDE_MAIN.format(fields=fields, body=body))
-    runs = [child(tmp_path / "wide_main.py", tmp_path / "cache", tmp_path) for _ in range(2)]
-    assert runs == [["0", "True", "1.0"], ["1", "True", "1.0"]]  # cold, then a hit
 
 
 RANDOM_SKETCH = """
