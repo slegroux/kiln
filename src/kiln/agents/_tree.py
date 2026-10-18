@@ -40,7 +40,7 @@ from typing import cast
 import numpy as np
 
 from kiln.agents import _checks, _rewrite
-from kiln.agents._rewrite import DRAW, KEY, LISTS, REACH, ROW, Step, age, column, old
+from kiln.agents._rewrite import DONE, DRAW, KEY, LISTS, REACH, ROW, Step, age, column, old
 from kiln.agents.tree import _SEQUENCE, Status, _Composite, _Leaf, _Node
 
 OUT = "_kiln_root"  # (n,) int8: the root's status per agent, which run returns
@@ -390,7 +390,13 @@ def make(cls: type, root: _Node, debug: bool, step: types.FunctionType | None = 
     reach = any(p.reach for p in parts)
     drawer = next((p for p in parts if p.drawn is not None), None)
     extras = (OUT, *(KIND.format(m) for m in range(len(walk.kinds))))
+    # What the leaves store into, by the tick's names: a leaf's k-th parameter is ARG k.
+    stored = sorted({
+        ARG.format(p.params.index(name)) if name in p.params else name
+        for p in parts for name in p.stored
+    })  # fmt: skip
     passed = [
+        *((DONE,) if stored else ()),
         *(column(f) for f in fields),
         *(old(f) for f in olds),
         *(age(f) for f in ages),
@@ -452,6 +458,7 @@ def make(cls: type, root: _Node, debug: bool, step: types.FunctionType | None = 
         kinds=tuple(walk.kinds),
         digest=hashlib.sha1(rewritten.encode()).hexdigest()[:12],
         tick=body,
+        stored=tuple(stored),
     )
     link(tick)
     return tick

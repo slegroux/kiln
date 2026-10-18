@@ -45,6 +45,7 @@ from numba.extending import overload
 from kiln.agents import _checks, _one, _rng, _tree
 from kiln.agents._rewrite import (
     COUNT,
+    DONE,
     DRAW,
     KEY,
     LISTS,
@@ -53,6 +54,7 @@ from kiln.agents._rewrite import (
     ROW,
     STATUS,
     TEST,
+    WROTE,
     Step,
     age,
     call,
@@ -69,7 +71,7 @@ CACHE = os.environ.get("KILN_AGENTS_CACHE", "1").strip().lower() not in ("0", "f
 # Part of every cache key. Bump it when what a cached kernel does changes in a way the
 # rewritten step's text and the loop's source don't show (numba's options, how run passes
 # the columns): tests/test_agents_class.py pins it to the rewrite's and the loop's output.
-VERSION = "11"
+VERSION = "12"
 
 # The steering functions and the random draws for one agent are inlined into the steps that
 # call them, and numba doesn't see them change: their source is part of those steps'
@@ -85,8 +87,8 @@ PRANGE = "_kiln_prange"  # numba's prange, in the loop on all cores
 # hoists a read it sees as the same for every agent, such as arr[20] of an array passed to
 # run, out of the loop and out of the ``if`` that guards it, so that it runs before any
 # agent: where it is out of range, no agent starts at all, though the step is correct
-# (``Agent.run`` then runs it on one core).
-DONE = "_kiln_done"
+# (``Agent.run`` then runs it on one core). In between, a step marks the agent WROTE
+# (``_rewrite.WROTE``, 3 and up) as it stores into a field or an array passed to run.
 STARTED, FINISHED = 1, 2
 
 _LOOP = """
@@ -317,7 +319,8 @@ def loop_source(step: Step, name: str, cores: bool = False) -> str:
     if step.parts and not step.debug:
         body = "\n".join(f"    {line}" for line in step.tick)
     else:  # the step's own last parameter's name, for a call of more than 30 arguments
-        body = f"        {call(ONE, [ROW, *passed], (step.passed or [ROW])[-1])}"
+        marks = [DONE] if step.stored else []  # the step takes them first, after the row
+        body = f"        {call(ONE, [ROW, *marks, *passed], (step.passed or [ROW])[-1])}"
     return _LOOP.format(
         name=name,
         header=", ".join([COUNT, *([] if step.debug else [DONE]), *passed]),
@@ -942,9 +945,73 @@ def _copy(value):
     return value.copy() if isinstance(value, np.ndarray) else value
 
 
+class _Watched(np.ndarray):
+    """A copy that the replay of an agent the run marked ``WROTE`` reads through.
+
+    A read of a cell the replay hasn't written itself is put in ``log``: the run may have
+    written that cell before its error, and the replay would then not read what the run
+    read. ``x[i] += 1`` reads, then writes. A numpy function or ufunc given the array, or a
+    view of it made by a method (``x.T``), reads every cell. What a read returns is a plain
+    array, which is read freely.
+    """
+
+    mine: np.ndarray | None  # the cells the replay wrote; None for a view of one
+    log: list
+
+    def __array_finalize__(self, obj):
+        self.mine, self.log = None, getattr(obj, "log", [])
+        if getattr(obj, "mine", None) is not None:
+            _plain(obj)
+
+    def __getitem__(self, index):
+        got = self.view(np.ndarray)[index]
+        if self.mine is not None and not self.mine[index].all():
+            self.log.append(index)
+        return got
+
+    def __setitem__(self, index, value):
+        self.view(np.ndarray)[index] = value
+        if self.mine is not None:
+            self.mine[index] = True
+
+    def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
+        mine = {k: _plain(v) for k, v in kwargs.items()}  # out=, read as a whole too
+        return getattr(ufunc, method)(*_plain(inputs), **mine)
+
+    def __array_function__(self, func, types, args, kwargs):
+        return func(*_plain(args), **{k: _plain(v) for k, v in kwargs.items()})
+
+
+def _plain(value):
+    """``value`` with every ``_Watched`` array in it plain, each logged as read whole."""
+    if isinstance(value, _Watched):
+        if value.mine is None or not value.mine.all():
+            value.log.append(...)
+        return value.view(np.ndarray)
+    if isinstance(value, (tuple, list)):
+        return type(value)(_plain(v) for v in value)
+    return value
+
+
+def _watched(value, log: list):
+    """``value``'s arrays, inside tuples too, read through ``_Watched`` with ``log``."""
+    if isinstance(value, tuple):
+        return tuple(_watched(v, log) for v in value)
+    if not isinstance(value, np.ndarray):
+        return value
+    out = value.view(_Watched)
+    out.mine, out.log = np.zeros(value.shape, np.bool_), log
+    return out
+
+
 def replay(
-    step: Step, rows, arrays: list, args: tuple, want: Exception | None = None
-) -> Exception | None:
+    step: Step,
+    rows,
+    arrays: list,
+    args: tuple,
+    want: Exception | None = None,
+    done: np.ndarray | None = None,
+) -> tuple[Exception | None, Exception | None]:
     """The step as plain Python, agent by agent, on copies: what the first failing one raised.
 
     The compiled step names no line when it fails while it runs; this finds it. Nothing
@@ -955,6 +1022,13 @@ def replay(
     the line to say if no other error is met. Given ``want``, the error the compiled step
     raised, only that error counts.
 
+    An agent the run marked ``WROTE`` may have written some of its cells before its error,
+    so its replay starts from where the run left it, not from where it started. Its error
+    counts only if the replay read none of the cells the run may have written
+    (``Step.taints``) before writing it itself: then it read what the run read, and met
+    the same line. Otherwise it is passed over: with no other error no line is said, and
+    the first such error is given apart, whose kind can be said.
+
     Args:
         step: The rewritten step.
         rows: The agents to run again: their rows (those the compiled run started and
@@ -964,24 +1038,41 @@ def replay(
             radius, as passed.
         args: The step's own parameters, as passed.
         want: The compiled error to find, by type and message; None takes the first.
+        done: The run's marks, (n,) (``DONE``); None in debug mode.
 
     Returns:
         The error, with its traceback; else the first error only Python raises; or None.
+        Then the first error of an agent passed over for reading what the run may have
+        written, or None.
     """
     arrays = [_copy(a) for a in arrays]
     args = _copy(args)
+    marks = (np.zeros_like(done),) if step.stored and done is not None else ()  # its own
+    names = step.passed[len(marks) :]  # what each of arrays and args is
     states = random.getstate(), np.random.get_state()
-    hint = None  # the first error only Python raises
+    hint = guess = None  # the first error only Python raises; the first passed over
     try:
         for row in range(rows) if isinstance(rows, int) else rows:
+            mark = 0 if done is None else int(done[row])
+            log: list = []  # what the replay read that the run may have written
+            given = [*arrays, *args]
+            if mark >= WROTE:
+                k = mark - WROTE - 1
+                taint = step.taints[k] if 0 <= k < len(step.taints) else step.stored
+                given = [_watched(v, log) if name in taint else v
+                         for name, v in zip(names, given, strict=True)]  # fmt: skip
             try:
-                step.one(int(row), *arrays, *args)
+                step.one(int(row), *marks, *given)
             except Exception as error:
-                if _checks.python_only(error):
+                only = _checks.python_only(error)
+                wanted = want is None or (type(error) is type(want) and str(error) == str(want))
+                if log:  # it may not have read what the run read: its kind, never its line
+                    guess = guess or (error if wanted and not only else None)
+                elif only:
                     hint = hint or error
-                elif want is None or (type(error) is type(want) and str(error) == str(want)):
-                    return error
-        return hint
+                elif wanted:
+                    return error, guess
+        return hint, guess
     finally:
         random.setstate(states[0])
         np.random.set_state(states[1])
