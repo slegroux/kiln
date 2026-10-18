@@ -1,5 +1,6 @@
-"""An Image whose pixels change every frame never makes the CPU wait for the GPU."""
+"""A texture uploaded while it is drawn never makes the CPU wait for the GPU."""
 
+import gc
 import time
 
 import numpy as np
@@ -8,11 +9,13 @@ from _sketch import render_app
 
 import kiln
 from kiln import _state
+from kiln.graphics import texture as texture_module
+from kiln.graphics.texture import _IDLE_FRAMES, _SPARES
 from kiln.testing import render_frames
 
 pytestmark = pytest.mark.gpu
 
-FRAMES = 150
+FRAMES = 200
 WARMUP = 30  # frames left out of the timings: pipelines build, the GPU gets ahead
 LOAD = 100  # full-window draws of the image per frame: enough for the GPU to run behind
 WINDOW = (1000, 800)
@@ -20,18 +23,30 @@ WINDOW = (1000, 800)
 # from failing the test.
 P95_LIMIT_MS = 2.0
 MEDIAN_LIMIT_MS = 0.5
+IMAGES = 1 + _SPARES
+
+# Which frames bring a new picture, at 60 Hz: every frame (a simulation), every 3rd (a 20 fps
+# video), and 24 fps (gaps of 2, 3, 2, 3...).
+CADENCES = {
+    "every frame": lambda f: True,
+    "every 3rd frame": lambda f: f % 3 == 0,
+    "24 fps": lambda f: (f * 24) // 60 != ((f - 1) * 24) // 60,
+}
 
 
 class Stream(kiln.App):
-    """Updates a 300x100 image every frame under a heavy draw and times each update.
+    """Updates a 300x100 image on some frames under a heavy draw and times each update.
 
     Args:
-        images: How many images take turns; 1 updates the same image every frame.
+        images: How many images take turns; 1 updates the same image every time.
+        cadence: Whether a frame brings a new picture, by frame number.
     """
 
-    def __init__(self, images: int) -> None:
+    def __init__(self, images: int, cadence) -> None:
         self.images = images
-        self.times = []  # milliseconds the pixels assignment of each frame took
+        self.cadence = cadence
+        self.times = []  # milliseconds each update took, for the frames after the warm-up
+        self.turn = 0
 
     def setup(self):
         self.pool = [kiln.Image() for _ in range(self.images)]
@@ -41,33 +56,52 @@ class Stream(kiln.App):
 
     def draw(self):
         kiln.background(0)
-        image = self.pool[kiln.clock.frame % self.images]
-        self.pixels[:, :, 0] = kiln.clock.frame * 7 % 256
-        start = time.perf_counter()
-        image.pixels = self.pixels
-        self.times.append((time.perf_counter() - start) * 1e3)
+        frame = kiln.clock.frame
+        if self.cadence(frame):
+            self.turn += 1
+            self.pixels[:, :, 0] = frame * 7 % 256
+            start = time.perf_counter()
+            self.pool[self.turn % self.images].pixels = self.pixels
+            if frame >= WARMUP:
+                self.times.append((time.perf_counter() - start) * 1e3)
         kiln.tint(255, 255, 255, 40)
         for _ in range(LOAD):
-            image.draw(0, 0, WINDOW[0], WINDOW[1])
+            self.pool[self.turn % self.images].draw(0, 0, WINDOW[0], WINDOW[1])
 
 
-def upload_ms(images: int) -> tuple[float, float]:
-    """Returns the median and p95 of the update time of ``Stream(images)``, in ms."""
-    app = Stream(images)
+def upload_ms(images: int, cadence=CADENCES["every frame"]) -> tuple[float, float]:
+    """Returns the median and p95 of the update time of ``Stream(images, cadence)``, in ms."""
+    app = Stream(images, cadence)
     render_frames(app, frames=FRAMES, size=WINDOW)
-    times = np.array(app.times[WARMUP:])
+    times = np.array(app.times)
     return float(np.median(times)), float(np.percentile(times, 95))
 
 
+@pytest.fixture(scope="module")
+def control():
+    """The update time with nothing to wait for: images taking turns, so the GPU is never
+    still reading the one written."""
+    return upload_ms(IMAGES)
+
+
 @pytest.mark.slow
-def test_an_image_updated_every_frame_costs_no_more_than_two_images_taking_turns():
-    # Three Images taking turns is the control: the GPU is never still reading the one written.
-    control_median, control_p95 = upload_ms(3)
-    median, p95 = upload_ms(1)
+@pytest.mark.parametrize("name", CADENCES)
+def test_an_image_updated_while_drawn_costs_no_more_than_images_taking_turns(
+    name, control, monkeypatch
+):
+    cadence = CADENCES[name]
+    control_median, control_p95 = control
+    with monkeypatch.context() as patch:
+        patch.setattr(texture_module, "_DRAWN_FRAMES", -1)  # rotation off
+        stalled_median, stalled_p95 = upload_ms(1, cadence)
+    median, p95 = upload_ms(1, cadence)
     print(
-        f"\nupload ms: one image median {median:.2f} p95 {p95:.2f}; "
-        f"three images median {control_median:.2f} p95 {control_p95:.2f}"
+        f"\n{name}, upload ms: without rotation median {stalled_median:.2f} p95 {stalled_p95:.2f}; "
+        f"rotating median {median:.2f} p95 {p95:.2f}; "
+        f"{IMAGES} images taking turns median {control_median:.2f} p95 {control_p95:.2f}"
     )
+    if stalled_median < 10 * control_median:
+        pytest.skip("the GPU is not behind enough here for an image written while drawn to stall")
     assert p95 <= max(P95_LIMIT_MS, 5 * control_p95)
     assert median <= max(MEDIAN_LIMIT_MS, 5 * control_median)
 
@@ -86,8 +120,16 @@ def free_images(renderer):
     return sum(len(slots) for slots in renderer.textures._free.values())
 
 
-def uploads(frames, on):
-    """Uploads a texture on the frames in ``on``; returns the app and its image count per frame."""
+def distinct_images(texture):
+    return len({id(slot) for slot in [texture._slot, *texture._spares]})
+
+
+def stream(frames, on, drawn=True, size=lambda frame: (4, 4)):
+    """Uploads a texture on the frames in ``on`` and draws it every frame if ``drawn``.
+
+    Returns:
+        The app, and the number of images the texture held after each frame.
+    """
     held = []
 
     def setup(app):
@@ -95,72 +137,107 @@ def uploads(frames, on):
 
     def draw(app):
         if _state.frame_num in on:
-            app.texture.upload(solid(10 + _state.frame_num))
-        held.append(1 + len(app.texture._spares))
+            app.texture.upload(solid(10 + _state.frame_num, size(_state.frame_num)))
+        if drawn and app.texture is not None:
+            app.texture.draw(0, 0)
+        if app.texture is not None:
+            held.append(1 + len(app.texture._spares))
 
     _, app = render_app(draw, setup=setup, frames=frames)
     return app, held
 
 
 def test_a_texture_uploaded_once_keeps_one_image():
-    app, held = uploads(6, on={0})
+    app, held = stream(6, on={0})
     assert held == [1] * 6
 
 
-def test_a_texture_uploaded_every_frame_takes_turns_between_three_images():
-    app, held = uploads(8, on=set(range(8)))
+def test_a_texture_uploaded_every_frame_takes_turns_between_distinct_images():
+    app, held = stream(8, on=set(range(8)))
     assert held == [1, 2, 3, 3, 3, 3, 3, 3]
+    assert distinct_images(app.texture) == IMAGES
 
 
-def test_an_upload_skipping_one_frame_still_streams():
-    app, held = uploads(8, on={0, 2, 4, 6})
-    assert held[-1] == 3
+@pytest.mark.parametrize("name", ["every 3rd frame", "24 fps"])
+def test_a_video_cadence_rotates_while_it_is_drawn_every_frame(name):
+    on = {f for f in range(60) if CADENCES[name](f)}
+    app, held = stream(60, on=on)
+    assert held[-1] == IMAGES
+    assert distinct_images(app.texture) == IMAGES
+    assert app.renderer.textures.created == IMAGES
 
 
-def test_two_uploads_in_one_frame_do_not_rotate():
+def test_a_texture_that_is_never_drawn_keeps_one_image():
+    app, held = stream(8, on=set(range(8)), drawn=False)
+    assert held == [1] * 8
+
+
+def test_two_uploads_in_one_frame_do_not_grow_past_the_rotation():
     held = []
 
     def draw(app):
         app.texture.upload(solid(1))
+        app.texture.draw(0, 0)
         app.texture.upload(solid(2))
         held.append(1 + len(app.texture._spares))
 
-    render_app(draw, setup=lambda app: setattr(app, "texture", kiln.Texture()), frames=4)
-    assert held == [1, 2, 3, 3]
+    render_app(draw, setup=lambda app: setattr(app, "texture", kiln.Texture()), frames=6)
+    assert max(held) == IMAGES
 
 
-def test_a_texture_that_stops_streaming_gives_its_extra_images_back():
-    app, held = uploads(10, on={0, 1, 2, 3, 9})
-    assert held[4:9] == [3] * 5  # kept while idle, until the next upload
-    assert held[9] == 1
-    assert free_images(app.renderer) == 2
+def test_a_texture_that_stops_streaming_gives_its_extra_images_back_when_idle():
+    frames = 4 + _IDLE_FRAMES + 3
+    app, held = stream(frames, on={0, 1, 2, 3})
+    assert held[3 : 4 + _IDLE_FRAMES] == [IMAGES] * (1 + _IDLE_FRAMES)  # kept while it may resume
+    assert held[-1] == 1
+    assert free_images(app.renderer) == _SPARES
+    assert app.texture._slot is not None
 
 
 def test_release_gives_every_image_back_to_the_pool():
     def draw(app):
         app.texture.upload(solid(_state.frame_num))
+        app.texture.draw(0, 0)
         if _state.frame_num == 4:
             app.texture.release()
 
     _, app = render_app(draw, setup=lambda app: setattr(app, "texture", kiln.Texture()), frames=5)
     assert app.texture._spares == [] and not app.texture.allocated
-    assert free_images(app.renderer) == 3
+    assert free_images(app.renderer) == IMAGES
 
 
-def test_a_resize_or_format_change_keeps_the_images_in_the_pool_not_leaked():
+def test_a_streamed_texture_that_is_collected_gives_every_image_back():
     def draw(app):
-        size = (4, 4) if _state.frame_num < 4 else (40, 40)
-        app.texture.upload(solid(_state.frame_num, size))
+        if _state.frame_num < 5:
+            app.texture.upload(solid(_state.frame_num))
+            app.texture.draw(0, 0)
+        elif _state.frame_num == 5:
+            app.texture = None
+            gc.collect()
+        elif _state.frame_num == 7:
+            app.free = free_images(_state.renderer)
 
-    _, app = render_app(draw, setup=lambda app: setattr(app, "texture", kiln.Texture()), frames=10)
-    # 4x4 and 40x40 are different size classes: three images each at most, the first three free.
-    assert app.renderer.textures.created <= 6
-    assert 1 + len(app.texture._spares) == 3
+    _, app = render_app(draw, setup=lambda app: setattr(app, "texture", kiln.Texture()), frames=8)
+    assert app.free == IMAGES
 
 
-def test_a_streamed_texture_does_not_allocate_beyond_its_three_images():
-    app, _ = uploads(30, on=set(range(30)))
-    assert app.renderer.textures.created == 3
+def test_a_size_change_to_another_size_class_returns_the_old_images_to_the_pool():
+    app, held = stream(10, on=set(range(10)), size=lambda f: (4, 4) if f < 4 else (40, 40))
+    assert distinct_images(app.texture) == IMAGES
+    assert free_images(app.renderer) == IMAGES  # the three 4x4 images
+    assert app.renderer.textures.created == 2 * IMAGES
+
+
+def test_a_size_change_within_a_size_class_keeps_rotating():
+    app, held = stream(10, on=set(range(10)), size=lambda f: (30, 30) if f % 2 else (31, 31))
+    assert held[-1] == IMAGES
+    assert distinct_images(app.texture) == IMAGES
+    assert app.renderer.textures.created == IMAGES
+
+
+def test_a_streamed_texture_does_not_allocate_beyond_its_images():
+    app, _ = stream(30, on=set(range(30)))
+    assert app.renderer.textures.created == IMAGES
 
 
 def test_draws_made_before_an_upload_keep_the_old_pixels_while_streaming():
