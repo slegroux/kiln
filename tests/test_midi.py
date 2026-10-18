@@ -546,17 +546,25 @@ def test_a_controller_sweep_moves_cutoff_across_its_range(fake):
         assert values[0] == pytest.approx(20.0) and values[-1] == pytest.approx(20000.0)
         assert values == sorted(values) and len(set(values)) == 128
         assert values[64] == pytest.approx(20.0 * 1000.0 ** (64 / 127))  # even in octaves
+        # A choice steps evenly through its options: byte b picks int(b / 127 * n), the
+        # last option at 127 (as map does), so the expectations follow the choice list.
+        options = synth._bound_options("filter_type")
+        n = len(options)
+
+        def option(byte):
+            return options[min(int(byte / 127 * n), n - 1)]
+
         fake.inject([0xB3, 71, 127])  # any channel
         fake.inject([0xB0, 70, 0])
         kiln.testing.drain_calls()
-        assert synth.resonance == 1.0 and synth.filter_type == "lp"
+        assert synth.resonance == 1.0 and synth.filter_type == options[0]
         fake.inject([0xB0, 71, 32])
         fake.inject([0xB0, 70, 127])
         kiln.testing.drain_calls()
-        assert synth.resonance == pytest.approx(32 / 127) and synth.filter_type == "ladder"
-        fake.inject([0xB0, 70, 40])  # the second of four options: 40/127 is in [1/4, 1/2)
+        assert synth.resonance == pytest.approx(32 / 127) and synth.filter_type == options[-1]
+        fake.inject([0xB0, 70, 40])
         kiln.testing.drain_calls()
-        assert synth.filter_type == "bp"
+        assert synth.filter_type == option(40) and option(40) not in (options[0], options[-1])
         with pytest.raises(ValueError, match="no control"):
             synth.map(keys, {1: "nope"})
         with pytest.raises(ValueError, match="0 to 127"):

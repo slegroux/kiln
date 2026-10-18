@@ -57,9 +57,9 @@ A virtual-analog subtractive voice, built from ``kiln.sound.dsp``::
 
     osc1 --+
     osc2 --+
-    osc3 --+-> mixer -> drive -> [8x:4x] -> filter -> VCA -> [4x:2x] -> [2x:1x] -> DC block
-    sub ---+                               (SVF LP/BP/HP or ladder; cutoff from
-    noise -+                                keytrack, filter envelope and LFO)
+    osc3 --+-> mixer -> drive -> [8x:4x] -> HPF -> filter -> VCA -> [4x:2x] -> [2x:1x] -> DC
+    sub ---+                       (SVF LP/BP/HP/notch, ladder or OTA lp24; cutoff from
+    noise -+                        keytrack, filter envelope and LFO)
     |------- 8x -------|           |------ 4x ------|                 |-- stream rate --|
 
 ``[8x:4x]`` and the others are half-band decimators (``flt.halfband_down``).
@@ -96,6 +96,15 @@ A virtual-analog subtractive voice, built from ``kiln.sound.dsp``::
   then sees the driven signal at half level (``LADDER_OUT``), so its own
   in-loop ``tanh`` stays gentle until the resonance builds up; it has no ADAA,
   whose half-sample delay would detune the resonance.
+- Filters (``filter_type``): the SVF's four outputs (``flt.svf``, 12 dB), the ladder
+  (24 dB, saturating at its input) and ``lp24``, the OTA cascade of the Prophet-5 and
+  Juno-60 (``flt.ota_lowpass``: the ladder's linear response, clean at the input, its
+  resonance limited in the feedback; it self-oscillates above resonance 0.95, as the
+  ladder does). Before the filter, an optional one-pole high-pass (``A_HIGHPASS``, the
+  Juno's HPF, at 4x; at 0 it is skipped whole and costs nothing).
+- The VCA's envelope (``A_AMP_SOURCE``): the amp ADSR; the filter ADSR (its rates and
+  sustain run the amp envelope, so the two move together, as the Juno's shared
+  envelope); or the gate, which opens and closes over ``GATE_S`` (organ-style, no click).
 - ``VOICE_GAIN`` sets the headroom: a default note at volume 1 peaks near
   -14 dBFS, so a four-note chord at volume 1 stays under the master clip.
 - The VCA multiplies by the amp envelope. It is linear up to ``VCA_KNEE`` and
@@ -201,10 +210,11 @@ Controls, at ``P_CTRL + A_*`` (``_shared``; ``Synth`` documents units and ranges
     38 osc3_wave, 39 osc3_level, 40 osc3_detune, 41 osc3_track, 42 osc1_octave,
     43 osc2_octave, 44 osc3_octave, 45 sync, 46 osc2_to_osc1, 47 osc2_to_pwm,
     48 osc2_to_cutoff, 49 filter_env_to_osc1, 50 filter_env_to_pwm, 51 osc3_to_pitch,
-    52 osc3_to_cutoff, and 59 the pitch
-    bend (semitones; ``Synth.play`` writes it)
+    52 osc3_to_cutoff, 53 unison, 54 unison_detune, 55 unison_spread, 56 tolerance,
+    57 highpass (0: off), 58 amp_source, and 59 the pitch bend (semitones; ``Synth.play``
+    writes it)
 
-State slots, from ``V_STATE`` (112 of the 128):
+State slots, from ``V_STATE`` (120 of the 128):
 
     | Slots  | Holds                                                             |
     |--------|-------------------------------------------------------------------|
@@ -247,6 +257,9 @@ State slots, from ``V_STATE`` (112 of the 128):
     |106..109| sync: osc1's two delayed 8x samples, then the reset's corrections |
     |        | still owed to the next two                                        |
     | 110    | whether the last chunk synced (off to on restarts 106..109)       |
+    |111..114| unison: group size, copy number, place in the group, glided pan   |
+    |115..117| tolerance offsets: pitch, cutoff, envelope times                  |
+    | 118    | the pre-filter high-pass's integrator                             |
     | 119    | glided pitch bend, semitones                                      |
 
 The voice stops (``V_ACTIVE`` 0) when its release is below ``SILENT`` (-90 dBFS at
@@ -261,6 +274,7 @@ from numba.np.numpy_support import carray
 from kiln.sound._atomics import fence  # first: importing it clears a stale Numba cache
 from kiln.sound._fntable import call, float32_at
 from kiln.sound._shared import (
+    A_AMP_SOURCE,
     A_ATTACK,
     A_BEND,
     A_CUTOFF,
@@ -277,6 +291,7 @@ from kiln.sound._shared import (
     A_FILTER_SUSTAIN,
     A_FILTER_TYPE,
     A_GLIDE,
+    A_HIGHPASS,
     A_KEYTRACK,
     A_LFO_RATE,
     A_LFO_SHAPE,
@@ -525,6 +540,7 @@ S_UNI_IDX = 112  # its copy number (0 leads the group),
 S_UNI_POS = 113  # and its place in it, -1 to 1 (its share of the detune and the spread)
 S_PAN = 114  # its glided stereo position (unison_spread * S_UNI_POS)
 S_TOL = 115  # tolerance offsets: pitch (octaves), cutoff (octaves), envelope times (log2)
+S_HPF = 118  # the pre-filter high-pass's integrator
 S_BEND = 119  # the glided pitch bend, semitones (past every classic-synth slot)
 S_END = 120
 FILTER_SLOTS = 6
@@ -565,7 +581,12 @@ MODS = (
     A_OSC3_TO_PITCH,
     A_OSC3_TO_CUTOFF,
 )
-LADDER = 3  # filter_type 3; 0 to 2 are the SVF outputs (dsp.filter.LOWPASS ...)
+LADDER = 3  # filter_type 3; 0 to 2 and 4 are the SVF outputs (dsp.filter.LOWPASS ...)
+LP24 = 5  # filter_type 5: the OTA cascade (dsp.filter.ota_lowpass)
+# amp_source: what drives the VCA.
+AMP_FILTER = 1  # the filter ADSR (the Juno's shared envelope)
+AMP_GATE = 2  # the gate, opening and closing over GATE_S (organ-style)
+GATE_S = 0.005
 OVERSAMPLE = 8  # oscillators and drive; the filters and VCA run at 4x
 DRIVE_BASE = 0.5  # drive gain at drive 0
 DRIVE_DB = 30.0  # extra drive gain at drive 1
@@ -626,6 +647,9 @@ SAMPLE_COST = 0.1
 W_OSC3 = 0.15  # osc3 sounding or modulating
 W_MODDED = 0.15  # the modulated 8x loop: sync, or any audio-rate route
 W_FM = 0.2  # exponential FM: osc2_to_osc1, osc3_to_pitch
+# filter_type "lp24": 98.4 against the ladder's 89.1 (1.10; 2026-10-18, load 7 to 8, min
+# of 10 rounds). The notch, highpass and amp_source cost nothing measurable (within 1%).
+W_LP24 = 0.1
 W_ROUTES = 0.32  # pulse-width and cutoff routes (per-sample widths, a cutoff per 4x sample)
 # Tolerance at 1: each voice row's fixed offsets reach these (uniform, either way).
 TOL_CENTS = 10.0
@@ -801,6 +825,24 @@ def _render_analog(block, v, n, sr, k_glide, t0):
     fa_c = block[cf + 4]
     fd_c = block[cf + 5]
     fr_c = block[cf + 6]
+    amp_source = int(block[c + A_AMP_SOURCE])
+    if amp_source == AMP_FILTER:  # the amp follows the filter ADSR, exactly
+        a_c = fa_c
+        d_c = fd_c
+        sus = fsus
+        r_c = fr_c
+    elif amp_source == AMP_GATE:  # on and off, with no click
+        a_c = env.rc_coef(GATE_S, sr, env.ATTACK_RATIO)
+        d_c = a_c
+        sus = 1.0
+        r_c = env.rc_coef(GATE_S, sr, env.RELEASE_RATIO)
+    hp_hz = block[c + A_HIGHPASS]
+    use_hp = hp_hz > 0.0  # off (0) skips it whole
+    g_hp = 0.0
+    if use_hp:
+        g_hp = flt.prewarp(hp_hz, sr4)
+    else:
+        block[s + S_HPF] = 0.0  # nothing stale when it comes on
     drift_a = block[cf + 7]
     drift_scale = block[cf + 8]
     dc_pole = block[cf + 9]
@@ -1150,11 +1192,15 @@ def _render_analog(block, v, n, sr, k_glide, t0):
             x = flt.halfband_down(
                 block, s + S_UP8, x0, x, flt.HALFBAND_4X_EVEN, flt.HALFBAND_4X_ODD
             )
+            if use_hp:
+                x = flt.highpass(block, s + S_HPF, x, g_hp)
             x += NOISE_FLOOR * hiss
             if ftype == LADDER:
                 y = LADDER_OUT * flt.ladder(
                     block, s + S_FILT, x / LADDER_OUT, gh, flt.LADDER_K_MAX * res
                 )
+            elif ftype == LP24:
+                y = flt.ota_lowpass(block, s + S_FILT, x, gh, flt.LADDER_K_MAX * res)
             else:
                 y = flt.svf(block, s + S_FILT, x, gh, flt.svf_damping(res), ftype)
             y = flt.knee_adaa(block, s + S_VCA, y * gain_out * amp, VCA_KNEE, VCA_LEVEL)
@@ -1227,6 +1273,7 @@ def _render_analog(block, v, n, sr, k_glide, t0):
     flt.flush(block, s + S_DRIFT3, 1)
     flt.flush(block, s + S_PINK, 7)
     flt.flush(block, s + S_FILT, FILTER_SLOTS)
+    flt.flush(block, s + S_HPF, 1)
     flt.flush(block, s + S_DEC, S_SHAPE - S_DEC)  # the three half-bands
     flt.flush(block, s + S_DC, 2)
     flt.flush(block, s + S_AMP, 1)
@@ -1542,6 +1589,8 @@ def _analog_weight(block, p):
         w += W_FM
     if routes:
         w += W_ROUTES
+    if int(block[c + A_FILTER_TYPE]) == LP24:
+        w += W_LP24
     return w
 
 

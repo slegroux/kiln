@@ -639,6 +639,9 @@ A_UNISON = 53  # copies of each note, 1 to UNISON_MAX (heavy patches: UNISON_HEA
 A_UNISON_DETUNE = 54  # cents from the lowest copy to the highest
 A_UNISON_SPREAD = 55  # stereo spread of the copies, 0 to 1
 A_TOLERANCE = 56  # voice-to-voice variation, 0 to 1, drawn at each note's start
+# The filter section's extras.
+A_HIGHPASS = 57  # the pre-filter high-pass's cutoff, Hz; 0: off (Synth's None)
+A_AMP_SOURCE = 58  # what drives the VCA: 0 the amp ADSR, 1 the filter ADSR, 2 the gate
 UNISON_MAX = 8
 UNISON_HEAVY_MAX = 4  # with osc3, sync or cross-modulation on
 

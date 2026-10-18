@@ -10,6 +10,7 @@ from kiln import _state
 from kiln.sound import _shared, effects
 from kiln.sound._bind import Bindable
 from kiln.sound._shared import (
+    A_AMP_SOURCE,
     A_ATTACK,
     A_BEND,
     A_CUTOFF,
@@ -26,6 +27,7 @@ from kiln.sound._shared import (
     A_FILTER_SUSTAIN,
     A_FILTER_TYPE,
     A_GLIDE,
+    A_HIGHPASS,
     A_KEYTRACK,
     A_LFO_RATE,
     A_LFO_SHAPE,
@@ -113,7 +115,8 @@ MAX_AHEAD_S = 10.0  # how far ahead of the stream clock an event may be schedule
 # Synth's named options, in the kernel's numbering (dsp.osc, dsp.filter, dsp.lfo).
 WAVES = ("sine", "triangle", "saw", "pulse", "tri_saw", "reverse_saw")
 WAVE_MIX = 64  # dsp.osc.MIX: a mixed wave is stored as WAVE_MIX + a bitmask of its shapes
-FILTERS = ("lp", "bp", "hp", "ladder")
+FILTERS = ("lp", "bp", "hp", "ladder", "notch", "lp24")
+AMP_SOURCES = ("amp", "filter", "gate")  # _kernel's amp_source numbering
 LFO_SHAPES = ("sine", "triangle", "saw", "square", "sample_hold")
 SFX_WAVES = ("square", "saw", "sine", "noise")  # dsp.sfxr's numbering
 
@@ -136,7 +139,7 @@ class _Control:
             return self
         return float(_shared.block[_shared.param(instrument._slot, self.index)])
 
-    def __set__(self, instrument, value: float | str) -> None:
+    def __set__(self, instrument, value: float | str | None) -> None:
         instrument.control_change(self.name, value)
 
     def number(self, value) -> float:
@@ -221,6 +224,27 @@ class _Switch(_Control):
         if not isinstance(value, bool):
             raise ValueError(f"{self.name} is True or False; got {value!r}")
         return 1.0 if value else 0.0
+
+
+class _Highpass(_Control):
+    """A cutoff in Hz that can be off: reads back as None when off (stored as 0)."""
+
+    def __get__(self, instrument, owner=None) -> Any:  # the control, or its value
+        if instrument is None:
+            return self
+        value = super().__get__(instrument, owner)
+        return None if value <= 0.0 else value
+
+    def number(self, value) -> float:
+        """0 for None (off); else Hz, at least 20. Raises ValueError for NaN or below 0."""
+        if value is None:
+            return 0.0
+        if isinstance(value, bool):
+            raise ValueError(f"{self.name} is a cutoff in Hz, or None for off; got {value!r}")
+        value = super().number(value)
+        if value < 0.0:
+            raise ValueError(f"{self.name} is a cutoff in Hz, or None for off; got {value!r}")
+        return 0.0 if value == 0.0 else max(value, 20.0)
 
 
 class _Octave(_Control):
@@ -502,7 +526,7 @@ class Instrument(Bindable):
         _shared.publish()
         return event_id
 
-    def control_change(self, name: str, value: float | str) -> None:
+    def control_change(self, name: str, value: float | str | None) -> None:
         """Sets a named control; the sound glides to it over about 5 ms.
 
         Controls are named, not numbered. ``synth.control_change("cutoff", 800)`` is
@@ -584,13 +608,14 @@ class Synth(Instrument):
     such as ``"saw+pulse"``), osc2 ``detune`` cents above osc1, osc3 (off until
     ``osc3_level`` is above 0), each shifted by whole octaves (``osc1_octave``...), a
     square sub-oscillator an octave below osc1 and noise are mixed and driven into a
-    filter: a resonant 24 dB ``"ladder"`` low-pass, or a 12 dB state-variable
-    ``"lp"``, ``"bp"`` or ``"hp"``. An amp envelope shapes the loudness of each
-    note; a filter envelope moves the cutoff (and, with ``pitch_env_amount``,
-    the pitch); an LFO wobbles pitch, cutoff or pulse width. Each oscillator
-    drifts slightly, as analog ones do. Osc1 can be hard-synced to osc2 (``sync``),
-    and osc2, osc3 and the filter envelope can modulate pitch, pulse width and
-    cutoff at audio rate (``osc2_to_osc1``... ``osc3_to_cutoff``: a Prophet-5's
+    filter: a resonant 24 dB ``"ladder"`` or ``"lp24"`` low-pass, or a 12 dB
+    state-variable ``"lp"``, ``"bp"``, ``"hp"`` or ``"notch"``, after an optional
+    ``highpass``. An amp envelope (or, with ``amp_source``, the filter envelope or the
+    gate) shapes the loudness of each note; a filter envelope moves the cutoff (and,
+    with ``pitch_env_amount``, the pitch); an LFO wobbles pitch, cutoff or pulse width.
+    Each oscillator drifts slightly, as analog ones do. Osc1 can be hard-synced to osc2
+    (``sync``), and osc2, osc3 and the filter envelope can modulate pitch, pulse width
+    and cutoff at audio rate (``osc2_to_osc1``... ``osc3_to_cutoff``: a Prophet-5's
     Poly-Mod, a Minimoog's modulation mix).
 
         synth = kiln.Synth()
@@ -639,10 +664,19 @@ class Synth(Instrument):
         sub_level: Square sub-oscillator one octave below oscillator 1, 0 to 1 (default 0).
         noise_level: Noise in the mixer, 0 to 1 (default 0).
         noise_color: "white" (default, hiss) or "pink" (rumble, -3 dB per octave).
-        filter_type: "ladder" (default; 24 dB low-pass), "lp", "bp" or "hp" (12 dB).
+        filter_type: "ladder" (default; the Minimoog's 24 dB low-pass, saturating at
+            its input), "lp24" (the 24 dB low-pass of the Prophet-5 and Juno-60, OTA
+            cascades: the same slope, clean at the input, its resonance limited instead),
+            or the 12 dB state-variable "lp", "bp", "hp" or "notch" (the Oberheim SEM's
+            and OB-Xa's modes). Changing it clears the filter's memory.
+        highpass: A one-pole (6 dB per octave) high-pass before the filter, cutoff in
+            Hz, 20 to 20000, or None (default: off, and it costs nothing), as the
+            Juno-60's HPF thins the bass out. 0 also turns it off. Applies at the next
+            buffer, without gliding.
         cutoff: Filter cutoff, Hz, 20 to 20000 (default 2000).
-        resonance: Emphasis at the cutoff, 0 to 1 (default 0). The ladder
-            whistles on its own (self-oscillates) above about 0.95.
+        resonance: Emphasis at the cutoff, 0 to 1 (default 0). The ladder and
+            "lp24" whistle on their own (self-oscillate) above about 0.95: at resonance 1,
+            a sine at the cutoff, about -22 dBFS at the default volume for both.
         keytrack: How much the cutoff follows the note, 0 to 1 (default 0; at 1 a note
             an octave up gets a cutoff an octave up, around middle C).
         drive: Filter input level, 0 to 1 (default 0.2): from warm to fuzzy.
@@ -651,6 +685,12 @@ class Synth(Instrument):
         sustain: Amp level while the note is held, 0 to 1 (default 1). At 0 the
             voice frees itself once it falls silent, so a later `note_off` does nothing.
         release: Amp envelope release after ``note_off``, seconds, 0 to 20 (default 0.15).
+        amp_source: What shapes the loudness (default "amp": the amp envelope above).
+            "filter": the filter envelope's attack, decay, sustain and release, so the
+            amp and the cutoff move together (the Juno-60's shared envelope); the amp
+            envelope's settings are then unused. "gate": full level while the note is
+            held, opening and closing over 5 ms so it never clicks (an organ). Applies
+            at the next buffer.
         filter_attack: Filter envelope attack, seconds, 0 to 20 (default 0.005).
         filter_decay: Filter envelope decay, seconds, 0 to 20 (default 0.4).
         filter_sustain: Filter envelope sustain level, 0 to 1 (default 0.3).
@@ -739,6 +779,7 @@ class Synth(Instrument):
     noise_level = _Control(P_CTRL + A_NOISE_LEVEL, 0.0, 0.0, 1.0, "Noise level.")
     noise_color = _Choice(P_CTRL + A_NOISE_COLOR, ("white", "pink"), "white", "Noise color.")
     filter_type = _Choice(P_CTRL + A_FILTER_TYPE, FILTERS, "ladder", "Filter type.")
+    highpass = _Highpass(P_CTRL + A_HIGHPASS, 0.0, 0.0, 20000.0, "Pre-filter high-pass, Hz.")
     cutoff = _Control(P_CTRL + A_CUTOFF, 2000.0, 20.0, 20000.0, "Filter cutoff, Hz.")
     resonance = _Control(P_CTRL + A_RESONANCE, 0.0, 0.0, 1.0, "Filter resonance.")
     keytrack = _Control(P_CTRL + A_KEYTRACK, 0.0, 0.0, 1.0, "Cutoff follows the note.")
@@ -747,6 +788,7 @@ class Synth(Instrument):
     decay = _Control(P_CTRL + A_DECAY, 0.3, 0.0, 20.0, "Amp decay, seconds.")
     sustain = _Control(P_CTRL + A_SUSTAIN, 1.0, 0.0, 1.0, "Amp sustain level.")
     release = _Control(P_CTRL + A_RELEASE, 0.15, 0.0, 20.0, "Amp release, seconds.")
+    amp_source = _Choice(P_CTRL + A_AMP_SOURCE, AMP_SOURCES, "amp", "What shapes the loudness.")
     filter_attack = _Control(P_CTRL + A_FILTER_ATTACK, 0.005, 0.0, 20.0, "Filter attack, seconds.")
     filter_decay = _Control(P_CTRL + A_FILTER_DECAY, 0.4, 0.0, 20.0, "Filter decay, seconds.")
     filter_sustain = _Control(P_CTRL + A_FILTER_SUSTAIN, 0.3, 0.0, 1.0, "Filter sustain level.")

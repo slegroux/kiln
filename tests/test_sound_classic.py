@@ -1257,3 +1257,282 @@ def test_tolerance_hands_repeated_notes_different_voice_cards():
     assert len(set(cards)) == 4
     del s
     _reset(collect=True)
+
+
+# --- Filters: notch, lp24, the pre-filter high-pass; amp_source -------------------------
+
+FILTER_SR = 4 * SR  # the voice runs its filters at 4x
+
+
+@njit(cache=True)
+def _filter_run(kind, x, g, p):
+    """``x`` through one filter: 0 the SVF's notch (damping p), 1 lp24 (feedback p),
+    2 the high-pass, 3 the ladder as the voice runs it (feedback p)."""
+    st = np.zeros(8)
+    y = np.empty_like(x)
+    for i in range(len(x)):
+        if kind == 0:
+            y[i] = flt.svf(st, 0, x[i], g, p, flt.NOTCH)
+        elif kind == 1:
+            y[i] = flt.ota_lowpass(st, 0, x[i], g, p)
+        elif kind == 2:
+            y[i] = flt.highpass(st, 0, x[i], g)
+        else:
+            y[i] = 2.0 * flt.ladder(st, 0, x[i] / 2.0, g, p)
+    return y
+
+
+def _analytic(kind: int, s: np.ndarray, p: float) -> np.ndarray:
+    if kind == 0:
+        return (s * s + 1) / (s * s + 2 * p * s + 1)
+    if kind == 1:
+        return (1 + p / 2) / ((1 + s) ** 4 + p)
+    return s / (s + 1)
+
+
+@pytest.mark.parametrize(
+    ("kind", "res"),
+    [(0, 0.0), (0, 0.5), (0, 0.9), (1, 0.0), (1, 0.5), (1, 0.9), (2, 0.0)],
+    ids=["notch-0", "notch-.5", "notch-.9", "lp24-0", "lp24-.5", "lp24-.9", "highpass"],
+)
+@pytest.mark.parametrize("cutoff", [100.0, 1000.0, 8000.0])
+def test_filter_magnitude_matches_its_analytic_curve(kind, res, cutoff):
+    # A small impulse (the limiters stay out of it), against the analog prototype through
+    # the prewarped bilinear transform, to 0.4 of Nyquist; deep nulls (< -40 dB) excluded.
+    p = flt.svf_damping(res) if kind == 0 else flt.LADDER_K_MAX * res
+    g = flt.prewarp(cutoff, FILTER_SR)
+    n = 1 << 17
+    impulse = np.zeros(n)
+    impulse[0] = 1e-4
+    response = np.abs(np.fft.rfft(_filter_run(kind, impulse, g, p))) / 1e-4
+    measured = 20 * np.log10(response + 1e-300)
+    f = np.fft.rfftfreq(n, 1 / FILTER_SR)
+    s = 1j * np.tan(np.pi * f / FILTER_SR) / g
+    expected = 20 * np.log10(np.abs(_analytic(kind, s, p)) + 1e-300)
+    band = (f > 10.0) & (f <= 0.4 * FILTER_SR / 2) & (expected > -40.0)
+    error = np.abs(measured - expected)[band].max()
+    print(f"\n  kind {kind}, resonance {res}, {cutoff:.0f} Hz: max error {error:.2e} dB")
+    assert error < 1.0
+
+
+def _cross_db(ref: np.ndarray, out: np.ndarray, f: np.ndarray, seg: int = 4096) -> np.ndarray:
+    """|H| in dB of ``out`` against ``ref`` (Welch cross-spectrum), at bins ``f`` Hz."""
+    win = np.hanning(seg)
+    sxy = np.zeros(seg // 2 + 1, complex)
+    sxx = np.zeros(seg // 2 + 1)
+    for i in range(0, len(ref) - seg, seg // 2):
+        a = np.fft.rfft(ref[i : i + seg] * win)
+        b = np.fft.rfft(out[i : i + seg] * win)
+        sxy += np.conj(a) * b
+        sxx += np.abs(a) ** 2
+    h = 20 * np.log10(np.abs(sxy) / sxx)
+    return np.interp(f, np.fft.rfftfreq(seg, 1 / SR), h)
+
+
+def _noise_voice(**controls) -> np.ndarray:
+    """Quiet white noise through the voice from sample 0 (the same noise every time)."""
+    _reset(collect=True)
+    s = kiln.Synth()
+    s.osc1_level = s.osc2_level = 0.0
+    s.noise_level, s.drive, s.attack, s.drift = 0.1, 0.0, 0.0, 0.0
+    for name, value in controls.items():
+        setattr(s, name, value)
+    s.note_on(220.0)
+    x = render(2.0)[SR // 10 :, 0].astype(np.float64)
+    s.note_off()
+    del s
+    _reset(collect=True)
+    return x
+
+
+@pytest.mark.parametrize("name", ["highpass", "notch", "lp24"])
+def test_filter_through_the_voice_matches_its_analytic_curve(name):
+    # The same noise through the voice twice, the filter under test against a reference;
+    # their ratio cancels the rest of the voice (drive, VCA, decimators), to 0.4 Nyquist.
+    f = np.linspace(50.0, 0.4 * SR / 2, 200)
+    s = 1j * np.tan(np.pi * f / FILTER_SR)
+    if name == "highpass":
+        ref = _noise_voice(filter_type="lp", cutoff=20000.0)
+        out = _noise_voice(filter_type="lp", cutoff=20000.0, highpass=500.0)
+        expected = _analytic(2, s / flt.prewarp(500.0, FILTER_SR), 0.0)
+    else:
+        ref = _noise_voice(filter_type="hp", cutoff=20.0)  # flat but for a 20 Hz corner
+        out = _noise_voice(filter_type=name, cutoff=2000.0, resonance=0.5)
+        hp = s / flt.prewarp(20.0, FILTER_SR)
+        ref_h = hp * hp / (hp * hp + 2 * flt.svf_damping(0.0) * hp + 1)
+        sn = s / flt.prewarp(2000.0, FILTER_SR)
+        if name == "notch":
+            h = _analytic(0, sn, flt.svf_damping(0.5))
+        else:
+            h = _analytic(1, sn, flt.LADDER_K_MAX * 0.5)
+        expected = h / ref_h
+    expected_db = 20 * np.log10(np.abs(expected))
+    measured = _cross_db(ref, out, f)
+    band = expected_db > -30.0
+    error = np.abs(measured - expected_db)[band].max()
+    print(f"\n  {name} through the voice: max error {error:.3f} dB")
+    assert error < 1.0
+
+
+def _singing(filter_type: str, resonance: float) -> np.ndarray:
+    _reset(collect=True)
+    s = kiln.Synth()
+    s.osc1_level = s.osc2_level = 0.0  # only the voice's hiss
+    s.filter_type, s.cutoff, s.resonance, s.attack = filter_type, 1000.0, resonance, 0.0
+    s.note_on(220.0)
+    render(1.0)  # the oscillation builds up from the hiss
+    x = render(1.0)[:, 0].astype(np.float64)
+    s.note_off()
+    del s
+    _reset(collect=True)
+    return x
+
+
+def test_lp24_self_oscillates_above_095_as_a_bounded_sine():
+    # lp24 sings at its cutoff above k = 4 (resonance 0.952), as the ladder does; below,
+    # it rings and dies back to the hiss. Its limiter sets the level.
+    quiet = _singing("lp24", 0.9)
+    sings = _singing("lp24", 1.0)
+    ladder = _singing("ladder", 1.0)
+    peak_db = 20 * np.log10(np.abs(sings).max())
+    ladder_db = 20 * np.log10(np.abs(ladder).max())
+    print(
+        f"\n  lp24 at resonance 1: {_peak_hz(sings):.1f} Hz, peak {peak_db:.1f} dBFS"
+        f" (ladder {ladder_db:.1f}); at 0.9 peak {20 * np.log10(np.abs(quiet).max()):.1f}"
+    )
+    assert np.abs(quiet).max() < 1e-3
+    assert _peak_hz(sings) == pytest.approx(1000.0, rel=0.03)
+    assert abs(peak_db - ladder_db) < 3.0
+    # A sine: little but the fundamental (no square-ish clipping).
+    power = np.abs(np.fft.rfft(sings * np.hanning(len(sings)))) ** 2
+    i = int(round(_peak_hz(sings) * len(sings) / SR))
+    assert power[i - 3 : i + 4].sum() > 0.97 * power.sum()
+
+
+def test_lp24_keeps_loud_input_unclipped_where_the_ladder_saturates():
+    # A full-scale 200 Hz sine, well below the cutoff, resonance 0: lp24 passes it clean,
+    # the ladder's input tanh bends it.
+    x = np.sin(2 * np.pi * 200.0 * np.arange(FILTER_SR // 10) / FILTER_SR)
+    g = flt.prewarp(4000.0, FILTER_SR)
+    tail = slice(-FILTER_SR // 20, None)
+
+    def thd(y):
+        power = np.abs(np.fft.rfft(y[tail] * np.hanning(len(y[tail])))) ** 2
+        i = int(round(200.0 * len(y[tail]) / FILTER_SR))
+        return 1.0 - power[i - 3 : i + 4].sum() / power.sum()
+
+    assert thd(_filter_run(1, x, g, 0.0)) < 1e-6
+    assert thd(_filter_run(3, x, g, 0.0)) > 1e-4
+
+
+def test_highpass_none_and_amp_source_amp_leave_the_sound_bit_exact():
+    # The plain-saws golden's patch, with the new controls written at their defaults.
+    expected = np.load(GOLDENS / "plain_saws_ladder.npy")
+    _reset(collect=True)
+    synth = kiln.Synth()
+    synth.highpass, synth.amp_source = None, "amp"
+    synth.cutoff, synth.resonance = 1500.0, 0.3
+    synth.note_on(110.0)
+    synth.note_on(164.8, 0.7)
+    head = render(0.3)
+    synth.note_off()
+    audio = np.concatenate([head, render(0.1)])
+    del synth
+    _reset(collect=True)
+    actual = np.ascontiguousarray(audio[::GOLDEN_STRIDE, 0], dtype=np.float32)
+    assert np.abs(actual - expected).max() <= GOLDEN_TOLERANCE
+
+
+def test_filter_controls_read_back_and_validate():
+    s = kiln.Synth()
+    assert s.highpass is None and s.amp_source == "amp"
+    s.highpass = 300.0
+    assert s.highpass == 300.0
+    s.highpass = 5.0
+    assert s.highpass == 20.0  # clamped up to 20 Hz
+    s.highpass = 0
+    assert s.highpass is None
+    for bad in (-1.0, True, float("nan")):
+        with pytest.raises(ValueError):
+            s.highpass = bad
+    for name in ("notch", "lp24"):
+        s.filter_type = name
+        assert s.filter_type == name
+    with pytest.raises(ValueError, match="amp, filter, gate"):
+        s.amp_source = "env"
+
+
+ENV = {"attack": 0.05, "decay": 0.1, "sustain": 0.4, "release": 0.1}
+
+
+def _amp_render(freq: float = 55.0, **controls) -> np.ndarray:
+    _reset(collect=True)
+    s = kiln.Synth()
+    s.osc1_wave, s.osc2_level, s.drift = "sine", 0.0, 0.0
+    s.filter_type, s.cutoff, s.drive = "lp", 20000.0, 0.0
+    for name, value in controls.items():
+        setattr(s, name, value)
+    s.note_on(freq)
+    head = render(0.4)
+    s.note_off()
+    x = np.concatenate([head, render(0.2)])[:, 0].astype(np.float64)
+    del s
+    _reset(collect=True)
+    return x
+
+
+def test_amp_source_filter_runs_the_amp_on_the_filter_envelope():
+    # The amp follows the filter ADSR exactly: the same render as the amp ADSR set to it,
+    # and nothing like the amp ADSR's own settings.
+    filt = {f"filter_{k}": v for k, v in ENV.items()}
+    shared = _amp_render(amp_source="filter", attack=1.0, sustain=1.0, **filt)
+    copied = _amp_render(**ENV, **filt)
+    own = _amp_render(attack=1.0, sustain=1.0, **filt)
+    assert np.array_equal(shared, copied)
+    assert np.abs(shared - own).max() > 0.01
+    # Its shape: the peak at the attack's end, sustain at 0.4 of it, silent after release.
+    period = int(SR / 55.0)
+    level = np.array([np.abs(shared[i : i + period]).max() for i in range(0, len(shared), period)])
+    peak = level.max()
+    t_peak = np.argmax(level) * period / SR
+    held = level[int(0.3 * SR / period)]
+    print(f"\n  peak at {t_peak * 1000:.0f} ms, sustain {held / peak:.3f} of it")
+    assert 0.03 < t_peak < 0.08
+    assert held / peak == pytest.approx(0.4, abs=0.03)
+    assert np.abs(shared[-SR // 20 :]).max() < 1e-3 * peak
+
+
+def test_amp_source_gate_holds_flat_and_never_clicks():
+    # Full level while held, whatever the amp ADSR says, reached within GATE_S; the
+    # largest step from one sample to the next stays near the sine's own (2 pi f / sr of
+    # its peak: 0.029 at 220 Hz), where instant amp edges jump.
+    x = _amp_render(220.0, amp_source="gate", attack=1.0, decay=0.05, sustain=0.1, release=2.0)
+    hard = _amp_render(220.0, attack=0.0, release=0.0)
+    period = int(SR / 220.0) + 1
+    held = x[int(0.02 * SR) : int(0.4 * SR)]
+    level = np.array(
+        [np.abs(held[i : i + period]).max() for i in range(0, len(held) - period, period)]
+    )
+    peak = level.max()
+    step = np.abs(np.diff(x)).max() / peak
+    hard_step = np.abs(np.diff(hard)).max() / np.abs(hard).max()
+    print(
+        f"\n  gate: held {level.min() / peak:.4f}..1; max step {step:.4f} (hard: {hard_step:.4f})"
+    )
+    assert level.min() > 0.995 * peak
+    assert np.abs(x[: int(0.01 * SR)]).max() > 0.95 * peak  # open within 10 ms
+    assert step < 0.05
+    assert hard_step > 2 * step
+    assert np.abs(x[int(0.43 * SR) :]).max() < 1e-3 * peak  # closed after GATE_S, not 2 s
+
+
+def test_lp24_costs_its_budget_weight():
+    from kiln.sound import _kernel, _shared
+
+    s = kiln.Synth()
+    p = _shared.PARAM_OFF + s._slot * _shared.PARAM_W
+    assert _kernel._analog_weight(_shared.block, p) == 1.0
+    s.filter_type = "lp24"
+    assert _kernel._analog_weight(_shared.block, p) == pytest.approx(1.0 + _kernel.W_LP24)
+    s.filter_type, s.highpass, s.amp_source = "notch", 300.0, "gate"
+    assert _kernel._analog_weight(_shared.block, p) == 1.0
