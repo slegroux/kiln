@@ -9,7 +9,7 @@ import pytest
 from conftest import raises_bad_type
 
 import kiln
-from kiln import agents
+from kiln import _state, agents
 from kiln.testing import render_frames
 
 # Fields over the world.
@@ -1046,7 +1046,7 @@ def test_a_colour_field_scale_must_be_above_0():
             paint.draw(scale=scale)
 
 
-def test_successive_draws_upload_into_two_images_in_turn(monkeypatch):
+def test_successive_draws_upload_into_one_image(monkeypatch):
     from kiln.graphics.image import Image
 
     drawn = []  # (image, its pixels) at each draw, without a window
@@ -1059,27 +1059,73 @@ def test_successive_draws_upload_into_two_images_in_turn(monkeypatch):
             field.values[:] = k
             field.draw()
         images = [image for image, _ in drawn]
-        assert images[0] is images[2] and images[1] is images[3] and images[0] is not images[1]
+        assert all(image is images[0] for image in images)
         levels = [int(pixels[0, 0, -1 if channels == 1 else 0]) for _, pixels in drawn]
         assert levels == sorted(levels) and len(set(levels)) == 4  # each its frame's cells
 
 
 @pytest.mark.gpu
+def test_a_field_drawn_every_frame_holds_one_image_and_its_spares():
+    from kiln.graphics.texture import _SPARES
+
+    held, created = [], []
+
+    class Scene(kiln.App):
+        def setup(self):
+            self.paint = agents.Field((8, 8), (64.0, 64.0))
+
+        def draw(self):
+            self.paint.values[:] += 0.1
+            self.paint.draw()
+            held.append(1 + len(self.paint._image._texture._spares))
+            created.append(_state.renderer.textures.created)
+
+    render_frames(Scene(), frames=10, size=(64, 64))
+    assert held[-1] == 1 + _SPARES
+    assert created[-1] == 1 + _SPARES  # no other image: a second Image would add three
+
+
+@pytest.mark.gpu
+def test_two_draws_of_a_field_in_one_frame_keep_each_its_own_contents():
+    class Scene(kiln.App):
+        def setup(self):
+            self.grey = agents.Field((8, 8), (16.0, 16.0))
+            self.light = agents.Field((8, 8), (16.0, 16.0), channels=3)
+
+        def draw(self):
+            kiln.background(0)
+            self.grey.values[:] = 2.0
+            self.grey.draw(0, 0, scale=8)
+            self.grey.values[:] = 6.0
+            self.grey.draw(16, 0, scale=8)
+            self.light.values[:] = 0.2
+            self.light.draw(32, 0)
+            self.light.values[:] = 1.0
+            self.light.draw(48, 0)
+
+    pixels = render_frames(Scene(), frames=6, size=(64, 16))
+    assert [int(pixels[8, x, 0]) for x in (8, 24)] == [64, 191]
+    assert [int(pixels[8, x, 0]) for x in (40, 56)] == [
+        round(255 * (1 - math.exp(-amount))) for amount in (0.2, 1.0)
+    ]
+
+
+@pytest.mark.gpu
 @pytest.mark.perf
-def test_a_field_drawn_every_frame_does_not_wait_for_the_gpu_as_one_texture_does():
+@pytest.mark.gpu_heavy
+@pytest.mark.slow
+def test_a_field_drawn_every_frame_does_not_wait_for_the_gpu_unlike_one_without_rotation(
+    monkeypatch,
+):
     """The paint is drawn first, as a background, then a heavy draw on top, at 60 fps. Once
-    more with a single texture as the control: uploading into the texture the GPU is still
-    drawing from waits for that work. Skipped where the control doesn't wait (a GPU that
-    finishes the heavy draw well within a frame)."""
+    more with the texture rotation off as the control: uploading into the texture the GPU is
+    still drawing from waits for that work. Skipped where the control doesn't wait (a GPU
+    that finishes the heavy draw well within a frame)."""
+    from kiln.graphics import texture as texture_module
 
     class Heavy(kiln.App):
-        def __init__(self, one_texture):
-            self.one_texture = one_texture
-
         def setup(self):
             self.paint = agents.Field((320, 100), (1280.0, 800.0), channels=3)
-            if self.one_texture:
-                self.paint._images = [kiln.Image()] * 2
             self.discs = np.random.default_rng(13).uniform(0, [1280, 800], (3000, 2))
             self.took, self.frames, self.last = [], [], None
 
@@ -1098,14 +1144,19 @@ def test_a_field_drawn_every_frame_does_not_wait_for_the_gpu_as_one_texture_does
                 kiln.circle(x, y, 200)
 
     took, frame = {}, {}
-    for one in (True, False):
-        scene = Heavy(one)
-        render_frames(scene, frames=180, size=(1280, 800), fps=60)
-        took[one] = np.median(scene.took[30:]) * 1e3
-        frame[one] = np.median(scene.frames[30:]) * 1e3
-    print(f"\nfield draw median: one texture {took[True]:.2f} ms, two {took[False]:.2f} ms")
+    for off in (True, False):
+        scene = Heavy()
+        with monkeypatch.context() as patch:
+            if off:
+                patch.setattr(texture_module, "_DRAWN_FRAMES", -1)  # no rotation
+            render_frames(scene, frames=180, size=(1280, 800), fps=60)
+        took[off] = np.median(scene.took[30:]) * 1e3
+        frame[off] = np.median(scene.frames[30:]) * 1e3
+    print(f"\nfield draw median: rotation off {took[True]:.2f} ms, rotating {took[False]:.2f} ms")
     if took[True] < 5.0:
-        pytest.skip(f"one texture waited only {took[True]:.2f} ms here: nothing to compare")
+        pytest.skip(
+            f"with the rotation off it waited only {took[True]:.2f} ms here: nothing to compare"
+        )
     if frame[False] > 1.05 * 1000 / 60:  # the GPU is over a frame behind: both must wait
         pytest.skip(f"frames took {frame[False]:.1f} ms here: the heavy draw is too heavy")
     assert took[False] < took[True] / 4

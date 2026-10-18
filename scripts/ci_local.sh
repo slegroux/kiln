@@ -24,8 +24,12 @@
 #   scripts/ci_local.sh                  # check HEAD
 #   scripts/ci_local.sh 1a2b3c4          # check another commit
 #   scripts/ci_local.sh --full           # also the gpu, audio and slow tests: the one
-#                                        # full-suite run a PR needs (KILN_BACKGROUND=1)
-#   scripts/ci_local.sh --all            # the slow agent-class tests even if no agent code changed
+#                                        # full-suite run a PR needs (KILN_BACKGROUND=1). The
+#                                        # costly `gpu_heavy` tests run only when the commit
+#                                        # changes graphics paths against main; otherwise the
+#                                        # gpu smoke set (gpu and not gpu_heavy) stands in
+#   scripts/ci_local.sh --all            # the slow agent-class tests and the gpu_heavy tests
+#                                        # even if no agent or graphics code changed
 #   scripts/ci_local.sh --post           # and record the result on GitHub as the `local-ci`
 #                                        # status of the commit, which `gh pr checks` shows
 #   scripts/ci_local.sh --skip-docs      # leave out the docs step
@@ -238,7 +242,17 @@ if (( full )); then
   export UV_PYTHON=3.13 UV_PROJECT_ENVIRONMENT="$work/.venv-full" \
     NUMBA_CACHE_DIR="${KILN_CI_LOGS:-$HOME/.cache/kiln-ci}/numba-3.13"
   step full-install uv sync --locked --all-extras --group docs
-  step full-gpu-slow env KILN_BACKGROUND=1 KILN_TEST_TAILS=1 uv run --no-sync pytest -q -m "(gpu or slow) and not audio" --durations=40
+  # The gpu_heavy tests (every-example renders, doc still frames, texture churn) cost most of
+  # the gpu minutes: they run when the commit touches graphics code, as agents-slow does for agents.
+  base=$(git merge-base "$sha" origin/main 2>/dev/null || print "$sha")
+  gpu_mark="(gpu or slow) and not audio"
+  if (( all )) || git diff --name-only "$base" "$sha" | grep -qE '^(src/kiln/graphics/|src/kiln/gui/|src/kiln/_window\.py|src/kiln/video\.py|tests/test_image\.py|tests/test_examples\.py|examples/|tests/conftest\.py|pyproject\.toml|uv\.lock)|\.(glsl|vert|frag)$'; then
+    print "run   gpu-heavy"
+  else
+    gpu_mark+=" and not gpu_heavy"
+    print "skip  gpu-heavy (no graphics changes against main; --all runs it)"
+  fi
+  step full-gpu-slow env KILN_BACKGROUND=1 KILN_TEST_TAILS=1 uv run --no-sync pytest -q -m "$gpu_mark" --durations=40
   step full-audio env KILN_BACKGROUND=1 uv run --no-sync pytest -q -m audio --durations=15
 fi
 

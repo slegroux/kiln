@@ -48,6 +48,9 @@ minds = [
 video = [
     "av>=18,<20",
 ]
+midi = [
+    "python-rtmidi>=1.5.8",
+]
 
 [dependency-groups]
 dev = [
@@ -117,10 +120,12 @@ markers = [
     "slow: long churn, leak and randomized tests; deselect while iterating with -m \"not slow\". CI skips them, except the agent-class ones (ci-agents-slow.yml)",
     "perf: timing-sensitive regression guards; run by default, deselect with -m 'not perf'",
     "gpu: needs an OpenGL context (a display and GPU); CI deselects with -m 'not gpu'",
+    "gpu_heavy: the costly gpu tests (every-example renders, doc still frames, texture churn); with gpu, so -m \"gpu and not gpu_heavy\" is the smoke set. scripts/ci_local.sh --full runs them only when graphics code changed",
     "sim: long seeded simulation runs (10k-20k steps); skipped unless asked for: uv run pytest -m sim",
     "kiln_messages: asserts Kiln's own error messages for a wrong type, reached only unchecked (KILN_TYPECHECK=0, where beartype doesn't answer first); the local CI's 3.11 step runs just these",
     "audio: needs an audio output device; CI deselects with -m 'not audio'",
     "network: calls a real model (the minds extra and a Claude login); skipped unless asked for: uv run pytest -m network",
+    "midi: opens real MIDI ports (the midi extra and macOS CoreMIDI virtual ports); skipped unless asked for: uv run --extra midi pytest -m midi",
     "camera: opens a real camera (the video extra, a device and macOS camera permission); skipped unless asked for: uv run pytest -m camera",
 ]
 

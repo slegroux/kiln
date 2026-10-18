@@ -58,6 +58,8 @@ website:
       text: Sound
     - href: reference/drums.qmd
       text: Drums
+    - href: reference/midi.qmd
+      text: MIDI
     - href: reference/plucked-and-sfx.qmd
       text: Plucks and sound effects
     - href: reference/analysis.qmd

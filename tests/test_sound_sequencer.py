@@ -632,6 +632,7 @@ def test_the_sequencer_example_pulses_with_its_beat(pinned_clock):
 
 @pytest.mark.gpu
 @pytest.mark.slow
+@pytest.mark.gpu_heavy
 def test_the_sequencer_example_runs_120_frames_and_exits():
     import subprocess
     import sys

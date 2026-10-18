@@ -319,6 +319,7 @@ what was shown.
 
 import re
 import warnings
+import weakref
 from array import array
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -1124,6 +1125,9 @@ class Renderer2D:
         # The owners (Textures, Fbos, Vbos and Shaders) the pending segments use;
         # it also keeps a drawn Texture alive until its draws are rendered.
         self._used = set()
+        # The Textures holding spare images because they are uploaded while drawn (see
+        # Texture.upload), swept at each frame start to give the spares back once idle.
+        self.streaming = weakref.WeakSet()
         # Records and mesh vertices already uploaded this frame (the watermark).
         self._records_uploaded = 0
         self._mesh_uploaded = 0
@@ -1823,6 +1827,7 @@ class Renderer2D:
         used = self._used
         if texture is not None:
             used.add(texture)
+            texture._drawn = _state.frame_num  # the GPU may read it for a few frames
             texture = texture._slot
         if vbo is not None:
             used.add(vbo)
@@ -2135,6 +2140,10 @@ class Renderer2D:
         self.textures.drain()
         self.vbos.drain()
         self.pipelines.drain()
+        if self.streaming:
+            now = _state.frame_num
+            for texture in list(self.streaming):
+                texture._end_stream_if_idle(now)
         if self.current_shader is not None:
             if not self._warned_unended_shader:
                 self._warned_unended_shader = True

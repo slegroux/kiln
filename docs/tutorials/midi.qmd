@@ -1,0 +1,247 @@
+---
+title: "MIDI"
+---
+
+```{python}
+#| echo: false
+import sys
+sys.path.insert(0, "..")
+from _render import record, sound_page, wait
+sound_page("midi")
+```
+
+```{python}
+#| echo: false
+#| output: asis
+from _showcase import header
+header("midi")
+```
+
+```{python}
+#| echo: false
+# No hardware in the docs: Kiln's fake MIDI backend stands in for the ports, and
+# `fake.inject(...)` plays the controller. A real sketch needs none of this.
+from kiln._midi_fake import install
+fake = install(["Keys", "Pads"], ["IAC Driver Bus 1"])
+```
+
+Kiln talks to keyboards, controllers and other programs over MIDI: it receives notes, knobs
+and clock, plays a `Synth` from them, and sends notes, controllers and clock out, to
+Ableton Live for one. You need the midi extra, `pip install "kiln-gl[midi]"`; nothing loads
+it until you list or open a port. Values are 0 to 1 (not 0 to 127) and channels are 1 to 16.
+
+The cells below run on a fake MIDI backend, so they need no hardware; the cells that touch a
+device are shown, not run. On a Mac, `KILN_MIDI_BACKEND=fake` gives any script the same
+fake ports.
+
+## Ports
+
+`kiln.midi.inputs()` and `kiln.midi.outputs()` list the ports by name, and a port opens by
+the name or a unique part of it:
+
+```{python}
+import kiln
+from kiln import midi
+
+midi.inputs(), midi.outputs()
+```
+
+```{python}
+#| eval: false
+sfc = kiln.MidiInput("SFC-60")    # "sfc" works too, if only one port has it
+```
+
+## Messages
+
+A `MidiInput` starts listening when it opens. Every message reaches `midi_received` on the
+main thread, in order, before `update`. Its `type` says what it is (`note_on`, `note_off`,
+`control_change`, `pitch_bend`, `aftertouch`, `program_change`, `clock`, `start`, `sysex`
+...), and `channel`, `note`, `control` and `value` (0 to 1; a bend is -1 to 1) fill in what
+the type has:
+
+```{python}
+class Listen(kiln.App):
+    def setup(self):
+        self.keys = kiln.MidiInput("Keys")
+        self.seen = []
+
+    def midi_received(self, message):
+        self.seen.append((message.type, message.note or message.control, round(message.value, 2)))
+
+    def update(self):
+        if kiln.clock.frame == 0:             # the controller: a key, a knob, a bend
+            fake.inject([0x90, 60, 100])
+            fake.inject([0xB0, 74, 64])
+            fake.inject([0xE0, 0, 96])
+
+app = Listen()
+kiln.testing.render_frames(app, frames=3, size=(64, 64))
+app.seen
+```
+
+The input also keeps the latest state, like `kiln.mouse`: `keys.cc[74]` is controller 74's
+value, `keys.notes` the notes held now (`{60: 0.79}`) and `keys.bend` the pitch bend.
+
+## Play a synth
+
+`Synth.play` plays the synth from an input. The notes and the pitch bend go to the sound
+engine from the MIDI thread itself, without waiting for a frame, so a key sounds at the next
+audio buffer. Here a fake keyboard plays a chord, and the bend lifts it two semitones:
+
+```{python}
+keys = kiln.MidiInput("Keys")
+synth = kiln.Synth(polyphony=6)
+synth.play(keys)                       # channel 1; channel=None takes every channel
+
+with record():
+    for note in (57, 60, 64):          # A minor
+        fake.inject([0x90, note, 100])
+    wait(0.8)
+    fake.inject([0xE0, 127, 127])      # the wheel all the way up
+    wait(0.6)
+    for note in (57, 60, 64):
+        fake.inject([0x80, note, 0])
+    wait(0.8)
+```
+
+`bend_range` is how far a full bend goes, two semitones by default.
+
+## Knobs
+
+`Synth.map` turns a controller into a setting. The value is spread over the setting's range,
+evenly, or in octaves for `cutoff`, or on a taper for the times and `detune`, so the short
+attacks get most of the knob:
+
+```{python}
+synth.map(keys, {74: "cutoff", 71: "resonance", 73: "attack"})
+
+with record(view="spectrogram"):
+    fake.inject([0x90, 45, 100])
+    for cc in range(10, 127, 6):       # sweep the cutoff knob up
+        fake.inject([0xB0, 74, cc])
+        kiln.testing.drain_calls()     # in a sketch the frame does this
+        wait(0.05)
+    wait(0.5)
+    fake.inject([0x80, 45, 0])
+    wait(0.6)
+```
+
+No controller numbers to hand? Learn them: name a setting, then move the knob you want.
+
+```{python}
+#| eval: false
+synth.map(sfc, "cutoff")    # the next controller moved turns cutoff
+synth.map(sfc)              # or: change a setting (code or a Gui knob), then move a knob
+```
+
+The second form pairs the next setting written with the next controller moved, in either
+order, so you can touch a slider on screen and then a knob on the controller. Calling `map`
+again stops the learning.
+
+## Send MIDI out
+
+A `MidiOutput` sends notes, controllers and pitch bend to another program or an instrument.
+For Ableton Live on a Mac, enable the IAC Driver in Audio MIDI Setup and it appears as a
+port in both programs:
+
+```{python}
+#| eval: false
+out = kiln.MidiOutput("IAC Driver Bus 1")     # or kiln.MidiOutput.virtual("Kiln")
+out.note_on(60, 0.8)                          # velocity 0 to 1, channel 1
+out.control_change(1, 0.5)
+out.pitch_bend(0.25)
+out.note_off(60)
+out.all_notes_off()
+```
+
+`MidiOutput.virtual("Kiln")` makes a port of its own, which Live lists as an input. Here the
+same calls go to the fake output, and the bytes show what was sent:
+
+```{python}
+out = kiln.MidiOutput("IAC")
+out.note_on(60, 0.8)
+out.control_change(1, 0.5)
+out.pitch_bend(0.25)
+[list(sent) for sent in fake.out_ports[0].sent]
+```
+
+## Clock
+
+MIDI clock is 24 pulses a beat. Given an output, a `MidiClock` leads: a timer thread of its
+own sends the pulses, so they stay steady whatever the frame rate, and `start()` and `stop()`
+send the transport. In Live, turn on Sync for the IAC input and it follows:
+
+```{python}
+import time
+
+clock = kiln.MidiClock(out, bpm=122)
+clock.start()
+time.sleep(0.2)
+clock.stop()
+time.sleep(0.1)                        # the thread sends it before its next pulse
+sent = fake.out_ports[0].sent
+print(clock.leading, clock.bpm, b"\xfa" in sent, b"\xf8" in sent, b"\xfc" in sent)  # start, pulses, stop
+```
+
+Given an input, it follows instead: the tempo is fitted to the pulses, and start, stop and
+song position are followed. `beat` counts the beats since the start and `phase` is how far
+into the beat it is, 0 to 1, for visuals:
+
+```{python}
+#| eval: false
+clock = kiln.MidiClock(kiln.MidiInput("IAC"))   # Live leads, Kiln follows
+
+class Pulse(kiln.App):
+    def draw(self):
+        kiln.background(14, 14, 22)
+        kiln.circle(300, 150, 40 + 80 * (1 - clock.phase))   # one pulse a beat
+        kiln.text(f"{clock.bpm:.1f} BPM, beat {clock.beat:.1f}", 10, 20)
+```
+
+## Examples
+
+`examples/35_midi_synth.py` plays a `Synth` from a controller and shows the keys held and the
+knobs. With no MIDI input a fake one plays a tune and sweeps the cutoff by itself:
+
+```{python}
+#| echo: false
+import importlib.util
+import os
+from pathlib import Path
+
+examples = Path("../../examples").resolve()
+sys.path.insert(0, str(examples))
+from _render import record_visual
+os.environ["KILN_MIDI_BACKEND"] = "fake"      # the example then plays itself on the fake backend
+spec = importlib.util.spec_from_file_location("ex35", examples / "35_midi_synth.py")
+ex35 = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ex35)
+record_visual(ex35.MidiSynthExample(), frames=360, size=(1024, 768), width=640, crf=30, loudness=-18)
+```
+
+Run it with `uv run python examples/35_midi_synth.py`, and `examples/36_midi_out.py` for
+Kiln leading Ableton with `MidiClock` and `MidiOutput`: an arpeggio on the beat, with space
+to stop and start and the arrow keys for the tempo.
+
+## Try this
+
+Make a keyboard that draws what you play: a circle for every held note, sized by its
+velocity, with the pitch bend leaning them sideways.
+
+```python
+import kiln
+
+class Keys(kiln.App):
+    def setup(self):
+        self.keys = kiln.MidiInput(kiln.midi.inputs()[0])
+        self.synth = kiln.Synth(polyphony=6)
+        self.synth.play(self.keys)
+
+    def draw(self):
+        kiln.background(14, 14, 22)
+        for note, velocity in self.keys.notes.items():
+            x = kiln.map(note, 36, 84, 40, 560) + 60 * self.keys.bend
+            kiln.circle(x, 150, 10 + 40 * velocity)
+
+kiln.run(Keys(), 600, 300)
+```

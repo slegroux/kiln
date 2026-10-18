@@ -270,6 +270,7 @@ def test_the_track_starts_live_and_its_moves_land_on_their_bars(demo, monkeypatc
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 def test_the_sketch_runs_120_frames_silently_and_exits():
     # Under the tests KILN_AUDIO=offline (conftest), so this runs with no device.
     done = subprocess.run(
@@ -283,6 +284,7 @@ def test_the_sketch_runs_120_frames_silently_and_exits():
 
 @pytest.mark.gpu
 @pytest.mark.audio
+@pytest.mark.gpu_heavy
 def test_the_sketch_runs_120_frames_on_the_audio_device():
     # The way a user runs it: the device opens and the sequencer starts live.
     env = {k: v for k, v in os.environ.items() if k != "KILN_AUDIO"}
