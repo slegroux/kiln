@@ -58,6 +58,8 @@ website:
             href: tutorials/pixels.qmd
           - text: "Video and webcam"
             href: tutorials/video.qmd
+          - text: "Ripples from the camera"
+            href: tutorials/ripple-pool.qmd
           - text: "Offscreen drawing"
             href: tutorials/offscreen.qmd
           - text: "Shaders"
@@ -570,6 +572,7 @@ quartodoc:
             - save_screen
             - Video
             - Webcam
+            - Motion
     - title: Fbo
       desc: Drawing offscreen into an Fbo and reusing it as a texture.
       contents:

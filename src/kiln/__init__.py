@@ -147,6 +147,7 @@ from kiln.math import (
     signed_noise,
     wrap,
 )
+from kiln.motion import Motion
 from kiln.utils import call_soon, clock, exit, window
 from kiln.video import Video, Webcam
 
@@ -163,6 +164,7 @@ __all__ = [
     "Key",
     "KeyEvent",
     "Mesh",
+    "Motion",
     "MouseButton",
     "MouseEvent",
     "Parameter",

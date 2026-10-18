@@ -92,7 +92,7 @@ PANELS = {
     "p_gpgpu": Panel(
         "8,192 particles stepped on the GPU: ping-pong `RGBA32F` Fbos, a step material and "
         "a raw `Shader` that draws them from the position texture (hover to stir)",
-        [("GPGPU particles", "gpgpu")],
+        [("GPGPU particles", "gpgpu"), ("Ripples from the camera", "ripple-pool")],
     ),
     "p_agents": Panel(
         "`kiln.agents`: a flock of about 200 and a predator written as one `Agent` class, "

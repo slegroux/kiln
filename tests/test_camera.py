@@ -5,7 +5,6 @@ The tests marked ``camera`` open a real one; they are skipped unless asked for
 """
 
 import gc
-import os
 import queue
 import threading
 import time
@@ -15,6 +14,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from conftest import LIVE_CAMERA
 
 import kiln
 from kiln import _state
@@ -173,17 +173,18 @@ def test_black_frames_warn_where_to_allow_the_camera(fake, frame, monkeypatch):
     frame(0)
     camera = kiln.Webcam()
     try:
+        assert not camera.blind  # no frame yet
         fake.push(0, 0, 0, 0, 0)
         caught_up(camera, fake, 5)
         frame(1)
         with pytest.warns(RuntimeWarning, match="privacy shutter.*Privacy & Security > Camera"):
-            camera.pixels  # noqa: B018
+            assert camera.blind  # the same check as the warning: only black so far
         frame(2)
         fake.push(9)
         caught_up(camera, fake, 6)
         with warnings.catch_warnings():
             warnings.simplefilter("error")  # it warns once only
-            camera.pixels  # noqa: B018
+            assert camera.blind  # and it stays so for this run of the camera
     finally:
         camera.release()
 
@@ -198,6 +199,7 @@ def test_a_camera_that_shows_a_picture_does_not_warn(fake, frame, monkeypatch):
         frame(1)
         assert shown(camera) == 40
         assert not camera._capture.black
+        assert not camera.blind
     finally:
         camera.release()
 
@@ -393,6 +395,8 @@ def log_lines(*lines):
 def test_the_device_list_leaves_out_screens_and_microphones(monkeypatch):
     import av
 
+    monkeypatch.delenv("KILN_CAMERA", raising=False)  # conftest's "none" would list nothing
+
     opened = []
 
     def listing(file, format=None, options=None):
@@ -482,7 +486,7 @@ def test_draw_shows_the_newest_frame_and_threads_end_with_the_app(fake):
     assert fake.closed.is_set()
 
 
-CAMERA = os.environ.get("KILN_CAMERA", "EMEET PIXY")
+CAMERA = LIVE_CAMERA  # part of the camera's name; env KILN_CAMERA_DEVICE, default "EMEET PIXY"
 LIVE_SECONDS = 5.0
 LIVE_WARMUP = 15  # frames before the shader and the texture are warm, left out of the timings
 
@@ -529,14 +533,15 @@ def raw_latency(device: str, seconds: float = 3.0) -> tuple[float, float, float,
 
 
 @pytest.mark.camera
-def test_the_real_camera_streams_at_speed_and_the_sketch_keeps_its_frame_time():
+def test_the_real_camera_streams_at_speed_and_the_sketch_keeps_its_frame_time(monkeypatch):
     """A real window draws the camera through a shader for about five seconds.
 
-    Needs the device (env KILN_CAMERA, default "EMEET PIXY"), macOS camera permission and
+    Needs the device (env KILN_CAMERA_DEVICE, default "EMEET PIXY"), macOS camera permission and
     ``KILN_BACKGROUND=1`` (the test suite sets it) so the window never takes focus. Prints
     the numbers it measured; run it with ``-s`` to see them.
     """
     pytest.importorskip("av")
+    monkeypatch.delenv("KILN_CAMERA", raising=False)  # conftest's "none" hides every camera
     names = kiln.Webcam.list_devices()
     if not any(CAMERA.lower() in name.lower() for name in names):
         pytest.skip(f"no camera named {CAMERA!r}: {names}")
@@ -622,3 +627,12 @@ def test_the_real_camera_streams_at_speed_and_the_sketch_keeps_its_frame_time():
     # The gate is relative: the camera's own rate depends on the light (many cameras slow
     # down in a dim room), and Kiln's job is to keep every frame the camera sends.
     assert np.median(work) < 1000 / 60, f"median frame work {np.median(work):.2f} ms"
+
+
+def test_kiln_camera_none_lists_no_cameras_without_asking_the_system(monkeypatch):
+    def system():
+        raise AssertionError("the system was asked")
+
+    monkeypatch.setenv("KILN_CAMERA", "none")
+    monkeypatch.setattr(video_module, "_av", system)
+    assert kiln.Webcam.list_devices() == []

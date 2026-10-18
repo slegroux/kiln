@@ -28,6 +28,13 @@ os.environ.setdefault("KILN_BACKGROUND", "1")
 # (kiln.sound.offline.render). Device tests open it explicitly with SoundStream.open.
 os.environ.setdefault("KILN_AUDIO", "offline")
 
+# No test lists or opens a real camera: kiln.Webcam sees none (kiln.video._camera_names).
+# Always set, whatever the shell exports; tests marked ``camera`` unset it. A developer
+# setting, like KILN_AUDIO, not for users. The live tests' device is named by their own
+# variable, KILN_CAMERA_DEVICE.
+os.environ["KILN_CAMERA"] = "none"
+LIVE_CAMERA = os.environ.get("KILN_CAMERA_DEVICE", "EMEET PIXY")
+
 
 @pytest.fixture(autouse=True)
 def _sound_starts_from_silence(request):

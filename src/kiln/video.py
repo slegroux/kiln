@@ -928,7 +928,13 @@ def _camera_names() -> list[str]:
     ``av.enumerate_input_devices`` does; opening it with ``av.open`` lets go of the GIL,
     where PyAV's own listing holds it (about half a second the first time), which would
     stall the sketch while a Webcam's worker lists the cameras.
+
+    ``KILN_CAMERA=none`` in the environment lists no cameras, without touching the system
+    (a developer setting, like ``KILN_AUDIO=offline``: tests and docs renders set it so
+    that no run opens a real camera; any other value is not looked at here).
     """
+    if os.environ.get("KILN_CAMERA") == "none":
+        return []
     av = _av()
     with _ffmpeg_log(av.logging.INFO) as logs:
         try:
@@ -1221,6 +1227,23 @@ class Webcam(_Frames):
         """The name of the camera opened, or None until it has opened."""
         capture = self._capture
         return None if capture is None else capture.name
+
+    @property
+    def blind(self) -> bool:
+        """Whether the camera's first 60 frames (about two seconds) were all black.
+
+        What a denied permission, a closed privacy shutter or a covered lens gives: the
+        same check as the warning. False until 60 frames have arrived, and for a camera
+        that showed any light in them; once True it stays True until the camera opens
+        again, even if the shutter opens later. A sketch can fall back to something else
+        (the mouse) when it is True.
+
+        Raises:
+            RuntimeError, TimeoutError: As reading ``pixels`` does, when the camera fails.
+        """
+        self._sync()
+        capture = self._capture
+        return capture is not None and capture.black
 
     @property
     def width(self) -> int:
