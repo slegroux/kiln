@@ -509,6 +509,7 @@ def live(monkeypatch):
 @pytest.mark.audio
 @pytest.mark.gpu
 @pytest.mark.slow
+@pytest.mark.gpu_heavy
 def test_8_samples_and_a_load_during_play_lose_no_buffers_under_the_10k_circle_load(live, tmp_path):
     from _overload import inconclusive_if_overloaded
 
@@ -523,6 +524,7 @@ def test_8_samples_and_a_load_during_play_lose_no_buffers_under_the_10k_circle_l
 @pytest.mark.audio
 @pytest.mark.gpu
 @pytest.mark.slow
+@pytest.mark.gpu_heavy
 def test_the_very_first_load_of_a_process_while_a_stream_runs_loses_no_buffers(tmp_path):
     """A fresh interpreter: the pool is allocated (32 MB, every page touched) on the live stream."""
     here = Path(__file__).parent

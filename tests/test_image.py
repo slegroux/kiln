@@ -815,6 +815,7 @@ def test_textures_created_and_released_every_frame_reuse_one_image_and_pipeline(
 
 @pytest.mark.gpu
 @pytest.mark.slow
+@pytest.mark.gpu_heavy
 def test_textures_dropped_without_release_are_reused_once_collected():
     counts = []
 
@@ -1002,6 +1003,7 @@ def test_fbos_of_a_new_size_every_frame_warn_once_early_and_fixed_sizes_dont():
 
 @pytest.mark.gpu
 @pytest.mark.slow
+@pytest.mark.gpu_heavy
 def test_3000_frames_of_random_size_fbos_and_repeating_textures_stay_bounded():
     # No gc.collect(): each frame's Fbo and Texture go back to the pool by refcount.
     samples = {}
@@ -1070,6 +1072,7 @@ def test_size_classes_stop_at_the_largest_texture_side():
 @pytest.mark.gpu
 @pytest.mark.parametrize("mode", ["release", "drop"])
 @pytest.mark.slow
+@pytest.mark.gpu_heavy
 def test_texture_churn_memory_stays_bounded_over_1000_frames(mode):
     # Before pooling, each frame built a pipeline (and with no other textured
     # draw alive, compiled the program), which kept ~2-50 KB per frame.

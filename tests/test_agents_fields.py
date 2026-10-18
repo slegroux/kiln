@@ -1066,6 +1066,7 @@ def test_successive_draws_upload_into_two_images_in_turn(monkeypatch):
 
 @pytest.mark.gpu
 @pytest.mark.perf
+@pytest.mark.gpu_heavy
 def test_a_field_drawn_every_frame_does_not_wait_for_the_gpu_as_one_texture_does():
     """The paint is drawn first, as a background, then a heavy draw on top, at 60 fps. Once
     more with a single texture as the control: uploading into the texture the GPU is still

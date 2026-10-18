@@ -1576,6 +1576,7 @@ def test_the_crowd_breathes_when_its_agents_breathe_together(hooks):
 @pytest.mark.audio
 @pytest.mark.gpu
 @pytest.mark.timeout(300)
+@pytest.mark.gpu_heavy
 def test_2000_agents_heard_in_three_tiers_lose_no_buffer_under_draw():
     """On the audio device (silent: master gain 0), 60 s of ``bench/agents_av.py``'s loop:
     2,000 agents sensing, ticking a tree, steering and drawn every frame, heard as 8

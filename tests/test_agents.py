@@ -829,6 +829,7 @@ class Flock(kiln.App):
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 def test_determinism_same_seed_same_positions_at_30_and_144_fps():
     runs = {}
     for fps in (30, 144):

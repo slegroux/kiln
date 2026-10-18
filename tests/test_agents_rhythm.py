@@ -735,6 +735,7 @@ class Breathing(kiln.App):
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 def test_in_a_running_sketch_recorded_as_the_docs_record_the_sound_breathes_in_phase():
     from kiln.sound import _shared, offline
 
