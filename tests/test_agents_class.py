@@ -1990,6 +1990,29 @@ class StepsThenOverreaches(agents.Agent):
             self.y = arr[self.id - bad + 20]
 
 
+class OverreachesThenSteps(agents.Agent):  # the same, storing nothing before its error
+    x: float = 0.0
+    y: float = 0.0
+
+    def step(self, arr, bad):
+        if self.x < 0.5 and self.id >= bad:
+            self.y = arr[self.id - bad + 20]
+        self.x += 1.0
+
+
+class OverreachesWhereItsReplayDoesNot(agents.Agent):
+    x: float = 0.0
+    y: float = 0.0
+    z: float = 0.0
+
+    def step(self, arr, bad):
+        self.x += 1.0
+        if self.x < 1.5 and self.id == bad:
+            self.y = arr[self.id - bad + 20]  # agent bad's error
+        if self.x < 1.5 and self.id > bad:
+            self.z = arr[self.id - bad + 30]  # the agents after it, which one core never runs
+
+
 def raised(monkeypatch) -> list:
     """What the kernel raised, as run hands it to _raise: None where all cores dropped it."""
     seen, said = [], agent_module._raise
@@ -2017,16 +2040,32 @@ def test_the_replay_steps_no_agent_the_run_had_stepped(monkeypatch, cores):
 
 
 @pytest.mark.parametrize("cores", [False, True])
-def test_the_agents_the_run_never_started_are_replayed_too(monkeypatch, cores):
-    # The failing agent's own self.x += 1.0 ran before its error, so its replay goes past
-    # the line; the next agent, which the run never started, is replayed as it was.
+@pytest.mark.parametrize("kind", [StepsThenOverreaches, OverreachesWhereItsReplayDoesNot])
+def test_an_agent_passed_over_ends_the_replay_of_those_never_started_raised_or_not(
+    monkeypatch, kind, cores
+):
+    # The failing agent's own self.x += 1.0 ran before its error, so its replay, which reads
+    # x, goes past the line and raises nothing. The agents the run never started used to be
+    # replayed then: the first gave StepsThenOverreaches' line, with its own index (21, not
+    # the run's 20), and OverreachesWhereItsReplayDoesNot's second line, which the run
+    # never ran on one core. On all cores the threads' first agents wrote x too.
     monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
-    kind, seen = StepsThenOverreaches, raised(monkeypatch)
-    pop = kind.population(6_000)
-    at = StepsThenOverreaches.step.__code__.co_firstlineno + 3
+    seen = raised(monkeypatch)
+    error = RuntimeError if cores else IndexError
+    with pytest.raises(error, match=r"\): an .*; run the class with debug=True to see the line"):
+        kind.run(kind.population(6_000), np.zeros(3), 7)
+    assert seen[0] is None if cores else isinstance(seen[0], IndexError)
+
+
+@pytest.mark.parametrize("cores", [False, True])
+def test_an_agent_that_stored_nothing_before_its_error_gets_its_line(monkeypatch, cores):
+    # It replays as it started, so its own line and index are said (20, the run's own).
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
+    kind, seen = OverreachesThenSteps, raised(monkeypatch)
+    at = OverreachesThenSteps.step.__code__.co_firstlineno + 2
     with pytest.raises(IndexError, match=rf"line {at}: `self.y = arr\[self.id - bad \+ 20\]`: an "
-                       r"index is out of range: index 21 is out of bounds"):  # fmt: skip
-        kind.run(pop, np.zeros(3), 7)
+                       r"index is out of range: index 20 is out of bounds"):  # fmt: skip
+        kind.run(kind.population(6_000), np.zeros(3), 7)
     assert not isinstance(seen[0], IndexError) if cores else True
 
 

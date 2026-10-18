@@ -1053,11 +1053,11 @@ def replay(
     so its replay starts from where the run left it, not from where it started. Its error
     counts only if the replay read none of the cells the run may have written
     (``Step.taints``) before writing it itself: then it read what the run read, and met
-    the same line. Otherwise it is passed over, and once such an agent has raised the
-    error, the agents the run never started are no longer replayed: the run's error may
-    well be that agent's, on a line its replay can't tell, and an agent the run never
-    reached would name a line the run never ran. Those the run started are still
-    replayed: on all cores each of them failed in the run.
+    the same line. Otherwise it is passed over, whether its replay raised or not, and the
+    agents the run never started are no longer replayed: the run's error may well be that
+    agent's, on a line its replay can't tell, and an agent the run never reached would
+    name a line the run never ran. Those the run started are still replayed: on all cores
+    each of them failed in the run.
 
     Args:
         step: The rewritten step.
@@ -1079,7 +1079,7 @@ def replay(
     names = step.passed[len(marks) :]  # what each of arrays and args is
     states = random.getstate(), np.random.get_state()
     hint = None  # the first error only Python raises
-    over = False  # an agent passed over has raised the error
+    over = False  # an agent was passed over: none the run never started is replayed
     try:
         for row in range(rows) if isinstance(rows, int) else rows:
             mark = 0 if done is None else int(done[row])
@@ -1095,14 +1095,12 @@ def replay(
             try:
                 step.one(int(row), *marks, *given)
             except Exception as error:
-                only = _checks.python_only(error)
                 wanted = want is None or (type(error) is type(want) and str(error) == str(want))
-                if log:  # it may not have read what the run read: never its line
-                    over = over or (wanted and not only)
-                elif only:
+                if not log and _checks.python_only(error):
                     hint = hint or error
-                elif wanted:
+                elif not log and wanted:  # with log, it may not have read what the run read
                     return error
+            over = over or bool(log)  # raised or not, its run's error may be anywhere in it
         return hint
     finally:
         random.setstate(states[0])
