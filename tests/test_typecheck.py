@@ -29,10 +29,18 @@ def test_without_beartype_it_says_to_install_it():
 
 def test_the_flag_takes_true_yes_on_in_any_case_and_anything_else_is_off():
     check = "import kiln, sys; sys.exit(0 if 'beartype' in sys.modules else 3)"
-    for flag in ("1", "true", "Yes", "ON", " on "):
-        assert _run(check, flag).returncode == 0, flag
-    for flag in ("0", "false", "No", "OFF", ""):
-        assert _run(check, flag).returncode == 3, flag
+    flags = {"1": 0, "true": 0, "Yes": 0, "ON": 0, " on ": 0}
+    flags |= {"0": 3, "false": 3, "No": 3, "OFF": 3, "": 3}
+    runs = {  # each its own Python, all at once
+        flag: subprocess.Popen(
+            [sys.executable, "-c", check],
+            env={**os.environ, "KILN_TYPECHECK": flag},
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        for flag in flags
+    }
+    assert {flag: run.wait(timeout=120) for flag, run in runs.items()} == flags
 
 
 def test_numpy_numbers_and_number_parameters_pass_as_numbers():
