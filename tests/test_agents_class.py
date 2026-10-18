@@ -1970,12 +1970,34 @@ class OverreachesWhenSteppedTwice(agents.Agent):
     x: float = 0.0
     y: float = 0.0
 
-    def step(self, arr, bad):
+    def step(self, arr, bad):  # indices of the agent's own, which numba doesn't hoist
         if self.x > 0.5:
-            self.y = arr[10]  # only an agent stepped twice gets here
+            self.y = arr[int(self.x) + 9]  # only an agent stepped twice gets here
         if self.id == bad:
-            self.y = arr[20]
+            self.y = arr[self.id - bad + 20]
         self.x += 1.0
+
+
+class StepsThenOverreaches(agents.Agent):
+    x: float = 0.0
+    y: float = 0.0
+
+    def step(self, arr, bad):
+        self.x += 1.0
+        if self.x < 1.5 and self.id >= bad:  # every agent from bad on
+            self.y = arr[self.id - bad + 20]
+
+
+def raised(monkeypatch) -> list:
+    """What the kernel raised, as run hands it to _raise: None where all cores dropped it."""
+    seen, said = [], agent_module._raise
+
+    def spy(cls, step, error, *rest):
+        seen.append(error)
+        said(cls, step, error, *rest)
+
+    monkeypatch.setattr(agent_module, "_raise", spy)
+    return seen
 
 
 @pytest.mark.parametrize("cores", [False, True])
@@ -1983,11 +2005,27 @@ def test_the_replay_steps_no_agent_the_run_had_stepped(monkeypatch, cores):
     # On one core the replay ran the agents before the failing one again, from where the
     # run left them, and named a line the run never reached.
     monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
-    pop = OverreachesWhenSteppedTwice.population(6_000)
+    kind, seen = OverreachesWhenSteppedTwice, raised(monkeypatch)
+    pop = kind.population(6_000)
     at = OverreachesWhenSteppedTwice.step.__code__.co_firstlineno + 4
-    with pytest.raises(IndexError, match=rf"line {at}: `self.y = arr\[20\]`: an index is out of "
-                       r"range: index 20 is out of bounds"):  # fmt: skip
-        OverreachesWhenSteppedTwice.run(pop, np.zeros(3), 5_990)
+    with pytest.raises(IndexError, match=rf"line {at}: `self.y = arr\[self.id - bad \+ 20\]`: an "
+                       r"index is out of range: index 20 is out of bounds"):  # fmt: skip
+        kind.run(pop, np.zeros(3), 5_990)
+    assert not isinstance(seen[0], IndexError) if cores else True  # all cores' replay
+
+
+@pytest.mark.parametrize("cores", [False, True])
+def test_the_agents_the_run_never_started_are_replayed_too(monkeypatch, cores):
+    # The failing agent's own self.x += 1.0 ran before its error, so its replay goes past
+    # the line; the next agent, which the run never started, is replayed as it was.
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
+    kind, seen = StepsThenOverreaches, raised(monkeypatch)
+    pop = kind.population(6_000)
+    at = StepsThenOverreaches.step.__code__.co_firstlineno + 3
+    with pytest.raises(IndexError, match=rf"line {at}: `self.y = arr\[self.id - bad \+ 20\]`: an "
+                       r"index is out of range: index 21 is out of bounds"):  # fmt: skip
+        kind.run(pop, np.zeros(3), 7)
+    assert not isinstance(seen[0], IndexError) if cores else True
 
 
 def falls_back(what: str) -> type:

@@ -300,6 +300,14 @@ CORRECT = {
         "        if hungry and c > 0.0:\n            self.energy += dt\n"
         "        if not hungry or c > 0.0:\n            self.energy += dt"
     ),
+    # A module constant's if takes one branch: what that branch sets is set, and a read the
+    # same constant rules out is never made.
+    "locals a module constant's if sets, or rules out reading": dict(
+        body="        if RATE > 0:\n            k = self.energy\n        else:\n            pass\n"
+        "        if RATE < 0:\n            j = 1.0\n        elif RATE < 1:\n            j = 2.0\n"
+        "        if RATE < 0:\n            m = 1.0\n        if RATE < 0:\n            k = m\n"
+        "        self.energy = k * j"
+    ),
     "a flag's local past a break, a loop's else or an early return": dict(
         body="        tired = False\n        if self.energy < 0.5:\n            tired = True\n"
         "        for j in range(3):\n            if tired:\n                f = 1.0\n"
