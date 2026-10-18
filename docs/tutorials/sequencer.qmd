@@ -246,7 +246,8 @@ Every note of a chord is a hit of its own, on the same step. Rests and ties are 
 hits, and neither is a step skipped after a stall: you see what you hear. The Pulse
 sketch above lights the step of each hat as it is heard.
 
-Call it in `update()` or `draw()`, once a frame. `hit.time` is on `kiln.master.time`'s
+Call it in `draw()`, once a frame: in `update()` it reads the clock of the frame before,
+so the hits come a frame late. `hit.time` is on `kiln.master.time`'s
 clock; a sketch that animates on `kiln.clock` converts it with
 `kiln.clock.time - (kiln.master.time - hit.time)`, the clock time at which the hit was
 heard. `start()` forgets hits not yet asked for, so ask before you restart.

@@ -10,6 +10,7 @@ frame (``kiln._state.frame_hooks``); ``offline.render`` calls it before every bu
 import math
 import re
 import warnings
+import weakref
 from collections import deque
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -36,6 +37,7 @@ MIN_BPM = 20.0  # a step stays well inside how far ahead an event may be schedul
 if TYPE_CHECKING:  # declared here, as beartype can't resolve the class before it is defined
     _running: "set[Sequencer]"
 _running = set()  # started and not stopped: held, so they play on when dropped
+_all = weakref.WeakSet()  # every Sequencer alive: a stopped one still holds hits
 _warned_no_loop = False
 
 
@@ -188,6 +190,7 @@ class Sequencer:
         self._stopped_at = None  # where the music ends after stop(), in samples
         self._skipped = 0  # steps skipped because their time had passed
         self._hits: deque = deque(maxlen=HITS_KEPT)  # (sample, Hit) scheduled, not yet heard()
+        _all.add(self)
 
     @property
     def bpm(self) -> float:
@@ -493,7 +496,9 @@ class Sequencer:
     def heard(self) -> list[Hit]:
         """The hits heard since the last call, oldest first: what to draw this frame.
 
-        Call it once a frame, in ``update()`` or ``draw()``. A hit is reported in the frame
+        Call it once a frame, in ``draw()``. In ``update()`` it reads the clock of the
+        frame before (``master.time`` is refreshed after ``update()``), so the hits come a
+        frame late. A hit is reported in the frame
         it reaches the speakers, on the same clock as ``beat`` (not when it was scheduled,
         ``LOOKAHEAD_S`` earlier), at its swung time. Every note of a chord is a hit of
         its own, on the same step; a rest, a tie's hold and a step the sequencer skipped
@@ -513,8 +518,11 @@ class Sequencer:
         ``hit.time`` is on ``kiln.master.time``'s clock. A sketch that animates on
         ``kiln.clock`` converts it with ``clock.time - (kiln.master.time - hit.time)``,
         the clock time at which the hit was heard. A positive ``master.display_latency``
-        above ``LOOKAHEAD_S`` (0.1 s) asks for hits before they are scheduled, so they
-        are reported when they are scheduled, late by the difference.
+        above about ``LOOKAHEAD_S`` (0.1 s, plus the output latency and the limiter's
+        lookahead, less up to a frame) asks for hits before they are scheduled, so they
+        are reported when they are scheduled, late by the difference. The first steps
+        after ``start()`` come later still (0.165 s against 0.065 s settled, with
+        ``display_latency=0.15``).
 
         Returns:
             The ``Hit`` of every note heard since the last call; empty if none.
@@ -702,9 +710,15 @@ class Sequencer:
 
 
 def _stop_all() -> None:
-    """Stops every sequencer still playing, releasing its notes: a run has ended."""
+    """Stops every sequencer still playing, releasing its notes: a run has ended.
+
+    The hits of every sequencer, stopped ones too, are dropped: they are stamped with a
+    clock that restarts.
+    """
     for sequencer in list(_running):
         sequencer.stop()
+    for sequencer in list(_all):
+        sequencer._hits.clear()
 
 
 def _load_event_path() -> None:

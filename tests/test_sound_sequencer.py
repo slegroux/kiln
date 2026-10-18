@@ -494,6 +494,21 @@ def test_the_beat_clock_follows_the_music():
     seq.stop()
 
 
+def test_a_reset_forgets_the_hits_of_a_stopped_sequencer():
+    from kiln.sound import offline
+
+    seq = Sequencer(bpm=120)
+    seq.pattern(Recorder(one_shot=True), "x")
+    render(5.0)
+    seq.start()
+    render(0.5)
+    seq.stop()
+    assert seq._hits  # scheduled, some not yet heard
+    offline._reset()  # the clock restarts at 0: those hits belong to the old one
+    render(6.0)
+    assert seq.heard() == []
+
+
 def test_an_empty_pattern_removes_the_instrument():
     seq = Sequencer(bpm=120)
     drum = Recorder(one_shot=True)
