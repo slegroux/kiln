@@ -343,7 +343,7 @@ class Instrument(Bindable):
     synth notes beyond the total waits one buffer (about 5 ms) for room; drum
     hits never wait. A release tail stops once it falls below -90 dBFS. Both caps
     weigh a Synth voice by what it costs to render: 1 plain, more with osc3 on, sync
-    or audio-rate modulation (about 1.15 to 1.8). A ``unison`` note is its copies
+    or audio-rate modulation (about 1.15 to 1.9). A ``unison`` note is its copies
     together: it starts, is stolen and fades as one note, never in part.
 
     Args:
@@ -357,7 +357,7 @@ class Instrument(Bindable):
         polyphony: How many notes it holds at once, 1 to 16; changing it applies
             from the next note. It reads back what was set, but a ``Synth`` holds at
             most ``16 // cost`` notes, a note's cost counting its ``unison`` copies and
-            their weight (1 plain, about 1.15 to 1.8 with osc3, sync or modulation):
+            their weight (1 plain, about 1.15 to 1.9 with osc3, sync or modulation):
             ``unison=8`` holds 2 notes, a Poly-Mod patch 9. A note past that releases
             the oldest held note, which rings out its release.
         fx: This instrument's effects, in order (a list of ``Effect``; empty by
@@ -848,8 +848,8 @@ class Synth(Instrument):
         preset_polyphony = found.pop("polyphony", _shared.DEFAULT_POLYPHONY)
         chorus = found.pop("chorus", None)
         super().__init__(preset_polyphony if polyphony is None else polyphony)
-        for name, value in found.items():
-            setattr(self, name, value)
+        for name, value in found.items():  # control_change, so a misspelt name raises
+            self.control_change(name, value)
         if chorus is not None:
             self.fx = [effects.Chorus(**chorus)]
 

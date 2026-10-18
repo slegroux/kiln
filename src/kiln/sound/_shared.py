@@ -16,7 +16,7 @@ kernel:
     | Region        | Shape              | Written by | Holds                                |
     |---------------|--------------------|------------|--------------------------------------|
     | header        | [HEADER_LEN]       | both       | settings, clocks, counters (H_*)     |
-    | voice table   | [MAX_VOICES, 128]  | audio      | one record per sounding voice (V_*)  |
+    | voice table   | [MAX_VOICES, 136]  | audio      | one record per sounding voice (V_*)  |
     | param block   | [MAX_INSTR, 96]    | Python     | one record per instrument (P_*)      |
     | event queue   | [EVENT_CAP, 5]     | Python     | notes, in order (EV_*), never dropped |
     | analysis ring | [2, RING_LEN]      | audio      | output and input, latest samples     |

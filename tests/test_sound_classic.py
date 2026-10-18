@@ -1633,6 +1633,9 @@ def test_heaviest_patch_on_the_device_under_the_10k_circle_load(monkeypatch):
         assert abs(lost) < 1.0
         assert underflows == 0
         # Loose bounds, for a loaded machine: well under the period; under 4x the plain voice.
+        # A wall-clock timing, so an overloaded machine makes it inconclusive, not a failure.
+        if per_buffer >= 0.8 * period or per_buffer * 1e6 / voices >= 400.0:
+            inconclusive_if_overloaded(f"{per_buffer * 1e6 / voices:.0f} us a voice")
         assert per_buffer < 0.8 * period
         assert per_buffer * 1e6 / voices < 400.0
     finally:

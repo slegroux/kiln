@@ -107,7 +107,7 @@ with record(view="spectrogram"):
 ```
 
 `glide` slides from one note to the next. That is the whole bass: the preset
-`"mono_bass"` is this patch.
+`"mono_bass"` is close to this patch, with a few more settings filled in.
 
 ## In the style of the Juno-60
 
@@ -372,7 +372,7 @@ All this has a price. Each synth sounds at most 16 voices' worth of work, and a
 patch that costs more per voice gets fewer notes. A unison of 4 uses 4 voices for
 every note, and the modulation routes, sync and the 24 dB filter make a voice dearer
 (a full Poly-Mod patch costs about 1.7 plain voices). Kiln works out how many notes
-fit and keeps `polyphony` below that, so a stolen note rings out instead of cutting
-off. `brass_stack` holds 8 notes and `wide_pad` 4. A heavy unison patch may hold just
+fit and holds at most that many notes, whatever `polyphony` reads back, so a stolen
+note rings out instead of cutting off. `brass_stack` holds 8 notes and `wide_pad` 4. A heavy unison patch may hold just
 two. Ask for what you need, and for a thick chord on a heavy patch use a lower
 `unison`.
