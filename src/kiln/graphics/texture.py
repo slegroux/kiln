@@ -15,6 +15,14 @@ from kiln.graphics.renderer import TEX
 # What ``with texture:`` saves when it binds nothing (an unusable texture): nothing to restore.
 _SKIP = object()
 
+# A texture uploaded in consecutive frames writes into one of 1 + _SPARES pooled images in
+# turn, so the write never targets the one the GPU still reads from the frame before. Two
+# spares were measured (a 300x100 image, the GPU two frames behind): with 2 images in
+# turn the write still waits about 1 ms, with 3 it costs 0.05 ms.
+_SPARES = 2
+# Frames between two uploads that still count as streaming (a skipped frame, say).
+_STREAM_GAP = 2
+
 
 class TextureFormat(Mode):
     """How a texture stores its pixels.
@@ -138,6 +146,8 @@ def _release_on_collect(self) -> None:
         slot = self._slot
         if slot is not None and self._renderer is _state.renderer:
             self._renderer.textures.release_later(slot)
+            for spare in getattr(self, "_spares", ()):
+                self._renderer.textures.release_later(spare)
     except Exception:  # never raise from a finaliser (at exit, say)
         pass
 
@@ -233,6 +243,10 @@ class Texture:
         # The pooled image the pixels live in (a renderer.TextureSlot), or None.
         self._slot = None
         self._renderer = None
+        # The other pooled images a texture uploaded every frame writes in turn (oldest
+        # first), and the frame of its last upload; see upload().
+        self._spares = []
+        self._uploaded = None
         self._previous_bindings = []  # what each active ``with`` block restores
         self.width = 0
         self.height = 0
@@ -333,6 +347,10 @@ class Texture:
         Draws of the texture made earlier in the frame keep the old pixels.
         Pixels that are rejected leave the texture as it was.
 
+        A texture uploaded in consecutive frames takes turns between three GPU
+        images, so the upload never waits for the GPU to finish drawing the
+        previous frame's pixels. A texture uploaded once keeps one.
+
         Raises:
             ValueError: The array has another shape.
             TypeError: The array is neither uint8 nor floating point.
@@ -340,11 +358,43 @@ class Texture:
         """
         data = _rgba(pixels, self.format)  # validate before touching the texture
         h, w = data.shape[:2]
+        now = _state.frame_num
         if self._renderer is not _state.renderer or (w, h) != (self.width, self.height):
             self._store(w, h, self.format)
+        elif self._uploaded is not None and 0 < now - self._uploaded <= _STREAM_GAP:
+            self._rotate()
         else:
             self._renderer.flush_if_used(self)  # earlier draws keep the old pixels
+            if now != self._uploaded:  # not a second upload in this frame: it stopped streaming
+                self._drop_spares()
+        self._uploaded = now
         self._write(data)
+
+    def _rotate(self) -> None:
+        """Makes the texture's image the next one in turn, allocating up to ``_SPARES`` extra.
+
+        Draws made earlier in the frame are flushed first, so they keep the image they drew.
+        """
+        renderer = self._renderer
+        renderer.flush_if_used(self)
+        old, spares = self._slot, self._spares
+        if len(spares) < _SPARES:
+            new, _ = renderer.textures.acquire(
+                self.width, self.height, old.format, old.sampler, old.levels, old.exact
+            )
+        else:
+            new = spares.pop(0)
+        spares.append(old)
+        self._slot = new
+
+    def _drop_spares(self) -> None:
+        """Gives the extra images back to the pool: the texture no longer streams."""
+        spares = self._spares
+        if spares:
+            self._renderer.flush_if_used(self)
+            for spare in spares:
+                self._renderer.textures.release(spare)
+            spares.clear()
 
     def _write(self, data: np.ndarray) -> None:
         """Writes RGBA ``data`` of the texture's size into its image, and its mipmaps."""
@@ -716,8 +766,12 @@ class Texture:
                 r.bound_texture = None
             r.flush_if_used(self)
             r.textures.release(slot)
+            for spare in self._spares:
+                r.textures.release(spare)
         self._slot = None
         self._renderer = None
+        self._spares = []
+        self._uploaded = None
         self.width = self.height = 0
 
     __del__ = _release_on_collect
