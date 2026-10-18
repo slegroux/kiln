@@ -553,7 +553,11 @@ def test_a_seek_still_shows_its_frame_once_decoded_while_paused(long_gop_clip, s
             assert shown(video) == 0  # not decoded yet: the frame before stays up
         finally:
             video_module._FIRST_WAIT = wait
-        time.sleep(1.2)
+        decoder = video._decoder
+        deadline = time.monotonic() + 10
+        while not any(position >= 80 / 30 - 1e-3 for position, _ in list(decoder.ring)):
+            assert time.monotonic() < deadline, "the decoder never reached frame 80"
+            time.sleep(0.01)
         frame(2)
         assert shown(video) == 80 and video.new_frame and video.time == pytest.approx(80 / 30)
         frame(3)
@@ -1263,10 +1267,9 @@ def test_a_huge_speed_wraps_the_loop_at_once(clip):
             start = time.perf_counter()
             video_module._advance_all()
             assert time.perf_counter() - start < 0.5  # the old loop took minutes
-            d, eps = video.duration, video._info.eps
-            laps, at = divmod(1e12 / 30 + eps, d)
-            assert video._lap == int(laps)
-            assert video._time == pytest.approx(max(at - eps, 0.0))
+            # 1e12 / 30 s into a 1 s clip: 33333333333 laps and a third of a second.
+            assert video._lap == 33333333333
+            assert video._time == pytest.approx(1 / 3, abs=2e-3)
         finally:
             video.release()
 
