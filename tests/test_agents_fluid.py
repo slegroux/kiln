@@ -725,6 +725,7 @@ def test_wrap_a_debug_step_steps_a_large_fluid_without_deadlock(tmp_path):
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 @pytest.mark.perf
 @pytest.mark.slow
 def test_draw_dye_and_curl_every_frame_within_a_frame():
