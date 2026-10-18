@@ -1,0 +1,87 @@
+"""The compiled loops behind ``cutout``: labelling, dilation and hole filling.
+
+Kept apart from ``cutout.py`` so that importing Kiln does not import Numba: ``cutout``
+imports this module at its first call. The first call compiles the loops (a second or
+two); later runs load them from Numba's cache.
+"""
+
+import numpy as np
+from numba import njit
+
+
+@njit(cache=True)
+def label(mask: np.ndarray, eight: bool) -> tuple[np.ndarray, int]:
+    """Labels the connected True regions of a 2-D mask 1, 2, ... (0 is background).
+
+    Args:
+        mask: A 2-D boolean array.
+        eight: True to join pixels that touch at a corner, False for edges only.
+
+    Returns:
+        The (h, w) int32 labels and the number of regions.
+    """
+    h, w = mask.shape
+    out = np.zeros((h, w), np.int32)
+    stack = np.empty(h * w, np.int64)
+    count = 0
+    for start in range(h * w):
+        if not mask[start // w, start % w] or out[start // w, start % w]:
+            continue
+        count += 1
+        out[start // w, start % w] = count
+        top = 0
+        stack[0] = start
+        top = 1
+        while top:
+            top -= 1
+            p = stack[top]
+            y, x = p // w, p % w
+            for dy in range(-1, 2):
+                for dx in range(-1, 2):
+                    if (dx == 0 and dy == 0) or (not eight and dx != 0 and dy != 0):
+                        continue
+                    ny, nx = y + dy, x + dx
+                    if 0 <= ny < h and 0 <= nx < w and mask[ny, nx] and not out[ny, nx]:
+                        out[ny, nx] = count
+                        stack[top] = ny * w + nx
+                        top += 1
+    return out, count
+
+
+@njit(cache=True)
+def grow(mask: np.ndarray, radius: int) -> np.ndarray:
+    """Dilates a boolean mask by a (2 * radius + 1) square."""
+    h, w = mask.shape
+    tmp = np.zeros((h, w), np.bool_)
+    out = np.zeros((h, w), np.bool_)
+    for y in range(h):
+        for x in range(w):
+            if mask[y, x]:
+                for k in range(max(0, x - radius), min(w, x + radius + 1)):
+                    tmp[y, k] = True
+    for y in range(h):
+        for x in range(w):
+            if tmp[y, x]:
+                for k in range(max(0, y - radius), min(h, y + radius + 1)):
+                    out[k, x] = True
+    return out
+
+
+@njit(cache=True)
+def fill_holes(mask: np.ndarray) -> np.ndarray:
+    """Returns the mask with every region of False that does not reach its edge set True."""
+    outside, count = label(~mask, False)
+    h, w = mask.shape
+    touches = np.zeros(count + 1, np.bool_)
+    for x in range(w):
+        touches[outside[0, x]] = True
+        touches[outside[h - 1, x]] = True
+    for y in range(h):
+        touches[outside[y, 0]] = True
+        touches[outside[y, w - 1]] = True
+    out = mask.copy()
+    for y in range(h):
+        for x in range(w):
+            if outside[y, x] and not touches[outside[y, x]]:
+                out[y, x] = True
+    return out

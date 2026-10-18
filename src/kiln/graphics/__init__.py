@@ -35,6 +35,7 @@ from kiln.graphics._style import (
     Winding,
 )
 from kiln.graphics.bulk import circles, ellipses, images, lines, rects
+from kiln.graphics.cutout import cutout
 from kiln.graphics.renderer import (
     _INV255,
     KIND_CIRCLE,
@@ -1018,6 +1019,7 @@ __all__ = [
     "curve",
     "curve_resolution",
     "curve_vertex",
+    "cutout",
     "ellipse",
     "ellipses",
     "fill",

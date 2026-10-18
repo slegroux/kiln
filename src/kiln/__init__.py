@@ -56,6 +56,7 @@ if _os.environ.get("KILN_TYPECHECK", "").strip().lower() in ("1", "true", "yes",
             ),
             # The Numba-compiled modules: beartype's wrappers would be compiled with them.
             claw_skip_package_names=(
+                "kiln.graphics._cutout_kernels",
                 "kiln.sound._atomics",
                 "kiln.sound._engine",
                 "kiln.sound._events",
@@ -96,6 +97,7 @@ from kiln.graphics import (
     curve,
     curve_resolution,
     curve_vertex,
+    cutout,
     ellipse,
     ellipses,
     fill,
@@ -200,6 +202,7 @@ __all__ = [
     "curve",
     "curve_resolution",
     "curve_vertex",
+    "cutout",
     "dist",
     "dist_squared",
     "ellipse",

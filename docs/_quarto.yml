@@ -577,6 +577,7 @@ quartodoc:
             - TextureFilter
             - TextureWrap
             - save_screen
+            - cutout
             - Video
             - Webcam
             - Motion
