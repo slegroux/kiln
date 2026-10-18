@@ -70,8 +70,11 @@ mkdir -p "$logs"
 # compiles everything cold (about 20 s per pytest call, more for the agent classes). `git
 # checkout` rewrites only the files that differ, and `git clean` removes everything untracked
 # but the environments, which `uv sync --locked` puts back exactly. One run at a time: a lock.
+# The checkout is outside ~/.cache: Quarto renders nothing, silently, for a project inside a
+# hidden folder (checked 2026-10-17).
 cache=${KILN_CI_LOGS:-$HOME/.cache/kiln-ci}
-work=$cache/checkout
+work=${KILN_CI_CHECKOUT:-$HOME/Library/Caches/kiln-ci/checkout}
+mkdir -p "${work:h}" "$cache"
 lock=$cache/lock
 if ! mkdir "$lock" 2>/dev/null; then
   print -u2 "another local CI run holds $lock (if none is running, remove it)"
@@ -177,6 +180,14 @@ if (( docs )); then
   step docs-install uv sync --locked --extra sound --group docs
   step docs-reference zsh -c 'cd docs && rm -f reference/*.qmd(N) && uv run --no-sync quartodoc build'
   step docs-render zsh -c 'cd docs && KILN_BACKGROUND=1 uv run --no-sync quarto render'
+  pages=$(git ls-files 'docs/*.qmd' | grep -vc '/_')
+  built=$(find docs/_site -name '*.html' 2>/dev/null | wc -l | tr -d ' ')
+  if [[ ! -f docs/_site/index.html ]] || (( built < pages )); then
+    print "FAIL  docs-site: the render made $built pages for $pages .qmd files"
+    post_status failure "docs render incomplete"
+    exit 1
+  fi
+  print "ok    docs-site ($built pages)"
   stale=$(git status --porcelain -- docs/_freeze docs/objects.json)
   if [[ -n $stale ]]; then
     print "FAIL  docs-freeze: these generated files are stale (pages Quarto re-ran, or the"
