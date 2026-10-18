@@ -1461,6 +1461,28 @@ def test_highpass_toggled_and_swept_on_a_held_note_never_clicks(bare):
     assert worst <= 2.0 * step
 
 
+@pytest.mark.parametrize("release", [0.0, 0.001, 0.005])
+def test_a_low_note_with_a_short_release_stops_without_a_jump(bare, release):
+    from kiln.sound import _kernel
+
+    # The amp is silent within a few ms, but the DC blocker still holds a tail of a low
+    # note: the voice ramps its last output to 0 (TAIL_S) rather than cutting it.
+    bare.release = release
+    bare.note_on(55.0)
+    head = render(0.3)[:, 0].astype(np.float64)
+    bare.note_off()
+    tail = render(0.1)[:, 0].astype(np.float64)
+    peak = float(np.abs(head[len(head) // 2 :]).max())
+    stop = int(np.nonzero(tail)[0][-1])
+    jump = abs(tail[stop]) / peak
+    ramp = tail[max(stop - int(_kernel.TAIL_S * SR) - 1, 0) : stop + 2]  # into it and out
+    worst = float(np.abs(np.diff(ramp)).max()) / peak
+    print(f"\n  release {release * 1000:g} ms: jump at the stop {jump:.2e}, step {worst:.4f}")
+    assert len(_voices(bare)) == 0  # freed all the same
+    assert stop < len(tail) - 1
+    assert jump < 0.01 and worst < 0.01
+
+
 def test_filter_controls_read_back_and_validate():
     s = kiln.Synth()
     assert s.highpass is None and s.amp_source == "amp"
