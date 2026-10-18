@@ -280,7 +280,7 @@ def test_column_radius_and_size_arrays_are_accepted():
 def test_bulk_functions_are_in_graphics_all():
     import kiln.graphics
 
-    for name in ("circles", "ellipses", "lines", "rects"):
+    for name in ("circles", "ellipses", "images", "lines", "rects"):
         assert name in kiln.graphics.__all__
 
 
@@ -335,3 +335,228 @@ def test_no_color_with_fill_and_stroke_off_draws_nothing(name):
         STYLE_OFF[name][0](None)
 
     assert (render(bulk)[:, :, :3] == (10, 20, 30)).all()
+
+
+# --- images ------------------------------------------------------------------------
+
+
+def arrow_pixels():
+    """A 12x8 (w x h) RGBA picture with no symmetry, so a wrong turn or flip shows."""
+    y, x = np.mgrid[0:8, 0:12]
+    pixels = np.empty((8, 12, 4), np.uint8)
+    pixels[..., 0] = x * 20
+    pixels[..., 1] = y * 30
+    pixels[..., 2] = 200 - x * 10
+    pixels[..., 3] = np.where(x + y < 17, 255, 90)
+    pixels[:2, :3] = (255, 255, 255, 255)  # a bright top-left mark
+    return pixels
+
+
+def image_sketch(fn):
+    """Renders ``fn(image)`` with the arrow picture; returns the pixels."""
+    held = {}
+
+    def setup(app):
+        held["image"] = kiln.Image.from_pixels(arrow_pixels())
+
+    return render(lambda: fn(held["image"]), setup=setup)
+
+
+def image_rows(n, seed=3):
+    rng = np.random.default_rng(seed)
+    return (
+        rng.uniform(20, 180, (n, 2)),
+        rng.uniform(8, 40, n),
+        rng.uniform(-math.pi, math.pi, n),
+        rng.integers(0, 256, (n, 4)).astype(float),
+    )
+
+
+def per_row(image, xy, w, h, angle=None, color=None):
+    """The documented equivalent loop."""
+    for i, (x, y) in enumerate(xy):
+        with kiln.transform():
+            kiln.translate(x, y)
+            if angle is not None:
+                kiln.rotate(angle[i])
+            if color is not None:
+                kiln.tint(*color[i])
+            image.draw(-w[i] / 2, -h[i] / 2, w[i], h[i])
+
+
+def images_same(immediate, bulk, tolerance=1):
+    a, b = image_sketch(immediate), image_sketch(bulk)
+    assert a[:, :, :3].astype(int).sum(axis=2).__gt__(60).sum() > 100  # something was drawn
+    assert np.abs(a.astype(int) - b.astype(int)).max() <= tolerance
+
+
+def test_images_with_everything_match_the_loop():
+    xy, w, angle, color = image_rows(60)
+    h = w * 8 / 12
+    images_same(
+        lambda im: per_row(im, xy, w, h, angle, color),
+        lambda im: kiln.images(im, xy, w, angle, color),
+    )
+
+
+def test_images_with_defaults_match_the_loop():
+    xy, *_ = image_rows(40)
+    own = np.full(40, 12.0)
+    images_same(
+        lambda im: per_row(im, xy, own, own * 8 / 12),
+        lambda im: kiln.images(im, xy),
+    )
+
+
+def test_images_size_forms():
+    xy, w, _, _ = image_rows(30)
+    h = w * 0.3
+
+    def pairs(im):
+        kiln.images(im, xy, np.stack([w, h], axis=1))
+
+    images_same(lambda im: per_row(im, xy, w, h), pairs)
+    images_same(
+        lambda im: per_row(im, xy, np.full(30, 20.0), np.full(30, 20.0 * 8 / 12)),
+        lambda im: kiln.images(im, xy, 20),
+    )
+    images_same(
+        lambda im: per_row(im, xy, w, w * 8 / 12),
+        lambda im: kiln.images(im, xy, w[:, None]),
+    )
+    images_same(
+        lambda im: per_row(im, xy, np.full(30, 15.0), np.full(30, 9.0)),
+        lambda im: kiln.images(im, xy, [[15, 9]]),
+    )
+
+
+def test_images_keep_the_aspect_when_given_a_width():
+    xy = np.array([[100.0, 80.0]])
+    pixels = image_sketch(lambda im: kiln.images(im, xy, 48))
+    drawn = np.argwhere(pixels[:, :, :3].astype(int).sum(axis=2) > 60)
+    assert np.ptp(drawn[:, 1]) + 1 == pytest.approx(48, abs=2)  # width
+    assert np.ptp(drawn[:, 0]) + 1 == pytest.approx(32, abs=2)  # 48 * 8 / 12
+
+
+def test_images_under_a_transform_and_a_blend_mode_match_the_loop():
+    xy, w, angle, color = image_rows(30, 9)
+    h = w * 8 / 12
+
+    def transform():
+        kiln.translate(20, 10)
+        kiln.rotate(math.radians(20))
+        kiln.scale(0.9, 0.6)
+        kiln.blend(kiln.Blend.ADD)
+
+    def immediate(im):
+        transform()
+        per_row(im, xy, w, h, angle, color)
+
+    def bulk(im):
+        transform()
+        kiln.images(im, xy, w, angle, color)
+
+    images_same(immediate, bulk)
+
+
+def test_images_take_the_current_tint_and_a_three_channel_colour():
+    xy, w, *_ = image_rows(20)
+    h = w * 8 / 12
+    tints = np.tile([[200.0, 120.0, 255.0]], (20, 1))
+
+    def immediate(im):
+        kiln.tint(200, 120, 255, 128)
+        per_row(im, xy, w, h)
+
+    def current(im):
+        kiln.tint(200, 120, 255, 128)
+        kiln.images(im, xy, w)
+
+    images_same(immediate, current)
+    images_same(
+        lambda im: per_row(im, xy, w, h, color=tints),
+        lambda im: kiln.images(im, xy, w, color=tints),
+    )
+
+
+def test_images_are_one_segment_and_batch_with_image_draws():
+    xy, w, angle, color = image_rows(500)
+    seen = {}
+
+    def draw(im):
+        kiln.images(im, xy, w, angle, color)
+        im.draw(0, 0)
+        kiln.images(im, xy[:5])
+        seen["segments"] = [tuple(s[:3]) for s in kiln._state.renderer.segments]
+
+    image_sketch(draw)
+    assert len(seen["segments"]) == 1
+    assert seen["segments"][0][0] == kiln.graphics.renderer.TEX
+
+
+def test_images_of_an_unloaded_image_warn_and_draw_nothing():
+    def draw():
+        kiln.images(kiln.Image(), [(10, 10), (20, 20)])
+
+    with pytest.warns(RuntimeWarning, match="not loaded"):
+        pixels = render(draw)
+    assert not np.any(pixels[:, :, :3] != (10, 20, 30))
+
+
+def test_images_of_nothing_draw_nothing():
+    pixels = image_sketch(lambda im: kiln.images(im, np.zeros((0, 2)), np.zeros(0)))
+    assert not np.any(pixels[:, :, :3] != (10, 20, 30))
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda im: kiln.images(im, np.zeros(4)),
+        lambda im: kiln.images(im, np.zeros((3, 3))),
+        lambda im: kiln.images(im, np.zeros((3, 2)), np.ones(2)),
+        lambda im: kiln.images(im, np.zeros((2, 2)), (10, 20)),  # ambiguous pair
+        lambda im: kiln.images(im, np.zeros((3, 2)), np.ones((3, 3))),
+        lambda im: kiln.images(im, np.zeros((3, 2)), 10, np.zeros(2)),
+        lambda im: kiln.images(im, np.zeros((3, 2)), 10, None, np.zeros((2, 4))),
+        lambda im: kiln.images(im, np.zeros((3, 2)), 10, None, np.zeros((3, 5))),
+    ],
+)
+def test_images_with_wrong_shapes_raise_value_error(call):
+    with pytest.raises(ValueError):
+        image_sketch(call)
+
+
+def test_a_streamed_image_drawn_with_images_is_stamped_and_rotates():
+    from kiln import _state
+
+    held = []
+
+    def setup(app):
+        app.image = kiln.Image.from_pixels(np.full((4, 4, 4), 255, np.uint8))
+
+    def draw(app):
+        pixels = np.full((4, 4, 4), 255, np.uint8)
+        pixels[..., :3] = 10 + _state.frame_num
+        app.image.pixels = pixels
+        kiln.images(app.image, [(20, 20)], 8)
+        held.append(1 + len(app.image._texture._spares))
+
+    from _sketch import render_app
+
+    pixels, _ = render_app(draw, setup=setup, frames=8)
+    assert held[-1] == 3  # it took turns between images, as Texture.draw's draws do
+    assert abs(int(pixels[20, 20, 0]) - 17) <= 1  # the last upload shows
+
+
+def test_images_accept_a_texture():
+    texture_pixels = arrow_pixels()
+    holder = {}
+
+    def setup(app):
+        holder["t"] = kiln.Texture()
+        holder["t"].upload(texture_pixels)
+
+    xy = np.array([[50.0, 50.0], [120.0, 90.0]])
+    a = render(lambda: kiln.images(holder["t"], xy, 24), setup=setup)
+    b = image_sketch(lambda im: kiln.images(im, xy, 24))
+    assert np.array_equal(a, b)

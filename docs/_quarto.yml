@@ -193,6 +193,7 @@ quartodoc:
             - ellipses
             - rects
             - lines
+            - images
             - rect_mode
             - curve_resolution
     - title: Text

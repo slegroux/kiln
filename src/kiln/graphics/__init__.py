@@ -34,7 +34,7 @@ from kiln.graphics._style import (
     Style,
     Winding,
 )
-from kiln.graphics.bulk import circles, ellipses, lines, rects
+from kiln.graphics.bulk import circles, ellipses, images, lines, rects
 from kiln.graphics.renderer import (
     _INV255,
     KIND_CIRCLE,
@@ -1021,6 +1021,7 @@ __all__ = [
     "ellipse",
     "ellipses",
     "fill",
+    "images",
     "line",
     "lines",
     "next_contour",

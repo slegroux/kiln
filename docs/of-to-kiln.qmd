@@ -589,6 +589,7 @@ These have no oF counterpart.
 | none | `kiln.ellipses` | Bulk. |
 | none | `kiln.rects` | Bulk. |
 | none | `kiln.lines` | Bulk. |
+| none | `kiln.images` | Bulk: one image drawn many times, each copy with its own centre, size, angle and tint. |
 | none | `kiln.random_gaussian` | A normally distributed random number. |
 | none | `kiln.call_soon` | Queues a call to run on the main thread at the start of the next frame, before `update`. Safe from any thread: how a worker, a listener or a model reaches the sketch. |
 | none | `kiln.clock.fixed_steps` | `for dt in kiln.clock.fixed_steps(rate=60):` gives each fixed simulation step due this frame, so behaviour does not depend on the frame rate. At most `max_steps` a frame; `.dropped` counts the excess. |

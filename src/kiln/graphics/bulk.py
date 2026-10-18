@@ -8,13 +8,17 @@ current matrix are read once, exactly as the single-shape functions read them.
 With a stroke colour set, a filled shape's stroke record follows its fill
 record, as the single-shape functions append them. That second record per
 shape makes a stroked bulk call build about 4x slower than an unstroked one.
+``images`` builds textured-quad records instead (the TEX layout in ``renderer.py``).
 """
+
+import warnings
 
 import numpy as np
 from numpy.typing import ArrayLike
 
 from kiln import _state
 from kiln.graphics._style import RectMode
+from kiln.graphics.image import Image
 from kiln.graphics.renderer import (
     _INV255,
     FLOATS_PER_INSTANCE,
@@ -23,7 +27,9 @@ from kiln.graphics.renderer import (
     KIND_LINE,
     KIND_RECT,
     STROKE_FILL,
+    TEX,
 )
+from kiln.graphics.texture import Texture
 
 # Column slots of the record (see the table in renderer.py).
 _MATRIX = slice(0, 6)
@@ -275,3 +281,89 @@ def lines(p1: ArrayLike, p2: ArrayLike, color: ArrayLike | None = None) -> None:
     block[:, 6:8] = p1
     block[:, 8:10] = p2
     r.append_records(block)
+
+
+def images(
+    image: Image | Texture,
+    xy: ArrayLike,
+    size: ArrayLike | None = None,
+    angle: ArrayLike | None = None,
+    color: ArrayLike | None = None,
+) -> None:
+    """Draws one image many times in one call, each copy centred, sized, turned and tinted.
+
+    Identical to ``with transform(): translate(x, y); rotate(a); tint(c);
+    image.draw(-w / 2, -h / 2, w, h)`` for each row, in order, under the current
+    matrix and blend mode, but built with numpy into one draw segment (and leaving the
+    current ``tint`` as it was). As in that loop,
+    ``rect_mode`` and the texture's ``anchor`` play no part: ``xy`` is always the centre.
+
+    Args:
+        image: A loaded ``kiln.Image`` (or an allocated ``kiln.Texture``).
+        xy: Centres, an array of shape (n, 2). Each image turns about its centre.
+        size: None for the image's own size. One width, or an array of shape (n,)
+            or (n, 1) with one width per image: the height follows the image's
+            aspect. An array of shape (n, 2) gives (width, height) per image, or
+            ``[[w, h]]`` (shape (1, 2)) one (w, h) for every image. A bare pair
+            raises ValueError, because with two images it could also mean one
+            width each. A negative size mirrors the image, as for ``Image.draw``.
+        angle: None for upright, one angle, or an array of shape (n,) or (n, 1),
+            in radians, clockwise on screen (y points down), like ``rotate``.
+        color: None for the current ``tint``, one colour, or an array of shape
+            (n, 3) or (n, 4), 0-255, tinting each image like ``tint``.
+
+    Raises:
+        ValueError: If an argument has the wrong shape or is None where a value is needed.
+        RuntimeError: No App is running, or the image was made in a window that has closed.
+    """
+    r = _state.renderer
+    if isinstance(image, Image):
+        texture = image._texture
+        if texture._renderer is not r:  # the first draw in this window
+            if image._pixels is None:
+                warnings.warn(
+                    "images(): the image is not loaded; call load() first",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+                return
+            image._upload()
+    else:
+        texture = image
+        if texture._renderer is not r:
+            texture._unusable("draw", r)
+            return
+    xy = _points("xy", xy)
+    n = len(xy)
+    if size is None:
+        wh = np.broadcast_to(np.array([[texture.width, texture.height]], dtype=np.float64), (n, 2))
+    else:
+        wh = _per_shape("size", size, n, allow_pairs=True)
+        if wh.shape[1] == 1:  # a width: the height keeps the image's aspect
+            wh = np.concatenate([wh, wh * (texture.height / texture.width)], axis=1)
+    if angle is None:
+        c, s = 1.0, 0.0
+    else:
+        a = _per_shape("angle", angle, n, allow_pairs=False)[:, 0]
+        c, s = np.cos(a), np.sin(a)
+    col = _colors(color, n, r.style._tint_rgba)
+    if n == 0:
+        return
+
+    # Each row's matrix is current @ translate(x, y) @ rotate(a).
+    m00, m01, m10, m11, tx, ty = r.matrix
+    block = np.empty((n, FLOATS_PER_INSTANCE), dtype=np.float32)
+    block[:, 0] = m00 * c + m01 * s
+    block[:, 1] = -m00 * s + m01 * c
+    block[:, 2] = m10 * c + m11 * s
+    block[:, 3] = -m10 * s + m11 * c
+    block[:, 4] = m00 * xy[:, 0] + m01 * xy[:, 1] + tx
+    block[:, 5] = m10 * xy[:, 0] + m11 * xy[:, 1] + ty
+    block[:, 6:8] = wh * -0.5
+    block[:, 8:10] = wh * 0.5
+    block[:, 10:14] = texture._uv
+    block[:, 14:18] = col
+    block[:, 18:20] = texture._uv_max
+    if r.open_batch != TEX or r.open_texture is not texture:
+        r.open_segment(TEX, texture)
+    r.instances.frombytes(block.data.cast("B"))
