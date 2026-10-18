@@ -58,7 +58,7 @@ _level_before = 0  # the log level before the first of them
 def _av() -> Any:
     """The ``av`` module; ImportError naming the install line without the extra."""
     try:
-        import av
+        import av  # pyright: ignore[reportMissingImports]
     except ImportError:
         raise ImportError(EXTRA_MESSAGE) from None
     return av
@@ -104,7 +104,7 @@ def _ffmpeg_log(level: int) -> Any:
     thread at ``level`` or more urgent (PyAV drops them otherwise)."""
     from contextlib import contextmanager
 
-    from av import logging as avlog
+    from av import logging as avlog  # pyright: ignore[reportMissingImports]
 
     @contextmanager
     def capture() -> Any:
@@ -234,7 +234,8 @@ class _Decoder:
     when looping, so looped frames keep their order. It never touches the Video.
 
     ``start`` is ``(frames, first)``: a frame iterator already at the file's start and
-    the frame taken from it, if any, for a decoder starting at 0 without a seek.
+    the frame taken from it, if any, for a decoder starting at 0 without a seek. ``path``
+    is the file, opened again where it can't seek.
     """
 
     def __init__(
@@ -245,6 +246,7 @@ class _Decoder:
         at: float,
         loop: bool,
         start: tuple[Any, Any] | None = None,
+        path: str | None = None,
     ):
         self.cond = threading.Condition()
         self.ring: deque = deque()
@@ -258,6 +260,7 @@ class _Decoder:
         self.loop = loop
         self._container, self._stream, self._info = container, stream, info
         self._start = start
+        self._path = path
         self.thread = threading.Thread(target=self._run, name="kiln-video", daemon=True)
         self.thread.start()
 
@@ -271,17 +274,23 @@ class _Decoder:
         if wait:
             _join(self.thread)
 
-    def _seek(self, at: float) -> Any:
-        """Seeks to the keyframe at or before ``at`` and returns a new frame iterator."""
+    def _seek(self, at: float, reopen: bool = True) -> Any:
+        """Seeks to the keyframe at or before ``at`` and returns a new frame iterator.
+
+        A file that can't seek (a raw .h264, a pipe) is opened again and read from the
+        start, for the caller to decode on to ``at``; with ``reopen`` off it raises
+        RuntimeError instead, for a caller that would rather go on from where it is.
+        """
         info, stream = self._info, self._stream
         offset = int((at + info.start) / info.time_base) if info.time_base else 0
         try:
             self._container.seek(max(offset, 0), stream=stream, backward=True, any_frame=False)
         except OSError as error:  # a raw stream (.h264), a pipe
-            raise RuntimeError(
-                f"the file can't seek ({error}), so it plays once, from the start"
-            ) from error
-        return self._container.decode(stream)
+            if not reopen or self._path is None:
+                raise RuntimeError(f"the file can't seek ({error})") from error
+            self._container.close()
+            self._container, self._stream = _open_video(self._path)
+        return self._container.decode(self._stream)
 
     def _push(self, position: float, frame: Any, lands: float | None = None) -> tuple[float, Any]:
         """Converts ``frame`` to read-only RGBA, upright, adds it to the ring (see ``_put``)
@@ -422,7 +431,7 @@ class _Decoder:
                 ):
                     to_lap = int(wanted // info.duration) if self.loop and info.duration > 0 else 0
                     try:
-                        frames = self._seek(wanted - to_lap * info.duration)
+                        frames = self._seek(wanted - to_lap * info.duration, reopen=False)
                     except RuntimeError:
                         catch_up = False  # it can't seek: decode on
                         continue
@@ -471,7 +480,7 @@ def _open_video(path: str) -> tuple[Any, Any]:
     """Opens ``path`` for decoding, on VideoToolbox if it opens, in software if not."""
     av = _av()
     try:
-        from av.codec.hwaccel import HWAccel
+        from av.codec.hwaccel import HWAccel  # pyright: ignore[reportMissingImports]
 
         container = av.open(path, hwaccel=HWAccel(device_type="videotoolbox"))
     except Exception:
@@ -577,7 +586,7 @@ class Video(_Frames):
         self._reach = self._time
         if start is None and self._time <= 0.0:
             start = (container.decode(stream), None)  # at the start already: no seek
-        decoder = _Decoder(container, stream, self._info, self._time, self._loop, start)
+        decoder = _Decoder(container, stream, self._info, self._time, self._loop, start, self._path)
         self._decoder = decoder
         self._finalizer = weakref.finalize(self, decoder.stop)
         return decoder
@@ -611,10 +620,9 @@ class Video(_Frames):
         if d <= 0 or self._time < d - eps:  # an unknown duration ends with the decoder
             return
         if self._loop and d > 0:
-            while self._time >= d - eps:
-                self._time -= d
-                self._lap += 1
-            self._time = max(self._time, 0.0)
+            laps, self._time = divmod(self._time + eps, d)
+            self._time = max(self._time - eps, 0.0)
+            self._lap += int(laps)
             decoder = self._decoder
             if decoder is not None and decoder.done:  # it reached the end before loop was set
                 self._seek(self._time)
@@ -810,8 +818,8 @@ class Video(_Frames):
     @time.setter
     def time(self, seconds: float) -> None:
         seconds = float(seconds)
-        if math.isnan(seconds):
-            raise ValueError("Video.time cannot be NaN")
+        if not math.isfinite(seconds):
+            raise ValueError(f"Video.time needs a finite number, got {seconds}")
         self._advance()  # this frame's step is taken, so it doesn't move the new time on
         d = self._info.duration
         at = min(max(seconds, 0.0), d) if d > 0 else max(seconds, 0.0)
