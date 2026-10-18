@@ -170,8 +170,9 @@ class Agent:
     module's globals. Compiled, their values are read when the class first runs and fixed
     from then on; with ``debug=True`` they are read afresh at every run.
 
-    The first ``run`` compiles the step, which takes a few tenths of a second; the
-    compiled step is kept on disk, so the next run of the sketch starts at once.
+    The first ``run`` compiles the step, which takes about a second to a few seconds
+    (longer for a large tree); the compiled step is kept on disk, so the next run of
+    the sketch starts at once.
     An index out of range, such as ``self.pos[2]`` in a 2D world, raises ``IndexError``
     on its line, compiled or not, rather than reaching another agent's row. Dividing by
     zero gives what numpy's arrays give, at any number of agents: ``x / 0`` is inf, or
