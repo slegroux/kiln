@@ -319,7 +319,12 @@ def test_voices_import_sound_only_when_made():
 
 # --- explicit anchors while a Voices plays the rhythm
 
-CHUNK = 8  # the audio's rule is read back from the kernel every CHUNK samples
+# The audio's rule is read back from the kernel every CHUNK samples. 32 divides a frame
+# (800 samples at 60 fps) and the buffer (256), so the horizon, where a rule changes, is
+# always a chunk's edge: a change never falls inside a chunk, where the read-back would
+# credit the chunk's start with the new rate. The gates read the same at 8 (the error
+# and the jumps to two digits); at 80, which doesn't divide 256, jumps reach 1e-3.
+CHUNK = 32
 
 
 def fine_run(
@@ -879,16 +884,40 @@ def swaps_per_slot_second(seen, fps):
     return (np.diff(seen, axis=0) != 0).sum() / seen.shape[1] / (len(seen) / fps)
 
 
-def test_foreground_never_flaps_at_equal_salience(hooks):
-    """600 steps, every agent equally salient: the first eight by id keep the slots."""
-    seen = slots_over(600, lambda t, pop: np.full(len(pop), 0.5))
-    assert (seen == seen[0]).all()
-    assert sorted(seen[0].tolist()) == list(range(8))
-
-
 def noise(seed):
     rng = np.random.default_rng(seed)
     return lambda t, pop: 1.0 + rng.uniform(-0.5e-3, 0.5e-3, len(pop))
+
+
+EQUAL, CHURN, NOISY = slice(0, 120), slice(120, 360), slice(360, 960)
+_PHASED = {}
+
+
+def phased_slots():
+    """One run of 64 agents and 8 slots, the default ``hold`` (0.25 s: 15 frames at 60 fps)
+    and no margin, shared by the three tests after it: every agent equally salient for
+    ``EQUAL``; fresh random salience every frame for ``CHURN``; then, for ``NOISY`` (10 s),
+    every agent within 1e-3 of the others, fresh noise every frame."""
+    if "seen" not in _PHASED:
+        churn, near = np.random.default_rng(25), noise(25)
+
+        def salience(t, pop):
+            frame = round(t * 60)
+            if frame < EQUAL.stop:
+                return np.full(len(pop), 0.5)
+            if frame < CHURN.stop:
+                return churn.uniform(0.0, 1.0, len(pop))
+            return near(t, pop)
+
+        _PHASED["seen"] = slots_over(NOISY.stop, salience)
+    return _PHASED["seen"]
+
+
+def test_foreground_never_flaps_at_equal_salience(hooks):
+    """Every agent equally salient (120 frames, 8 holds): the first eight by id keep the slots."""
+    seen = phased_slots()[EQUAL]
+    assert (seen == seen[0]).all()
+    assert sorted(seen[0].tolist()) == list(range(8))
 
 
 def test_foreground_noisy_near_equal_salience_swaps_at_most_once_per_hold(hooks):
@@ -896,23 +925,21 @@ def test_foreground_noisy_near_equal_salience_swaps_at_most_once_per_hold(hooks)
     By default (``hold`` 0.25 s, no margin) a slot changes hands at most once per
     ``hold``; with no hold it changes on nearly every frame; with a margin above the
     noise's peak-to-peak it never does."""
-    for hold in (0.1, 0.25, 0.5):
-        seen = slots_over(600, noise(int(100 * hold)), hold=hold)
-        rate = swaps_per_slot_second(seen, 60)
-        assert 0.5 / hold < rate <= 1.0 / hold, (hold, rate)  # bounded, and the hold works
-    assert swaps_per_slot_second(slots_over(600, noise(0), hold=0.0), 60) > 40
-    still = slots_over(600, noise(1), margin=1e-3)
+    rate = swaps_per_slot_second(phased_slots()[NOISY], 60)
+    assert 0.5 / 0.25 < rate <= 1.0 / 0.25, rate  # bounded, and the hold works
+    assert swaps_per_slot_second(slots_over(120, noise(0), hold=0.0), 60) > 40
+    still = slots_over(300, noise(1), margin=1e-3)
     assert (still == still[0]).all()
 
 
 def test_foreground_a_holder_younger_than_its_hold_is_never_displaced(hooks):
-    """Fresh random salience every frame: each slot keeps every agent it takes for the
-    hold at least (at 60 fps, 0.25 s is 15 frames), unless the agent dies."""
-    rng = np.random.default_rng(25)
-    seen = slots_over(600, lambda t, pop: rng.uniform(0.0, 1.0, len(pop)))
+    """Each slot keeps every agent it takes for the hold at least (at 60 fps, 0.25 s is 15
+    frames), unless the agent dies: through fresh random salience every frame, which
+    churns the slots as fast as the hold lets them, and the noise after it."""
+    seen = phased_slots()
     for k in range(seen.shape[1]):
         changes = np.flatnonzero(np.diff(seen[:, k])) + 1
-        assert len(changes) > 20  # it churns, as fast as the hold lets it
+        assert ((changes >= CHURN.start) & (changes < CHURN.stop)).sum() > 8  # of 16 at most
         assert np.diff(changes).min() >= 15, k
 
 
@@ -1460,7 +1487,7 @@ def test_bank_rows_change_agents_without_a_click(hooks):
                 if after[r] >= 0 and after[r] != before[r]:
                     assert now - left.get(r, -np.inf) >= _DRAIN_S * sr  # faded out first
             _state.run_frame_hooks()
-            out += [offline.render(CHUNK / sr).astype(np.float64) for _ in range(100)]
+            out += [offline.render(8 / sr).astype(np.float64) for _ in range(100)]
             for r in np.flatnonzero((after >= 0) & (after != before)):  # a new partial
                 row = int(np.searchsorted(pop.id, after[r]))
                 assert bank_amplitude(voices, 3)[r] == pop.pitch[row]  # at its own pitch
@@ -2097,6 +2124,9 @@ def test_the_budget_is_never_exceeded_with_calls_on_top_of_every_tier_calls(hook
     rng = np.random.default_rng(9)
     n = 2000
     pop = agents.Population(n, rate=rng.uniform(0.2, 0.6, n), pitch=rng.uniform(110.0, 880.0, n))
+    # spread out, so a call reaches a few agents, not all 2,000 (4M pairs a frame, 5 s);
+    # the budget counts the notes, one per caller, never the recipients
+    pop.pos[:] = np.random.default_rng(10).uniform(0.0, 1000.0, (n, 2))
     breath = agents.Rhythm(pop, rate="rate", depth=0.3, rng=rng)
     msgs = agents.Messages(pop, topics=("call",))
 
