@@ -55,18 +55,23 @@ The analog kind
 A virtual-analog subtractive voice, built from ``kiln.sound.dsp``::
 
     osc1 --+
-    osc2 --+-> mixer -> drive -> [8x:4x] -> filter -> VCA -> [4x:2x] -> [2x:1x] -> DC block
+    osc2 --+
+    osc3 --+-> mixer -> drive -> [8x:4x] -> filter -> VCA -> [4x:2x] -> [2x:1x] -> DC block
     sub ---+                               (SVF LP/BP/HP or ladder; cutoff from
     noise -+                                keytrack, filter envelope and LFO)
     |------- 8x -------|           |------ 4x ------|                 |-- stream rate --|
 
 ``[8x:4x]`` and the others are half-band decimators (``flt.halfband_down``).
 
-- Oscillators: PolyBLEP saw and pulse (PWM), PolyBLAMP triangle, sine; osc2
-  ``detune`` cents above osc1; a square sub-oscillator an octave below osc1;
-  white or pink noise. Each oscillator drifts on its own within ``drift`` cents,
-  and none goes above ``0.45 * sr`` (so two oscillators pushed past the audio
-  band meet there instead of beating through the saturating filter).
+- Oscillators: PolyBLEP saw, reverse saw and pulse (PWM), PolyBLAMP triangle, the
+  tri-saw (both corrections), sine, or a mix of them (``osc.mixed``: equal power); osc2
+  ``detune`` cents above osc1; osc3 ``A_OSC3_DETUNE`` cents above osc1, or, not
+  tracking the note, around ``OSC3_FREE_HZ``; each up to two octaves up or down
+  (``A_OSC*_OCTAVE``); a square sub-oscillator an octave below osc1 (its octave
+  included); white or pink noise. Each oscillator drifts on its own within ``drift``
+  cents, and none goes above ``0.45 * sr`` (so two oscillators pushed past the audio
+  band meet there instead of beating through the saturating filter). Osc3 at level 0
+  (the default) is skipped whole: no phase, drift or wave is computed for it.
 - The oscillators and the drive run at eight times the sample rate (their
   corrections spread over four samples), the filter and the VCA at four, and
   three polyphase half-bands bring it back: the oscillators' residual aliases
@@ -179,10 +184,12 @@ Controls, at ``P_CTRL + A_*`` (``_shared``; ``Synth`` documents units and ranges
     23 filter_env_amount,
     24 pitch_env_amount, 25 lfo_rate, 26 lfo_shape, 27 lfo_to_pitch,
     28 lfo_to_cutoff, 29 lfo_to_pwm, 30 glide, then Pluck's own 31 and 32, and the
-    rhythm: 33 rate, 34 depth_amp, 35 depth_cutoff, 36 phase at sample 0, 37 wave, and
-    38 the pitch bend (semitones; ``Synth.play`` writes it)
+    rhythm: 33 rate, 34 depth_amp, 35 depth_cutoff, 36 phase at sample 0, 37 wave,
+    38 osc3_wave, 39 osc3_level, 40 osc3_detune, 41 osc3_track, 42 osc1_octave,
+    43 osc2_octave, 44 osc3_octave, and 59 the pitch bend (semitones; ``Synth.play``
+    writes it)
 
-State slots, from ``V_STATE`` (95 of the 120):
+State slots, from ``V_STATE`` (100 of the 128):
 
     | Slots  | Holds                                                             |
     |--------|-------------------------------------------------------------------|
@@ -215,7 +222,12 @@ State slots, from ``V_STATE`` (95 of the 120):
     | 86     | that fade's length, samples (``FADE_S`` or ``FADE_RELEASED_S``)   |
     | 87, 88 | the rhythm's glided depths: loudness, cutoff (octaves)            |
     | 89..93 | the rhythm's controls the voice plays (rate to wave)              |
-    | 94     | glided pitch bend, semitones                                      |
+    | 94     | osc3 phase, cycles                                                |
+    | 95     | osc3 drift wander                                                 |
+    | 96     | osc3's own xorshift32 state (its start phase and drift), so osc3  |
+    |        | never moves slot 2's sequence: patches without it sound as before |
+    | 97, 98 | osc3's glided level and detune                                    |
+    | 119    | glided pitch bend, semitones                                      |
 
 The voice stops (``V_ACTIVE`` 0) when its release is below ``SILENT`` (-90 dBFS at
 full scale), or when the budget's fade has ended.
@@ -252,9 +264,16 @@ from kiln.sound._shared import (
     A_NOISE_COLOR,
     A_NOISE_LEVEL,
     A_OSC1_LEVEL,
+    A_OSC1_OCTAVE,
     A_OSC1_WAVE,
     A_OSC2_LEVEL,
+    A_OSC2_OCTAVE,
     A_OSC2_WAVE,
+    A_OSC3_DETUNE,
+    A_OSC3_LEVEL,
+    A_OSC3_OCTAVE,
+    A_OSC3_TRACK,
+    A_OSC3_WAVE,
     A_PITCH_ENV_AMOUNT,
     A_PULSE_WIDTH,
     A_RELEASE,
@@ -456,12 +475,21 @@ S_FADE = 85  # 0, or 1 + samples into the voice budget's fade
 S_FADE_N = 86  # that fade's length, samples
 S_RHYTHM = 87  # the rhythm's glided depths (2 slots): loudness, cutoff
 S_RULE = 89  # the rhythm's controls the voice plays (5 slots, from A_RHYTHM_RATE on)
-S_BEND = 94  # the glided pitch bend, semitones
-S_END = 95
+S_PH3 = 94
+S_DRIFT3 = 95
+S_RNG3 = 96  # osc3's own random numbers: slot 2's sequence stays as without osc3
+S_L3 = 97  # osc3's glided level
+S_DET3 = 98  # and detune (outside SMOOTHED, so the slots before keep their places)
+S_BEND = 119  # the glided pitch bend, semitones (past every classic-synth slot)
+S_END = 120
 FILTER_SLOTS = 6
 # Every analog state slot fits in the voice record: a larger S_END would overwrite the
 # next voice (Numba has no bounds checks).
 assert V_STATE + S_END <= V_NOTE, (V_STATE, S_END, V_NOTE)
+# The voice generators are seeded from a row's address at the record's old width (128):
+# that keeps every existing patch's drift bit-identical to main and to the goldens,
+# whatever VOICE_W grows to.
+SEED_STRIDE = 128
 # The glided controls, in slot order from S_SMOOTH (S_SMOOTH + 3 is the volume).
 SMOOTHED = (
     A_CUTOFF,
@@ -490,6 +518,12 @@ VOICE_GAIN = 0.16  # headroom: a default note at volume 1 peaks near -14 dBFS
 VCA_KNEE = 0.5  # the VCA is linear up to here (after VOICE_GAIN),
 VCA_LEVEL = 0.9  # and bends softly toward here
 LOG2_C4 = math.log2(261.6255653005986)  # keytracking pivot: middle C keeps the cutoff
+# Osc3 with osc3_track off ignores the note, its glide and every pitch modulation, as the
+# Minimoog's oscillator 3 with keyboard control off: it runs at OSC3_FREE_HZ times
+# 2 ** (octave + detune / 1200), 0.25 to 16 Hz over the octave and detune ranges (with
+# drift), a low rate for a slow wobble now and a modulation source later.
+OSC3_FREE_HZ = 2.0
+LOG2_OSC3_FREE = math.log2(OSC3_FREE_HZ)
 DC_HZ = 10.0
 # Sounding-voice budget (SOUNDING_MAX, SOUNDING_PER_INSTRUMENT in _shared). One analog
 # voice costs about 1/60 of an M3 Pro core (measured 56-74 voices per core on a quiet
@@ -552,7 +586,7 @@ def _start_analog(block, v, p):
     block[s + S_FREQ] = block[v + V_FREQ]
     block[s + S_VEL] = block[v + V_VELOCITY]
     block[s + S_WIDTH] = block[p + P_CTRL + A_PULSE_WIDTH]
-    osc.seed(block, s + S_RNG, block[H_FRAMES] * 977.0 + v)
+    osc.seed(block, s + S_RNG, block[H_FRAMES] * 977.0 + _seed_address(v))
     # Free-running analog oscillators: each note starts at a random phase.
     block[s + S_PH1] = 0.5 + 0.5 * osc.white(block, s + S_RNG)
     block[s + S_PH2] = 0.5 + 0.5 * osc.white(block, s + S_RNG)
@@ -569,6 +603,13 @@ def _start_analog(block, v, p):
     block[s + S_RHYTHM] = block[p + P_CTRL + A_RHYTHM_DEPTH_AMP]
     block[s + S_BEND] = block[p + P_CTRL + A_BEND]  # a note struck while bent starts bent
     block[s + S_RHYTHM + 1] = block[p + P_CTRL + A_RHYTHM_DEPTH_CUTOFF]
+    # Osc3 draws from its own generator, seeded apart from slot 2's.
+    osc.seed(block, s + S_RNG3, block[H_FRAMES] * 1013.0 + _seed_address(v) + 7919.0)
+    block[s + S_PH3] = 0.5 + 0.5 * osc.white(block, s + S_RNG3)
+    w = osc.white(block, s + S_RNG3) + osc.white(block, s + S_RNG3) + osc.white(block, s + S_RNG3)
+    block[s + S_DRIFT3] = w / scale
+    block[s + S_L3] = block[p + P_CTRL + A_OSC3_LEVEL]
+    block[s + S_DET3] = block[p + P_CTRL + A_OSC3_DETUNE]
 
 
 @njit(**_JIT)
@@ -612,6 +653,11 @@ def _render_analog(block, v, n, sr, k_glide, t0):
     t_logf = math.log2(max(block[v + V_FREQ], 1e-3))
     wave1 = int(block[c + A_OSC1_WAVE])
     wave2 = int(block[c + A_OSC2_WAVE])
+    wave3 = int(block[c + A_OSC3_WAVE])
+    oct1 = block[c + A_OSC1_OCTAVE]  # 0.0 adds exactly nothing: old patches stay bit-exact
+    oct2 = block[c + A_OSC2_OCTAVE]
+    oct3 = block[c + A_OSC3_OCTAVE]
+    track3 = block[c + A_OSC3_TRACK] > 0.5
     ftype = int(block[c + A_FILTER_TYPE])
     pink = block[c + A_NOISE_COLOR] > 0.5
     glide_s = block[c + A_GLIDE]
@@ -706,6 +752,8 @@ def _render_analog(block, v, n, sr, k_glide, t0):
     t_lw = block[c + A_LFO_TO_PWM]
     t_kt = block[c + A_KEYTRACK]
     t_bend = block[c + A_BEND]
+    t_l3 = block[c + A_OSC3_LEVEL]
+    t_det3 = block[c + A_OSC3_DETUNE]
     cut = block[sm]
     res = block[sm + 1]
     drive = block[sm + 2]
@@ -728,6 +776,13 @@ def _render_analog(block, v, n, sr, k_glide, t0):
     ph1 = block[s + S_PH1]
     ph2 = block[s + S_PH2]
     phs = block[s + S_PHSUB]
+    ph3 = block[s + S_PH3]
+    l3 = block[s + S_L3]
+    det3 = block[s + S_DET3]
+    use3 = l3 != 0.0 or t_l3 != 0.0  # osc3 off: skipped whole
+    if not use3:
+        det3 = t_det3  # nothing to glide from when it comes on
+    dt3 = 0.0
     k = k_glide
     for j in range(n):
         cut += k * (t_cut - cut)
@@ -783,8 +838,15 @@ def _render_analog(block, v, n, sr, k_glide, t0):
         noise = osc.pink(block, s + S_PINK, hiss) if pink else hiss
 
         pitch = logf + (pea * fenv + lp * mod + bend) / 12.0
-        dt1 = min(2.0 ** (pitch + drift_c * d1), osc_max) / sr8
-        dt2 = min(2.0 ** (pitch + det / 1200.0 + drift_c * d2), osc_max) / sr8
+        dt1 = min(2.0 ** (pitch + oct1 + drift_c * d1), osc_max) / sr8
+        dt2 = min(2.0 ** (pitch + oct2 + det / 1200.0 + drift_c * d2), osc_max) / sr8
+        if use3:
+            l3 += k * (t_l3 - l3)
+            det3 += k * (t_det3 - det3)
+            w3 = osc.white(block, s + S_RNG3)
+            d3 = osc.drift(block, s + S_DRIFT3, w3, drift_a, drift_scale)
+            base3 = pitch if track3 else LOG2_OSC3_FREE
+            dt3 = min(2.0 ** (base3 + oct3 + det3 / 1200.0 + drift_c * d3), osc_max) / sr8
         dts = 0.5 * dt1
         width = min(max(pw + lw * mod, 0.02), 0.98)
         step = (width - width0) / OVERSAMPLE  # ramp the width across the sub-samples
@@ -802,9 +864,23 @@ def _render_analog(block, v, n, sr, k_glide, t0):
                 width0 += step
                 # The corrections span four 8x samples (as wide as at 4x): smoother
                 # edges into the drive, with the same alias rejection.
-                x = l1 * osc.wave(wave1, ph1, 2.0 * dt1, width0) + ln * noise
+                if wave1 < osc.MIX:
+                    x = l1 * osc.wave(wave1, ph1, 2.0 * dt1, width0) + ln * noise
+                else:
+                    x = l1 * osc.mixed(wave1 - osc.MIX, ph1, 2.0 * dt1, width0) + ln * noise
                 if l2 != 0.0:
-                    x += l2 * osc.wave(wave2, ph2, 2.0 * dt2, width0)
+                    if wave2 < osc.MIX:
+                        x += l2 * osc.wave(wave2, ph2, 2.0 * dt2, width0)
+                    else:
+                        x += l2 * osc.mixed(wave2 - osc.MIX, ph2, 2.0 * dt2, width0)
+                if use3:
+                    if wave3 < osc.MIX:
+                        x += l3 * osc.wave(wave3, ph3, 2.0 * dt3, width0)
+                    else:
+                        x += l3 * osc.mixed(wave3 - osc.MIX, ph3, 2.0 * dt3, width0)
+                    ph3 += dt3
+                    if ph3 >= 1.0:
+                        ph3 -= 1.0
                 if ls != 0.0:
                     x += ls * osc.pulse(phs, 2.0 * dts, 0.5)
                 ph1 += dt1
@@ -852,6 +928,9 @@ def _render_analog(block, v, n, sr, k_glide, t0):
     block[s + S_PH1] = ph1
     block[s + S_PH2] = ph2
     block[s + S_PHSUB] = phs
+    block[s + S_PH3] = ph3
+    block[s + S_L3] = _settle(l3, t_l3)
+    block[s + S_DET3] = _settle(det3, t_det3)
     block[s + S_VEL] = _settle(vel, t_vel)
     block[s + S_BEND] = _settle(bend, t_bend)
     block[s + S_RHYTHM] = _settle(rda, t_rda)
@@ -878,6 +957,7 @@ def _render_analog(block, v, n, sr, k_glide, t0):
         t = _target(block, p, SMOOTHED[i])
         block[sm + i] = _settle(block[sm + i], t)
     flt.flush(block, s + S_DRIFT1, 2)
+    flt.flush(block, s + S_DRIFT3, 1)
     flt.flush(block, s + S_PINK, 7)
     flt.flush(block, s + S_FILT, FILTER_SLOTS)
     flt.flush(block, s + S_DEC, S_SHAPE - S_DEC)  # the three half-bands
@@ -903,6 +983,12 @@ def _one_shot(kind):
 def _has_header(kind):
     """Kinds whose state starts with ``dsp.drums``' header (fade, level, gain, volume)."""
     return _is_drum(kind) or kind == KIND_SFX
+
+
+@njit(**_JIT)
+def _seed_address(v):
+    """Voice ``v``'s address as the seeds know it: ``VOICE_OFF + row * SEED_STRIDE``."""
+    return VOICE_OFF + ((v - VOICE_OFF) // VOICE_W) * SEED_STRIDE
 
 
 @njit(**_JIT)
@@ -942,7 +1028,7 @@ def _start_agents(block, v):
     for i in range(AG_PRIV + 16):
         block[s + i] = 0.0
     if int(block[v + V_KIND]) == KIND_CROWD:
-        osc.seed(block, s + AG_PRIV, block[H_FRAMES] * 977.0 + v)
+        osc.seed(block, s + AG_PRIV, block[H_FRAMES] * 977.0 + _seed_address(v))
     else:
         m = _memory(v)
         for r in range(BANK_MAX):  # phase, amplitudes, pitch: no row starts in phase

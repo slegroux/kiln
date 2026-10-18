@@ -32,11 +32,17 @@ from numba import njit
 
 _JIT = {"cache": True, "nogil": True, "error_model": "numpy"}
 
-# Waveform numbers, in the order of Synth's osc1_wave/osc2_wave choices.
+# Waveform numbers, in the order of Synth's osc1_wave/osc2_wave/osc3_wave choices.
 SINE = 0
 TRIANGLE = 1
 SAW = 2
 PULSE = 3
+TRI_SAW = 4
+REVERSE_SAW = 5
+SHAPES = 6
+# A mixed wave's number: MIX plus a bitmask of its shapes (bit ``i`` for shape ``i``), so
+# "saw+pulse" is ``MIX + (1 << SAW) + (1 << PULSE)``. Below MIX a number is one shape.
+MIX = 64
 
 TWO_PI = 2.0 * math.pi
 
@@ -136,15 +142,80 @@ def triangle(t, dt):
 
 
 @njit(**_JIT)
+def reverse_saw(t, dt):
+    """A PolyBLEP reverse sawtooth: the saw upside down, falling from 1 to -1 and jumping up.
+
+    It has the saw's spectrum (the same harmonics, inverted); on its own it sounds the
+    same, and it differs only beside another oscillator or as a modulation shape.
+    """
+    return -saw(t, dt)
+
+
+@njit(**_JIT)
+def tri_saw(t, dt):
+    """The triangle-sawtooth of the Minimoog's oscillators 1 and 2: triangle plus saw, halved.
+
+    The sum of ``triangle`` and ``saw`` (both from -1 at phase 0), halved: a steep rise to
+    0.5 at half the cycle, a gentle fall to 0, and a drop back to -1, the "shark fin". Its
+    harmonics are the saw's (every one, falling 6 dB an octave) with the triangle's odd
+    ones added in quadrature, so it is a saw with a stronger, rounder low end. Both parts
+    keep their own band-limiting (PolyBLEP at the drop, PolyBLAMP at the corners).
+    """
+    return 0.5 * (triangle(t, dt) + saw(t, dt))
+
+
+@njit(**_JIT)
 def wave(shape, t, dt, width):
-    """One of the waveforms by number: SINE, TRIANGLE, SAW or PULSE (with ``width``)."""
+    """One of the waveforms by number: SINE ... REVERSE_SAW (PULSE with ``width``)."""
     if shape == SAW:
         return saw(t, dt)
     if shape == PULSE:
         return pulse(t, dt, width)
     if shape == TRIANGLE:
         return triangle(t, dt)
+    if shape == TRI_SAW:
+        return tri_saw(t, dt)
+    if shape == REVERSE_SAW:
+        return reverse_saw(t, dt)
     return sine(t)
+
+
+@njit(**_JIT)
+def mixed(bits, t, dt, width):
+    """The mix of the shapes in ``bits`` (bit ``i`` for shape ``i``), at equal power.
+
+    A mix sums its shapes, each at full level, and divides by the square root of their
+    count: equal power, so a mix of shapes sounds about as loud as one of them (their
+    harmonics mostly add in power), though its peaks can be higher (the drive after the
+    mixer rounds them, as an analog mixer's does). A Juno-60 or a Prophet-5 sums its
+    waves in the same way, with no normalisation at all.
+
+    In a mix the pulse is high over the last ``width`` of the cycle, at the top of the
+    saw's ramp, as an analog core makes it (a comparator on the ramp): "saw+pulse" adds
+    up into a stepped ramp instead of cancelling. Alone, a pulse is high first (``pulse``).
+
+    A waveform number ``w`` from ``MIX`` up is ``mixed(w - MIX, ...)``; below it, ``wave``.
+    The caller branches, so a single shape never pays for the mix's loop.
+
+    Args:
+        bits: The shapes, a bitmask over ``SINE`` ... ``REVERSE_SAW``.
+        t, dt, width: As for ``wave``.
+    """
+    y = 0.0
+    count = 0
+    for shape in range(SHAPES):
+        if (bits >> shape) & 1:
+            if shape == PULSE:
+                high = t + width  # high from 1 - width: on the ramp's top
+                if high >= 1.0:
+                    high -= 1.0
+                y += pulse(high, dt, width)
+            else:
+                y += wave(shape, t, dt, width)
+            count += 1
+    if count == 0:
+        return 0.0
+    return y / math.sqrt(count)
 
 
 @njit(**_JIT)

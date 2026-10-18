@@ -33,9 +33,16 @@ from kiln.sound._shared import (
     A_NOISE_COLOR,
     A_NOISE_LEVEL,
     A_OSC1_LEVEL,
+    A_OSC1_OCTAVE,
     A_OSC1_WAVE,
     A_OSC2_LEVEL,
+    A_OSC2_OCTAVE,
     A_OSC2_WAVE,
+    A_OSC3_DETUNE,
+    A_OSC3_LEVEL,
+    A_OSC3_OCTAVE,
+    A_OSC3_TRACK,
+    A_OSC3_WAVE,
     A_PITCH_ENV_AMOUNT,
     A_PLUCK_BRIGHTNESS,
     A_PLUCK_DECAY,
@@ -91,7 +98,8 @@ _QUEUE_WAIT_S = 1.0  # how long a push waits for the audio thread to drain a ful
 MAX_AHEAD_S = 10.0  # how far ahead of the stream clock an event may be scheduled
 
 # Synth's named options, in the kernel's numbering (dsp.osc, dsp.filter, dsp.lfo).
-WAVES = ("sine", "triangle", "saw", "pulse")
+WAVES = ("sine", "triangle", "saw", "pulse", "tri-saw", "reverse saw")
+WAVE_MIX = 64  # dsp.osc.MIX: a mixed wave is stored as WAVE_MIX + a bitmask of its shapes
 FILTERS = ("lp", "bp", "hp", "ladder")
 LFO_SHAPES = ("sine", "triangle", "saw", "square", "sample_hold")
 SFX_WAVES = ("square", "saw", "sine", "noise")  # dsp.sfxr's numbering
@@ -147,6 +155,77 @@ class _Choice(_Control):
         if not isinstance(value, str) or value not in self.choices:
             raise ValueError(f"{self.name} is one of {', '.join(self.choices)}; got {value!r}")
         return float(self.choices.index(value))
+
+
+class _Wave(_Choice):
+    """A waveform: one of ``WAVES``, or a mix of them joined by ``+`` (``"saw+pulse"``).
+
+    One shape is stored as its index, as a ``_Choice`` stores it; a mix as ``WAVE_MIX``
+    plus a bitmask of its shapes. A mix reads back with its shapes in ``WAVES`` order
+    (``"pulse+saw"`` reads ``"saw+pulse"``). A ``choice`` Parameter can bind it to the
+    single shapes.
+    """
+
+    def __init__(self, index: int, default: str, doc: str) -> None:
+        super().__init__(index, WAVES, default, doc)
+        self.high = WAVE_MIX + (1 << len(WAVES)) - 1.0
+
+    def __get__(self, instrument, owner=None) -> Any:  # the control, or its value
+        if instrument is None:
+            return self
+        number = int(_Control.__get__(self, instrument, owner))
+        if number < WAVE_MIX:
+            return WAVES[number]
+        bits = number - WAVE_MIX
+        return "+".join(name for i, name in enumerate(WAVES) if bits >> i & 1)
+
+    def number(self, value) -> float:
+        """The kernel's number for a shape or a ``+``-joined mix of shapes."""
+        if not isinstance(value, str):
+            raise ValueError(f"{self.name} is a waveform name, such as 'saw+pulse'; got {value!r}")
+        names = {name.strip() for name in value.split("+")}
+        unknown = sorted(names - set(WAVES))
+        if unknown:
+            got = ", ".join(map(repr, unknown))
+            raise ValueError(f"{self.name} mixes {', '.join(WAVES)} with '+'; got {got}")
+        if {"saw", "reverse saw"} <= names:
+            raise ValueError(f"{self.name}: 'saw' and 'reverse saw' cancel each other out")
+        if len(names) == 1:
+            return float(WAVES.index(names.pop()))
+        return float(WAVE_MIX + sum(1 << WAVES.index(name) for name in names))
+
+
+class _Switch(_Control):
+    """An on/off control; it reads back as a bool and switches at the next buffer."""
+
+    def __get__(self, instrument, owner=None) -> Any:  # the control, or its value
+        if instrument is None:
+            return self
+        return super().__get__(instrument, owner) >= 0.5
+
+    def number(self, value) -> float:
+        """1 for True, 0 for False (bools only)."""
+        if not isinstance(value, bool):
+            raise ValueError(f"{self.name} is True or False; got {value!r}")
+        return 1.0 if value else 0.0
+
+
+class _Octave(_Control):
+    """A whole number of octaves, -2 to 2 (clamped), as a footage switch: 0 is 8'."""
+
+    def __init__(self, index: int, doc: str) -> None:
+        super().__init__(index, 0.0, -2.0, 2.0, doc)
+
+    def __get__(self, instrument, owner=None) -> Any:  # the control, or its value
+        if instrument is None:
+            return self
+        return int(super().__get__(instrument, owner))
+
+    def number(self, value) -> float:
+        """The octave as a float; raises ValueError for a fraction, NaN or a bool."""
+        if isinstance(value, bool) or not float(value).is_integer():
+            raise ValueError(f"{self.name} is a whole number of octaves, -2 to 2; got {value!r}")
+        return float(value)
 
 
 # Every live Instrument, so a run's end can release what a sketch left held.
@@ -426,8 +505,11 @@ class Instrument(Bindable):
         return control, min(max(value, control.low), control.high)
 
     def _bound_form(self, name: str) -> str:
-        """``"choice"`` or ``"number"``: what kind of Parameter ``name`` can follow."""
-        return "choice" if isinstance(self._control(name), _Choice) else "number"
+        """``"choice"``, ``"switch"`` or ``"number"``: the Parameter kind ``name`` can follow."""
+        control = self._control(name)
+        if isinstance(control, _Choice):
+            return "choice"
+        return "switch" if isinstance(control, _Switch) else "number"
 
     def _bound_options(self, name: str) -> tuple:
         control = self._control(name)
@@ -455,16 +537,18 @@ class Instrument(Bindable):
 
 
 class Synth(Instrument):
-    """A classic analog synth voice: two oscillators, a resonant filter, two envelopes, an LFO.
+    """A classic analog synth voice: three oscillators, a resonant filter, two envelopes, an LFO.
 
     Built the way a Minimoog or a Prophet is, from virtual-analog models (see
     ``kiln.sound.dsp``):
 
-        osc1, osc2, sub, noise -> mixer -> drive -> filter -> amp
+        osc1, osc2, osc3, sub, noise -> mixer -> drive -> filter -> amp
 
-    Two band-limited oscillators (``osc1_wave``, ``osc2_wave``: ``"sine"``,
-    ``"triangle"``, ``"saw"``, ``"pulse"``), osc2 ``detune`` cents above osc1, a
-    square sub-oscillator an octave down and noise are mixed and driven into a
+    Band-limited oscillators (``osc1_wave``, ``osc2_wave``, ``osc3_wave``: ``"sine"``,
+    ``"triangle"``, ``"saw"``, ``"pulse"``, ``"tri-saw"``, ``"reverse saw"``, or a mix
+    such as ``"saw+pulse"``), osc2 ``detune`` cents above osc1, osc3 (off until
+    ``osc3_level`` is above 0), each shifted by whole octaves (``osc1_octave``...), a
+    square sub-oscillator an octave below osc1 and noise are mixed and driven into a
     filter: a resonant 24 dB ``"ladder"`` low-pass, or a 12 dB state-variable
     ``"lp"``, ``"bp"`` or ``"hp"``. An amp envelope shapes the loudness of each
     note; a filter envelope moves the cutoff (and, with ``pitch_env_amount``,
@@ -482,14 +566,38 @@ class Synth(Instrument):
     ``control_change(name, value)``. Numbers outside a range are clamped.
 
     Attributes:
-        osc1_wave: Oscillator 1 waveform: "sine", "triangle", "saw" (default) or "pulse".
+        osc1_wave: Oscillator 1 waveform (default "saw"): "sine", "triangle", "saw" (a
+            ramp up, then a drop), "pulse", "tri-saw" (the Minimoog's triangle-sawtooth:
+            the triangle and the saw summed and halved, a "shark fin") or "reverse saw"
+            (a ramp down, then a jump: the saw upside down, the same harmonics). Or a mix
+            of them joined by "+", such as "saw+pulse" (a Juno-60's or a Prophet-5's
+            mixed waves): each shape at full level, the sum divided by the square root
+            of their count (equal power), so a mix is about as loud as one shape (within
+            3 dB). In a mix the pulse is high at the top of the saw's ramp, as an analog
+            core makes it, so "saw+pulse" adds up rather than cancelling. Mixes read back
+            in the order above; "saw+reverse saw" raises ValueError (they cancel).
         osc2_wave: Oscillator 2 waveform, the same choices (default "saw").
+        osc3_wave: Oscillator 3 waveform, the same choices (default "saw").
         detune: Oscillator 2's pitch above oscillator 1, cents, -1200 to 1200
             (default 7: a slow, thick beating; 700 is a fifth, 1200 an octave).
-        pulse_width: Duty cycle of the "pulse" waveform, 0.05 to 0.95 (default 0.5: square).
+        osc3_detune: Oscillator 3's pitch above oscillator 1, cents, -1200 to 1200
+            (default 0). With ``osc3_track`` False it moves osc3's free rate instead.
+        osc3_track: Whether oscillator 3 follows the note (default True). False is the
+            Minimoog's oscillator 3 with keyboard control off: osc3 ignores the note, the
+            glide and the pitch modulation, and runs at 2 Hz times
+            ``2 ** (osc3_octave + osc3_detune / 1200)``, 0.25 to 16 Hz, the same for every
+            note: a slow wobble in the mixer, at a low ``osc3_level``.
+        osc1_octave: Oscillator 1 shifted by whole octaves, -2 to 2 (default 0), like a
+            footage switch: -2 is 32', -1 16', 0 8', 1 4', 2 2'. The sub-oscillator
+            follows it. A fraction raises ValueError; beyond the range is clamped.
+        osc2_octave: Oscillator 2 shifted by whole octaves, -2 to 2 (default 0).
+        osc3_octave: Oscillator 3 shifted by whole octaves, -2 to 2 (default 0).
+        pulse_width: Duty cycle of the "pulse" waveform, 0.05 to 0.95 (default 0.5:
+            square), for every oscillator playing a pulse.
         drift: How far each oscillator wanders off pitch, cents, 0 to 50 (default 3).
         osc1_level: Oscillator 1 in the mixer, 0 to 1 (default 1).
         osc2_level: Oscillator 2 in the mixer, 0 to 1 (default 0.7).
+        osc3_level: Oscillator 3 in the mixer, 0 to 1 (default 0: off, and it costs nothing).
         sub_level: Square sub-oscillator one octave below oscillator 1, 0 to 1 (default 0).
         noise_level: Noise in the mixer, 0 to 1 (default 0).
         noise_color: "white" (default, hiss) or "pink" (rumble, -3 dB per octave).
@@ -526,13 +634,22 @@ class Synth(Instrument):
 
     _KIND = KIND_ANALOG
 
-    osc1_wave = _Choice(P_CTRL + A_OSC1_WAVE, WAVES, "saw", "Oscillator 1 waveform.")
-    osc2_wave = _Choice(P_CTRL + A_OSC2_WAVE, WAVES, "saw", "Oscillator 2 waveform.")
+    osc1_wave = _Wave(P_CTRL + A_OSC1_WAVE, "saw", "Oscillator 1 waveform.")
+    osc2_wave = _Wave(P_CTRL + A_OSC2_WAVE, "saw", "Oscillator 2 waveform.")
+    osc3_wave = _Wave(P_CTRL + A_OSC3_WAVE, "saw", "Oscillator 3 waveform.")
     detune = _Control(P_CTRL + A_DETUNE, 7.0, -1200.0, 1200.0, "Oscillator 2 above 1, cents.")
+    osc3_detune = _Control(
+        P_CTRL + A_OSC3_DETUNE, 0.0, -1200.0, 1200.0, "Oscillator 3 above 1, cents."
+    )
+    osc3_track = _Switch(P_CTRL + A_OSC3_TRACK, 1.0, 0.0, 1.0, "Oscillator 3 follows the note.")
+    osc1_octave = _Octave(P_CTRL + A_OSC1_OCTAVE, "Oscillator 1 octave shift.")
+    osc2_octave = _Octave(P_CTRL + A_OSC2_OCTAVE, "Oscillator 2 octave shift.")
+    osc3_octave = _Octave(P_CTRL + A_OSC3_OCTAVE, "Oscillator 3 octave shift.")
     pulse_width = _Control(P_CTRL + A_PULSE_WIDTH, 0.5, 0.05, 0.95, "Pulse duty cycle.")
     drift = _Control(P_CTRL + A_DRIFT, 3.0, 0.0, 50.0, "Oscillator drift, cents.")
     osc1_level = _Control(P_CTRL + A_OSC1_LEVEL, 1.0, 0.0, 1.0, "Oscillator 1 level.")
     osc2_level = _Control(P_CTRL + A_OSC2_LEVEL, 0.7, 0.0, 1.0, "Oscillator 2 level.")
+    osc3_level = _Control(P_CTRL + A_OSC3_LEVEL, 0.0, 0.0, 1.0, "Oscillator 3 level.")
     sub_level = _Control(P_CTRL + A_SUB_LEVEL, 0.0, 0.0, 1.0, "Sub-oscillator level.")
     noise_level = _Control(P_CTRL + A_NOISE_LEVEL, 0.0, 0.0, 1.0, "Noise level.")
     noise_color = _Choice(P_CTRL + A_NOISE_COLOR, ("white", "pink"), "white", "Noise color.")

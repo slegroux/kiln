@@ -17,7 +17,7 @@ kernel:
     |---------------|--------------------|------------|--------------------------------------|
     | header        | [HEADER_LEN]       | both       | settings, clocks, counters (H_*)     |
     | voice table   | [MAX_VOICES, 128]  | audio      | one record per sounding voice (V_*)  |
-    | param block   | [MAX_INSTR, 64]    | Python     | one record per instrument (P_*)      |
+    | param block   | [MAX_INSTR, 96]    | Python     | one record per instrument (P_*)      |
     | event queue   | [EVENT_CAP, 5]     | Python     | notes, in order (EV_*), never dropped |
     | analysis ring | [2, RING_LEN]      | audio      | output and input, latest samples     |
     | control log   | [CTRL_LOG_LEN, 4]  | audio      | when the audio thread saw a control  |
@@ -47,9 +47,9 @@ entry points (``_fntable``, ``fxc``); the agents' bank is written by Python
 (``kiln.agents.Voices``) and copied by the kernel's ``_bank``; "voice memory" to the voices.
 "Written by" says which thread writes each.
 
-Voice records (``VOICE_W`` = 128 slots):
+Voice records (``VOICE_W`` = 136 slots):
 
-    [kind active instrument freq velocity gate age gen | 119 state slots, per kind | note]
+    [kind active instrument freq velocity gate age gen | 127 state slots, per kind | note]
 
 - ``kind``: one of the ``KIND_*`` values below; it selects the DSP in ``_kernel``.
 - ``active``: 1 while the voice sounds. The kernel clears it when the release
@@ -66,7 +66,7 @@ Voice records (``VOICE_W`` = 128 slots):
   it starts and when a legato note retunes it. A release naming a note
   (``EV_NOTE_OFF``'s ``b``) releases that note only, never a later one at its pitch.
 
-Param records (``PARAM_W`` = 64 slots), the targets Python writes:
+Param records (``PARAM_W`` = 96 slots), the targets Python writes:
 
     [active kind volume pan | 4..11 unused | 12 polyphony, 13 gen | 14..15 unused |
      controls from P_CTRL]
@@ -305,7 +305,7 @@ HEADER_LEN = 64
 
 # Voice table.
 MAX_VOICES = 256
-VOICE_W = 128
+VOICE_W = 136
 V_KIND = 0
 V_ACTIVE = 1
 V_INSTR = 2
@@ -319,7 +319,7 @@ V_NOTE = VOICE_W - 1  # the note the voice plays: its note_on's queue index + 1
 
 # Param block.
 MAX_INSTR = 64
-PARAM_W = 64
+PARAM_W = 96  # P_CTRL header slots, then 80 control slots
 P_ACTIVE = 0
 P_KIND = 1
 P_VOLUME = 2
@@ -612,10 +612,22 @@ A_RHYTHM_DEPTH_AMP = 34  # how far the wave moves the gain (gliding over GLIDE_S
 A_RHYTHM_DEPTH_CUTOFF = 35  # how far it moves the cutoff, octaves (gliding); 0: none
 A_RHYTHM_PHASE = 36  # the phase the rule has at sample 0 of the H_FRAMES clock, cycles
 A_RHYTHM_WAVE = 37  # 0 sine, 1 triangle, 2 saw, 3 square
+
+# The analog kind's classic-synth controls (Synth), after the rhythm's. Every default is
+# off or neutral: a patch that leaves them alone renders as before they existed.
+A_OSC3_WAVE = 38  # a waveform number, as A_OSC1_WAVE (dsp.osc: a shape, or MIX + bitmask)
+A_OSC3_LEVEL = 39  # 0: osc3 off, and it costs nothing
+A_OSC3_DETUNE = 40  # cents above osc1 (tracking), or around OSC3_FREE_HZ (not tracking)
+A_OSC3_TRACK = 41  # 1: osc3 follows the note; 0: it runs at OSC3_FREE_HZ (_kernel)
+A_OSC1_OCTAVE = 42  # whole octaves, -2 to 2 (the footage switches: 0 is 8')
+A_OSC2_OCTAVE = 43
+A_OSC3_OCTAVE = 44
+
 # The analog kind's pitch bend, semitones (glided): Synth.play writes it from a MIDI input's
-# pitch-bend messages. Not a Synth attribute; a new Synth starts at 0.
-A_BEND = 38
-assert A_BEND < PARAM_W - P_CTRL  # 39 of the 48 control slots
+# pitch-bend messages. Not a Synth attribute; a new Synth starts at 0. It sits past every
+# classic-synth control (slots 38 to 58), so those keep their places.
+A_BEND = 59
+assert A_BEND < PARAM_W - P_CTRL  # 60 of the 80 control slots
 
 # The sfx kind's controls (kiln.Sfx), at P_CTRL + SFX_*: sfxr's parameter set, in seconds,
 # Hz and octaves (dsp.sfxr documents each one). The kernel reads them all at each hit.
