@@ -6,8 +6,8 @@ feedback", ZDF), so cutoff and resonance behave as on the analog prototype up
 to high frequencies and can be modulated every sample (Vadim Zavalishin, *The
 Art of VA Filter Design*, rev. 2.1, chapters 3 to 6):
 
-- ``svf``: the state-variable filter (low-pass, band-pass, high-pass; 12 dB per
-  octave), with a soft limiter in its damping path, the feedback that sets the
+- ``svf``: the state-variable filter (low-pass, band-pass, high-pass, notch; 12 dB
+  per octave), with a soft limiter in its damping path, the feedback that sets the
   resonance, which only bites near self-oscillation levels.
 - ``ladder``: the Moog-style four-pole (24 dB per octave) low-pass, with a
   ``tanh`` on the input stage inside the feedback loop. It is a linearised
@@ -16,8 +16,15 @@ Art of VA Filter Design*, rev. 2.1, chapters 3 to 6):
   Moog ladder filter", DAFx 2004), which saturates every stage. Loud input and
   high resonance compress, and at maximum resonance it self-oscillates as a
   sine at the cutoff, with bounded output.
+- ``ota_lowpass``: the four-pole (24 dB per octave) low-pass of the OTA-cascade
+  polysynths (Prophet-5, Juno-60): the ladder's linear response, but clean at the
+  input, with a soft limiter in the resonance feedback instead, so loud notes
+  keep their shape and the resonance, not the signal, compresses. It
+  self-oscillates above the same feedback (resonance about 0.95), as a sine
+  bounded by ``OTA_LIMIT``.
+- ``highpass``: a one-pole (6 dB per octave) high-pass, the Juno's pre-filter HPF.
 
-Both take ``g = prewarp(cutoff, sample_rate)``.
+All take ``g = prewarp(cutoff, sample_rate)``.
 
 Waveshapers: ``tanh_adaa`` and ``knee_adaa`` are memoryless saturators with
 first-order antiderivative anti-aliasing (ADAA: Parker, Zavalishin and Le
@@ -44,10 +51,11 @@ from numba import njit
 
 _JIT = {"cache": True, "nogil": True, "error_model": "numpy"}
 
-# SVF outputs (Synth's filter_type numbers 0 to 2).
+# SVF outputs (Synth's filter_type numbers 0 to 2, and 4; 3 is the ladder).
 LOWPASS = 0
 BANDPASS = 1
 HIGHPASS = 2
+NOTCH = 4
 
 # The SVF's resonance limiter bites when the band-pass swing passes this many times
 # the filter's Q, which a +-1 input only reaches when the resonance builds up near
@@ -55,6 +63,9 @@ HIGHPASS = 2
 SVF_SATURATION = 3.0
 # The ladder's feedback gain at resonance 1; it self-oscillates above 4.
 LADDER_K_MAX = 4.2
+# ota_lowpass's feedback limiter: the output level (before the passband gain-back) past
+# which the resonance feedback compresses. It bounds the self-oscillation.
+OTA_LIMIT = 0.5
 
 
 @njit(**_JIT)
@@ -81,23 +92,23 @@ def svf(st, o, x, g, damping, mode):
     """One sample of Zavalishin's TPT state-variable filter. Two slots.
 
     The linear part is the analog SVF solved without delay (Zavalishin, ch. 4):
-    ``LP = 1 / (s^2 + 2 R s + 1)``, ``BP = s / (...)``, ``HP = s^2 / (...)``, with ``s``
-    normalised to the cutoff. The damping path, which sets the resonance, has a
-    soft limiter in it, as the diode limiters in the resonance loop of analog
-    SVFs do: band-pass swings beyond about ``L = SVF_SATURATION * Q`` get extra
-    damping ``1 - L tanh(bp / L) / bp``, so the resonance compresses instead of
-    growing without bound. Scaling ``L`` with ``Q`` keeps the whole resonance
-    range audible: an input of 0.5 at the cutoff stays within 3 dB of the
-    linear peak up to resonance 0.9. The limiter is linearised at the
-    zero-delay estimate of the band-pass output and the loop is solved again
-    with that damping, so every sample is a stable linear TPT step.
+    ``LP = 1 / (s^2 + 2 R s + 1)``, ``BP = s / (...)``, ``HP = s^2 / (...)`` and
+    ``NOTCH = LP + HP = (s^2 + 1) / (...)``, with ``s`` normalised to the cutoff.
+    The damping path, which sets the resonance, has a soft limiter in it, as the diode
+    limiters in the resonance loop of analog SVFs do: band-pass swings beyond about ``L
+    = SVF_SATURATION * Q`` get extra damping ``1 - L tanh(bp / L) / bp``, so the
+    resonance compresses instead of growing without bound. Scaling ``L`` with ``Q``
+    keeps the whole resonance range audible: an input of 0.5 at the cutoff stays within
+    3 dB of the linear peak up to resonance 0.9. The limiter is linearised at the
+    zero-delay estimate of the band-pass output and the loop is solved again with that
+    damping, so every sample is a stable linear TPT step.
 
     Args:
         st, o: State (two slots: the band-pass and low-pass integrators).
         x: Input sample.
         g: ``prewarp(cutoff, sr)``.
         damping: ``R`` from ``svf_damping``; ``Q = 1 / (2 R)``.
-        mode: ``LOWPASS``, ``BANDPASS`` or ``HIGHPASS``.
+        mode: ``LOWPASS``, ``BANDPASS``, ``HIGHPASS`` or ``NOTCH``.
 
     Returns:
         The output sample for ``mode``.
@@ -120,6 +131,8 @@ def svf(st, o, x, g, damping, mode):
         return lp
     if mode == BANDPASS:
         return bp
+    if mode == NOTCH:
+        return lp + hp
     return hp
 
 
@@ -207,6 +220,82 @@ def ladder(st, o, x, g, k):
     y4 = v + s4
     st[o + 3] = y4 + v
     return y4 * (1.0 + 0.5 * k)
+
+
+@njit(**_JIT)
+def ota_lowpass(st, o, x, g, k):
+    """One sample of the OTA-cascade four-pole low-pass. Four slots.
+
+    Four TPT one-pole stages with global negative feedback ``k``, as in ``ladder``
+    (the same zero-delay solve, Zavalishin ch. 5, and the same small-signal
+    response ``(1 + k / 2) / ((1 + s)^4 + k)``), with the non-linearity where the
+    OTA polysynths' resonance circuits put it: in the feedback path, not at the
+    input. The linear loop is solved once to estimate the output ``y``; the
+    feedback is then limited to ``OTA_LIMIT * tanh(y / OTA_LIMIT)``, linearised
+    as an effective gain ``k * OTA_LIMIT * tanh(y / OTA_LIMIT) / y``, and the loop
+    is solved again with it (the ``svf`` limiter's method), so every sample is a
+    stable linear TPT step. Loud input passes the stages unclipped, and a strong
+    resonance compresses instead.
+
+    Above ``k = 4`` it self-oscillates at the cutoff: the limiter lets the
+    feedback settle where the loop gain is 1, so the sine stays bounded: about half
+    of ``OTA_LIMIT`` before the gain-back, 0.7 after it at ``LADDER_K_MAX``, as loud
+    as the ladder sings in the voice (``tests/test_sound_classic.py``).
+
+    Args:
+        st, o: State (four slots, one per stage).
+        x: Input sample.
+        g: ``prewarp(cutoff, sr)``.
+        k: Feedback (resonance), 0 to ``LADDER_K_MAX``.
+
+    Returns:
+        The low-pass output sample.
+    """
+    big_g = g / (1.0 + g)
+    s1 = st[o]
+    s2 = st[o + 1]
+    s3 = st[o + 2]
+    s4 = st[o + 3]
+    h = 1.0 / (1.0 + g)
+    sigma = big_g * (big_g * (big_g * s1 * h + s2 * h) + s3 * h) + s4 * h
+    g4 = big_g * big_g * big_g * big_g
+    y = (g4 * x + sigma) / (1.0 + k * g4)  # the linear loop's output
+    ke = k
+    if abs(y) > 1e-9:
+        ke = k * OTA_LIMIT * math.tanh(y / OTA_LIMIT) / y
+    u = (x - ke * sigma) / (1.0 + ke * g4)
+    v = (u - s1) * big_g
+    y1 = v + s1
+    st[o] = y1 + v
+    v = (y1 - s2) * big_g
+    y2 = v + s2
+    st[o + 1] = y2 + v
+    v = (y2 - s3) * big_g
+    y3 = v + s3
+    st[o + 2] = y3 + v
+    v = (y3 - s4) * big_g
+    y4 = v + s4
+    st[o + 3] = y4 + v
+    return y4 * (1.0 + 0.5 * k)
+
+
+@njit(**_JIT)
+def highpass(st, o, x, g):
+    """One sample of a one-pole TPT high-pass (6 dB per octave). One slot.
+
+    ``HP = s / (s + 1)``, with ``s`` normalised to the cutoff: the input minus a
+    zero-delay one-pole low-pass (Zavalishin, ch. 3).
+
+    Args:
+        st, o: State (the low-pass integrator).
+        x: Input sample.
+        g: ``prewarp(cutoff, sr)``.
+    """
+    s1 = st[o]
+    v = (x - s1) * g / (1.0 + g)
+    lp = v + s1
+    st[o] = lp + v
+    return x - lp
 
 
 @njit(**_JIT)

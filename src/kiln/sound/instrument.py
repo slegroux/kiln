@@ -10,6 +10,7 @@ from kiln import _state
 from kiln.sound import _shared, effects
 from kiln.sound._bind import Bindable
 from kiln.sound._shared import (
+    A_AMP_SOURCE,
     A_ATTACK,
     A_BEND,
     A_CUTOFF,
@@ -20,10 +21,13 @@ from kiln.sound._shared import (
     A_FILTER_ATTACK,
     A_FILTER_DECAY,
     A_FILTER_ENV_AMOUNT,
+    A_FILTER_ENV_TO_OSC1,
+    A_FILTER_ENV_TO_PWM,
     A_FILTER_RELEASE,
     A_FILTER_SUSTAIN,
     A_FILTER_TYPE,
     A_GLIDE,
+    A_HIGHPASS,
     A_KEYTRACK,
     A_LFO_RATE,
     A_LFO_SHAPE,
@@ -33,9 +37,21 @@ from kiln.sound._shared import (
     A_NOISE_COLOR,
     A_NOISE_LEVEL,
     A_OSC1_LEVEL,
+    A_OSC1_OCTAVE,
     A_OSC1_WAVE,
     A_OSC2_LEVEL,
+    A_OSC2_OCTAVE,
+    A_OSC2_TO_CUTOFF,
+    A_OSC2_TO_OSC1,
+    A_OSC2_TO_PWM,
     A_OSC2_WAVE,
+    A_OSC3_DETUNE,
+    A_OSC3_LEVEL,
+    A_OSC3_OCTAVE,
+    A_OSC3_TO_CUTOFF,
+    A_OSC3_TO_PITCH,
+    A_OSC3_TRACK,
+    A_OSC3_WAVE,
     A_PITCH_ENV_AMOUNT,
     A_PLUCK_BRIGHTNESS,
     A_PLUCK_DECAY,
@@ -44,6 +60,11 @@ from kiln.sound._shared import (
     A_RESONANCE,
     A_SUB_LEVEL,
     A_SUSTAIN,
+    A_SYNC,
+    A_TOLERANCE,
+    A_UNISON,
+    A_UNISON_DETUNE,
+    A_UNISON_SPREAD,
     EV_CONTROL,
     EV_NOTE_OFF,
     EV_NOTE_ON,
@@ -83,6 +104,7 @@ from kiln.sound._shared import (
     SFX_VIBRATO_RATE,
     SFX_WAVE,
     SOUNDING_PER_INSTRUMENT,
+    UNISON_MAX,
 )
 from kiln.sound.stream import _ensure_output, _preload_output
 
@@ -91,8 +113,10 @@ _QUEUE_WAIT_S = 1.0  # how long a push waits for the audio thread to drain a ful
 MAX_AHEAD_S = 10.0  # how far ahead of the stream clock an event may be scheduled
 
 # Synth's named options, in the kernel's numbering (dsp.osc, dsp.filter, dsp.lfo).
-WAVES = ("sine", "triangle", "saw", "pulse")
-FILTERS = ("lp", "bp", "hp", "ladder")
+WAVES = ("sine", "triangle", "saw", "pulse", "tri_saw", "reverse_saw")
+WAVE_MIX = 64  # dsp.osc.MIX: a mixed wave is stored as WAVE_MIX + a bitmask of its shapes
+FILTERS = ("lp", "bp", "hp", "ladder", "notch", "lp24")
+AMP_SOURCES = ("amp", "filter", "gate")  # _kernel's amp_source numbering
 LFO_SHAPES = ("sine", "triangle", "saw", "square", "sample_hold")
 SFX_WAVES = ("square", "saw", "sine", "noise")  # dsp.sfxr's numbering
 
@@ -115,7 +139,7 @@ class _Control:
             return self
         return float(_shared.block[_shared.param(instrument._slot, self.index)])
 
-    def __set__(self, instrument, value: float | str) -> None:
+    def __set__(self, instrument, value: float | str | None) -> None:
         instrument.control_change(self.name, value)
 
     def number(self, value) -> float:
@@ -147,6 +171,113 @@ class _Choice(_Control):
         if not isinstance(value, str) or value not in self.choices:
             raise ValueError(f"{self.name} is one of {', '.join(self.choices)}; got {value!r}")
         return float(self.choices.index(value))
+
+
+class _Wave(_Choice):
+    """A waveform: one of ``WAVES``, or a mix of them joined by ``+`` (``"saw+pulse"``).
+
+    One shape is stored as its index, as a ``_Choice`` stores it; a mix as ``WAVE_MIX``
+    plus a bitmask of its shapes. A mix reads back with its shapes in ``WAVES`` order
+    (``"pulse+saw"`` reads ``"saw+pulse"``). A ``choice`` Parameter can bind it to the
+    single shapes.
+    """
+
+    def __init__(self, index: int, default: str, doc: str) -> None:
+        super().__init__(index, WAVES, default, doc)
+        self.high = WAVE_MIX + (1 << len(WAVES)) - 1.0
+
+    def __get__(self, instrument, owner=None) -> Any:  # the control, or its value
+        if instrument is None:
+            return self
+        number = int(_Control.__get__(self, instrument, owner))
+        if number < WAVE_MIX:
+            return WAVES[number]
+        bits = number - WAVE_MIX
+        return "+".join(name for i, name in enumerate(WAVES) if bits >> i & 1)
+
+    def number(self, value) -> float:
+        """The kernel's number for a shape or a ``+``-joined mix of shapes."""
+        if not isinstance(value, str):
+            raise ValueError(f"{self.name} is a waveform name, such as 'saw+pulse'; got {value!r}")
+        names = {name.strip() for name in value.split("+")}
+        unknown = sorted(names - set(WAVES))
+        if unknown:
+            got = ", ".join(map(repr, unknown))
+            raise ValueError(f"{self.name} mixes {', '.join(WAVES)} with '+'; got {got}")
+        if {"saw", "reverse_saw"} <= names:
+            raise ValueError(f"{self.name}: 'saw' and 'reverse_saw' cancel each other out")
+        if len(names) == 1:
+            return float(WAVES.index(names.pop()))
+        return float(WAVE_MIX + sum(1 << WAVES.index(name) for name in names))
+
+
+class _Switch(_Control):
+    """An on/off control; it reads back as a bool and switches at the next buffer."""
+
+    def __get__(self, instrument, owner=None) -> Any:  # the control, or its value
+        if instrument is None:
+            return self
+        return super().__get__(instrument, owner) >= 0.5
+
+    def number(self, value) -> float:
+        """1 for True, 0 for False (bools only)."""
+        if not isinstance(value, bool):
+            raise ValueError(f"{self.name} is True or False; got {value!r}")
+        return 1.0 if value else 0.0
+
+
+class _Highpass(_Control):
+    """A cutoff in Hz that can be off: reads back as None when off (stored as 0)."""
+
+    def __get__(self, instrument, owner=None) -> Any:  # the control, or its value
+        if instrument is None:
+            return self
+        value = super().__get__(instrument, owner)
+        return None if value <= 0.0 else value
+
+    def number(self, value) -> float:
+        """0 for None (off); else Hz, at least 20. Raises ValueError for NaN or below 0."""
+        if value is None:
+            return 0.0
+        if isinstance(value, bool):
+            raise ValueError(f"{self.name} is a cutoff in Hz, or None for off; got {value!r}")
+        value = super().number(value)
+        if value < 0.0:
+            raise ValueError(f"{self.name} is a cutoff in Hz, or None for off; got {value!r}")
+        return 0.0 if value == 0.0 else max(value, 20.0)
+
+
+class _Octave(_Control):
+    """A whole number of octaves, -2 to 2 (clamped), as a footage switch: 0 is 8'."""
+
+    def __init__(self, index: int, doc: str) -> None:
+        super().__init__(index, 0.0, -2.0, 2.0, doc)
+
+    def __get__(self, instrument, owner=None) -> Any:  # the control, or its value
+        if instrument is None:
+            return self
+        return int(super().__get__(instrument, owner))
+
+    def number(self, value) -> float:
+        """The octave as a float; raises ValueError for a fraction, NaN or a bool."""
+        if isinstance(value, bool) or not float(value).is_integer():
+            raise ValueError(f"{self.name} is a whole number of octaves, -2 to 2; got {value!r}")
+        return float(value)
+
+
+class _Copies(_Control):
+    """A whole number of unison copies, 1 to ``UNISON_MAX`` (clamped)."""
+
+    def __get__(self, instrument, owner=None) -> Any:  # the control, or its value
+        if instrument is None:
+            return self
+        return int(super().__get__(instrument, owner))
+
+    def number(self, value) -> float:
+        """The count as a float; raises ValueError for a fraction, NaN or a bool."""
+        if isinstance(value, bool) or not float(value).is_integer():
+            raise ValueError(f"{self.name} is a whole number, 1 to {UNISON_MAX}; got {value!r}")
+        return float(value)
 
 
 # Every live Instrument, so a run's end can release what a sketch left held.
@@ -210,7 +341,10 @@ class Instrument(Bindable):
     quietest release tail, else the oldest held note, fades out within 5 ms
     (less than one voice over, as drums make it, is let be), and a burst of new
     synth notes beyond the total waits one buffer (about 5 ms) for room; drum
-    hits never wait. A release tail stops once it falls below -90 dBFS.
+    hits never wait. A release tail stops once it falls below -90 dBFS. Both caps
+    weigh a Synth voice by what it costs to render: 1 plain, more with osc3 on, sync
+    or audio-rate modulation (about 1.15 to 1.9). A ``unison`` note is its copies
+    together: it starts, is stolen and fades as one note, never in part.
 
     Args:
         polyphony: How many notes it holds at once, 1 to 16 (more is clamped to
@@ -221,7 +355,11 @@ class Instrument(Bindable):
         pan: Stereo position, -1 (left) to 1 (right), default 0 (centre). Equal
             power: a sound panned to one side is as loud as in the centre.
         polyphony: How many notes it holds at once, 1 to 16; changing it applies
-            from the next note.
+            from the next note. It reads back what was set, but a ``Synth`` holds at
+            most ``16 // cost`` notes, a note's cost counting its ``unison`` copies and
+            their weight (1 plain, about 1.15 to 1.9 with osc3, sync or modulation):
+            ``unison=8`` holds 2 notes, a Poly-Mod patch 9. A note past that releases
+            the oldest held note, which rings out its release.
         fx: This instrument's effects, in order (a list of ``Effect``; empty by
             default). Assign a new list to change them: effects that leave fade out
             and new ones fade in, over 20 ms, so it never clicks.
@@ -388,7 +526,7 @@ class Instrument(Bindable):
         _shared.publish()
         return event_id
 
-    def control_change(self, name: str, value: float | str) -> None:
+    def control_change(self, name: str, value: float | str | None) -> None:
         """Sets a named control; the sound glides to it over about 5 ms.
 
         Controls are named, not numbered. ``synth.control_change("cutoff", 800)`` is
@@ -426,8 +564,11 @@ class Instrument(Bindable):
         return control, min(max(value, control.low), control.high)
 
     def _bound_form(self, name: str) -> str:
-        """``"choice"`` or ``"number"``: what kind of Parameter ``name`` can follow."""
-        return "choice" if isinstance(self._control(name), _Choice) else "number"
+        """``"choice"``, ``"switch"`` or ``"number"``: the Parameter kind ``name`` can follow."""
+        control = self._control(name)
+        if isinstance(control, _Choice):
+            return "choice"
+        return "switch" if isinstance(control, _Switch) else "number"
 
     def _bound_options(self, name: str) -> tuple:
         control = self._control(name)
@@ -455,21 +596,27 @@ class Instrument(Bindable):
 
 
 class Synth(Instrument):
-    """A classic analog synth voice: two oscillators, a resonant filter, two envelopes, an LFO.
+    """A classic analog synth voice: three oscillators, a resonant filter, two envelopes, an LFO.
 
     Built the way a Minimoog or a Prophet is, from virtual-analog models (see
     ``kiln.sound.dsp``):
 
-        osc1, osc2, sub, noise -> mixer -> drive -> filter -> amp
+        osc1, osc2, osc3, sub, noise -> mixer -> drive -> filter -> amp
 
-    Two band-limited oscillators (``osc1_wave``, ``osc2_wave``: ``"sine"``,
-    ``"triangle"``, ``"saw"``, ``"pulse"``), osc2 ``detune`` cents above osc1, a
-    square sub-oscillator an octave down and noise are mixed and driven into a
-    filter: a resonant 24 dB ``"ladder"`` low-pass, or a 12 dB state-variable
-    ``"lp"``, ``"bp"`` or ``"hp"``. An amp envelope shapes the loudness of each
-    note; a filter envelope moves the cutoff (and, with ``pitch_env_amount``,
-    the pitch); an LFO wobbles pitch, cutoff or pulse width. Each oscillator
-    drifts slightly, as analog ones do.
+    Band-limited oscillators (``osc1_wave``, ``osc2_wave``, ``osc3_wave``: ``"sine"``,
+    ``"triangle"``, ``"saw"``, ``"pulse"``, ``"tri_saw"``, ``"reverse_saw"``, or a mix
+    such as ``"saw+pulse"``), osc2 ``detune`` cents above osc1, osc3 (off until
+    ``osc3_level`` is above 0), each shifted by whole octaves (``osc1_octave``...), a
+    square sub-oscillator an octave below osc1 and noise are mixed and driven into a
+    filter: a resonant 24 dB ``"ladder"`` or ``"lp24"`` low-pass, or a 12 dB
+    state-variable ``"lp"``, ``"bp"``, ``"hp"`` or ``"notch"``, after an optional
+    ``highpass``. An amp envelope (or, with ``amp_source``, the filter envelope or the
+    gate) shapes the loudness of each note; a filter envelope moves the cutoff (and,
+    with ``pitch_env_amount``, the pitch); an LFO wobbles pitch, cutoff or pulse width.
+    Each oscillator drifts slightly, as analog ones do. Osc1 can be hard-synced to osc2
+    (``sync``), and osc2, osc3 and the filter envelope can modulate pitch, pulse width
+    and cutoff at audio rate (``osc2_to_osc1``... ``osc3_to_cutoff``: a Prophet-5's
+    Poly-Mod, a Minimoog's modulation mix).
 
         synth = kiln.Synth()
         synth.filter_type = "ladder"
@@ -482,21 +629,54 @@ class Synth(Instrument):
     ``control_change(name, value)``. Numbers outside a range are clamped.
 
     Attributes:
-        osc1_wave: Oscillator 1 waveform: "sine", "triangle", "saw" (default) or "pulse".
+        osc1_wave: Oscillator 1 waveform (default "saw"): "sine", "triangle", "saw" (a
+            ramp up, then a drop), "pulse", "tri_saw" (the Minimoog's triangle-sawtooth:
+            the triangle and the saw summed and halved, a "shark fin") or "reverse_saw"
+            (a ramp down, then a jump: the saw upside down, the same harmonics). Or a mix
+            of them joined by "+", such as "saw+pulse" (a Juno-60's or a Prophet-5's
+            mixed waves): each shape at full level, the sum divided by the square root
+            of their count (equal power), so a mix is about as loud as one shape (within
+            3 dB). In a mix the pulse is high at the top of the saw's ramp, as an analog
+            core makes it, so "saw+pulse" adds up rather than cancelling. Mixes read back
+            in the order above; "saw+reverse_saw" raises ValueError (they cancel).
         osc2_wave: Oscillator 2 waveform, the same choices (default "saw").
+        osc3_wave: Oscillator 3 waveform, the same choices (default "saw").
         detune: Oscillator 2's pitch above oscillator 1, cents, -1200 to 1200
             (default 7: a slow, thick beating; 700 is a fifth, 1200 an octave).
-        pulse_width: Duty cycle of the "pulse" waveform, 0.05 to 0.95 (default 0.5: square).
+        osc3_detune: Oscillator 3's pitch above oscillator 1, cents, -1200 to 1200
+            (default 0). With ``osc3_track`` False it moves osc3's free rate instead.
+        osc3_track: Whether oscillator 3 follows the note (default True). False is the
+            Minimoog's oscillator 3 with keyboard control off: osc3 ignores the note, the
+            glide and the pitch modulation, and runs at 2 Hz times
+            ``2 ** (osc3_octave + osc3_detune / 1200)``, 0.25 to 16 Hz, the same for every
+            note: a slow wobble in the mixer, at a low ``osc3_level``.
+        osc1_octave: Oscillator 1 shifted by whole octaves, -2 to 2 (default 0), like a
+            footage switch: -2 is 32', -1 16', 0 8', 1 4', 2 2'. The sub-oscillator
+            follows it. A fraction raises ValueError; beyond the range is clamped.
+        osc2_octave: Oscillator 2 shifted by whole octaves, -2 to 2 (default 0).
+        osc3_octave: Oscillator 3 shifted by whole octaves, -2 to 2 (default 0).
+        pulse_width: Duty cycle of the "pulse" waveform, 0.05 to 0.95 (default 0.5:
+            square), for every oscillator playing a pulse.
         drift: How far each oscillator wanders off pitch, cents, 0 to 50 (default 3).
         osc1_level: Oscillator 1 in the mixer, 0 to 1 (default 1).
         osc2_level: Oscillator 2 in the mixer, 0 to 1 (default 0.7).
+        osc3_level: Oscillator 3 in the mixer, 0 to 1 (default 0: off, and it costs nothing).
         sub_level: Square sub-oscillator one octave below oscillator 1, 0 to 1 (default 0).
         noise_level: Noise in the mixer, 0 to 1 (default 0).
         noise_color: "white" (default, hiss) or "pink" (rumble, -3 dB per octave).
-        filter_type: "ladder" (default; 24 dB low-pass), "lp", "bp" or "hp" (12 dB).
+        filter_type: "ladder" (default; the Minimoog's 24 dB low-pass, saturating at
+            its input), "lp24" (the 24 dB low-pass of the Prophet-5 and Juno-60, OTA
+            cascades: the same slope, clean at the input, its resonance limited instead),
+            or the 12 dB state-variable "lp", "bp", "hp" or "notch" (the Oberheim SEM's
+            and OB-Xa's modes). Changing it clears the filter's memory.
+        highpass: A one-pole (6 dB per octave) high-pass before the filter, cutoff in
+            Hz, 20 to 20000, or None (default: off, and it costs nothing), as the
+            Juno-60's HPF thins the bass out. 0 also turns it off. Applies at the next
+            buffer, without gliding.
         cutoff: Filter cutoff, Hz, 20 to 20000 (default 2000).
-        resonance: Emphasis at the cutoff, 0 to 1 (default 0). The ladder
-            whistles on its own (self-oscillates) above about 0.95.
+        resonance: Emphasis at the cutoff, 0 to 1 (default 0). The ladder and
+            "lp24" whistle on their own (self-oscillate) above about 0.95: at resonance 1,
+            a sine at the cutoff, about -22 dBFS at the default volume for both.
         keytrack: How much the cutoff follows the note, 0 to 1 (default 0; at 1 a note
             an octave up gets a cutoff an octave up, around middle C).
         drive: Filter input level, 0 to 1 (default 0.2): from warm to fuzzy.
@@ -505,6 +685,12 @@ class Synth(Instrument):
         sustain: Amp level while the note is held, 0 to 1 (default 1). At 0 the
             voice frees itself once it falls silent, so a later `note_off` does nothing.
         release: Amp envelope release after ``note_off``, seconds, 0 to 20 (default 0.15).
+        amp_source: What shapes the loudness (default "amp": the amp envelope above).
+            "filter": the filter envelope's attack, decay, sustain and release, so the
+            amp and the cutoff move together (the Juno-60's shared envelope); the amp
+            envelope's settings are then unused. "gate": full level while the note is
+            held, opening and closing over 5 ms so it never clicks (an organ). Applies
+            at the next buffer.
         filter_attack: Filter envelope attack, seconds, 0 to 20 (default 0.005).
         filter_decay: Filter envelope decay, seconds, 0 to 20 (default 0.4).
         filter_sustain: Filter envelope sustain level, 0 to 1 (default 0.3).
@@ -521,22 +707,79 @@ class Synth(Instrument):
         glide: Portamento with ``polyphony=1``: how long the pitch takes to slide to a
             note played while another is held, seconds, 0 to 10 (a time constant;
             default 0, with a 5 ms minimum).
+        sync: Hard sync (default False): oscillator 1 restarts its cycle whenever
+            oscillator 2 starts one, so osc2 sets the pitch and osc1's own pitch (its
+            ``osc1_octave``, ``filter_env_to_osc1``, ``osc2_to_osc1``...) sets the
+            harmonics: sweep osc1 for the classic sync lead. Band-limited at the reset
+            (PolyBLEP and PolyBLAMP, at 8x); osc1 then sounds two 8x samples (about
+            5 microseconds) late. The sub-oscillator is not synced.
+        osc2_to_osc1: Cross-modulation: oscillator 2's wave bends oscillator 1's pitch at
+            audio rate, semitones at full swing, -48 to 48 (default 0). Exponential, as
+            an analog expo converter: FM with sidebands at osc1 plus and minus multiples
+            of osc2. Osc2 modulates even at ``osc2_level`` 0.
+        osc2_to_pwm: Oscillator 2's wave to oscillator 1's pulse width, -0.45 to 0.45
+            (default 0), at audio rate (the Prophet-5's Poly-Mod to PW A).
+        osc2_to_cutoff: Oscillator 2's wave to the cutoff, octaves at full swing, -8 to 8
+            (default 0), at the filter's rate (4x).
+        filter_env_to_osc1: The filter envelope to oscillator 1's pitch only, semitones
+            at its peak, -48 to 48 (default 0; Poly-Mod's envelope to Freq A, the sync
+            sweep). ``pitch_env_amount`` moves every oscillator instead.
+        filter_env_to_pwm: The filter envelope to oscillator 1's pulse width, at its
+            peak, -0.45 to 0.45 (default 0).
+        osc3_to_pitch: Oscillator 3's wave to oscillators 1 and 2's pitch, semitones at
+            full swing, -24 to 24 (default 0), exponential: vibrato from a free-running
+            osc3 (``osc3_track`` False), FM from a tracking one (the Minimoog's
+            modulation mix). Osc3 modulates even at ``osc3_level`` 0.
+        osc3_to_cutoff: Oscillator 3's wave to the cutoff, octaves at full swing, -8 to 8
+            (default 0), at the filter's rate.
+        unison: Copies of each note, 1 to 8 (default 1: off). Each copy is a whole voice,
+            detuned by its share of ``unison_detune`` and panned by its share of
+            ``unison_spread``; ``note_off`` releases them all, and the voice budget starts,
+            steals and fades them as one note. Applies from the next note. A patch with
+            osc3 on (or modulating), ``sync`` or ``osc2_to_osc1`` plays at most 4 copies:
+            a larger value is kept, and plays as 4 (no error). The copies count against
+            the budget, so with ``unison`` 4 an instrument holds 4 notes (16 voices) at
+            most, and fewer with costly settings (sync, modulation: see ``polyphony``).
+            ``polyphony`` counts notes, not copies; ``polyphony=1`` stays mono and legato,
+            all copies sliding together.
+        unison_detune: How far apart the copies are, cents from the lowest to the highest,
+            0 to 100 (default 20), spread evenly around the note. Live: it glides.
+        unison_spread: How far the copies spread across the stereo field, 0 to 1 (default
+            0.5): the lowest copy towards the left, the highest towards the right, equal
+            power. Live: it glides. The instrument's ``pan`` then moves the whole image,
+            as a balance: a hard ``pan`` of -1 or 1 silences the copies spread to the
+            other side.
+        tolerance: Voice-to-voice variation, as analog voice cards have it, 0 to 1
+            (default 0: none). Each of the engine's voice rows has its own fixed offsets,
+            the same on every run (so offline renders reproduce): at 1, pitch within +-10
+            cents, cutoff within +-1/4 octave and envelope times x0.8 to x1.25, scaled
+            by ``tolerance``. Drawn when a note starts: changes apply from the next note.
         volume: Output level, 0 to 1 (default 0.5).
     """
 
     _KIND = KIND_ANALOG
 
-    osc1_wave = _Choice(P_CTRL + A_OSC1_WAVE, WAVES, "saw", "Oscillator 1 waveform.")
-    osc2_wave = _Choice(P_CTRL + A_OSC2_WAVE, WAVES, "saw", "Oscillator 2 waveform.")
+    osc1_wave = _Wave(P_CTRL + A_OSC1_WAVE, "saw", "Oscillator 1 waveform.")
+    osc2_wave = _Wave(P_CTRL + A_OSC2_WAVE, "saw", "Oscillator 2 waveform.")
+    osc3_wave = _Wave(P_CTRL + A_OSC3_WAVE, "saw", "Oscillator 3 waveform.")
     detune = _Control(P_CTRL + A_DETUNE, 7.0, -1200.0, 1200.0, "Oscillator 2 above 1, cents.")
+    osc3_detune = _Control(
+        P_CTRL + A_OSC3_DETUNE, 0.0, -1200.0, 1200.0, "Oscillator 3 above 1, cents."
+    )
+    osc3_track = _Switch(P_CTRL + A_OSC3_TRACK, 1.0, 0.0, 1.0, "Oscillator 3 follows the note.")
+    osc1_octave = _Octave(P_CTRL + A_OSC1_OCTAVE, "Oscillator 1 octave shift.")
+    osc2_octave = _Octave(P_CTRL + A_OSC2_OCTAVE, "Oscillator 2 octave shift.")
+    osc3_octave = _Octave(P_CTRL + A_OSC3_OCTAVE, "Oscillator 3 octave shift.")
     pulse_width = _Control(P_CTRL + A_PULSE_WIDTH, 0.5, 0.05, 0.95, "Pulse duty cycle.")
     drift = _Control(P_CTRL + A_DRIFT, 3.0, 0.0, 50.0, "Oscillator drift, cents.")
     osc1_level = _Control(P_CTRL + A_OSC1_LEVEL, 1.0, 0.0, 1.0, "Oscillator 1 level.")
     osc2_level = _Control(P_CTRL + A_OSC2_LEVEL, 0.7, 0.0, 1.0, "Oscillator 2 level.")
+    osc3_level = _Control(P_CTRL + A_OSC3_LEVEL, 0.0, 0.0, 1.0, "Oscillator 3 level.")
     sub_level = _Control(P_CTRL + A_SUB_LEVEL, 0.0, 0.0, 1.0, "Sub-oscillator level.")
     noise_level = _Control(P_CTRL + A_NOISE_LEVEL, 0.0, 0.0, 1.0, "Noise level.")
     noise_color = _Choice(P_CTRL + A_NOISE_COLOR, ("white", "pink"), "white", "Noise color.")
     filter_type = _Choice(P_CTRL + A_FILTER_TYPE, FILTERS, "ladder", "Filter type.")
+    highpass = _Highpass(P_CTRL + A_HIGHPASS, 0.0, 0.0, 20000.0, "Pre-filter high-pass, Hz.")
     cutoff = _Control(P_CTRL + A_CUTOFF, 2000.0, 20.0, 20000.0, "Filter cutoff, Hz.")
     resonance = _Control(P_CTRL + A_RESONANCE, 0.0, 0.0, 1.0, "Filter resonance.")
     keytrack = _Control(P_CTRL + A_KEYTRACK, 0.0, 0.0, 1.0, "Cutoff follows the note.")
@@ -545,6 +788,7 @@ class Synth(Instrument):
     decay = _Control(P_CTRL + A_DECAY, 0.3, 0.0, 20.0, "Amp decay, seconds.")
     sustain = _Control(P_CTRL + A_SUSTAIN, 1.0, 0.0, 1.0, "Amp sustain level.")
     release = _Control(P_CTRL + A_RELEASE, 0.15, 0.0, 20.0, "Amp release, seconds.")
+    amp_source = _Choice(P_CTRL + A_AMP_SOURCE, AMP_SOURCES, "amp", "What shapes the loudness.")
     filter_attack = _Control(P_CTRL + A_FILTER_ATTACK, 0.005, 0.0, 20.0, "Filter attack, seconds.")
     filter_decay = _Control(P_CTRL + A_FILTER_DECAY, 0.4, 0.0, 20.0, "Filter decay, seconds.")
     filter_sustain = _Control(P_CTRL + A_FILTER_SUSTAIN, 0.3, 0.0, 1.0, "Filter sustain level.")
@@ -561,9 +805,53 @@ class Synth(Instrument):
     lfo_to_cutoff = _Control(P_CTRL + A_LFO_TO_CUTOFF, 0.0, -8.0, 8.0, "Wah, octaves.")
     lfo_to_pwm = _Control(P_CTRL + A_LFO_TO_PWM, 0.0, -0.45, 0.45, "Pulse-width modulation.")
     glide = _Control(P_CTRL + A_GLIDE, 0.0, 0.0, 10.0, "Portamento time, seconds.")
+    sync = _Switch(P_CTRL + A_SYNC, 0.0, 0.0, 1.0, "Osc1 restarts with osc2's cycle.")
+    osc2_to_osc1 = _Control(
+        P_CTRL + A_OSC2_TO_OSC1, 0.0, -48.0, 48.0, "Osc2 to osc1's pitch (FM), semitones."
+    )
+    osc2_to_pwm = _Control(P_CTRL + A_OSC2_TO_PWM, 0.0, -0.45, 0.45, "Osc2 to osc1's pulse width.")
+    osc2_to_cutoff = _Control(P_CTRL + A_OSC2_TO_CUTOFF, 0.0, -8.0, 8.0, "Osc2 to cutoff, octaves.")
+    filter_env_to_osc1 = _Control(
+        P_CTRL + A_FILTER_ENV_TO_OSC1, 0.0, -48.0, 48.0, "Filter envelope to osc1, semitones."
+    )
+    filter_env_to_pwm = _Control(
+        P_CTRL + A_FILTER_ENV_TO_PWM, 0.0, -0.45, 0.45, "Filter envelope to osc1's pulse width."
+    )
+    osc3_to_pitch = _Control(
+        P_CTRL + A_OSC3_TO_PITCH, 0.0, -24.0, 24.0, "Osc3 to osc1 and osc2's pitch, semitones."
+    )
+    osc3_to_cutoff = _Control(P_CTRL + A_OSC3_TO_CUTOFF, 0.0, -8.0, 8.0, "Osc3 to cutoff, octaves.")
+    unison = _Copies(P_CTRL + A_UNISON, 1.0, 1.0, float(UNISON_MAX), "Copies of each note.")
+    unison_detune = _Control(
+        P_CTRL + A_UNISON_DETUNE, 20.0, 0.0, 100.0, "Unison copies' spread, cents."
+    )
+    unison_spread = _Control(P_CTRL + A_UNISON_SPREAD, 0.5, 0.0, 1.0, "Unison stereo spread.")
+    tolerance = _Control(P_CTRL + A_TOLERANCE, 0.0, 0.0, 1.0, "Voice-to-voice variation.")
 
     _midi_maps: dict | None = None  # Synth.map's {input: {controller: setting}}
     _midi_played: dict | None = None  # Synth.play's {input: (held notes, [latest bend])}
+
+    def __init__(self, polyphony: int | None = None, preset: str | None = None) -> None:
+        """A Synth at its defaults, or set up as ``preset`` (a name in ``kiln.sound.PRESETS``).
+
+        Args:
+            polyphony: Notes at once (default 8, or the preset's; 1 is mono and legato).
+            preset: A preset's name, such as "mono_bass": its settings, polyphony and
+                effects (a chorus, for some). Every setting can be changed afterwards.
+
+        Raises:
+            ValueError: An unknown preset.
+        """
+        from kiln.sound import presets
+
+        found = presets.settings(preset) if preset is not None else {}
+        preset_polyphony = found.pop("polyphony", _shared.DEFAULT_POLYPHONY)
+        chorus = found.pop("chorus", None)
+        super().__init__(preset_polyphony if polyphony is None else polyphony)
+        for name, value in found.items():  # control_change, so a misspelt name raises
+            self.control_change(name, value)
+        if chorus is not None:
+            self.fx = [effects.Chorus(**chorus)]
 
     def play(self, midi_input, channel: int | None = 1, bend_range: float = 2.0) -> None:
         """Plays this synth from a MIDI keyboard or controller: its notes and its pitch bend.

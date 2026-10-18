@@ -18,6 +18,9 @@ each correction over four of those samples (passing ``2 * dt``), and decimates
 through half-band filters (``filter.halfband_down``): the audible aliases of a
 4 kHz saw or pulse fall below -80 dB (``tests/test_sound_dsp.py`` measures it).
 
+Hard sync (``sync_reset``) corrects the slave's restart with the same residuals,
+centred on the reset's sub-sample instant, for every shape and mix.
+
 Phases are in cycles, in ``[0, 1)``. ``dt`` is the width of the corrections in
 cycles: the phase increment per sample (frequency over sample rate), or a
 multiple of it for wider corrections. It must stay below 0.5.
@@ -32,11 +35,17 @@ from numba import njit
 
 _JIT = {"cache": True, "nogil": True, "error_model": "numpy"}
 
-# Waveform numbers, in the order of Synth's osc1_wave/osc2_wave choices.
+# Waveform numbers, in the order of Synth's osc1_wave/osc2_wave/osc3_wave choices.
 SINE = 0
 TRIANGLE = 1
 SAW = 2
 PULSE = 3
+TRI_SAW = 4
+REVERSE_SAW = 5
+SHAPES = 6
+# A mixed wave's number: MIX plus a bitmask of its shapes (bit ``i`` for shape ``i``), so
+# "saw+pulse" is ``MIX + (1 << SAW) + (1 << PULSE)``. Below MIX a number is one shape.
+MIX = 64
 
 TWO_PI = 2.0 * math.pi
 
@@ -136,15 +145,292 @@ def triangle(t, dt):
 
 
 @njit(**_JIT)
+def reverse_saw(t, dt):
+    """A PolyBLEP reverse sawtooth: the saw upside down, falling from 1 to -1 and jumping up.
+
+    It has the saw's spectrum (the same harmonics, inverted); on its own it sounds the
+    same, and it differs only beside another oscillator or as a modulation shape.
+    """
+    return -saw(t, dt)
+
+
+@njit(**_JIT)
+def tri_saw(t, dt):
+    """The triangle-sawtooth of the Minimoog's oscillators 1 and 2: triangle plus saw, halved.
+
+    The sum of ``triangle`` and ``saw`` (both from -1 at phase 0), halved: a steep rise to
+    0.5 at half the cycle, a gentle fall to 0, and a drop back to -1, the "shark fin". Its
+    harmonics are the saw's (every one, falling 6 dB an octave) with the triangle's odd
+    ones added in quadrature, so it is a saw with a stronger, rounder low end. Both parts
+    keep their own band-limiting (PolyBLEP at the drop, PolyBLAMP at the corners).
+    """
+    return 0.5 * (triangle(t, dt) + saw(t, dt))
+
+
+@njit(**_JIT)
 def wave(shape, t, dt, width):
-    """One of the waveforms by number: SINE, TRIANGLE, SAW or PULSE (with ``width``)."""
+    """One of the waveforms by number: SINE ... REVERSE_SAW (PULSE with ``width``)."""
     if shape == SAW:
         return saw(t, dt)
     if shape == PULSE:
         return pulse(t, dt, width)
     if shape == TRIANGLE:
         return triangle(t, dt)
+    if shape == TRI_SAW:
+        return tri_saw(t, dt)
+    if shape == REVERSE_SAW:
+        return reverse_saw(t, dt)
     return sine(t)
+
+
+@njit(**_JIT)
+def mixed(bits, t, dt, width):
+    """The mix of the shapes in ``bits`` (bit ``i`` for shape ``i``), at equal power.
+
+    A mix sums its shapes, each at full level, and divides by the square root of their
+    count: equal power, so a mix of shapes sounds about as loud as one of them (their
+    harmonics mostly add in power), though its peaks can be higher (the drive after the
+    mixer rounds them, as an analog mixer's does). A Juno-60 or a Prophet-5 sums its
+    waves in the same way, with no normalisation at all.
+
+    In a mix the pulse is high over the last ``width`` of the cycle, at the top of the
+    saw's ramp, as an analog core makes it (a comparator on the ramp): "saw+pulse" adds
+    up into a stepped ramp instead of cancelling. Alone, a pulse is high first (``pulse``).
+
+    A waveform number ``w`` from ``MIX`` up is ``mixed(w - MIX, ...)``; below it, ``wave``.
+    The caller branches, so a single shape never pays for the mix's loop.
+
+    Args:
+        bits: The shapes, a bitmask over ``SINE`` ... ``REVERSE_SAW``.
+        t, dt, width: As for ``wave``.
+    """
+    y = 0.0
+    count = 0
+    for shape in range(SHAPES):
+        if (bits >> shape) & 1:
+            if shape == PULSE:
+                high = t + width  # high from 1 - width: on the ramp's top
+                if high >= 1.0:
+                    high -= 1.0
+                y += pulse(high, dt, width)
+            else:
+                y += wave(shape, t, dt, width)
+            count += 1
+    if count == 0:
+        return 0.0
+    return y / math.sqrt(count)
+
+
+@njit(**_JIT)
+def _naive_shape(shape, t, width):
+    """One shape's naive value at phase ``t`` (no corrections; the pulse with its DC)."""
+    if shape == SINE:
+        return math.sin(TWO_PI * t)
+    tri = 1.0 - 4.0 * abs(t - 0.5)
+    if shape == TRIANGLE:
+        return tri
+    if shape == SAW:
+        return 2.0 * t - 1.0
+    if shape == PULSE:
+        return 1.0 if t < width else -1.0
+    if shape == TRI_SAW:
+        return 0.5 * (tri + 2.0 * t - 1.0)
+    return 1.0 - 2.0 * t  # REVERSE_SAW
+
+
+@njit(**_JIT)
+def _shape_slope(shape, t):
+    """One naive shape's slope at phase ``t``, per cycle (the pulse is flat: 0)."""
+    if shape == SINE:
+        return TWO_PI * math.cos(TWO_PI * t)
+    tri = 4.0 if t < 0.5 else -4.0
+    if shape == TRIANGLE:
+        return tri
+    if shape == SAW:
+        return 2.0
+    if shape == TRI_SAW:
+        return 0.5 * (tri + 2.0)
+    if shape == REVERSE_SAW:
+        return -2.0
+    return 0.0
+
+
+@njit(**_JIT)
+def _naive(number, t, width):
+    """``(value, slope)`` of a waveform number's naive shape at phase ``t`` (as ``mixed``)."""
+    if number < MIX:
+        return _naive_shape(number, t, width), _shape_slope(number, t)
+    y = 0.0
+    m = 0.0
+    count = 0
+    for shape in range(SHAPES):
+        if ((number - MIX) >> shape) & 1:
+            if shape == PULSE:
+                high = t + width  # the mix's pulse: high over the cycle's last width
+                if high >= 1.0:
+                    high -= 1.0
+                y += _naive_shape(PULSE, high, width)
+            else:
+                y += _naive_shape(shape, t, width)
+                m += _shape_slope(shape, t)
+            count += 1
+    if count == 0:
+        return 0.0, 0.0
+    norm = 1.0 / math.sqrt(count)
+    return y * norm, m * norm
+
+
+@njit(**_JIT)
+def sync_steps(number, t, dt, width):
+    """The steps of a hard-sync reset from phase ``t`` to 0, for ``sync_residual``.
+
+    Returns ``(jump, kink, own_jump, own_kink)``: the reset's step in value and in slope,
+    and the step the waveform makes at its own cycle start (phase 1 to 0), which the
+    band-limited waveform already corrects wherever its phase passes 0. Slopes are per
+    ``dt``, the corrections' width (the BLAMP terms' unit).
+    """
+    v0, m0 = _naive(number, 0.0, width)
+    vt, mt = _naive(number, t, width)
+    v1, m1 = _naive(number, 1.0 - 1e-12, width)
+    return v0 - vt, (m0 - mt) * dt, v0 - v1, (m0 - m1) * dt
+
+
+@njit(**_JIT)
+def sync_residual(x, value, kink):
+    """The PolyBLEP and PolyBLAMP residuals of a reset ``x`` correction widths away.
+
+    ``x`` is the sample's time minus the reset's, in units of the corrections' width
+    (``dt`` as ``sync_steps`` was given it), from -1 to 1; outside, nothing. ``value`` and
+    ``kink`` are ``sync_steps``'s steps. They are the residuals ``poly_blep`` and
+    ``poly_blamp`` add at a waveform's own corners, centred on the reset instead.
+    """
+    if x <= -1.0 or x >= 1.0:
+        return 0.0
+    if x < 0.0:
+        a = 1.0 + x
+        return value * 0.5 * a * a + kink * a * a * a / 6.0
+    a = 1.0 - x
+    return -value * 0.5 * a * a + kink * a * a * a / 6.0
+
+
+@njit(**_JIT)
+def sync_reset(number, t, tau, dt, width):
+    """The corrections a hard-sync reset adds to the four 8x samples around it.
+
+    The slave's phase jumps from ``t`` to 0 at ``tau`` (0 to 1] of the way from sample
+    ``m`` to ``m + 1``; its band-limited wave (corrections ``2 * dt`` wide, two samples
+    each side) is already computed for samples ``m - 1`` and ``m`` and will be for
+    ``m + 1`` and ``m + 2``. Returns the corrections to add to those four, in order.
+
+    Each sample gets the reset's PolyBLEP and PolyBLAMP residuals (``sync_steps``),
+    minus what the band-limited wave holds by its phase alone, which jumps at the reset:
+
+    - its own cycle start: the next one, ``1 - t`` ahead, never comes, so the samples
+      before the reset lose its correction's start; the last one, ``t`` behind, is
+      still owed its tail after the reset; and after the reset the wave corrects a
+      cycle start at the reset itself, which the reset's own residuals replace;
+    - each corner inside the cycle (``_inner_edge``: the pulse's other edge, the
+      triangle's peak), as it lies from ``t`` in the old cycle and from 0 in the new
+      one: a corner just ahead of ``t`` never comes, one just behind it is owed its
+      tail, one just after the new cycle's start is owed its head before the reset,
+      and one just before the new cycle's end had its tail added after the reset by a
+      wave that reads phases cyclically, for a corner that never came.
+
+    The residuals use this sample's ``dt`` for all four samples: under heavy audio-rate
+    FM the slave's increment differs a little from sample to sample, and so does the
+    true width of its corrections.
+
+    Args:
+        number: The slave's waveform number (a shape, or ``MIX`` + bits).
+        t: The slave's phase at the reset, [0, 1).
+        tau: Where the reset falls, as a fraction of the sample step after ``m``.
+        dt: The slave's phase increment per sample.
+        width: Its pulse width.
+    """
+    wide = 2.0 * dt
+    jump, kink, own_jump, own_kink = sync_steps(number, t, wide, width)
+    x = -0.5 - 0.5 * tau  # sample m - 1, in correction widths from the reset
+    ahead = (1.0 - t) / wide  # the old cycle's next start, never reached
+    behind = t / wide  # its last start
+    c0 = _sync_sample(x, ahead, behind, jump, kink, own_jump, own_kink)
+    c1 = _sync_sample(x + 0.5, ahead, behind, jump, kink, own_jump, own_kink)
+    c2 = _sync_sample(x + 1.0, ahead, behind, jump, kink, own_jump, own_kink)
+    c3 = _sync_sample(x + 1.5, ahead, behind, jump, kink, own_jump, own_kink)
+    bits = number - MIX if number >= MIX else 1 << number
+    late = number >= MIX  # a mix's pulse is high late in the cycle
+    norm = 1.0
+    if late:
+        count = 0
+        for shape in range(SHAPES):
+            count += (bits >> shape) & 1
+        norm = 1.0 / math.sqrt(max(count, 1))
+    for shape in range(SHAPES):
+        if (bits >> shape) & 1:
+            at, step, turn = _inner_edge(shape, width, late)
+            if at < 0.0:
+                continue
+            step *= norm
+            turn *= norm * wide
+            d = at - t  # the corner from the old phase, the nearer way round
+            if d > 0.5:
+                d -= 1.0
+            elif d < -0.5:
+                d += 1.0
+            d /= wide
+            head = at / wide  # the new cycle's corner after its start
+            tail = (1.0 - at) / wide  # and before its end
+            c0 += _inner_fix(x, d, head, tail, step, turn)
+            c1 += _inner_fix(x + 0.5, d, head, tail, step, turn)
+            c2 += _inner_fix(x + 1.0, d, head, tail, step, turn)
+            c3 += _inner_fix(x + 1.5, d, head, tail, step, turn)
+    return c0, c1, c2, c3
+
+
+@njit(**_JIT)
+def _inner_edge(shape, width, late):
+    """``(phase, step, kink per cycle)`` of a shape's corner inside its cycle; phase -1: none."""
+    if shape == TRIANGLE:
+        return 0.5, 0.0, -8.0
+    if shape == TRI_SAW:
+        return 0.5, 0.0, -4.0
+    if shape == PULSE:
+        if late:
+            return 1.0 - width, 2.0, 0.0  # rises at the top of the ramp
+        return width, -2.0, 0.0
+    return -1.0, 0.0, 0.0
+
+
+@njit(**_JIT)
+def _inner_fix(x, d, head, tail, step, turn):
+    """An inner corner's fix at a sample ``x`` widths from the reset (``sync_reset``).
+
+    ``d`` is the corner from the old phase (ahead > 0, behind < 0), ``head`` and ``tail``
+    from the new cycle's start and end, all in widths.
+    """
+    r = 0.0
+    if x < 0.0:
+        if d > 0.0:  # ahead: the samples before the reset had begun its correction
+            r -= sync_residual(x - d, step, turn)
+        if head < 1.0:  # just after the new start: its correction begins before the reset
+            r += sync_residual(x - head, step, turn)
+    else:
+        if d <= 0.0:  # behind: the samples after the reset still owe its tail
+            r += sync_residual(x - d, step, turn)
+        if tail < 1.0:  # the new wave read it, cyclically, as just behind: not so
+            r -= sync_residual(x + tail, step, turn)
+    return r
+
+
+@njit(**_JIT)
+def _sync_sample(x, ahead, behind, jump, kink, own_jump, own_kink):
+    """``sync_reset``'s correction for one sample ``x`` widths from the reset."""
+    r = sync_residual(x, jump, kink)
+    if x < 0.0:  # the old cycle's next start never comes: undo its correction's head
+        r -= sync_residual(x - ahead, own_jump, own_kink)
+    else:
+        r -= sync_residual(x, own_jump, own_kink)  # the wave corrects a step at 0 itself
+        r += sync_residual(x + behind, own_jump, own_kink)  # the last start's tail is owed
+    return r
 
 
 @njit(**_JIT)

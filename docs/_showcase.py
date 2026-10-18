@@ -113,6 +113,7 @@ PANELS = {
         "needs `kiln-gl[sound]`",
         [
             ("Sound", "sound"),
+            ("Classic synths", "classic-synths"),
             ("Plucks and sound effects", "sfx"),
             ("Drums", "drums"),
             ("Sequencer", "sequencer"),

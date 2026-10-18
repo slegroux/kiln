@@ -92,6 +92,8 @@ website:
           - text: "Sound"
           - text: "Sound"
             href: tutorials/sound.qmd
+          - text: "Classic synths"
+            href: tutorials/classic-synths.qmd
           - text: "Plucks and sound effects"
             href: tutorials/sfx.qmd
           - text: "Drums"
@@ -638,6 +640,7 @@ quartodoc:
             - SoundStream
             - Sequencer
             - sound.Hit
+            - sound.PRESETS
             - note_to_freq
     - title: Drums
       desc: Synthesised drums after the TR-808 and TR-909, one instrument per drum.
