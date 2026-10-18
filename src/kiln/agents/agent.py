@@ -625,7 +625,7 @@ class Agent:
             step.writes, step.kernel_cores = True, None  # all cores never runs it
             _compile.record_writes(step)
             return out
-        if cores and n and not done.any():
+        if cores and n and done is not None and not done.any():
             # No agent started: what numba hoisted out of the loop failed, such as a read
             # guarded by an if that is out of range. Every agent is as the run found it, so
             # the run is the one-core run's, error or not.
