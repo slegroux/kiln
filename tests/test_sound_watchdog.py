@@ -604,3 +604,25 @@ def test_a_mono_device_opens_in_mono_and_plays_the_mid(monkeypatch, capsys):
 )
 def test_only_too_many_output_channels_retries_with_the_devices_own(err, asked, device_max, retry):
     assert _engine._fallback_channels(err, asked, device_max) == retry
+
+
+def test_a_failed_retry_keeps_the_channels_asked_for(monkeypatch):
+    class Refusing(MonoPortAudio):
+        def Pa_OpenStream(self, stream, inp, out, *args):  # noqa: N802 (PortAudio's C names)
+            self.calls.append(f"open {out._obj.channel_count}")
+            return _engine._PA_INVALID_CHANNEL_COUNT
+
+    _engine.close()
+    pa = Refusing()
+    monkeypatch.setattr(_engine, "_pa", pa)
+    monkeypatch.setattr(_engine, "_pa_ready", True)
+    monkeypatch.setattr(_engine, "_start_watchdog", lambda: None)
+    monkeypatch.setattr(_engine, "_stuck", [])
+    try:
+        with pytest.raises(RuntimeError, match="Pa_OpenStream"):
+            _engine.open_stream(*SETTINGS, None)
+        assert pa.calls == ["open 2", "open 1"]
+        assert not _engine.is_open() and _shared.block[_shared.H_OUT_CH] == 2.0
+    finally:
+        _engine.close()
+        _shared.apply_settings(48000, 256, 2, 0)

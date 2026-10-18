@@ -1483,6 +1483,26 @@ def test_a_low_note_with_a_short_release_stops_without_a_jump(bare, release):
     assert jump < 0.01 and worst < 0.01
 
 
+def test_a_legato_note_on_a_voice_in_its_tail_out_still_sounds(bare):
+    # Mono, sustain 0: the held note decays to silence and its row tails out with the key
+    # still down. A note then must start, not retune a row that is about to be freed.
+    from kiln.sound import _kernel, _shared
+
+    bare.polyphony, bare.sustain, bare.decay = 1, 0.0, 0.005
+    bare.note_on(55.0)
+    for _ in range(2000):
+        render(16 / SR)
+        rows = _voices(bare)
+        if len(rows) and rows[0, _shared.V_STATE + _kernel.S_TAIL] > 0.0:
+            break
+    else:
+        pytest.fail("the voice never tailed out")
+    bare.sustain = 1.0  # the new note holds (the tailing row is past its envelope)
+    bare.note_on(110.0)
+    x = render(0.2)[:, 0].astype(np.float64)
+    assert np.abs(x[len(x) // 2 :]).max() > 0.05
+
+
 def test_filter_controls_read_back_and_validate():
     s = kiln.Synth()
     assert s.highpass is None and s.amp_source == "amp"

@@ -1350,6 +1350,7 @@ def _render_analog(block, v, n, sr, k_glide, t0):
             tail = math.ceil(TAIL_S * sr)
             block[s + S_TAIL] = tail
             block[s + S_LAST] = last / tail
+            block[v + V_GATE] = 0.0  # no longer held: a legato note starts afresh
             _tail_out(block, v, end, n)
         else:
             block[v + V_ACTIVE] = 0.0

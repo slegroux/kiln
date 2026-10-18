@@ -274,6 +274,8 @@ def _open(pa, sample_rate, buffer_size, output_channels, input_channels, device)
         err = attempt(channels)
         if err >= 0:
             print(f"kiln: {name!r} has {channels} output channel(s); playing the mix in mono")
+        else:  # nothing opened: the header keeps the count asked for
+            _shared.apply_settings(sample_rate, buffer_size, output_channels, input_channels)
     _check(pa, err, "Pa_OpenStream")
     global _stream, _stream_block, _device_name
     _stream = stream
