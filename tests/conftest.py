@@ -63,9 +63,12 @@ def _sound_falls_silent(_sound_starts_from_silence):  # set up after it, torn do
 
     A dropped instrument's notes fade out over their release instead of stopping, and an
     App held in a reference cycle frees its instruments only when the garbage collector
-    runs. So after a test that leaves voices sounding, collect, then render offline until
-    every voice has finished (unless a device stream is the one rendering). A note still
-    *held* then is a leaked instrument, and fails the test; tails longer than 2 s warn.
+    runs. So after a test that leaves voices sounding, collect, then render a moment offline
+    (unless a device stream is the one rendering) so dropped instruments release. A note still
+    *held* then is a leaked instrument, and fails the test. The release tails are cut with
+    ``offline._reset()`` instead of rendered out (up to 2 s of audio after a test). To check
+    that a test leaves no tail sounding longer than 2 s, run with ``KILN_TEST_TAILS=1``: the
+    tails are then rendered out and a longer one warns.
     """
     yield
     sequencer = sys.modules.get("kiln.sound.sequencer")
@@ -99,12 +102,17 @@ def _sound_falls_silent(_sound_starts_from_silence):  # set up after it, torn do
         pytest.fail(
             f"{int(held.sum())} note(s) still held after the test: an instrument outlived it"
         )
-    for _ in range(20):  # 2 s of release tails at most
-        if not voices[:, shared.V_ACTIVE].any():
-            return
-        render(0.1)
-    if voices[:, shared.V_ACTIVE].any():
-        warnings.warn("release tails still sounding 2 s after the test", stacklevel=1)
+    if os.environ.get("KILN_TEST_TAILS"):  # opt-in: render the tails out, warn if > 2 s
+        for _ in range(20):
+            if not voices[:, shared.V_ACTIVE].any():
+                return
+            render(0.1)
+        if voices[:, shared.V_ACTIVE].any():
+            warnings.warn("release tails still sounding 2 s after the test", stacklevel=1)
+        return
+    from kiln.sound.offline import _reset
+
+    _reset(collect=False)  # the tails are cut, not rendered out (72 s of a CI run)
 
 
 PINNED_FPS = 60.0

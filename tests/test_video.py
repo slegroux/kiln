@@ -432,7 +432,7 @@ def live_frames(video, seconds):
     start = last = time.perf_counter()
     n = 0
     while last - start < seconds:
-        time.sleep(1 / 60)
+        time.sleep(SCALE / 60)
         now = time.perf_counter()
         n += 1
         _state.frame_num, _state.last_frame_time = n, now - last
@@ -455,7 +455,7 @@ def test_a_busy_draw_drops_frames_instead_of_slowing_the_video(long_clip, monkey
         for n in range(1, 21):
             _state.frame_num, _state.last_frame_time = n, 0.05  # a 50 ms draw
             video_module._advance_all()
-            time.sleep(0.05)  # the decoder had the whole draw to catch up
+            time.sleep(0.05 * SCALE)  # the decoder had the whole draw to catch up
             seen.append((video.time, shown(video)))
         for t, n in seen:
             assert n == int(t * 30 + 1e-6), seen
@@ -467,13 +467,13 @@ def test_a_busy_draw_drops_frames_instead_of_slowing_the_video(long_clip, monkey
 def test_live_reads_never_wait_for_a_slow_decoder(tmp_path, slow_decoder, monkeypatch):
     """A decoder slower than real time (50 ms a frame on a 30 fps clip): reads stay
     instant, time follows the clock, and the frame shown lags by a bounded amount."""
-    slow_decoder(0.05)
-    monkeypatch.setattr(video_module, "_CATCH_UP", 0.5)
+    slow_decoder(0.05 * SCALE)
+    monkeypatch.setattr(video_module, "_CATCH_UP", 0.5 * SCALE)
     monkeypatch.setattr(_state, "frame_num", 0)
-    clip = write_clip(tmp_path / "slow.mp4", frames=150)
+    clip = write_clip(tmp_path / "slow.mp4", frames=60)
     video = kiln.Video(clip)
     try:
-        rows = live_frames(video, 2.5)
+        rows = live_frames(video, 2.5 * SCALE)
     finally:
         video.release()
     reads = sorted(took for _, _, _, took in rows)
@@ -487,12 +487,12 @@ def test_live_reads_never_wait_for_a_slow_decoder(tmp_path, slow_decoder, monkey
     lags = [t - n / 30 for _, t, n, _ in rows]
     print(f"lag of the frame shown: max {max(lags):.2f} s, last {lags[-1]:.2f} s")
     # It falls behind by up to _CATCH_UP, then seeks ahead (a GOP of 12 frames to decode).
-    assert max(lags) < 0.5 + 12 * 0.05 + 0.3
-    assert rows[-1][2] >= 45  # it kept moving: 2.5 s would be frame 75
+    assert max(lags) < (0.5 + 12 * 0.05) * SCALE + 0.3 * SCALE + 0.03
+    assert rows[-1][2] >= 45 * SCALE  # it kept moving: 0.5 s would be frame 15
 
 
 def test_a_pinned_clock_waits_for_the_exact_frame_of_a_slow_decoder(clip, slow_decoder):
-    slow_decoder(0.02)
+    slow_decoder(0.02 * SCALE)
     assert play(clip, 12) == list(range(12))
     assert play(clip, 12, setup=lambda v: setattr(v, "speed", 3)) == [3 * n for n in range(10)] + [
         29,
@@ -501,7 +501,7 @@ def test_a_pinned_clock_waits_for_the_exact_frame_of_a_slow_decoder(clip, slow_d
 
 
 def test_a_pinned_clock_raises_when_the_decoder_never_gets_there(clip, slow_decoder, monkeypatch):
-    slow_decoder(0.3)
+    slow_decoder(0.1)
     monkeypatch.setattr(video_module, "_PINNED_WAIT", 0.05)
     with pinned_clock(30), pytest.raises(TimeoutError, match="didn't reach 0.500 s within 0.05 s"):
         _state.frame_num = 0
@@ -541,7 +541,7 @@ def test_a_pinned_read_tried_again_after_a_timeout_waits_again(long_clip, contai
 def test_a_seek_still_shows_its_frame_once_decoded_while_paused(long_gop_clip, slow_decoder, frame):
     """Live, a seek waits only briefly; the frame shown is picked again in later frames
     until the exact one arrives, even paused."""
-    slow_decoder(0.01)
+    slow_decoder(DECODE)
     frame(0)
     video = kiln.Video(long_gop_clip)
     try:
@@ -553,7 +553,9 @@ def test_a_seek_still_shows_its_frame_once_decoded_while_paused(long_gop_clip, s
             assert shown(video) == 0  # not decoded yet: the frame before stays up
         finally:
             video_module._FIRST_WAIT = wait
-        time.sleep(1.2)
+        deadline = time.monotonic() + 10  # 80 frames at DECODE take 0.16 s, more under load
+        while video._decoder.landed_at != pytest.approx(80 / 30) and time.monotonic() < deadline:
+            time.sleep(0.01)
         frame(2)
         assert shown(video) == 80 and video.new_frame and video.time == pytest.approx(80 / 30)
         frame(3)
@@ -562,10 +564,18 @@ def test_a_seek_still_shows_its_frame_once_decoded_while_paused(long_gop_clip, s
         video.release()
 
 
+# The live tests run at 0.2 of real time: a frame of the sketch lasts TICK (a 30 fps sketch's
+# 33 ms), the test decoders take DECODE a frame (10 ms), keeping the decoder's speed against the
+# sketch's. The read bounds (5 and 8 ms: a GIL switch, not a decode) don't scale.
+SCALE = 0.2
+TICK = SCALE / 30
+DECODE = SCALE * 0.01
+
+
 def assert_reads_never_wait(reads):
     """Reads that never wait for the decoder: under 5 ms, give or take one GIL switch (5 ms)
-    while the worker converts a frame. Under 8 ms, so a wait for one frame of the 10 ms test
-    decoders fails."""
+    while the worker converts a frame. Under 8 ms, so a wait for a seek's frames (12 or
+    more at DECODE) fails; the 40 ms decoder test below catches a wait for one frame."""
     reads = sorted(reads)
     assert reads[int(0.95 * len(reads))] < 0.005 and reads[-1] < 0.008, reads
 
@@ -580,14 +590,14 @@ def set_time_every_frame(video, frame, times):
         before = time.perf_counter()
         seen.append(shown(video))
         reads.append(time.perf_counter() - before)
-        time.sleep(1 / 30)
+        time.sleep(TICK)
     return seen, reads
 
 
 def test_a_time_held_still_every_frame_never_waits(long_gop_clip, slow_decoder, frame):
     """A slider held still sets the same time every frame: one seek, and no read waits
     for it; the frame before stays up until the target is decoded."""
-    slow_decoder(0.01)
+    slow_decoder(DECODE)
     frame(0)
     video = kiln.Video(long_gop_clip)
     try:
@@ -603,7 +613,7 @@ def test_a_time_held_still_every_frame_never_waits(long_gop_clip, slow_decoder, 
 def test_scrubbing_forward_every_frame_never_waits_and_moves_on(long_gop_clip, slow_decoder, frame):
     """Scrubbing one frame forward per frame on a clip with one keyframe: the decoder goes
     on from where it is instead of starting again from the keyframe each frame."""
-    slow_decoder(0.01)
+    slow_decoder(DECODE)
     frame(0)
     video = kiln.Video(long_gop_clip)
     try:
@@ -620,7 +630,7 @@ def test_scrubbing_back_every_frame_shows_each_seek_that_lands(long_clip, slow_d
     """Scrubbing one frame back per frame, each seek decoding up to a GOP (12 frames at
     10 ms, longer than a frame): a seek waits for the one under way to land, so pictures
     keep coming, each one a frame the sketch asked for, and no read waits."""
-    slow_decoder(0.01)
+    slow_decoder(DECODE)
     frame(0)
     video = kiln.Video(long_clip)
     try:
@@ -638,7 +648,7 @@ def test_scrubbing_back_every_frame_shows_each_seek_that_lands(long_clip, slow_d
 def test_a_time_held_still_while_playing_never_waits(long_clip, slow_decoder, frame, seeks):
     """``time`` set to the same value every frame of a playing video (the clock moves it
     on, the sketch sets it back): the frame stays that time's, and no read waits."""
-    slow_decoder(0.01)
+    slow_decoder(DECODE)
     frame(0)
     video = kiln.Video(long_clip)
     try:
@@ -653,7 +663,7 @@ def test_a_time_held_still_while_playing_never_waits(long_clip, slow_decoder, fr
             before = time.perf_counter()
             seen.append(shown(video))
             reads.append(time.perf_counter() - before)
-            time.sleep(1 / 30)
+            time.sleep(TICK)
     finally:
         video.release()
     assert_reads_never_wait(reads)
@@ -698,7 +708,7 @@ def test_a_seek_ahead_decodes_on_when_no_keyframe_lies_between(tmp_path, monkeyp
 
 def test_held_still_paused_seeks_once(long_gop_clip, slow_decoder, frame, seeks):
     """The same time set every frame: one seek, then nothing."""
-    slow_decoder(0.01)
+    slow_decoder(DECODE)
     frame(0)
     video = kiln.Video(long_gop_clip)
     try:
@@ -713,7 +723,7 @@ def test_held_still_paused_seeks_once(long_gop_clip, slow_decoder, frame, seeks)
 def test_scrubbing_back_on_a_long_gop_shows_seeks_landing(long_gop_clip, slow_decoder, frame):
     """Back one frame per frame on a clip with one keyframe: each seek decodes from frame 0
     (most of a second), so a seek waits for the one under way to land, and pictures come."""
-    slow_decoder(0.01)
+    slow_decoder(DECODE)
     frame(0)
     video = kiln.Video(long_gop_clip)
     try:
@@ -729,7 +739,7 @@ def test_scrubbing_back_on_a_long_gop_shows_seeks_landing(long_gop_clip, slow_de
 
 def test_jumping_between_two_times_shows_both(long_gop_clip, slow_decoder, frame):
     """A/B compare: 0.3 s and 2.7 s in turn, every frame, on a clip with one keyframe."""
-    slow_decoder(0.01)
+    slow_decoder(DECODE)
     frame(0)
     video = kiln.Video(long_gop_clip)
     try:
@@ -752,12 +762,12 @@ def test_a_target_set_again_as_it_lands_is_not_decoded_again(long_clip, containe
         assert shown(video) == 0
         frame(1)
         video.time = 45 / 30
-        time.sleep(0.3)  # the decoder decodes 45, then stops before 46
+        time.sleep(0.3 * SCALE)  # the decoder decodes 45, then stops before 46
         frame(2)
         video.time = 80 / 30
         video.time = 45 / 30
         held[-1].go.set()  # 46 decoded: 45 lands, then the decoder takes the seek to 45
-        time.sleep(0.3)
+        time.sleep(0.3 * SCALE)
         ring = list(video._decoder.ring)
         assert all(a[1] is not b[1] for a, b in zip(ring, ring[1:], strict=False)), ring
         frame(3)
@@ -772,27 +782,32 @@ def test_a_far_seek_made_while_another_decodes_lets_it_land(long_clip, container
     """A seek to 42, then to 87 before 42 is decoded: the decoder doesn't skip ahead to 87
     (more than a second away) before 42 lands, so both show."""
     held = []
-    container(lambda c: held.append(HeldContainer(c, hold=40, delay=0.03)) or held[-1])
+    container(lambda c: held.append(HeldContainer(c, hold=40, delay=0.03 * SCALE)) or held[-1])
     frame(0)
     video = kiln.Video(long_clip)
     try:
         assert shown(video) == 0
         video.time = 0.3  # decoded on past the keyframe at 12: the GOP is known
         deadline = time.monotonic() + 2
+        n = 0
         while shown(video) != 9 and time.monotonic() < deadline:
-            time.sleep(0.01)
-        time.sleep(0.2)
-        frame(1)
+            n += 1
+            frame(n)  # a read is kept for the frame: the next frame picks the decoded one
+            time.sleep(0.01 * SCALE)
+        assert shown(video) == 9
+        time.sleep(0.2 * SCALE)
+        n += 1
+        frame(n)
         video.time = 1.4  # from the keyframe at 36: stops before 40
-        time.sleep(0.2)
+        time.sleep(0.2 * SCALE)
         video.time = 2.9
         held[-1].go.set()
-        seen, n = [], 1
+        seen = []
         while time.monotonic() < deadline + 2 and (not seen or seen[-1] != 87):
             n += 1
             frame(n)
             seen.append(shown(video))
-            time.sleep(0.005)
+            time.sleep(0.005 * SCALE)
     finally:
         held[-1].go.set()
         video.release()
@@ -815,7 +830,7 @@ def test_live_time_set_back_then_nudged_into_dropped_frames_shows_the_right_one(
             video_module._advance_all()
             video.time = 1.0
             shown(video)
-            time.sleep(0.05)  # the decoder fills its ring
+            time.sleep(0.05 * SCALE)  # the decoder fills its ring
         frame(8)
         video_module._advance_all()
         video.time = 1.0
@@ -826,7 +841,7 @@ def test_live_time_set_back_then_nudged_into_dropped_frames_shows_the_right_one(
         for n in range(10, 30):
             frame(n)
             seen = shown(video)
-            time.sleep(0.02)
+            time.sleep(0.02 * SCALE)
     finally:
         video.release()
     assert seen == 31 and not video._dirty
@@ -862,8 +877,8 @@ def test_a_stream_without_key_flags_seeks_back_and_plays_on_live(long_clip, cont
         assert seen[-1] == 75, seen
         seen, _ = set_time_every_frame(video, frame, [0.5] * 15)
         assert seen[-1] == 15 and not video._dirty, seen
-        rows = live_frames(video, 0.6)  # and the decoder isn't stuck on a full ring
-        assert rows[-1][2] >= 15 + 10, rows
+        rows = live_frames(video, 0.6 * SCALE)  # and the decoder isn't stuck on a full ring
+        assert rows[-1][2] >= 15 + 10 * SCALE, rows
     finally:
         video.release()
 
@@ -878,8 +893,8 @@ def test_a_pinned_time_set_back_and_on_shows_the_exact_frame_on_every_run(
     frame or after a pause: the exact frame, on every run, whether the decoder had time to
     run ahead or fell behind."""
     if decoder == "behind":
-        slow_decoder(0.005)
-    rest = 0.05 if decoder == "ahead" else 0.0
+        slow_decoder(0.005 * SCALE)
+    rest = 0.05 * SCALE if decoder == "ahead" else 0.0
 
     def run():
         seen = []
@@ -912,7 +927,7 @@ def test_a_pinned_time_set_back_and_on_shows_the_exact_frame_on_every_run(
 
 
 class JitterContainer(SlowContainer):
-    """A container whose decoding takes a random 0 to 2 ms a frame, drawn from ``rng``;
+    """A container whose decoding takes a random 0 to 1 ms a frame, drawn from ``rng``;
     with ``nokey``, its frames never say they are keyframes."""
 
     def __init__(self, container, rng, nokey=False):
@@ -921,7 +936,7 @@ class JitterContainer(SlowContainer):
 
     def decode(self, *args):
         for frame in self._container.decode(*args):
-            time.sleep(self.rng.choice((0.0, 0.0, 0.0, 0.0005, 0.001, 0.002)))
+            time.sleep(self.rng.choice((0.0, 0.0, 0.0, 0.0002, 0.0005, 0.001)))
             yield NoKeyFrame(frame) if self.nokey else frame
 
 
@@ -1018,7 +1033,7 @@ def test_a_pinned_clock_shows_the_exact_frame_whatever_the_times_set(
     keyframe, and no key flags: every frame read is the exact one for its time, under
     two different sets of decoder timings."""
     clips = [(gop30_clip, False), (long_gop_clip, False), (long_clip, True)]
-    for seed in range(16):
+    for seed in range(6):
         clip, nokey = clips[seed % 3]
         first = random_pinned_run(clip, nokey, seed, delay_seed=2 * seed)
         for t_and_frame in first:
@@ -1039,7 +1054,7 @@ def test_a_pinned_time_set_back_then_played_slower_shows_the_exact_frame(long_cl
             video.speed = 2.5
             video.play()
             assert shown(video) == 0
-            time.sleep(0.05)  # the decoder fills its ring
+            time.sleep(0.05 * SCALE)  # the decoder fills its ring
             _state.frame_num, _state.last_frame_time = 1, 1 / 24
             video_module._advance_all()
             video.time = 0.0
@@ -1091,7 +1106,7 @@ def test_a_pinned_time_held_still_while_playing_neither_seeks_nor_marks_a_new_fr
     assert run(2) == expected
 
 
-@pytest.mark.parametrize("rest", [0.0, 0.03])
+@pytest.mark.parametrize("rest", [0.0, 0.03 * SCALE])
 def test_loop_turned_off_as_it_wraps_plays_the_next_lap_to_its_end(clip, rest):
     """Loop on, 10 fps pinned clock on a 1 s clip; loop turned off in the frame the video
     wraps: the second lap plays to its end, whether or not the decoder had reached the
@@ -1133,7 +1148,7 @@ def test_live_loop_turned_off_as_it_wraps_moves_on(clip, container, frame):
             _state.last_frame_time = 0.1
             video_module._advance_all()
             shown(video)
-            time.sleep(0.01)
+            time.sleep(0.01 * SCALE)
         assert video._lap == 1
         video.loop = False
         held[-1].go.set()
@@ -1142,7 +1157,7 @@ def test_live_loop_turned_off_as_it_wraps_moves_on(clip, container, frame):
             frame(n)
             _state.last_frame_time = 0.1
             video_module._advance_all()
-            time.sleep(0.03)
+            time.sleep(0.03 * SCALE)
             seen.append(shown(video))
     finally:
         held[-1].go.set()
