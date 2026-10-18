@@ -7,6 +7,7 @@ from kiln import utils
 from kiln._window import GlfwWindow
 from kiln.color import ColorLike
 from kiln.events import DropInfo, KeyEvent, MouseEvent
+from kiln.midi import MidiMessage
 
 # App attributes that moved onto the live objects in 0.2.0
 _MOVED = {"mouse_x": "kiln.mouse.x", "mouse_y": "kiln.mouse.y"}
@@ -209,6 +210,17 @@ class App:
 
         Args:
             info: The dropped file paths and drop position.
+        """
+
+    def midi_received(self, message: MidiMessage) -> None:
+        """Called for every message an open ``kiln.MidiInput`` receives.
+
+        It runs on the main thread, in the order the messages arrived and before
+        ``update``, with the input's live state (``cc``, ``notes``, ``bend``) already
+        updated to the message.
+
+        Args:
+            message: The message: its ``type``, ``channel``, ``value`` and the rest.
         """
 
 

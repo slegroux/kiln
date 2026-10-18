@@ -13,13 +13,13 @@ import ast
 import contextlib
 import inspect
 import textwrap
-import threading
 from typing import ClassVar, NoReturn, cast
 
 import numpy as np
 from numpy.typing import ArrayLike
 
 from kiln.agents import _checks, _rewrite, _tree
+from kiln.agents._cores import _ALL_CORES
 from kiln.agents.fields import FieldEdge, FlowField
 from kiln.agents.population import Population
 from kiln.agents.tree import _Node, written_in_class_body
@@ -34,9 +34,6 @@ _DTYPES = {"float": np.float64, "int": np.int64, "bool": np.bool_}
 # 1.4x slower at 5,000, by 0.02 ms. 5,000 favours the steps that cost the most. One
 # threshold serves every step: one per kind of step waits for quieter timings.
 _CORES_FROM = 5_000
-# numba's threads on macOS (workqueue) abort the process if two Python threads run
-# parallel kernels at once, so Kiln runs one at a time.
-_ALL_CORES = threading.Lock()
 
 
 def _dtype(kind, cls: type, field: str) -> type:

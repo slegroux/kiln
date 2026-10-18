@@ -47,6 +47,11 @@ says how it compares with the hand-written step too. The arrays and each class t
 turns, one step each, so a burst of load from elsewhere lands on both; --check exits 1 if
 the median of the per-step ratios, arrays over class, is below 1 for any class row.
 
+"fluid step" runs one step of an ``agents.Fluid`` of 128 x 128 cells over a 1280 x 1280 world
+with a ``current()`` on, while 200 agents ``drag`` the water, once with wrapping edges and once
+closed. It times drag, the current and the solve together; --check exits 1 if either median is
+above FLUID_GATE_MS.
+
 "wide class" runs a class of 60 fields, each moved by a run argument and the field before
 it, for 1,000 agents on one core, in turns with the same lines written as a loop by hand
 and compiled with numba as Kiln compiles a class (bounds checked, numpy's division); --check
@@ -88,6 +93,8 @@ CLASS_SIZES = (1_000, 10_000)
 R, R_SEP, MAX_SPEED = 25.0, 12.0, 90.0  # the flock's radii and speed cap
 FOOD = (500.0, 500.0)
 WIDE_FIELDS, WIDE_AGENTS = 60, 1_000
+FLUID_GATE_MS = 6.0
+FLUID_CELLS, FLUID_WORLD, FLUID_AGENTS = (128, 128), (1280.0, 1280.0), 200
 WIDE_GATE = 1.2  # the wide class's step over the hand-written loop's: 2.5 before item 2
 
 
@@ -481,6 +488,29 @@ def bench_class(steps):
     return result, ratios
 
 
+def bench_fluid(steps, edge):
+    """Median and fastest ms of a Fluid step with a current and 200 agents dragging it."""
+    rng = np.random.default_rng(1)
+    water = agents.Fluid(FLUID_CELLS, FLUID_WORLD, edge=edge)
+    water.current()
+    pos = rng.uniform(0, FLUID_WORLD[0], (FLUID_AGENTS, 2))
+    vel = rng.normal(0, 60.0, (FLUID_AGENTS, 2))
+    dt = 1 / 60
+
+    def step():
+        water.drag(pos, vel, dt)
+        water.step(dt)
+
+    for _ in range(WARMUP):
+        step()
+    times = []
+    for _ in range(steps):
+        start = time.perf_counter()
+        step()
+        times.append((time.perf_counter() - start) * 1e3)
+    return statistics.median(times), min(times)
+
+
 def bench_wide(steps):
     """Median and fastest ms of the wide class and the hand-written loop, and class / hand."""
     import numba
@@ -595,6 +625,16 @@ def main():
                 line += f"; {hand:.2f}x the hand-written step"
             line += ")"
         print(line)
+    fluid_ok = True
+    for edge in ("wrap", "closed"):
+        median, fastest = bench_fluid(args.ticks, edge)
+        ok = median <= FLUID_GATE_MS
+        fluid_ok &= ok
+        print(
+            f"fluid step, {FLUID_CELLS[0]}x{FLUID_CELLS[1]} cells, current on, {FLUID_AGENTS} "
+            f"agents dragging, {edge}: median {median:.3f} ms, fastest {fastest:.3f} ms "
+            f"(gate {FLUID_GATE_MS} ms: {'pass' if ok else 'FAIL'})"
+        )
     wide, hand, ratio = bench_wide(args.ticks)
     wide_ok = ratio <= WIDE_GATE
     print(
@@ -612,6 +652,7 @@ def main():
         view_ok,
         single_ok,
         class_ok,
+        fluid_ok,
         wide_ok,
     )
     if args.check and not all(gates):

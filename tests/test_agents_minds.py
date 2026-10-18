@@ -141,6 +141,7 @@ def test_a_mind_that_thinks_for_2_s_never_holds_up_a_frame():
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 def test_a_running_sketch_keeps_its_frame_rate_while_minds_think():
     pop = make()
     think = Scripted({"goal": [5.0, 6.0]}, sleep=2.0)
@@ -247,6 +248,7 @@ def test_one_answer_out_of_range_does_not_stop_a_run_that_seeks_and_senses(clock
     assert np.isfinite(pop.pos).all()
 
 
+@pytest.mark.kiln_messages
 def test_describe_names_only_intent_fields():
     pop = make()
     with pytest.raises(ValueError, match="not intent fields"):

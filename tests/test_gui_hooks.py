@@ -235,6 +235,23 @@ def test_with_no_focus_tab_and_esc_behave_as_before():
     assert not app.gui.visible and len(frames) == 3  # Tab hid the panels; Esc quit
 
 
+def test_an_unfocused_text_field_lets_tab_and_esc_through():
+    frames = []
+
+    class WithField(Hooks):
+        def setup(self):
+            super().setup()
+            self.caption = self.gui.text("caption")  # never clicked: not focused
+
+        def update(self):
+            frames.append(kiln.clock.frame)
+
+    app = WithField()
+    run(app, key(0, Key.TAB) + key(2, Key.ESCAPE), frames=8)
+    assert app.gui._layer.focus is None
+    assert not app.gui.visible and len(frames) == 3  # Tab hid the panels; Esc quit
+
+
 # --- popups ----------------------------------------------------------------------------------
 
 

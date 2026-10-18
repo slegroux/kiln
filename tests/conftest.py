@@ -11,6 +11,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+# The creep guard that names a non-slow test over a second (KILN_SLOW_REPORT=1).
+pytest_plugins = ["_slow_report"]
+pytest.register_assert_rewrite("_class_helpers")  # imported by the test files before pytest sees it
+
 # Every call into Kiln is checked against its annotations (beartype.claw, which
 # kiln/__init__.py turns on), so an annotation that lies fails a test. Set before
 # anything imports kiln. KILN_TYPECHECK=0 runs the tests unchecked.
@@ -23,6 +27,12 @@ os.environ.setdefault("KILN_BACKGROUND", "1")
 # Instruments never open the audio device in tests: they render offline
 # (kiln.sound.offline.render). Device tests open it explicitly with SoundStream.open.
 os.environ.setdefault("KILN_AUDIO", "offline")
+
+# No test lists or opens a real camera: kiln.Webcam sees none (kiln.video._camera_names).
+# Always set, whatever the shell exports; tests marked ``camera`` unset it. The live tests'
+# device is named by their own variable, KILN_CAMERA_DEVICE.
+os.environ["KILN_CAMERA"] = "none"
+LIVE_CAMERA = os.environ.get("KILN_CAMERA_DEVICE", "EMEET PIXY")
 
 
 @pytest.fixture(autouse=True)
@@ -63,9 +73,12 @@ def _sound_falls_silent(_sound_starts_from_silence):  # set up after it, torn do
 
     A dropped instrument's notes fade out over their release instead of stopping, and an
     App held in a reference cycle frees its instruments only when the garbage collector
-    runs. So after a test that leaves voices sounding, collect, then render offline until
-    every voice has finished (unless a device stream is the one rendering). A note still
-    *held* then is a leaked instrument, and fails the test; tails longer than 2 s warn.
+    runs. So after a test that leaves voices sounding, collect, then render a moment offline
+    (unless a device stream is the one rendering) so dropped instruments release. A note still
+    *held* then is a leaked instrument, and fails the test. The release tails are cut with
+    ``offline._reset()`` instead of rendered out (up to 2 s of audio after a test). To check
+    that a test leaves no tail sounding longer than 2 s, run with ``KILN_TEST_TAILS=1``: the
+    tails are then rendered out and a longer one warns.
     """
     yield
     sequencer = sys.modules.get("kiln.sound.sequencer")
@@ -99,12 +112,20 @@ def _sound_falls_silent(_sound_starts_from_silence):  # set up after it, torn do
         pytest.fail(
             f"{int(held.sum())} note(s) still held after the test: an instrument outlived it"
         )
-    for _ in range(20):  # 2 s of release tails at most
-        if not voices[:, shared.V_ACTIVE].any():
-            return
-        render(0.1)
-    if voices[:, shared.V_ACTIVE].any():
-        warnings.warn("release tails still sounding 2 s after the test", stacklevel=1)
+    if os.environ.get("KILN_TEST_TAILS", "").strip().lower() in (
+        "1",
+        "true",
+    ):  # opt-in: render the tails out, warn if > 2 s
+        for _ in range(20):
+            if not voices[:, shared.V_ACTIVE].any():
+                return
+            render(0.1)
+        if voices[:, shared.V_ACTIVE].any():
+            warnings.warn("release tails still sounding 2 s after the test", stacklevel=1)
+        return
+    from kiln.sound.offline import _reset
+
+    _reset(collect=False)  # the tails are cut, not rendered out (72 s of a CI run)
 
 
 PINNED_FPS = 60.0
@@ -211,14 +232,22 @@ def render_module():
     return load_module("docs_render", DOCS / "_render.py")
 
 
+@pytest.hookimpl(tryfirst=True)  # before the -m expression selects
 def pytest_collection_modifyitems(config, items):
-    """Leaves out the ``sim``, ``network`` and ``camera`` tests unless the ``-m`` expression
-    names them (``-m sim``, ``-m network``, ``-m camera``).
+    """Marks every test that calls ``raises_bad_type`` as ``kiln_messages`` (the unchecked 3.11
+    run selects them), so the mark can't drift from the use.
+
+    Leaves out the ``sim``, ``network``, ``camera`` and ``midi`` tests unless the ``-m``
+    expression names them (``-m sim``, ``-m network``, ``-m camera``, ``-m midi``).
 
     A hook rather than ``-m "not sim"`` in addopts, because a ``-m`` on the command line
     (CI's ``-m "not gpu"``) replaces the one in addopts instead of adding to it.
     """
-    for marker in ("sim", "network", "camera"):
+    for item in items:
+        code = getattr(getattr(item, "function", None), "__code__", None)
+        if code is not None and "raises_bad_type" in code.co_names:
+            item.add_marker(pytest.mark.kiln_messages)
+    for marker in ("sim", "network", "camera", "midi"):
         if marker in config.getoption("markexpr", ""):
             continue
         left_out = [item for item in items if item.get_closest_marker(marker)]

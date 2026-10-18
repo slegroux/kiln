@@ -85,6 +85,11 @@ THEMES = {
             "Play a movie file and draw the live camera like a picture: playback controls, shaders and Fbos, and the frame as a numpy array.",
         ),
         Tutorial(
+            "ripple-pool",
+            "Ripples from the camera",
+            "A pool of water your movement ripples: the wave equation in a float Fbo, refraction and caustics, and `kiln.Motion` turning the camera into a force.",
+        ),
+        Tutorial(
             "offscreen",
             "Offscreen drawing",
             "Draw into an `Fbo` and reuse it: posters, feedback trails, float glow and ping-pong simulations.",
@@ -156,6 +161,11 @@ THEMES = {
             "Play a synth from your sketch: notes, pitch, and a filter you can turn with the mouse.",
         ),
         Tutorial(
+            "classic-synths",
+            "Classic synths",
+            "Build the sound of the Minimoog, Juno-60, Prophet-5 and OB-X from oscillators, filters, sync, unison and presets.",
+        ),
+        Tutorial(
             "sfx",
             "Plucks and sound effects",
             "A bright plucked synth for melodies, and game-style sound effects from presets or a seed.",
@@ -179,6 +189,11 @@ THEMES = {
             "audio-reactive",
             "Audio-reactive visuals",
             "Draw the sound: loudness, a spectrum of 64 bands and the waveform, live from a synth or your microphone.",
+        ),
+        Tutorial(
+            "midi",
+            "MIDI",
+            "Play and shape a synth from a keyboard or controller, and lead Ableton with notes and clock.",
         ),
         Tutorial(
             "melodic-techno",

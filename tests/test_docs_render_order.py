@@ -85,6 +85,7 @@ def render_in_order(order: list[str], cwd: Path) -> dict:
 
 
 @pytest.mark.gpu  # record_visual renders the sketch on an offscreen window
+@pytest.mark.gpu_heavy
 def test_cells_render_the_same_in_either_order(tmp_path):
     forward = render_in_order(["audio", "video"], tmp_path / "ab")
     backward = render_in_order(["video", "audio"], tmp_path / "ba")

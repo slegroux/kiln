@@ -405,7 +405,7 @@ Needs the "video" extra: `pip install "kiln-gl[video]"` (macOS 14 or later). The
 | oF | Kiln | Notes |
 |---|---|---|
 | `ofVideoPlayer` | `kiln.Video` | Plays on Kiln's clock and needs no `update` call: the frame shown is uploaded on first use in each frame. A slow `draw` skips frames instead of slowing the video. `play`, `pause`, `stop`, `time` (seconds, set it to seek), `speed`, `loop`, `duration`, `playing`, `ended`, `new_frame`, `pixels` (RGBA numpy), `texture`, `draw`. No sound track. |
-| `ofVideoGrabber` | `kiln.Webcam` | Opens the camera by name (`Webcam.list_devices()`), on a worker thread, so the sketch never waits; shows the newest frame. Same `pixels`, `texture`, `draw` and `new_frame` as `Video`. A camera that sends only black frames (macOS permission) warns. |
+| `ofVideoGrabber` | `kiln.Webcam` | Opens the camera by name (`Webcam.list_devices()`), on a worker thread, so the sketch never waits; shows the newest frame. Same `pixels`, `texture`, `draw` and `new_frame` as `Video`. A camera that sends only black frames (macOS permission) warns, and its `blind` is True. |
 
 ### Offscreen drawing
 
@@ -504,6 +504,24 @@ behaviour differences below.
 | `ofSoundPlayer::setPan` | `kiln.Sample.pan` | -1 to 1, equal power, glided. |
 | `ofSoundPlayer::isPlaying` | `kiln.Sample.playing` | A property. |
 | none | `kiln.Sample.duration` | The file's length in seconds. |
+| `ofxMidiIn` | `kiln.MidiInput` | `MidiInput(name)` opens an input by name, or a unique part of it, and listens at once; closed when the App ends. The latest state is on it: `cc[n]` (0 to 1), `notes` (held, `{note: velocity}`), `bend`. Needs the midi extra (`pip install "kiln-gl[midi]"`). |
+| `ofxMidiIn::listInPorts`, `ofxMidiIn::getInPortList` | `kiln.midi.inputs` | `kiln.midi.inputs()` is the list of names. |
+| `ofxMidiOut::listOutPorts`, `ofxMidiOut::getOutPortList` | `kiln.midi.outputs` | `kiln.midi.outputs()` is the list of names. |
+| `ofxMidiIn::closePort` | `kiln.MidiInput.close` | |
+| `ofxMidiListener::newMidiMessage` | `App.midi_received` | `midi_received(message)` gets every message on the main thread, in order, before `update`; no listener to add. |
+| `ofxMidiMessage` | `kiln.MidiMessage` | `type` is a string (`"note_on"`, `"control_change"`, `"pitch_bend"`, `"clock"`, `"sysex"` ...), `channel` is 1 to 16, and `value` is 0 to 1 (a bend -1 to 1), with `note`, `control`, `program`, `position`, `raw` and `time`. |
+| `ofxMidiOut` | `kiln.MidiOutput` | `MidiOutput(name)` opens an output by name. |
+| `ofxMidiOut::openVirtualPort` | `kiln.MidiOutput.virtual` | `MidiOutput.virtual("Kiln")`: a port other programs see as an input. |
+| `ofxMidiOut::sendNoteOn` | `kiln.MidiOutput.note_on` | `note_on(note, velocity=1.0, channel=1)`: velocity 0 to 1. |
+| `ofxMidiOut::sendNoteOff` | `kiln.MidiOutput.note_off` | |
+| `ofxMidiOut::sendControlChange` | `kiln.MidiOutput.control_change` | `control_change(control, value, channel=1)`: value 0 to 1. |
+| `ofxMidiOut::sendPitchBend` | `kiln.MidiOutput.pitch_bend` | -1 to 1. |
+| `ofxMidiOut::sendProgramChange` | `kiln.MidiOutput.program_change` | |
+| `ofxMidiOut::closePort` | `kiln.MidiOutput.close` | |
+| `ofxMidiClock` | `kiln.MidiClock` | `MidiClock(output, bpm=120)` leads from a timer thread of its own; `MidiClock(input)` follows. Both give `bpm`, `beat`, `phase` and `playing`, with `start`, `stop`, `resume` and `seek`. |
+| none | `kiln.MidiOutput.all_notes_off` | Releases every note, on one channel or all. |
+| none | `kiln.Synth.play` | `play(midi_input, channel=1, bend_range=2.0)`: notes and pitch bend reach the engine from the MIDI thread, without waiting for a frame. |
+| none | `kiln.Synth.map` | `map(midi_input, {cc: setting})` turns controllers into settings, spread over each one's range; `map(input, "cutoff")` and `map(input)` learn the controller. |
 | STK `Instrmnt` | `kiln.Instrument` | The base class of every instrument. |
 | STK `Instrmnt::noteOn` | `kiln.Instrument.note_on` | `note_on(freq, velocity=1.0)`. |
 | STK `Instrmnt::noteOff` | `kiln.Instrument.note_off` | `note_off(freq=None, velocity=0.0)`. |
@@ -594,6 +612,7 @@ These have no oF counterpart.
 | none | `kiln.typing.TextureWrapValue` | Type alias: `TextureWrap`'s values. |
 | none | `kiln.typing.PrimitiveModeValue` | Type alias: `PrimitiveMode`'s values. |
 | none | `kiln.typing.BufferUsageValue` | Type alias: `BufferUsage`'s values. |
+| none | `kiln.Motion` | `Motion(source, size=(144, 90), *, mirror=True, smoothing=0.1)` reads a `Webcam` or `Video` and gives where things moved: `mask` (a read-only float32 numpy array, 0 to 1), `texture` (the same in a float texture), `new_frame`. Mirrored, cropped to the mask's shape, smoothed over time, thresholded and blurred; a lamp switching on is ignored. |
 | none | `kiln.Synth` | A virtual-analog subtractive synth: two drifting oscillators, sub and noise, a resonant ladder or SVF filter with drive, amp and filter envelopes, an LFO and glide. |
 | none | `kiln.sound.offline.render` | Renders the next seconds of sound into an array, with no device. Used by the docs and the tests. |
 | none | `kiln.sound.offline.rendering` | `with kiln.sound.offline.rendering():` marks an offline render in progress for the block, so sound counts as in use there as it does while the device plays: a `Rhythm` follows `kiln.master.time`. Wrap a frame loop that renders its sound frame by frame. |
@@ -736,6 +755,12 @@ per agent against a structure of arrays that you write one class for.
 | none | `kiln.agents.FlowField.current` | `flow.current(scale=480, speed=4.5, cap=16, wall=320, drift=5, drift_period=240)` makes it a slow curl-noise current that turns over time, along closed edges, softly capped; `current(None)` stops it. |
 | none | `kiln.agents.FlowField.wake_diffusion` | How fast the wakes spread, in world units squared per second. |
 | none | `kiln.agents.FlowField.wake_decay` | How fast the wakes fade, per second. |
+| none | `kiln.agents.Fluid` | A `FlowField` solved as an incompressible fluid with wrapping or closed edges, so wakes curl into eddies that persist; everything that takes a flow takes it. `Fluid(shape, extent, *, edge=FieldEdge.WRAP, viscosity=None, vorticity=0.28, wake_decay=0.08)`. |
+| none | `kiln.agents.Fluid.edge` | The edges of the world, `FieldEdge.WRAP` or `CLOSED` (free-slip walls), chosen when it is made. |
+| none | `kiln.agents.Fluid.viscosity` | How fast the velocity spreads, in world units squared per second; the same number as `wake_diffusion`. |
+| none | `kiln.agents.Fluid.vorticity` | How strongly swirl is put back each step (vorticity confinement), in 1 / s; 0 for none. |
+| none | `kiln.agents.Fluid.curl` | `water.curl(pos)` is the swirl of the flow at each position, `dv/dx - du/dy`, in 1 / s. |
+| none | `kiln.agents.Fluid.step` | `water.step(dt, t=None)` moves the clock and the current as a `FlowField` does, then carries, spreads, fades and projects the solved flow. |
 | none | `kiln.agents.Genome` | Genes in [0, 1] for every agent, a `genome` field of the population that follows spawn and kill, mapped to traits through ranges. `Genome(pop, genes, *, weight_count=0)`, with `genes={"size": (2, 9), ...}`; `genome["speed"]` is one gene, a writable view of its column, in [0, 1]. |
 | none | `kiln.agents.Genome.pop` | The population whose agents carry the genes. |
 | none | `kiln.agents.Genome.names` | The named genes, in column order. |

@@ -956,7 +956,13 @@ def _camera_names() -> list[str]:
     ``av.enumerate_input_devices`` does; opening it with ``av.open`` lets go of the GIL,
     where PyAV's own listing holds it (about half a second the first time), which would
     stall the sketch while a Webcam's worker lists the cameras.
+
+    ``KILN_CAMERA=none`` in the environment lists no cameras, without touching the system
+    (tests and docs renders set it so that no run opens a real camera; any other value
+    is not looked at here).
     """
+    if os.environ.get("KILN_CAMERA") == "none":
+        return []
     av = _av()
     # PyAV drops a log line equal to the one before it, from any thread: two listings
     # at once would lose lines to each other. (Not held by camera opens, which can hang.)
@@ -1153,7 +1159,10 @@ class Webcam(_Frames):
         """The names of the cameras, in the order the system lists them.
 
         A name, or part of one, is what ``Webcam(device)`` takes. Screen capture devices
-        are left out.
+        are left out. With ``KILN_CAMERA=none`` in the environment the list is empty and
+        no camera is touched: set it for tests and scripted renders, so they never open
+        the real camera. A ``Webcam`` made anyway raises "no camera found" at its first
+        read.
 
         Raises:
             ImportError: The "video" extra is not installed.
@@ -1255,6 +1264,23 @@ class Webcam(_Frames):
         """The name of the camera opened, or None until it has opened."""
         capture = self._capture
         return None if capture is None else capture.name
+
+    @property
+    def blind(self) -> bool:
+        """Whether the camera's first 60 frames (about two seconds) were all black.
+
+        What a denied permission, a closed privacy shutter or a covered lens gives: the
+        same check as the warning. False until 60 frames have arrived, and for a camera
+        that showed any light in them; once True it stays True until the camera opens
+        again, even if the shutter opens later. A sketch can fall back to something else
+        (the mouse) when it is True.
+
+        Raises:
+            RuntimeError, TimeoutError: As reading ``pixels`` does, when the camera fails.
+        """
+        self._sync()
+        capture = self._capture
+        return capture is not None and capture.black
 
     @property
     def width(self) -> int:

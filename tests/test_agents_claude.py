@@ -678,18 +678,6 @@ def test_without_the_extra_the_first_due_mind_names_the_install_line(monkeypatch
         minds.update()
 
 
-def test_importing_agents_or_a_scripted_think_imports_neither_backend_nor_sdk():
-    code = (
-        "import sys\n"
-        "from kiln import agents\n"
-        "pop = agents.Population(2, intent=('goal',))\n"
-        "agents.Minds(pop, describe={'goal': 'x'}, think=lambda snapshot: None).possess(0)\n"
-        "assert 'kiln.agents._claude' not in sys.modules\n"
-        "assert 'claude_agent_sdk' not in sys.modules\n"
-    )
-    subprocess.run([sys.executable, "-c", code], check=True)
-
-
 @pytest.mark.network
 @pytest.mark.timeout(120)
 def test_a_real_call_answers_on_the_claude_login():

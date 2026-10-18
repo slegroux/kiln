@@ -8,8 +8,6 @@ import pytest
 import kiln
 from kiln import _state
 
-pytestmark = pytest.mark.gpu
-
 
 class Clocked(kiln.App):
     """Reads every clock in draw, and uses the material's time, which is pinned too."""
@@ -42,6 +40,7 @@ def test_the_docs_pinned_clock_is_kilns(render_module):
     assert render_module.pinned_clock is kiln.testing.pinned_clock  # tested in test_testing.py
 
 
+@pytest.mark.gpu
 def test_show_video_writes_the_same_h264_file_every_time(render_module, tmp_path, monkeypatch):
     monkeypatch.setenv("QUARTO_DOCUMENT_PATH", str(tmp_path))
 
@@ -73,6 +72,7 @@ class Counter(kiln.App):
         kiln.background(kiln.clock.frame * 10)
 
 
+@pytest.mark.gpu
 def test_show_video_starts_late_keeps_every_nth_frame_and_passes_crf(
     render_module, tmp_path, monkeypatch
 ):
@@ -89,6 +89,7 @@ def test_show_video_starts_late_keeps_every_nth_frame_and_passes_crf(
     assert encoded == {"levels": [20, 50, 80, 110], "fps": 10, "crf": 30}
 
 
+@pytest.mark.gpu
 def test_show_video_poster_is_the_middle_or_the_last_frame(render_module, tmp_path, monkeypatch):
     monkeypatch.setenv("QUARTO_DOCUMENT_PATH", str(tmp_path))
     monkeypatch.setattr(render_module, "_encode_mp4", lambda images, fps, path, **kw: None)

@@ -239,6 +239,7 @@ def test_a_folded_monitor_is_not_drawn_so_not_read(pinned_clock):
     assert app.reads == []  # not drawn, so not read
 
 
+@pytest.mark.kiln_messages
 def test_bad_arguments_raise():
     class Bad(kiln.App):
         def setup(self):

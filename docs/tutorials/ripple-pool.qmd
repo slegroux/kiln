@@ -1,0 +1,376 @@
+---
+title: "Ripples from the camera"
+---
+
+```{python}
+#| echo: false
+import importlib.util
+import inspect
+import io
+import textwrap
+import sys
+from pathlib import Path
+
+import numpy as np
+from IPython.display import Image as Shown, display
+from PIL import Image as Picture
+
+sys.path.insert(0, "..")
+sys.path.insert(0, "../../examples")
+from _render import BlobCamera, compact_video, show, show_video
+
+import kiln
+from kiln.testing import MousePress, pinned_clock, render_frames
+
+# examples/33_ripple_pool.py, imported as a module: the snippets below are its own source.
+spec = importlib.util.spec_from_file_location("ripple_pool", Path("../../examples/33_ripple_pool.py"))
+pool = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(pool)
+compact_video("ripple-pool", frames=60, fps=30)
+
+
+def source(text, language="python"):
+    code = text if isinstance(text, str) else textwrap.dedent(inspect.getsource(text))
+    print(f"```{language}\n{code.strip()}\n```")
+
+
+def strip(images, quality=80):
+    """Shows RGB/grey PIL images side by side as one JPEG, 6 px apart."""
+    images = [im.convert("RGB") for im in images]
+    out = Picture.new("RGB", (sum(im.width for im in images) + 6 * (len(images) - 1), images[0].height), "white")
+    x = 0
+    for im in images:
+        out.paste(im, (x, 0))
+        x += im.width + 6
+    buf = io.BytesIO()
+    out.save(buf, format="JPEG", quality=quality, optimize=True)
+    display(Shown(data=buf.getvalue(), format="jpeg", width=out.width))
+
+
+def frame(app, frames, size=(320, 200)):
+    """The app's frame number ``frames``, on the 60 fps clock the stills use, as a picture."""
+    with pinned_clock(60):
+        return Picture.fromarray(render_frames(app, frames=frames, size=size), "RGBA")
+
+
+def grey(a, scale=3):
+    """A 0-to-1 array as a grey picture, ``scale`` times bigger."""
+    pixels = (np.clip(a, 0, 1) * 255).astype(np.uint8)
+    return Picture.fromarray(pixels).resize((a.shape[1] * scale, a.shape[0] * scale), Picture.Resampling.NEAREST)
+```
+
+```{python}
+#| echo: false
+#| output: asis
+from _showcase import header
+header("ripple-pool")
+```
+
+A pool of water that ripples where you move in front of the camera. This is
+`examples/33_ripple_pool.py`, and the page builds it in four steps, each a piece of the
+example's own source:
+
+1. **The water** is the damped wave equation, solved in a float [Fbo](gpgpu.qmd) on a fixed
+   clock.
+2. **The light**: one bend strength makes both the bend of the floor under the water and the bright
+   caustic lines.
+3. **Your movement** becomes a force on the water: `kiln.Motion`, a mirrored, shrunken
+   difference between two camera frames.
+4. **The mouse** stirs the water when there is no camera.
+
+```
+uv run python examples/33_ripple_pool.py
+```
+
+The camera needs the `video` extra (see [Video and webcam](video.qmd#the-webcam)) and the
+operating system's permission. The cells below never open a camera: the docs render with
+`KILN_CAMERA=none`, which lists no cameras, and a stand-in with a moving bright blob,
+`BlobCamera` from the docs' helpers (a `kiln.Webcam` that opens nothing), plays one. The same
+goes for the pictures of the [gallery](../gallery.qmd#ripple-pool). Run the example at home and
+the camera it finds is yours.
+
+## The water is a texture
+
+Water height obeys the wave equation, $\ddot h = c^2 \nabla^2 h$, and on a grid it needs
+only each cell's four neighbours. With the step $\Delta t$ and the cell size $\Delta x$,
+the next height is
+
+$$h_{t+1} = h_t + (1 - d)\,(h_t - h_{t-1}) + k^2\,(\text{sum of the 4 neighbours} - 4h_t),
+\qquad k = c\,\Delta t/\Delta x$$
+
+where $d$ is the damping, the share of speed lost per step. That is the inside of the
+example's step shader. It needs the height now and the height one step ago, and the
+[GPGPU tutorial](gpgpu.qmd#ping-pong) shows where both go: a float Fbo, with the height in
+red and the previous height in green. The step reads one Fbo and writes the other, and the two
+swap every step.
+
+```{python}
+#| echo: false
+#| output: asis
+source(pool.STEP, "glsl")
+```
+
+`WaveSim` owns the two Fbos and the shader. A stroke of the mouse or a click lifts the water
+(`poke`), and the camera adds its force, which the last section is about.
+
+```{python}
+#| echo: false
+#| output: asis
+source(pool.WaveSim.step)
+```
+
+The steps run on `kiln.clock.fixed_steps`: always 240 a second, however fast frames come.
+The water then behaves the same at 30 or 144 fps, and `render_frames` replays it to the same
+pixels. A stone dropped in the middle, seen as height (grey is flat water). `Stone` is the
+example's `RipplePool` with a stand-in camera that sees nothing move, so the water and its clock
+are the example's own:
+
+```{python}
+HEIGHT = """
+uniform sampler2D state;
+vec4 shade(Material m) {
+    return vec4(vec3(0.5 + 8.0 * texture(state, m.uv).r), 1.0);
+}
+"""
+
+
+class Stone(pool.RipplePool):
+    """The example's water, with a stone dropped in the middle, drawn as height."""
+
+    def __init__(self):
+        super().__init__(BlobCamera(lambda t: None))  # a camera that sees nothing move
+
+    def setup(self):
+        super().setup()
+        self.look = kiln.Shader(HEIGHT)
+        self.sim.step((256, 160, 256, 160, 1.0, 4.0, 1.0))  # a click: height 1, radius 4
+
+    def draw(self):
+        self.look["state"] = self.sim.state
+        with self.look:
+            kiln.rect(0, 0, kiln.window.width, kiln.window.height)
+
+
+show_video(Stone(), frames=45, size=(512, 320), width=400, crf=32, poster="last")
+```
+
+**Why the wave speed is clamped.** A step may move a wave by less than one cell, and for this
+five-point grid by less than $1/\sqrt 2 \approx 0.707$ of one. Beyond that each step amplifies
+a ripple, and the water blows up within a few dozen steps. `wave_k` turns a speed in cells a
+second into $k$ and never returns more than 0.7, so a speed that is too high only makes the
+water slower than asked:
+
+```{python}
+print(pool.wave_k(pool.SPEED), pool.wave_k(1e9))
+
+
+class Settle(kiln.App):
+    def setup(self):
+        for name, k in (("clamped", None), ("k = 1", 1.0)):
+            sim = pool.WaveSim(speed=1e9)
+            sim.k = sim.k if k is None else k
+            sim.step((256, 160, 256, 160, 1.0, 4.0, 1.0))
+            for _ in range(1000):
+                sim.step()
+            print(f"{name:8} k = {sim.k}: largest height after 1000 steps {np.abs(sim.read()).max():.3g}")
+
+
+render_frames(Settle(), size=(64, 64));
+```
+
+## The light through the water
+
+The water is clear: what you see is a photograph of a pool's floor, seen through the surface.
+The floor seen at a pixel is the one at $x - D\,\nabla h$: the slope of the water, $\nabla h$ (how
+the surface tilts there), moves the lookup. $D$ is the bend strength, in cells: how far one unit of
+slope moves the floor. It bends the floor the way a lens does, and it is a setting chosen for the
+look, not a measured depth. That is **refraction**, and it is one texture lookup at a moved
+coordinate.
+
+**Caustics** come from the same map, which runs from a point of the water's surface to a point of
+the floor. Sunlight falls evenly on the surface, so where the map squeezes a patch of surface onto
+less floor, the light is concentrated, brighter by the ratio of the areas, $1/|\det J|$. The map's
+Jacobian is $J = I - D\,\mathrm{Hessian}(h)$, and the Hessian is the water's curvature: how fast
+the slope changes. The shader already reads the neighbours it needs for it, so the light costs a
+few more lookups of the same height. Where the surface curves like a lens the light gathers; where
+the map folds, $\det J$ goes through zero and there is a bright line.
+
+```{python}
+#| echo: false
+#| output: asis
+source(pool.SHADE, "glsl")
+```
+
+The floor is only a photograph in a texture (`kiln.Image`), mirrored past its edge so that
+a lookup moved outside it stays plausible. Three stones on a calm pool, and the same water
+on a plain grey floor, which shows the light alone:
+
+```{python}
+class Pool(pool.RipplePool):
+    """The example's pool, with ``stones`` dropped at the start, on a photo or a grey floor."""
+
+    def __init__(self, stones=(), grey_floor=False):
+        super().__init__(BlobCamera(lambda t: None))  # a camera that sees nothing move
+        self.stones, self.grey_floor = stones, grey_floor
+
+    def setup(self):
+        super().setup()
+        if self.grey_floor:  # a floor that is the same everywhere: only the light shows
+            grey = kiln.Texture()
+            grey.upload(np.full((8, 8, 4), 128, np.uint8))
+            self.shader["floor_pic"] = grey
+        for x, y in self.stones:
+            self.sim.step((x, y, x, y, *pool.SPLASH, 1.0))
+
+
+stones = [(150, 110), (330, 190), (400, 80)]
+strip([
+    frame(Pool(), 30),
+    frame(Pool(stones), 40),
+    frame(Pool(stones, grey_floor=True), 40),
+])
+```
+
+Left to right: flat water, which shows the floor as it is (the shader leaves it unchanged where
+the height is flat); the same floor under the ripples, bent and lit; and the light alone, on that
+grey floor. The floor photo is "Baby blue aqua mosaic swimming pool square seamless tiled floor
+texture" by Sisters.seamless, from [Wikimedia
+Commons](https://commons.wikimedia.org/wiki/File:Baby_blue_aqua_mosaic_swimming_pool_square_seamless_tiled_floor_texture.jpg),
+released under [CC0](https://creativecommons.org/publicdomain/zero/1.0/) and credited in the repository's
+`NOTICE`.
+
+## Your movement as a force
+
+A camera sees a picture, not a movement. `kiln.Motion` takes the movement out of the camera's
+pictures: give it a `kiln.Webcam` (or a `kiln.Video`), and read its `mask` each frame, a small
+array that is 0 where the picture was still and up to 1 where it changed.
+
+```python
+camera = kiln.Webcam()
+motion = kiln.Motion(camera)      # in setup
+
+moved = motion.mask               # in update: (90, 144) floats, 0 to 1
+```
+
+It does that in a few steps, on the CPU, in under a millisecond: it first shrinks the camera's
+1280 x 720 frame, and works on that.
+
+1. **Crop, shrink and mirror.** The frame is cropped from the middle to the mask's 8:5 shape,
+   shrunk to $144 \times 90$ cells (a gather of 2 by 2 samples each, in grey), and mirrored,
+   so the water shows what the camera sees as a mirror does: wave your right hand and the
+   ripples are on the right.
+2. **Difference.** The brightness change since the last frame, per cell, in absolute value:
+   what moved.
+3. **Smooth over time.** The change fades with a time constant of 0.1 s (`smoothing`), so a
+   motion rises and falls instead of flickering with the sensor noise (about 0.01 of the
+   brightness).
+4. **Threshold and blur.** The smoothed change past 0.02 is the motion, scaled to the range 0 to 1 and
+   blurred twice, so the force has no hard edges.
+
+Here is a blob crossing the picture in one second, read through a `Motion` on the pages'
+stand-in camera. Its picture, as the pool sees it, and the mask:
+
+```{python}
+class Reader(kiln.App):
+    """Reads a Motion's mask in every frame."""
+
+    def __init__(self, camera):
+        super().__init__()
+        self.camera, self.masks = camera, []
+
+    def setup(self):
+        self.motion = kiln.Motion(self.camera)
+
+    def draw(self):
+        self.masks.append(self.motion.mask)
+
+
+def masks_of(camera, frames):
+    app = Reader(camera)
+    with pinned_clock(60):
+        render_frames(app, frames=frames, size=(64, 64))
+    return app.masks
+
+
+def crossing(t):
+    return (0.15 + 0.7 * min(t, 1.0), 0.5)  # left to right, in a second
+
+
+camera = BlobCamera(crossing)
+mask = masks_of(camera, 20)[-1]  # a third of a second in
+seen = camera.picture(19 / 60)[:, ::-1, 0] / 255  # what the mirror shows
+strip([grey(seen, 1), grey(mask, 2)], quality=85)
+```
+
+The blob is in the left half of the camera's picture and on the right in the first panel, where
+a mirror would put it. The mask is a soft smudge where the blob was moving, trailing behind.
+A mask is not a wave yet: the force that reaches the water is the mask with its mean
+removed: a body that moves water does not add any.
+
+```{python}
+force = mask - mask.mean()
+print(f"the mask pushes {mask.sum():.1f} in all, the force {force.sum():.1e}")
+```
+
+In the example, `watch` gives the water the mask's texture (`Motion.texture`, the same numbers
+in a float texture, uploaded once per new picture) and its mean, and the step shader adds the
+difference to the speed of every cell, each step (`push`, in the step above). A moving person
+drags a wake through the water; a person standing still makes none.
+
+**The brightness guard.** A lamp switched on brightens the whole picture, and a mask of "every cell
+changed" would shake the whole pool. A picture whose mean brightness changes by more than 0.03
+counts as no change at all. (The guard has limits: a body close to the lens can trip it, and a
+slow change of exposure passes under it.)
+
+```{python}
+lamp = BlobCamera(lambda t: None, lamp=lambda t: 70 if t >= 0.5 else 0)  # the lamp comes on at 0.5 s
+worst = max(m.max() for m in masks_of(lamp, 62))
+print(f"the picture brightened by {70 / 255:.2f} at 0.5 s; the biggest mask value was {worst}")
+```
+
+The wake of the moving blob, on the real pool, from the stand-in camera. The pool takes the camera
+as an argument; `RipplePool(camera)` is the example with its camera given, and the example's
+own `main` opens the first one:
+
+```{python}
+def sweep(t):
+    return (0.15 + 0.7 * min(t / 1.5, 1.0), 0.45 + 0.15 * np.sin(4 * t))
+
+
+show_video(pool.RipplePool(BlobCamera(sweep)), frames=60, size=(640, 400), width=400, crf=32, poster="last")
+```
+
+## Without a camera: the mouse
+
+The pool has one source of movement, the camera, and one fallback, the mouse. The example
+checks for a camera at the start, and falls back if there is none, if the `video` extra is not
+installed, if the camera sends only black (`camera.blind`: its first 60 frames, about two seconds, were
+all black, what a denied permission or a closed shutter gives), or if it fails later. It says why, once, on stderr, and the mouse stirs the
+water from then on. Here are the two functions that do it:
+
+```{python}
+#| echo: false
+#| output: asis
+source(pool.RipplePool.open_camera)
+source(pool.RipplePool.watch)
+```
+
+Clicking drops a stone; moving the mouse stirs. Here is a click, in a window with no camera
+(`KILN_CAMERA=none` again, so the example says so):
+
+```{python}
+show(pool.RipplePool(), frames=40, size=(480, 300), events=[(5, MousePress(x=300, y=170))], jpeg_quality=80)
+```
+
+The camera is `kiln.Webcam`: the newest frame from a camera chosen by name, on a worker thread.
+Its `.pixels` is the frame as a numpy array and `.new_frame` is true once per new picture, so the
+mask is computed only when there is one. It never blocks the sketch, and a slow `draw` skips
+frames instead of falling behind. The [video tutorial](video.qmd#the-webcam) has the rest: choosing
+a camera by name, the size and rate, and what the black frames of a missing permission mean.
+
+## Where next
+
+- [Video and webcam](video.qmd): `kiln.Webcam`, and a camera drawn through a shader.
+- [GPGPU particles](gpgpu.qmd): the ping-pong behind the water, with a quarter of a million
+  particles.
+- [Shaders](shaders.qmd): the uniforms and `Material` the step and the look are written with.

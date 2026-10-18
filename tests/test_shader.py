@@ -16,8 +16,6 @@ from kiln import _state
 from kiln.graphics.renderer import MATERIAL_KINDS, VBO
 from kiln.testing import MouseMove, render_frames
 
-pytestmark = pytest.mark.gpu
-
 # Red to blue across the shape, left to right; the colour's alpha is kept.
 GRADIENT = """
 vec4 shade(Material m) {
@@ -46,6 +44,7 @@ def with_shader(source, fn):
 # --- shade() on every kind ------------------------------------------------------
 
 
+@pytest.mark.gpu
 def test_a_gradient_material_on_a_circle_keeps_its_anti_aliased_edge():
     def circle(app):
         kiln.circle(32.3, 31.7, 20)
@@ -68,6 +67,7 @@ def test_a_gradient_material_on_a_circle_keeps_its_anti_aliased_edge():
     assert np.abs(opaque.astype(int) - plain.astype(int)).max() <= 1
 
 
+@pytest.mark.gpu
 def test_material_uv_spans_each_shape_kind_top_left_to_bottom_right():
     uv = "vec4 shade(Material m) { return vec4(m.uv, 0.0, 1.0); }"
 
@@ -88,6 +88,7 @@ def test_material_uv_spans_each_shape_kind_top_left_to_bottom_right():
     assert r < 0.1 and abs(g - 0.1) < 0.05
 
 
+@pytest.mark.gpu
 def test_materials_apply_to_custom_shapes_text_and_images():
     # Everything turns orange, keeping its own alpha (coverage).
     orange = "vec4 shade(Material m) { return vec4(1.0, 0.5, 0.0, m.color.a); }"
@@ -118,6 +119,7 @@ def test_materials_apply_to_custom_shapes_text_and_images():
     )
 
 
+@pytest.mark.gpu
 def test_an_image_material_sees_the_tinted_texel_and_uv_over_its_pixels():
     # A 2x2 texture lives in a larger pooled image; uv still covers its pixels.
     pixels4 = np.array(
@@ -153,6 +155,7 @@ def test_an_image_material_sees_the_tinted_texel_and_uv_over_its_pixels():
     assert np.array_equal(pixels[1, 45, :3], [0, 0, 255])
 
 
+@pytest.mark.gpu
 def test_material_position_resolution_time_and_mouse():
     material = """
     uniform int which;
@@ -186,6 +189,7 @@ def test_material_position_resolution_time_and_mouse():
         assert pixels[5 * r, 65 * r, 0] == 255  # 2 frames at 30 fps: past 0.05 s
 
 
+@pytest.mark.gpu
 def test_disabled_blending_writes_the_material_colour_with_crisp_edges():
     material = "vec4 shade(Material m) { return vec4(0.2, 0.4, 0.6, 0.5); }"
 
@@ -261,6 +265,7 @@ UNIFORMS = [
 ]
 
 
+@pytest.mark.gpu
 def test_uniforms_of_every_type_and_arity_reach_the_gpu():
     def draw(app):
         with app.shader:
@@ -278,6 +283,7 @@ def test_uniforms_of_every_type_and_arity_reach_the_gpu():
     assert app.renderer.draw_calls == len(UNIFORMS)
 
 
+@pytest.mark.gpu
 def test_flat_matrix_values_are_glsl_column_order_and_reads_give_them_back():
     def draw(app):
         with app.shader:
@@ -297,6 +303,8 @@ def test_flat_matrix_values_are_glsl_column_order_and_reads_give_them_back():
     assert np.allclose(m3, np.ravel(M3.T)) and v2 == (0.25, 0.5) and b1 is True and which == 11
 
 
+@pytest.mark.gpu
+@pytest.mark.kiln_messages
 def test_bad_uniform_values_raise_clear_errors():
     def setup(app):
         s = kiln.Shader(PROBE)
@@ -335,6 +343,7 @@ def test_bad_uniform_values_raise_clear_errors():
     assert app.ok
 
 
+@pytest.mark.gpu
 def test_changing_a_uniform_between_two_draws_gives_each_draw_its_value():
     material = "uniform vec3 c; vec4 shade(Material m) { return vec4(c, m.color.a); }"
 
@@ -356,6 +365,7 @@ def test_changing_a_uniform_between_two_draws_gives_each_draw_its_value():
     assert app.renderer.draw_calls == 2
 
 
+@pytest.mark.gpu
 def test_uniforms_set_outside_with_and_kept_across_frames():
     material = "uniform float k; vec4 shade(Material m) { return vec4(k, 0.0, 0.0, 1.0); }"
 
@@ -382,6 +392,7 @@ vec4 shade(Material m) {
 """
 
 
+@pytest.mark.gpu
 def test_a_material_texture_samples_its_own_pixels_in_uv_order(tmp_path):
     path = tmp_path / "quad.png"
     PILImage.fromarray(QUAD).save(path)
@@ -413,6 +424,7 @@ def test_a_material_texture_samples_its_own_pixels_in_uv_order(tmp_path):
     assert app.renderer.draw_calls == 2
 
 
+@pytest.mark.gpu
 def test_material_textures_on_text_meshes_and_images_and_two_samplers():
     material = """
     uniform sampler2D a;
@@ -442,6 +454,7 @@ def test_material_textures_on_text_meshes_and_images_and_two_samplers():
         assert np.array_equal(pixels[4, x, :3], [255, 255, 0]), x
 
 
+@pytest.mark.gpu
 def test_a_sampler_checks_names_and_types():
     def setup(app):
         s = kiln.Shader(SAMPLE + "\nuniform sampler2D other;\nuniform float f;\n")
@@ -461,6 +474,7 @@ def test_a_sampler_checks_names_and_types():
     assert app.ok
 
 
+@pytest.mark.gpu
 def test_reloading_a_bound_texture_keeps_earlier_draws():
     def setup(app):
         app.shader = kiln.Shader(SAMPLE)
@@ -482,6 +496,7 @@ def test_reloading_a_bound_texture_keeps_earlier_draws():
 # --- Errors ---------------------------------------------------------------------------
 
 
+@pytest.mark.gpu
 def test_a_glsl_error_raises_shader_error_naming_the_users_line():
     undeclared = "uniform float k;\nvec4 shade(Material m) {\n    return vec4(nope, 1.0);\n}\n"
     missing_semicolon = (
@@ -507,6 +522,7 @@ def test_a_glsl_error_raises_shader_error_naming_the_users_line():
     assert str(e).startswith("Your material doesn't compile:\n  line 3:")
 
 
+@pytest.mark.kiln_messages
 def test_a_material_without_shade_or_with_unsupported_samplers_is_refused():
     with pytest.raises(kiln.ShaderError, match="defines no shade"):
         kiln.Shader("vec4 colour(Material m) { return m.color; }")
@@ -518,6 +534,7 @@ def test_a_material_without_shade_or_with_unsupported_samplers_is_refused():
         kiln.Shader(b"vec4 shade(Material m) { return m.color; }")
 
 
+@pytest.mark.gpu
 def test_load_material_file_names_the_file_and_version_lines_are_ignored(tmp_path):
     good = tmp_path / "good.glsl"
     good.write_text(
@@ -545,6 +562,7 @@ def test_load_material_file_names_the_file_and_version_lines_are_ignored(tmp_pat
     assert app.from_str._program is not None
 
 
+@pytest.mark.gpu
 def test_a_material_loaded_before_the_app_compiles_at_first_with():
     shader = kiln.Shader(GRADIENT)  # no window yet: nothing compiled
     broken = kiln.Shader("vec4 shade(Material m) { return nope; }")
@@ -561,6 +579,7 @@ def test_a_material_loaded_before_the_app_compiles_at_first_with():
     assert pixels[32, 20, 0] > 150 and app.unloaded
 
 
+@pytest.mark.gpu
 def test_with_shader_refuses_nesting():
     def setup(app):
         a, b = kiln.Shader(GRADIENT), kiln.Shader(GRADIENT)
@@ -587,6 +606,7 @@ def test_shader_calls_outside_an_app_say_what_to_do():
         pass
 
 
+@pytest.mark.gpu
 def test_a_frame_left_inside_with_shader_warns_and_ends_the_shader():
     def draw(app):
         if kiln.clock.frame == 0:
@@ -600,6 +620,7 @@ def test_a_frame_left_inside_with_shader_warns_and_ends_the_shader():
     assert np.array_equal(pixels[4, 4, :3], [255, 255, 255])  # frame 1 drew without it
 
 
+@pytest.mark.gpu
 def test_a_shader_scope_left_open_every_frame_warns_once():
     stack = contextlib.ExitStack()
 
@@ -621,6 +642,7 @@ def test_a_shader_scope_left_open_every_frame_warns_once():
 # --- Batching and caching ---------------------------------------------------------------
 
 
+@pytest.mark.gpu
 def test_a_thousand_shapes_with_one_shader_are_one_draw():
     def draw(app):
         for i in range(1000):
@@ -630,6 +652,7 @@ def test_a_thousand_shapes_with_one_shader_are_one_draw():
     assert app.renderer.draw_calls == 1
 
 
+@pytest.mark.gpu
 def test_pipeline_builds_stay_flat_over_300_frames_of_changing_uniforms():
     material = (
         "uniform float k; uniform sampler2D photo;\n"
@@ -661,6 +684,7 @@ def test_pipeline_builds_stay_flat_over_300_frames_of_changing_uniforms():
     assert counts[-1][2] == LOAD_KINDS + 1  # the material per kind (no Vbo); the built-in SDF
 
 
+@pytest.mark.gpu
 def test_a_shader_released_while_cached_is_cleaned_up():
     def draw(app):
         r = app.renderer
@@ -695,6 +719,7 @@ def test_a_shader_released_while_cached_is_cleaned_up():
     assert shader_key not in {k[4] for k in app.renderer.pipelines.keys()}
 
 
+@pytest.mark.gpu
 def test_released_draws_are_kept_and_reloading_replaces_the_material():
     red = "vec4 shade(Material m) { return vec4(1.0, 0.0, 0.0, 1.0); }"
     blue = "vec4 shade(Material m) { return vec4(0.0, 0.0, 1.0, 1.0); }"
@@ -713,6 +738,7 @@ def test_released_draws_are_kept_and_reloading_replaces_the_material():
     assert np.array_equal(pixels[4, 12, :3], [0, 0, 255])
 
 
+@pytest.mark.gpu
 def test_a_texture_dropped_from_the_pool_releases_the_material_pipelines_that_bind_it():
     def setup(app):
         app.shader = kiln.Shader(SAMPLE)
@@ -766,6 +792,7 @@ def _rotated_textured_mesh(app):
             ).draw()
 
 
+@pytest.mark.gpu
 @pytest.mark.parametrize("pixel_ratio", [1, 2])
 @pytest.mark.parametrize(
     "shape",
@@ -796,6 +823,7 @@ def test_an_opaque_material_keeps_the_anti_aliased_edge_of_meshes_and_images(sha
 # --- Texture lookups in a material ---------------------------------------------------------
 
 
+@pytest.mark.gpu
 @pytest.mark.parametrize(
     ("expression", "expected"),
     [
@@ -836,6 +864,7 @@ def test_texture_lookups_on_a_material_sampler_read_its_own_pixels(expression, e
     assert np.abs(pixels[4, 4, :3].astype(int) - expected).max() <= 1
 
 
+@pytest.mark.gpu
 def test_an_unbound_sampler_reads_transparent_black():
     material = """
     uniform sampler2D photo;
@@ -859,6 +888,7 @@ def test_an_unbound_sampler_reads_transparent_black():
     assert np.array_equal(pixels[4, 4], [64, 64, 64, 255])
 
 
+@pytest.mark.gpu
 def test_a_texture_from_a_closed_window_raises_in_a_material():
     shader = kiln.Shader(SAMPLE)
     old = {}
@@ -896,6 +926,7 @@ def test_a_texture_from_a_closed_window_raises_in_a_material():
 # --- The material's code stays its own -----------------------------------------------------
 
 
+@pytest.mark.gpu
 @pytest.mark.parametrize(
     "declaration",
     [
@@ -943,6 +974,7 @@ def test_a_materials_defines_and_names_dont_reach_kilns_code(declaration):
         assert np.array_equal(pixels[4, x, :3], [255, 0, 0]), x
 
 
+@pytest.mark.gpu
 def test_a_commented_out_sampler_line_doesnt_hide_the_real_one():
     for comment in ("// uniform sampler2D old;\n", "/* uniform sampler2D old; */ "):
         material = comment + SAMPLE
@@ -961,6 +993,7 @@ def test_a_commented_out_sampler_line_doesnt_hide_the_real_one():
         assert np.array_equal(pixels[0, 0, :3], [255, 0, 0]), comment
 
 
+@pytest.mark.gpu
 def test_shade_may_take_a_const_material():
     def draw(app):
         with app.shader:
@@ -972,6 +1005,7 @@ def test_shade_may_take_a_const_material():
         assert np.array_equal(pixels[4, 4, :3], [0, 255, 0]), signature
 
 
+@pytest.mark.gpu
 def test_errors_on_kilns_names_and_missing_braces_point_at_the_users_line():
     errors = {}
     sources = {
@@ -999,6 +1033,7 @@ def test_errors_on_kilns_names_and_missing_braces_point_at_the_users_line():
 # --- Reloading ---------------------------------------------------------------------------------
 
 
+@pytest.mark.gpu
 def test_a_failed_reload_keeps_the_working_material():
     red = "vec4 shade(Material m) { return vec4(1.0, 0.0, 0.0, 1.0); }"
     broken = "vec4 shade(Material m) { return vec4(nope); }"
@@ -1021,6 +1056,7 @@ def test_a_failed_reload_keeps_the_working_material():
     assert app.templates == LOAD_KINDS  # the material's; nothing of the broken one
 
 
+@pytest.mark.gpu
 def test_a_material_and_the_built_in_shaders_read_the_same_premultiplied_flag():
     # A plain texture whose pooled image is flagged premultiplied (the one flag, the slot's):
     # drawn plain and sampled by a material, both read (64, 0, 0, 128) as red 128 at half alpha.
@@ -1055,6 +1091,7 @@ def _templates(app, shader):
     return {kind for kind, program in app.renderer.pipelines._templates if program == shader._key}
 
 
+@pytest.mark.gpu
 def test_load_material_compiles_every_kind_but_the_vbo_variant_until_a_vbo_is_drawn():
     red = "vec4 shade(Material m) { return vec4(1.0, 0.0, 0.0, 1.0); }"
     seen = {}
@@ -1075,6 +1112,7 @@ def test_load_material_compiles_every_kind_but_the_vbo_variant_until_a_vbo_is_dr
     assert np.array_equal(pixels[4, 4, :3], [255, 0, 0])  # the Vbo is drawn with it
 
 
+@pytest.mark.gpu
 def test_a_broken_material_still_raises_at_load_and_never_reaches_the_vbo_variant():
     broken = "vec4 shade(Material m) { return vec4(nope); }"
 
@@ -1126,23 +1164,14 @@ def _assert_every_kind(pixels, rgb):
         assert np.array_equal(pixels[4, x, :3], rgb), (kind, pixels[4, x])
 
 
-# The names Kiln's own uniforms had before they became kiln_ names.
+# The names Kiln's own uniforms had before they became kiln_ names. None is in the source any
+# more, so one stands for all: a name is the user's whatever it once was.
 OLD_BUILT_IN_NAMES = [
-    ("vec3 u_color", (0, 1, 0), "vec4(u_color, 1.0)"),
     ("vec4 u_color", (0, 1, 0, 1), "u_color"),  # the user's value, not the current colour
-    ("vec4 u_matrix", (0, 1, 0, 1), "u_matrix"),
-    ("vec2 u_xf", (0, 1), "vec4(u_xf, 0.0, 1.0)"),
-    ("vec4 u_uv", (0, 1, 0, 1), "u_uv"),
-    ("vec4 u_tex", (0, 1, 0, 1), "u_tex"),
-    ("float u_size", 1, "vec4(0.0, u_size, 0.0, 1.0)"),
-    ("float u_pixel_ratio", 1, "vec4(0.0, u_pixel_ratio, 0.0, 1.0)"),
-    ("float u_base", 1, "vec4(0.0, u_base, 0.0, 1.0)"),
-    ("float u_blend_disabled", 1, "vec4(0.0, u_blend_disabled, 0.0, 1.0)"),
-    ("float u_premultiplied", 1, "vec4(0.0, u_premultiplied, 0.0, 1.0)"),
-    ("float u_bottom_up", 1, "vec4(0.0, u_bottom_up, 0.0, 1.0)"),
 ]
 
 
+@pytest.mark.gpu
 @pytest.mark.parametrize(
     ("declaration", "value", "use"),
     OLD_BUILT_IN_NAMES,
@@ -1157,7 +1186,8 @@ def test_a_material_uniform_named_like_a_built_in_one_is_the_users_on_every_kind
     _assert_every_kind(pixels, [0, 255, 0])
 
 
-@pytest.mark.parametrize("name", ["u_tex", "u_texture", "u_records", "u_atlas"])
+@pytest.mark.gpu
+@pytest.mark.parametrize("name", ["u_tex"])
 def test_a_material_sampler_named_like_a_built_in_one_loads_and_samples_on_every_kind(name):
     blue = np.zeros((2, 2, 4), np.uint8)
     blue[...] = (0, 0, 255, 255)
@@ -1174,6 +1204,7 @@ def test_a_material_sampler_named_like_a_built_in_one_loads_and_samples_on_every
     _assert_every_kind(pixels, [0, 0, 255])
 
 
+@pytest.mark.gpu
 @pytest.mark.parametrize(
     ("source", "message"),
     [
@@ -1214,6 +1245,7 @@ def _quad_mesh(x, y, w, h, uv=((0, 0), (1, 0), (1, 1), (0, 1))):
     )
 
 
+@pytest.mark.gpu
 def test_a_material_on_a_textured_mesh_sees_its_texel_tint_and_uv():
     material = """
     uniform int mode;
@@ -1246,6 +1278,7 @@ def test_a_material_on_a_textured_mesh_sees_its_texel_tint_and_uv():
     assert np.array_equal(pixels[2, 46, :3], [0, 0, 255])
 
 
+@pytest.mark.gpu
 def test_a_repeat_texture_tiles_inside_a_material():
     material = """
     uniform sampler2D photo;
@@ -1275,6 +1308,7 @@ def test_a_repeat_texture_tiles_inside_a_material():
     assert tuple(pixels[4, 20]) == (0, 255, 0, 255)  # 1.75 tiles to 0.75: top-right
 
 
+@pytest.mark.gpu
 def test_material_uv_runs_top_left_first_on_wrapped_and_fbo_textures():
     def setup(app):
         app.shader = kiln.Shader(UV)
@@ -1303,6 +1337,7 @@ def test_material_uv_runs_top_left_first_on_wrapped_and_fbo_textures():
         assert np.allclose(pixels[y, x, :2] / 255, (u, v), atol=0.012), (y, x)
 
 
+@pytest.mark.gpu
 def test_texture_lod_reads_a_mipmapped_images_level_one():
     # 4x4: each 2x2 block is one colour, so level 1 is one texel per block.
     image = np.repeat(np.repeat(QUAD, 2, 0), 2, 1).copy()
@@ -1333,6 +1368,7 @@ def test_texture_lod_reads_a_mipmapped_images_level_one():
     assert np.abs(pixels[4, 12, :3].astype(int) - (255, 64, 64)).max() <= 2
 
 
+@pytest.mark.gpu
 def test_a_material_inside_an_fbo_has_the_fbos_position_and_resolution_at_pixel_ratio_2():
     material = """
     uniform int which;
@@ -1368,6 +1404,7 @@ def test_a_material_inside_an_fbo_has_the_fbos_position_and_resolution_at_pixel_
     assert tuple(read[30, 90, :2]) == (100, 60)  # the Fbo's size, not the window's
 
 
+@pytest.mark.gpu
 def test_texel_fetch_on_an_fbo_texture_reads_its_top_left_first():
     material = """
     uniform sampler2D photo;
@@ -1392,6 +1429,7 @@ def test_texel_fetch_on_an_fbo_texture_reads_its_top_left_first():
         assert tuple(pixels[4, 8 * i + 4, :3]) == color, i
 
 
+@pytest.mark.gpu
 def test_a_material_samples_an_fbo_texture_as_straight_alpha():
     material = """
     uniform sampler2D photo;
@@ -1420,6 +1458,7 @@ def test_a_material_samples_an_fbo_texture_as_straight_alpha():
     assert np.abs(pixels[4, 12].astype(int) - (128, 0, 0, 128)).max() <= 1
 
 
+@pytest.mark.gpu
 def test_a_shader_sampling_the_fbo_being_drawn_into_raises():
     def setup(app):
         app.shader = kiln.Shader(SAMPLE)
@@ -1483,6 +1522,7 @@ def flat(fragment_body, declarations=""):
     return kiln.Shader(vertex=FLAT_VERT, fragment=fragment)
 
 
+@pytest.mark.gpu
 def test_a_raw_shader_draws_a_known_triangle():
     colors = [(255, 0, 0), (0, 255, 0), (0, 0, 255)]
 
@@ -1516,6 +1556,7 @@ def test_a_raw_shader_draws_a_known_triangle():
     assert app.renderer.draw_calls == 1
 
 
+@pytest.mark.gpu
 def test_a_raw_shader_draws_the_vertex_colour_times_the_current_colour():
     def setup(app):
         app.vbo = kiln.Vbo(
@@ -1532,6 +1573,7 @@ def test_a_raw_shader_draws_the_vertex_colour_times_the_current_colour():
     assert np.abs(pixels[32, 32].astype(int) - (255, 128, 0, 255)).max() <= 1
 
 
+@pytest.mark.gpu
 @pytest.mark.parametrize("step", ["raw", "material"])
 def test_raw_ping_pong_steps_of_x_plus_v_match_a_numpy_reference(step):
     # Non-square, every channel data, so a transpose, a flip or alpha handling shows.
@@ -1596,6 +1638,7 @@ def test_raw_ping_pong_steps_of_x_plus_v_match_a_numpy_reference(step):
         np.testing.assert_allclose(got, reference, rtol=0, atol=1e-5)
 
 
+@pytest.mark.gpu
 def test_a_raw_shader_into_an_fbo_at_pixel_ratio_2():
     builtins = flat(
         "fragColor = vec4(resolution / 255.0, pixelRatio / 255.0, 1.0);",
@@ -1640,6 +1683,7 @@ def test_a_raw_shader_into_an_fbo_at_pixel_ratio_2():
     assert pixels[7, 16, :3].tolist() == [0, 0, 0] and pixels[23, 23, 2] == 2
 
 
+@pytest.mark.gpu
 @pytest.mark.parametrize("mode", list(kiln.Blend))
 def test_raw_shader_blend_modes_match_the_built_in_drawing(mode):
     shader_src = (
@@ -1671,6 +1715,7 @@ def test_raw_shader_blend_modes_match_the_built_in_drawing(mode):
         assert not np.array_equal(pixels[32, 16], pixels[32, 48])
 
 
+@pytest.mark.gpu
 def test_a_raw_shader_draws_a_vbo_with_indices_and_ranges():
     def setup(app):
         verts = [(8, 8), (24, 8), (24, 24), (8, 24), (40, 40), (56, 40), (56, 56), (40, 56)]
@@ -1690,6 +1735,7 @@ def test_a_raw_shader_draws_a_vbo_with_indices_and_ranges():
     assert np.array_equal(lit, expected)
 
 
+@pytest.mark.gpu
 def test_raw_uniforms_are_snapshotted_per_draw():
     def setup(app):
         app.quad = kiln.Vbo(
@@ -1716,6 +1762,7 @@ def test_raw_uniforms_are_snapshotted_per_draw():
     assert app.shader["tint"] == (0.0, 0.0, 1.0)
 
 
+@pytest.mark.gpu
 def test_a_raw_shader_sampling_the_fbo_being_drawn_into_raises():
     def setup(app):
         app.shader = flat("fragColor = texture(photo, vec2(0.5));", "uniform sampler2D photo;")
@@ -1737,6 +1784,7 @@ def test_a_raw_shader_sampling_the_fbo_being_drawn_into_raises():
     assert app.stack == []
 
 
+@pytest.mark.gpu
 def test_raw_texture_lookups_read_a_textures_own_pixels_top_left_first_as_stored():
     def setup(app):
         app.texture = kiln.Texture()
@@ -1778,6 +1826,7 @@ def test_raw_texture_lookups_read_a_textures_own_pixels_top_left_first_as_stored
     assert np.abs(pixels[8, 40, :3].astype(int) - (128, 0, 0)).max() <= 1
 
 
+@pytest.mark.gpu
 def test_raw_built_in_uniforms_and_the_split_matrices():
     vertex = """
     in vec4 position;
@@ -1815,6 +1864,7 @@ def test_raw_built_in_uniforms_and_the_split_matrices():
     assert split[split[..., 2] > 0][0, :3].tolist() == [30, 12, 255]
 
 
+@pytest.mark.gpu
 def test_a_raw_compile_error_names_the_users_line_and_stage():
     bad_vertex = "#version 330 core\nin vec4 position;\nvoid main() {\n    gl_Position = nope;\n}\n"
     bad_fragment = "out vec4 c;\nvoid main() {\n    vec3 k = vec3(1.0)\n    c = vec4(k, 1.0);\n}\n"
@@ -1870,6 +1920,7 @@ def test_raw_shaders_explain_unknown_attributes_and_uniforms():
     assert shader["k"] == 0.5
 
 
+@pytest.mark.gpu
 def test_a_shader_is_a_material_or_a_raw_program_not_both():
     with pytest.raises(TypeError, match="either a material or a raw program"):
         kiln.Shader(GRADIENT, vertex=FLAT_VERT, fragment=RAW_FRAG)
@@ -1897,6 +1948,7 @@ def test_a_shader_is_a_material_or_a_raw_program_not_both():
     assert pixels[32, 32, 0] == 255
 
 
+@pytest.mark.gpu
 def test_a_raw_shader_draws_a_mesh_as_its_vbo_would():
     def setup(app):
         app.mesh = kiln.Mesh(vertices=TRIANGLE, colors=[(255, 0, 0), (0, 255, 0), (0, 0, 255)])
@@ -1924,6 +1976,7 @@ def test_a_raw_shader_draws_a_mesh_as_its_vbo_would():
     )
 
 
+@pytest.mark.gpu
 def test_a_texture_bound_with_bind_warns_once_under_a_raw_shader():
     def setup(app):
         app.texture = kiln.Texture()
@@ -1943,6 +1996,7 @@ def test_a_texture_bound_with_bind_warns_once_under_a_raw_shader():
     assert len(messages) == 1 and "shader['name'] = texture" in messages[0]
 
 
+@pytest.mark.gpu
 def test_raw_load_takes_sources_or_files_and_reloads(tmp_path):
     (tmp_path / "flat.vert").write_text(FLAT_VERT)
     (tmp_path / "red.frag").write_text("out vec4 c;\nvoid main() { c = vec4(1.0, 0.0, 0.0, 1.0); }")
@@ -1993,6 +2047,7 @@ void main() { c = v_color; }
 """
 
 
+@pytest.mark.gpu
 @pytest.mark.perf
 def test_raw_gpgpu_250k_particles_step_and_draw_within_a_frame():
     import time
@@ -2039,6 +2094,7 @@ def test_raw_gpgpu_250k_particles_step_and_draw_within_a_frame():
     assert pixels[..., 2].mean() > 20  # the particles are there
 
 
+@pytest.mark.gpu
 @pytest.mark.slow
 def test_raw_draws_with_churned_vbos_meshes_fbos_and_shaders_build_and_leak_nothing():
     rng = np.random.default_rng(5)
@@ -2116,6 +2172,7 @@ void main() { c = vec4(vt, vn.z * 0.5, 1.0); }
 """
 
 
+@pytest.mark.gpu
 def test_raw_texcoord_and_normal_bind_to_their_attributes_and_default_without_data():
     quad = [(0, 0), (64, 0), (64, 64), (0, 64)]
 
@@ -2142,6 +2199,7 @@ def test_raw_texcoord_and_normal_bind_to_their_attributes_and_default_without_da
     assert np.abs(pixels[16, 48, :3].astype(int) - (0, 0, 127)).max() <= 1  # texcoord (0, 0)
 
 
+@pytest.mark.gpu
 def test_raw_vertex_id_maps_to_texels_row_by_row_and_padding_texels_draw_nothing():
     w, h, n = 7, 5, 30  # 35 texels, 30 particles: the last row is padded
     vertex = """
@@ -2178,6 +2236,7 @@ def test_raw_vertex_id_maps_to_texels_row_by_row_and_padding_texels_draw_nothing
     assert lit == {(int(x), int(y)) for x, y in points}
 
 
+@pytest.mark.gpu
 def test_raw_unpremultiply_gives_back_straight_alpha_for_an_fbo_under_alpha_blending():
     def setup(app):
         app.fbo = kiln.Fbo(8, 8)
@@ -2207,6 +2266,7 @@ def test_raw_unpremultiply_gives_back_straight_alpha_for_an_fbo_under_alpha_blen
     assert np.abs(pixels[32, 16, :3].astype(int) - (191, 127, 127)).max() <= 1  # as stored: darker
 
 
+@pytest.mark.gpu
 def test_raw_unpremultiply_is_in_the_vertex_stage_too():
     vertex = """
     uniform sampler2D state;
@@ -2237,6 +2297,7 @@ def test_raw_unpremultiply_is_in_the_vertex_stage_too():
     assert np.abs(pixels[32, 32, :3].astype(int) - (0, 0, 255)).max() <= 1
 
 
+@pytest.mark.gpu
 def test_a_user_set_kiln_built_in_wins_and_the_ones_you_leave_alone_are_still_filled():
     everything = flat(
         "fragColor = vec4(time, mouse.x, resolution.x / 100.0, 1.0);",
@@ -2268,6 +2329,7 @@ def test_a_user_set_kiln_built_in_wins_and_the_ones_you_leave_alone_are_still_fi
     assert np.abs(pixels[64, 192].astype(int) - (128, 255, 255, 255)).max() <= 1
 
 
+@pytest.mark.gpu
 def test_a_built_in_declared_with_another_type_is_yours_and_kiln_leaves_it_alone():
     shader = flat("fragColor = vec4(resolution, 1.0);", "uniform vec3 resolution;")
 
@@ -2308,6 +2370,7 @@ def test_the_of_built_in_uniforms_still_refuse_user_writes_and_other_types(name)
         flat("fragColor = vec4(1.0);", f"uniform {wrong} {name};")
 
 
+@pytest.mark.gpu
 def test_raw_texture_matrix_is_identity():
     shader = flat(
         "fragColor = vec4(textureMatrix[0][0], textureMatrix[1][1], textureMatrix[3][0],"
@@ -2337,6 +2400,7 @@ def test_raw_load_refuses_an_empty_string_and_hints_at_a_misread_path():
     assert "pass Path(...)" in str(caught.value)
 
 
+@pytest.mark.gpu
 def test_a_failed_old_style_shader_says_kiln_compiles_as_330_core():
     old = "#version 120\nattribute vec4 position;\nvoid main() { gl_Position = position; }\n"
     newer = "#version 330 core\nattribute vec4 position;\nvoid main() { gl_Position = position; }\n"

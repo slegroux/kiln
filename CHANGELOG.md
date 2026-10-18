@@ -12,6 +12,30 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 
 ### Added
 
+- Classic synths: `Synth` can now build the sounds of the Minimoog, Juno-60, Prophet-5 and OB-X
+  families, in their style. A third oscillator (`osc3_wave`, `osc3_level`, `osc3_detune`,
+  `osc3_track`), `osc1_octave`, `osc2_octave` and `osc3_octave` (-2 to +2), and mixed waves
+  (`"saw+pulse"`, plus `"tri_saw"` and `"reverse_saw"`). Hard `sync`, band-limited, and the
+  Poly-Mod routes `osc2_to_osc1`, `osc2_to_pwm`, `osc2_to_cutoff`, `filter_env_to_osc1`,
+  `filter_env_to_pwm`, `osc3_to_pitch` and `osc3_to_cutoff`. `unison`, `unison_detune` and
+  `unison_spread`, and `tolerance` (each voice gets its own small errors). New filters:
+  `filter_type` gains `"notch"` and `"lp24"`, and there is a `highpass`. `amp_source` (`"amp"`,
+  `"filter"` or `"gate"`) picks what shapes the loudness. `kiln.Synth(preset="mono_bass")` and
+  `kiln.sound.PRESETS` give eight patches in the classics' style. A patch that costs more per
+  voice (unison, sync, the routes, `lp24`) holds fewer notes, within the same 16-voice budget.
+  The Classic synths tutorial builds each sound step by step.
+- MIDI: `kiln.MidiInput`, `MidiMessage`, `MidiOutput` and `MidiClock`, with `kiln.midi.inputs()` and
+  `outputs()`, over python-rtmidi (the `midi` extra: `pip install "kiln-gl[midi]"`; nothing loads
+  until a port is listed or opened). `App.midi_received(message)` gets every message on the main
+  thread, in order; an input keeps `cc`, `notes` and `bend`. `Synth.play(input)` plays a synth from
+  a keyboard from the MIDI thread, without waiting for a frame, with pitch bend; `Synth.map(input,
+  {cc: setting})` turns knobs into settings, with MIDI learn (`map(input, "cutoff")`, `map(input)`)
+  and a taper on times and detune. `MidiOutput` sends notes, controllers, bend and program changes,
+  to a port or a virtual one (Ableton over the IAC Driver); `MidiClock(output)` leads at a steady
+  tempo from a thread of its own, `MidiClock(input)` follows. The MIDI tutorial, examples 35 and 36,
+  and `KILN_MIDI_BACKEND=fake` (a backend with no hardware) go with it.
+- `kiln.window.pixel_size`: the window's size in pixels, twice `size` on Retina, to allocate an
+  `Fbo` that covers the window without blurring.
 - `agents.Agent`: a subclass declares its fields with types (`energy: float = 1.5`) and a
   `step(self, ...)` for one agent. `Cls.population(n, ...)` makes a `Population` with those
   fields, and `Cls.run(pop, ...)` runs every agent's step, compiled with numba and kept on
@@ -54,6 +78,11 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   water or wind carries it; `dx, dy = agents.drift(self, flow)` in a class step, compiled.
 - `examples/31_currents.py` and the Agents tutorial's "Currents and trails" section: motes
   and a school drifting in a current, dragging it, their glaze carried on it.
+- `agents.Fluid(shape, extent, edge="wrap", viscosity=None, vorticity=0.28, wake_decay=0.08)`:
+  a `FlowField` that is solved as an incompressible fluid, with wrapping or closed (free-slip)
+  edges, so wakes curl into eddies that persist. Everything that takes a flow takes it;
+  `fluid.curl(pos)` gives the swirl at positions. `examples/34_fluid.py`: a school's wakes
+  carry paint, and each fish's tail beat is seen and heard.
 - Fields carried by a flow: `field.step(dt, flow=flow)` advects the field on a `FlowField`
   (its vectors plus its wakes) before diffusion, decay and regrowth: semi-Lagrangian,
   compiled with numba at the first step with a flow, about 0.2 ms a step at 160 x 100 cells.
@@ -75,6 +104,14 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 - The `video` extra, `pip install "kiln-gl[video]"`, brings PyAV; its wheels need macOS 14 or
   later on Apple Silicon. `import kiln` stays free of it. Examples `29_video.py` and
   `32_webcam.py`, and a Video and webcam tutorial.
+- `kiln.Motion(source)` turns a `Webcam`'s (or a `Video`'s) pictures into a mask of where things
+  moved: `mask`, a small float numpy array (144 x 90 by default, 0 to 1), and `texture`, the
+  same in a float texture for a shader. The picture is mirrored like a selfie and cropped to the
+  mask's shape; the brightness change is smoothed over time (`smoothing`, 0.1 s), thresholded and
+  blurred; a lamp switching on is ignored. It takes under a millisecond from a 1280 x 720
+  camera. Example 33, the ripple pool, is made with it.
+- `Webcam.blind` is True when the camera's first 60 frames were all black (a denied permission,
+  a closed shutter): the check behind the warning, for a sketch to fall back on.
 
 ### Changed
 

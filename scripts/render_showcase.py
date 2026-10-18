@@ -24,6 +24,7 @@ from PIL import Image
 # The render window never takes focus from the terminal or editor.
 os.environ.setdefault("KILN_BACKGROUND", "1")
 os.environ["KILN_AUDIO"] = "offline"  # the sound panel's note is rendered here, not played
+os.environ["KILN_CAMERA"] = "none"  # and no real camera is opened
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / "docs"), str(ROOT / "examples")]

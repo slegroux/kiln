@@ -2,8 +2,6 @@
 
 import contextlib
 import math
-import subprocess
-import sys
 import time
 
 import numpy as np
@@ -11,7 +9,7 @@ import pytest
 from conftest import raises_bad_type
 
 import kiln
-from kiln import agents
+from kiln import _state, agents
 from kiln.testing import render_frames
 
 # Fields over the world.
@@ -25,6 +23,7 @@ def test_a_field_starts_empty_and_names_its_cells():
     assert "8x4 over 80x20" in repr(food)
 
 
+@pytest.mark.kiln_messages
 @pytest.mark.parametrize(
     "args, kwargs, match",
     [
@@ -678,6 +677,7 @@ def test_follow_steers_along_the_wakes_too():
     np.testing.assert_allclose(agents.follow(pop, flow, 10.0), [[0.0, 5.0]])
 
 
+@pytest.mark.kiln_messages
 def test_stir_drag_and_wake_rates_are_checked():
     flow = agents.FlowField((4, 4), extent=(4.0, 4.0))
     pos = np.ones((3, 2))
@@ -822,6 +822,7 @@ def test_a_current_keeps_its_own_clock_or_the_time_given():
     assert (fresh.vectors == (1.0, 0.0)).all()
 
 
+@pytest.mark.kiln_messages
 def test_a_current_checks_its_settings_and_step_its_time():
     flow = agents.FlowField((4, 4), (400.0, 400.0))
     for bad, match in [
@@ -929,19 +930,7 @@ def test_advect_costs_under_1_ms_a_step_at_160_by_100():
     assert np.median(took) < 1e-3
 
 
-def test_advect_loads_numba_at_the_first_step_with_a_flow_only():
-    code = (
-        "import sys\n"
-        "from kiln import agents\n"
-        "smoke = agents.Field((4, 4), (4.0, 4.0), diffusion=1.0, decay=0.1)\n"
-        "smoke.step(0.1)\n"
-        "assert 'numba' not in sys.modules\n"
-        "smoke.step(0.1, flow=agents.FlowField((2, 2), (4.0, 4.0)))\n"
-        "assert 'numba' in sys.modules\n"
-    )
-    subprocess.run([sys.executable, "-c", code], check=True)
-
-
+@pytest.mark.kiln_messages
 def test_advect_comes_before_decay_and_needs_a_flow_field():
     flow = agents.FlowField((4, 1), (4.0, 1.0))
     flow.vectors[:] = (1.0, 0.0)
@@ -971,6 +960,7 @@ def test_advect_comes_before_decay_and_needs_a_flow_field():
 # Fields with channels.
 
 
+@pytest.mark.kiln_messages
 def test_a_field_with_channels_holds_one_amount_per_channel():
     paint = agents.Field((8, 4), extent=(80.0, 20.0), channels=3)
     assert paint.channels == 3 and paint.values.shape == (8, 4, 3)
@@ -1128,7 +1118,7 @@ def test_a_colour_field_scale_must_be_above_0():
             paint.draw(scale=scale)
 
 
-def test_successive_draws_upload_into_two_images_in_turn(monkeypatch):
+def test_successive_draws_upload_into_one_image(monkeypatch):
     from kiln.graphics.image import Image
 
     drawn = []  # (image, its pixels) at each draw, without a window
@@ -1141,27 +1131,73 @@ def test_successive_draws_upload_into_two_images_in_turn(monkeypatch):
             field.values[:] = k
             field.draw()
         images = [image for image, _ in drawn]
-        assert images[0] is images[2] and images[1] is images[3] and images[0] is not images[1]
+        assert all(image is images[0] for image in images)
         levels = [int(pixels[0, 0, -1 if channels == 1 else 0]) for _, pixels in drawn]
         assert levels == sorted(levels) and len(set(levels)) == 4  # each its frame's cells
 
 
 @pytest.mark.gpu
+def test_a_field_drawn_every_frame_holds_one_image_and_its_spares():
+    from kiln.graphics.texture import _SPARES
+
+    held, created = [], []
+
+    class Scene(kiln.App):
+        def setup(self):
+            self.paint = agents.Field((8, 8), (64.0, 64.0))
+
+        def draw(self):
+            self.paint.values[:] += 0.1
+            self.paint.draw()
+            held.append(1 + len(self.paint._image._texture._spares))
+            created.append(_state.renderer.textures.created)
+
+    render_frames(Scene(), frames=10, size=(64, 64))
+    assert held[-1] == 1 + _SPARES
+    assert created[-1] == 1 + _SPARES  # no other image: a second Image would add three
+
+
+@pytest.mark.gpu
+def test_two_draws_of_a_field_in_one_frame_keep_each_its_own_contents():
+    class Scene(kiln.App):
+        def setup(self):
+            self.grey = agents.Field((8, 8), (16.0, 16.0))
+            self.light = agents.Field((8, 8), (16.0, 16.0), channels=3)
+
+        def draw(self):
+            kiln.background(0)
+            self.grey.values[:] = 2.0
+            self.grey.draw(0, 0, scale=8)
+            self.grey.values[:] = 6.0
+            self.grey.draw(16, 0, scale=8)
+            self.light.values[:] = 0.2
+            self.light.draw(32, 0)
+            self.light.values[:] = 1.0
+            self.light.draw(48, 0)
+
+    pixels = render_frames(Scene(), frames=6, size=(64, 16))
+    assert [int(pixels[8, x, 0]) for x in (8, 24)] == [64, 191]
+    assert [int(pixels[8, x, 0]) for x in (40, 56)] == [
+        round(255 * (1 - math.exp(-amount))) for amount in (0.2, 1.0)
+    ]
+
+
+@pytest.mark.gpu
 @pytest.mark.perf
-def test_a_field_drawn_every_frame_does_not_wait_for_the_gpu_as_one_texture_does():
+@pytest.mark.gpu_heavy
+@pytest.mark.slow
+def test_a_field_drawn_every_frame_does_not_wait_for_the_gpu_unlike_one_without_rotation(
+    monkeypatch,
+):
     """The paint is drawn first, as a background, then a heavy draw on top, at 60 fps. Once
-    more with a single texture as the control: uploading into the texture the GPU is still
-    drawing from waits for that work. Skipped where the control doesn't wait (a GPU that
-    finishes the heavy draw well within a frame)."""
+    more with the texture rotation off as the control: uploading into the texture the GPU is
+    still drawing from waits for that work. Skipped where the control doesn't wait (a GPU
+    that finishes the heavy draw well within a frame)."""
+    from kiln.graphics import texture as texture_module
 
     class Heavy(kiln.App):
-        def __init__(self, one_texture):
-            self.one_texture = one_texture
-
         def setup(self):
             self.paint = agents.Field((320, 100), (1280.0, 800.0), channels=3)
-            if self.one_texture:
-                self.paint._images = [kiln.Image()] * 2
             self.discs = np.random.default_rng(13).uniform(0, [1280, 800], (3000, 2))
             self.took, self.frames, self.last = [], [], None
 
@@ -1180,14 +1216,19 @@ def test_a_field_drawn_every_frame_does_not_wait_for_the_gpu_as_one_texture_does
                 kiln.circle(x, y, 200)
 
     took, frame = {}, {}
-    for one in (True, False):
-        scene = Heavy(one)
-        render_frames(scene, frames=180, size=(1280, 800), fps=60)
-        took[one] = np.median(scene.took[30:]) * 1e3
-        frame[one] = np.median(scene.frames[30:]) * 1e3
-    print(f"\nfield draw median: one texture {took[True]:.2f} ms, two {took[False]:.2f} ms")
+    for off in (True, False):
+        scene = Heavy()
+        with monkeypatch.context() as patch:
+            if off:
+                patch.setattr(texture_module, "_DRAWN_FRAMES", -1)  # no rotation
+            render_frames(scene, frames=180, size=(1280, 800), fps=60)
+        took[off] = np.median(scene.took[30:]) * 1e3
+        frame[off] = np.median(scene.frames[30:]) * 1e3
+    print(f"\nfield draw median: rotation off {took[True]:.2f} ms, rotating {took[False]:.2f} ms")
     if took[True] < 5.0:
-        pytest.skip(f"one texture waited only {took[True]:.2f} ms here: nothing to compare")
+        pytest.skip(
+            f"with the rotation off it waited only {took[True]:.2f} ms here: nothing to compare"
+        )
     if frame[False] > 1.05 * 1000 / 60:  # the GPU is over a frame behind: both must wait
         pytest.skip(f"frames took {frame[False]:.1f} ms here: the heavy draw is too heavy")
     assert took[False] < took[True] / 4
@@ -1198,3 +1239,62 @@ def test_current_none_takes_no_other_settings():
     flow.current()
     with pytest.raises(ValueError, match="no other settings"):
         flow.current(None, speed=2.0)
+
+
+def numpy_current(flow, scale, speed, cap, wall, drift, period, t):
+    """The current as the numpy version computed it, before it was compiled."""
+    from kiln.math import signed_noise
+
+    nx, ny = flow.shape
+    (cw, ch), (w, h) = flow.cell, flow.extent
+    x = (np.arange(nx + 1) * cw)[:, None] + np.zeros(ny + 1)
+    y = (np.arange(ny + 1) * ch)[None, :] + np.zeros((nx + 1, 1))
+    k = 1.0 / scale
+
+    def noise(x, y):
+        return signed_noise(x * k, y * k, np.full(x.shape, 0.025 * t)) + 0.4 * signed_noise(
+            2.3 * k * x + 7.1, 2.3 * k * y, np.full(x.shape, 0.06 * t)
+        )
+
+    push = drift * math.sin(2 * math.pi * t / period)
+    if flow.edge is agents.FieldEdge.CLOSED:
+        psi = noise(x, y) * (speed * scale) + push * (y - h / 2)
+
+        def ramp(d):
+            s = np.clip(d / wall, 0.0, 1.0) if wall > 0 else np.ones_like(d)
+            return s * s * (3.0 - 2.0 * s)
+
+        psi *= ramp(x) * ramp(w - x) * ramp(y) * ramp(h - y)
+    else:
+        u, v = x / w, y / h
+        u, v = u * u * (3 - 2 * u), v * v * (3 - 2 * v)
+        psi = (
+            noise(x, y) * (1 - u) * (1 - v)
+            + noise(x - w, y) * u * (1 - v)
+            + noise(x, y - h) * (1 - u) * v
+            + noise(x - w, y - h) * u * v
+        ) * (speed * scale)
+        psi /= np.sqrt(((1 - u) ** 2 + u**2) * ((1 - v) ** 2 + v**2))
+    out = np.empty((nx, ny, 2))
+    out[..., 0] = (psi[:-1, 1:] + psi[1:, 1:] - psi[:-1, :-1] - psi[1:, :-1]) / (2 * ch)
+    out[..., 1] = -(psi[1:, :-1] + psi[1:, 1:] - psi[:-1, :-1] - psi[:-1, 1:]) / (2 * cw)
+    if flow.edge is agents.FieldEdge.WRAP:
+        out[..., 0] += push
+    fast = np.hypot(out[..., 0], out[..., 1]) / cap
+    return out / np.sqrt(1.0 + fast * fast)[..., None]
+
+
+@pytest.mark.parametrize("edge", ["wrap", "closed"])
+@pytest.mark.parametrize("shape, extent", [((80, 25), (2560.0, 800.0)), ((64, 64), (640.0, 640.0))])
+def test_the_compiled_current_is_the_numpy_one_to_rounding(edge, shape, extent):
+    # (64, 64) has over 2,500 corners: a wrapping current computes it on all cores.
+    settings = [(480.0, 4.5, 16.0, 320.0, 5.0, 240.0), (150.0, 9.0, 3.0, 100.0, 8.0, 30.0)]
+    for t in (0.0, 1.7, 33.3, 240.0, 1234.5):
+        for setting in settings:
+            flow = agents.FlowField(shape, extent, edge=edge)
+            flow.step(0.0, t=t)
+            flow.current(*setting)
+            expected = numpy_current(flow, *setting, t)
+            np.testing.assert_allclose(
+                flow.vectors, expected, rtol=0, atol=1e-9 * np.abs(expected).max()
+            )

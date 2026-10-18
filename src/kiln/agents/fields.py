@@ -300,7 +300,7 @@ class Field(_Grid):
         self.regrowth = regrowth
         self._values = np.zeros(self.shape if channels == 1 else (*self.shape, self._channels))
         self._spare: np.ndarray | None = None  # what a step with a flow carries from
-        self._images: list | None = None  # two, drawn in turn
+        self._image = None  # the Image it draws, made at the first draw
         self._pixels: np.ndarray | None = None
 
     @staticmethod
@@ -612,10 +612,9 @@ class Field(_Grid):
         under it (``Blend.ADD``, whatever the blend mode; the blend mode is as it was
         afterwards), so empty cells leave the scene as it is. ``kiln.tint`` dims it.
 
-        It uploads the cells, as 8-bit pixels, at every call, to one of two textures in
-        turn, and so doesn't wait for the GPU to finish the last frame's draw of the
-        field before writing this one's. Draw it once a frame: a second draw in the same
-        frame, or a GPU more than a frame behind, can still make it wait.
+        It uploads the cells, as 8-bit pixels, at every call. The picture takes turns
+        between several GPU images (see ``Texture.upload``), so an upload doesn't wait for
+        the GPU to finish the last frames' draws of the field.
 
         It draws as ``Image.draw`` does: ``(x, y)`` is the top-left corner, or the
         centre after ``rect_mode(RectMode.CENTER)``, and the current transform
@@ -661,10 +660,9 @@ class Field(_Grid):
             amount = np.maximum(self._values.transpose(1, 0, 2), 0.0)
             light = -np.expm1(amount * (-1.0 / scale))
             pixels[..., :3] = np.rint(light * 255.0)  # rounded: faint paint fades, not cut
-        if self._images is None:
-            self._images = [Image(), Image()]
-        self._images.reverse()  # the other texture than the last draw's
-        image = self._images[0]
+        if self._image is None:
+            self._image = Image()
+        image = self._image
         image.pixels = pixels
         size = (self.extent[0] if w is None else w, self.extent[1] if h is None else h)
         if self._channels == 1:
@@ -886,8 +884,13 @@ class FlowField(_Grid):
         them alone.
 
         **Cost.** A step evaluates the noise on every cell corner, so it grows with the
-        number of cells: about 0.4 ms at 80 x 25 cells closed, and about 3.5 times that
-        wrapped, where four copies of the noise are blended.
+        number of cells: about 0.7 ms at 128 x 128 cells closed, and about 1.3 ms wrapped,
+        where four copies of the noise are blended and a grid of 2,500 corners or more
+        (about 49 x 49 cells) uses all cores. The kernel compiles at the first call of
+        ``current()``: a second or two cold, about 0.25 s from numba's cache. Kiln's own
+        parallel kernels take turns, so a current may be stepped on a worker thread beside
+        an ``Agent`` step; your own ``numba.njit(parallel=True)`` code on another thread
+        can still abort the process on macOS.
 
         Args:
             scale: The size of the eddies, in world units, above 0; None stops the
@@ -926,49 +929,27 @@ class FlowField(_Grid):
         self._flow_now()
 
     def _flow_now(self) -> None:
-        """Writes the current at the flow's time into ``vectors``."""
+        """Writes the current at the flow's time into ``vectors`` (``_current``, compiled)."""
+        from kiln.agents import _current  # numba loads here, not when kiln.agents does
+
         assert self._current is not None
         scale, speed, cap, wall, drift, period = self._current
         nx, ny = self.shape
-        (cw, ch), (w, h), t = self.cell, self.extent, self._t
+        t = self._t
         # The stream function on the cells' corners, so the curl at each centre takes
         # what flows in through one side out through the other.
-        x = (np.arange(nx + 1) * cw)[:, None] + np.zeros(ny + 1)
-        y = (np.arange(ny + 1) * ch)[None, :] + np.zeros((nx + 1, 1))
-        k = 1.0 / scale
-
-        def noise(x, y):
-            return signed_noise(x * k, y * k, np.full(x.shape, 0.025 * t)) + 0.4 * signed_noise(
-                2.3 * k * x + 7.1, 2.3 * k * y, np.full(x.shape, 0.06 * t)
-            )
-
         push = drift * math.sin(2 * math.pi * t / period)
-        if self._edge is FieldEdge.CLOSED:
-            psi = noise(x, y) * (speed * scale) + push * (y - h / 2)  # the drift: d psi/dy
+        wrap = self._edge is FieldEdge.WRAP
+        psi = np.empty((nx + 1, ny + 1))
+        args = (psi, self._cell, np.asarray(self.extent), t, scale, speed, wall, push, wrap)
+        if wrap and psi.size >= 2500:  # all cores, one launch at a time in the process
+            from kiln.agents._cores import _ALL_CORES
 
-            def ramp(d):
-                s = np.clip(d / wall, 0.0, 1.0) if wall > 0 else np.ones_like(d)
-                return s * s * (3.0 - 2.0 * s)
-
-            psi *= ramp(x) * ramp(w - x) * ramp(y) * ramp(h - y)
-        else:  # four copies blended so the stream function tiles smoothly across the edges
-            u, v = x / w, y / h
-            u, v = u * u * (3 - 2 * u), v * v * (3 - 2 * v)  # flat at the edges: no kink
-            psi = (
-                noise(x, y) * (1 - u) * (1 - v)
-                + noise(x - w, y) * u * (1 - v)
-                + noise(x, y - h) * (1 - u) * v
-                + noise(x - w, y - h) * u * v
-            ) * (speed * scale)
-            # Averaging noises weakens them: as strong in the middle as at the edges.
-            psi /= np.sqrt(((1 - u) ** 2 + u**2) * ((1 - v) ** 2 + v**2))
-        flow = self._vectors
-        flow[..., 0] = (psi[:-1, 1:] + psi[1:, 1:] - psi[:-1, :-1] - psi[1:, :-1]) / (2 * ch)
-        flow[..., 1] = -(psi[1:, :-1] + psi[1:, 1:] - psi[:-1, :-1] - psi[:-1, 1:]) / (2 * cw)
-        if self._edge is FieldEdge.WRAP:
-            flow[..., 0] += push
-        fast = np.hypot(flow[..., 0], flow[..., 1]) / cap
-        flow /= np.sqrt(1.0 + fast * fast)[..., None]
+            with _ALL_CORES:
+                _current.stream_parallel(*args)
+        else:
+            _current.stream(*args)
+        _current.curl(self._vectors, psi, self._cell, cap, push, wrap)
 
     def step(self, dt: float, t: float | None = None) -> None:
         """Advances the flow by ``dt`` seconds: the current, then the wakes.

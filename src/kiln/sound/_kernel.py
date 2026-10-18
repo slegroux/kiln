@@ -16,7 +16,8 @@ Per buffer it:
    (``_bank``), keeps the sounding voices within budget (``_budget`` and
    ``_note_on``: ``SOUNDING_PER_INSTRUMENT`` each, ``SOUNDING_MAX`` analog voices'
    worth in all; the quietest released voice, else the oldest held one, fades out, and new
-   voices past ``SOUNDING_MAX + ADMIT_SLACK`` wait a buffer), then runs every
+   voices past ``SOUNDING_MAX + ADMIT_SLACK`` wait a buffer; an analog voice weighs
+   ``_analog_weight``, and a unison note's copies start and fade as one), then runs every
    active voice by its ``kind`` into scratch and adds it to its instrument's bus
    (NaN to 0);
 4. pans each instrument bus to stereo, runs its effects (``synth.fx``), sums the
@@ -55,18 +56,35 @@ The analog kind
 A virtual-analog subtractive voice, built from ``kiln.sound.dsp``::
 
     osc1 --+
-    osc2 --+-> mixer -> drive -> [8x:4x] -> filter -> VCA -> [4x:2x] -> [2x:1x] -> DC block
-    sub ---+                               (SVF LP/BP/HP or ladder; cutoff from
-    noise -+                                keytrack, filter envelope and LFO)
+    osc2 --+
+    osc3 --+-> mixer -> drive -> [8x:4x] -> HPF -> filter -> VCA -> [4x:2x] -> [2x:1x] -> DC
+    sub ---+                       (SVF LP/BP/HP/notch, ladder or OTA lp24; cutoff from
+    noise -+                        keytrack, filter envelope and LFO)
     |------- 8x -------|           |------ 4x ------|                 |-- stream rate --|
 
 ``[8x:4x]`` and the others are half-band decimators (``flt.halfband_down``).
 
-- Oscillators: PolyBLEP saw and pulse (PWM), PolyBLAMP triangle, sine; osc2
-  ``detune`` cents above osc1; a square sub-oscillator an octave below osc1;
-  white or pink noise. Each oscillator drifts on its own within ``drift`` cents,
-  and none goes above ``0.45 * sr`` (so two oscillators pushed past the audio
-  band meet there instead of beating through the saturating filter).
+- Oscillators: PolyBLEP saw, reverse_saw and pulse (PWM), PolyBLAMP triangle, the
+  tri_saw (both corrections), sine, or a mix of them (``osc.mixed``: equal power); osc2
+  ``detune`` cents above osc1; osc3 ``A_OSC3_DETUNE`` cents above osc1, or, not
+  tracking the note, around ``OSC3_FREE_HZ``; each up to two octaves up or down
+  (``A_OSC*_OCTAVE``); a square sub-oscillator an octave below osc1 (its octave
+  included); white or pink noise. Each oscillator drifts on its own within ``drift``
+  cents, and none goes above ``0.45 * sr`` (so two oscillators pushed past the audio
+  band meet there instead of beating through the saturating filter). Osc3 at level 0
+  (the default) is skipped whole: no phase, drift or wave is computed for it, unless it
+  modulates.
+- Sync and modulation (``A_SYNC`` .. ``A_OSC3_TO_CUTOFF``), all at the 8x rate inside
+  the oscillator loop. Hard sync restarts osc1 whenever osc2 starts a cycle, at the
+  sub-sample instant osc2 crosses 1; ``osc.sync_reset`` band-limits the restart with
+  PolyBLEP and PolyBLAMP residuals two 8x samples either side of it, so osc1 plays two
+  8x samples late (osc1 alone, only while ``sync`` is on). Osc2's wave bends osc1's
+  pitch, osc3's both oscillators' pitch, exponentially (``_exp2`` per 8x sample); osc2
+  also moves osc1's pulse width, and osc2 and osc3 the cutoff (their mean over each 4x
+  step, so the filter's coefficient is worked out per 4x sample). The filter envelope
+  moves osc1's pitch (per stream sample) and pulse width. A modulator runs even at
+  level 0 in the mixer. With sync off and every depth at 0 (glided and target) the
+  voice takes the unmodulated loop, unchanged, so existing patches render bit-exact.
 - The oscillators and the drive run at eight times the sample rate (their
   corrections spread over four samples), the filter and the VCA at four, and
   three polyphase half-bands bring it back: the oscillators' residual aliases
@@ -78,6 +96,15 @@ A virtual-analog subtractive voice, built from ``kiln.sound.dsp``::
   then sees the driven signal at half level (``LADDER_OUT``), so its own
   in-loop ``tanh`` stays gentle until the resonance builds up; it has no ADAA,
   whose half-sample delay would detune the resonance.
+- Filters (``filter_type``): the SVF's four outputs (``flt.svf``, 12 dB), the ladder
+  (24 dB, saturating at its input) and ``lp24``, the OTA cascade of the Prophet-5 and
+  Juno-60 (``flt.ota_lowpass``: the ladder's linear response, clean at the input, its
+  resonance limited in the feedback; it self-oscillates above resonance 0.95, as the
+  ladder does). Before the filter, an optional one-pole high-pass (``A_HIGHPASS``, the
+  Juno's HPF, at 4x; at 0 it is skipped whole and costs nothing).
+- The VCA's envelope (``A_AMP_SOURCE``): the amp ADSR; the filter ADSR (its rates and
+  sustain run the amp envelope, so the two move together, as the Juno's shared
+  envelope); or the gate, which opens and closes over ``GATE_S`` (organ-style, no click).
 - ``VOICE_GAIN`` sets the headroom: a default note at volume 1 peaks near
   -14 dBFS, so a four-note chord at volume 1 stays under the master clip.
 - The VCA multiplies by the amp envelope. It is linear up to ``VCA_KNEE`` and
@@ -179,9 +206,15 @@ Controls, at ``P_CTRL + A_*`` (``_shared``; ``Synth`` documents units and ranges
     23 filter_env_amount,
     24 pitch_env_amount, 25 lfo_rate, 26 lfo_shape, 27 lfo_to_pitch,
     28 lfo_to_cutoff, 29 lfo_to_pwm, 30 glide, then Pluck's own 31 and 32, and the
-    rhythm: 33 rate, 34 depth_amp, 35 depth_cutoff, 36 phase at sample 0, 37 wave
+    rhythm: 33 rate, 34 depth_amp, 35 depth_cutoff, 36 phase at sample 0, 37 wave,
+    38 osc3_wave, 39 osc3_level, 40 osc3_detune, 41 osc3_track, 42 osc1_octave,
+    43 osc2_octave, 44 osc3_octave, 45 sync, 46 osc2_to_osc1, 47 osc2_to_pwm,
+    48 osc2_to_cutoff, 49 filter_env_to_osc1, 50 filter_env_to_pwm, 51 osc3_to_pitch,
+    52 osc3_to_cutoff, 53 unison, 54 unison_detune, 55 unison_spread, 56 tolerance,
+    57 highpass (0: off), 58 amp_source, and 59 the pitch bend (semitones; ``Synth.play``
+    writes it)
 
-State slots, from ``V_STATE`` (94 of the 120):
+State slots, from ``V_STATE`` (120 of the 128):
 
     | Slots  | Holds                                                             |
     |--------|-------------------------------------------------------------------|
@@ -214,6 +247,20 @@ State slots, from ``V_STATE`` (94 of the 120):
     | 86     | that fade's length, samples (``FADE_S`` or ``FADE_RELEASED_S``)   |
     | 87, 88 | the rhythm's glided depths: loudness, cutoff (octaves)            |
     | 89..93 | the rhythm's controls the voice plays (rate to wave)              |
+    | 94     | osc3 phase, cycles                                                |
+    | 95     | osc3 drift wander                                                 |
+    | 96     | osc3's own xorshift32 state (its start phase and drift), so osc3  |
+    |        | never moves slot 2's sequence: patches without it sound as before |
+    | 97, 98 | osc3's glided level and detune                                    |
+    | 99..105| the modulation depths, glided (``MODS`` order: osc2 to osc1, PWM  |
+    |        | and cutoff; filter env to osc1 and PWM; osc3 to pitch and cutoff) |
+    |106..109| sync: osc1's two delayed 8x samples, then the reset's corrections |
+    |        | still owed to the next two                                        |
+    | 110    | whether the last chunk synced (off to on restarts 106..109)       |
+    |111..114| unison: group size, copy number, place in the group, glided pan   |
+    |115..117| tolerance offsets: pitch, cutoff, envelope times                  |
+    | 118    | the pre-filter high-pass's integrator                             |
+    | 119    | glided pitch bend, semitones                                      |
 
 The voice stops (``V_ACTIVE`` 0) when its release is below ``SILENT`` (-90 dBFS at
 full scale), or when the budget's fade has ended.
@@ -227,7 +274,9 @@ from numba.np.numpy_support import carray
 from kiln.sound._atomics import fence  # first: importing it clears a stale Numba cache
 from kiln.sound._fntable import call, float32_at
 from kiln.sound._shared import (
+    A_AMP_SOURCE,
     A_ATTACK,
+    A_BEND,
     A_CUTOFF,
     A_DECAY,
     A_DETUNE,
@@ -236,10 +285,13 @@ from kiln.sound._shared import (
     A_FILTER_ATTACK,
     A_FILTER_DECAY,
     A_FILTER_ENV_AMOUNT,
+    A_FILTER_ENV_TO_OSC1,
+    A_FILTER_ENV_TO_PWM,
     A_FILTER_RELEASE,
     A_FILTER_SUSTAIN,
     A_FILTER_TYPE,
     A_GLIDE,
+    A_HIGHPASS,
     A_KEYTRACK,
     A_LFO_RATE,
     A_LFO_SHAPE,
@@ -249,9 +301,21 @@ from kiln.sound._shared import (
     A_NOISE_COLOR,
     A_NOISE_LEVEL,
     A_OSC1_LEVEL,
+    A_OSC1_OCTAVE,
     A_OSC1_WAVE,
     A_OSC2_LEVEL,
+    A_OSC2_OCTAVE,
+    A_OSC2_TO_CUTOFF,
+    A_OSC2_TO_OSC1,
+    A_OSC2_TO_PWM,
     A_OSC2_WAVE,
+    A_OSC3_DETUNE,
+    A_OSC3_LEVEL,
+    A_OSC3_OCTAVE,
+    A_OSC3_TO_CUTOFF,
+    A_OSC3_TO_PITCH,
+    A_OSC3_TRACK,
+    A_OSC3_WAVE,
     A_PITCH_ENV_AMOUNT,
     A_PULSE_WIDTH,
     A_RELEASE,
@@ -263,12 +327,18 @@ from kiln.sound._shared import (
     A_RHYTHM_WAVE,
     A_SUB_LEVEL,
     A_SUSTAIN,
+    A_SYNC,
+    A_TOLERANCE,
+    A_UNISON,
+    A_UNISON_DETUNE,
+    A_UNISON_SPREAD,
     AG_FADING,
     AG_PRIV,
     AG_ROWS,
     AGE_STEP,
     B_GEN,
     B_PAN,
+    B_SIDE,
     B_USED,
     BANK_COPY_OFF,
     BANK_HALF,
@@ -330,6 +400,7 @@ from kiln.sound._shared import (
     H_FRAMES,
     H_IN_CH,
     H_LAYOUT,
+    H_NEXT_ROW,
     H_NOTES_ON,
     H_OUT_CH,
     H_OUT_GAIN,
@@ -374,6 +445,7 @@ from kiln.sound._shared import (
     SCHED_W,
     SCRATCH_OFF,
     SCRATCH_R_OFF,
+    SIDES_OFF,
     SM_LOOP,
     SM_OFFSET,
     SM_PAIR,
@@ -392,6 +464,8 @@ from kiln.sound._shared import (
     SV_RATE,
     SV_RELEASE,
     SV_SPEED,
+    UNISON_HEAVY_MAX,
+    UNISON_MAX,
     V_ACTIVE,
     V_AGE,
     V_FREQ,
@@ -453,11 +527,30 @@ S_FADE = 85  # 0, or 1 + samples into the voice budget's fade
 S_FADE_N = 86  # that fade's length, samples
 S_RHYTHM = 87  # the rhythm's glided depths (2 slots): loudness, cutoff
 S_RULE = 89  # the rhythm's controls the voice plays (5 slots, from A_RHYTHM_RATE on)
-S_END = 94
+S_PH3 = 94
+S_DRIFT3 = 95
+S_RNG3 = 96  # osc3's own random numbers: slot 2's sequence stays as without osc3
+S_L3 = 97  # osc3's glided level
+S_DET3 = 98  # and detune (outside SMOOTHED, so the slots before keep their places)
+S_MOD = 99  # the modulation depths, glided (7 slots, in MODS order)
+S_SYNC = 106  # hard sync: osc1's two delayed samples and two corrections to come
+S_SYNC_ON = 110  # 1 if the voice's last chunk was synced
+S_UNI_N = 111  # the voice's unison group: its size (0 or 1: alone),
+S_UNI_IDX = 112  # its copy number (0 leads the group),
+S_UNI_POS = 113  # and its place in it, -1 to 1 (its share of the detune and the spread)
+S_PAN = 114  # its glided stereo position (unison_spread * S_UNI_POS)
+S_TOL = 115  # tolerance offsets: pitch (octaves), cutoff (octaves), envelope times (log2)
+S_HPF = 118  # the pre-filter high-pass's integrator
+S_BEND = 119  # the glided pitch bend, semitones (past every classic-synth slot)
+S_END = 120
 FILTER_SLOTS = 6
 # Every analog state slot fits in the voice record: a larger S_END would overwrite the
 # next voice (Numba has no bounds checks).
 assert V_STATE + S_END <= V_NOTE, (V_STATE, S_END, V_NOTE)
+# The voice generators are seeded from a row's address at the record's old width (128):
+# that keeps every existing patch's drift bit-identical to main and to the goldens,
+# whatever VOICE_W grows to.
+SEED_STRIDE = 128
 # The glided controls, in slot order from S_SMOOTH (S_SMOOTH + 3 is the volume).
 SMOOTHED = (
     A_CUTOFF,
@@ -477,7 +570,23 @@ SMOOTHED = (
     A_LFO_TO_PWM,
     A_KEYTRACK,
 )
-LADDER = 3  # filter_type 3; 0 to 2 are the SVF outputs (dsp.filter.LOWPASS ...)
+# The modulation depths, in slot order from S_MOD. Each glides like SMOOTHED; at 0 (with
+# sync off) the voice takes the unmodulated path, which renders as before they existed.
+MODS = (
+    A_OSC2_TO_OSC1,
+    A_OSC2_TO_PWM,
+    A_OSC2_TO_CUTOFF,
+    A_FILTER_ENV_TO_OSC1,
+    A_FILTER_ENV_TO_PWM,
+    A_OSC3_TO_PITCH,
+    A_OSC3_TO_CUTOFF,
+)
+LADDER = 3  # filter_type 3; 0 to 2 and 4 are the SVF outputs (dsp.filter.LOWPASS ...)
+LP24 = 5  # filter_type 5: the OTA cascade (dsp.filter.ota_lowpass)
+# amp_source: what drives the VCA.
+AMP_FILTER = 1  # the filter ADSR (the Juno's shared envelope)
+AMP_GATE = 2  # the gate, opening and closing over GATE_S (organ-style)
+GATE_S = 0.005
 OVERSAMPLE = 8  # oscillators and drive; the filters and VCA run at 4x
 DRIVE_BASE = 0.5  # drive gain at drive 0
 DRIVE_DB = 30.0  # extra drive gain at drive 1
@@ -486,6 +595,19 @@ VOICE_GAIN = 0.16  # headroom: a default note at volume 1 peaks near -14 dBFS
 VCA_KNEE = 0.5  # the VCA is linear up to here (after VOICE_GAIN),
 VCA_LEVEL = 0.9  # and bends softly toward here
 LOG2_C4 = math.log2(261.6255653005986)  # keytracking pivot: middle C keeps the cutoff
+# Osc3 with osc3_track off ignores the note, its glide and every pitch modulation, as the
+# Minimoog's oscillator 3 with keyboard control off: it runs at OSC3_FREE_HZ times
+# 2 ** (octave + detune / 1200), 0.25 to 16 Hz over the octave and detune ranges (with
+# drift), a low rate for a slow wobble now and a modulation source later.
+OSC3_FREE_HZ = 2.0
+LOG2_OSC3_FREE = math.log2(OSC3_FREE_HZ)
+# _exp2's Taylor coefficients.
+LN2 = math.log(2.0)
+C3 = 1.0 / 6.0
+C4 = 1.0 / 24.0
+C5 = 1.0 / 120.0
+C6 = 1.0 / 720.0
+C7 = 1.0 / 5040.0
 DC_HZ = 10.0
 # Sounding-voice budget (SOUNDING_MAX, SOUNDING_PER_INSTRUMENT in _shared). One analog
 # voice costs about 1/60 of an M3 Pro core (measured 56-74 voices per core on a quiet
@@ -518,9 +640,44 @@ assert V_STATE + SV_LEN <= V_NOTE, (V_STATE, SV_LEN, V_NOTE)
 # M3 Pro, 16 looping stereo plays): 5.3 us a 256-frame buffer at speed 1, 8.4 us at 1.3
 # (interpolating), against 83 us for an analog voice. Rounded up.
 SAMPLE_COST = 0.1
+# What an analog voice's patch adds to its cost against the budget (1.0 plain), from
+# µs per voice per 256-frame buffer measured offline (2026-10-18, M3 Pro, load 5 to 6,
+# min of 12 rounds): plain 84.5, osc3 on 94.1 (1.11), sync 94.2 (1.12), sync with
+# cross-mod 111.4 (1.32), a full Poly-Mod patch 139.9 (1.66). Rounded up.
+W_OSC3 = 0.15  # osc3 sounding or modulating
+W_MODDED = 0.15  # the modulated 8x loop: sync, or any audio-rate route
+W_FM = 0.2  # exponential FM: osc2_to_osc1, osc3_to_pitch
+# filter_type "lp24": 98.4 against the ladder's 89.1 (1.10; 2026-10-18, load 7 to 8, min
+# of 10 rounds). The notch, highpass and amp_source cost nothing measurable (within 1%).
+W_LP24 = 0.1
+W_ROUTES = 0.32  # pulse-width and cutoff routes (per-sample widths, a cutoff per 4x sample)
+# Tolerance at 1: each voice row's fixed offsets reach these (uniform, either way).
+TOL_CENTS = 10.0
+TOL_CUTOFF_OCT = 0.25
+TOL_ENV_OCT = 0.32  # envelope times x0.8 to x1.25
 SAMPLE_SPEED_MIN = 1.0 / 16.0  # four octaves down,
 SAMPLE_SPEED_MAX = 16.0  # and four up
 HALF_POWER = 1.0 / math.sqrt(2.0)  # a stereo file's channel before its hard-panned bus
+
+
+@njit(**_JIT)
+def _exp2(x):
+    """``2 ** x`` for the per-sample exponential FM: inline arithmetic, ``x`` clamped to +-16.
+
+    ``(2 ** (x / 8)) ** 8``: the 7th-order Taylor series of ``exp(x ln 2 / 8)``, squared
+    three times. A call to ``pow`` there would cost the loop around it its registers;
+    this costs ten multiply-adds. The routes reach about 11 octaves at their extremes (a
+    mix's peaks above 1 at full depth). Relative error under 2e-6 up to ``|x|`` 6 (0.003
+    cents), 2e-5 at 8 (0.03 cents), 3e-4 at 11 (0.6 cents) and 1e-2 at the clamp, 16
+    (16 cents, where osc1 is already pinned at 0.45 sr upward or near 0 Hz downward).
+    Past 16 the series would stop rising: the clamp keeps it monotonic.
+    """
+    x = min(max(x, -16.0), 16.0)
+    f = x * (LN2 / 8.0)
+    p = 1.0 + f * (1.0 + f * (0.5 + f * (C3 + f * (C4 + f * (C5 + f * (C6 + f * C7))))))
+    p = p * p
+    p = p * p
+    return p * p
 
 
 @njit(**_JIT)
@@ -548,7 +705,7 @@ def _start_analog(block, v, p):
     block[s + S_FREQ] = block[v + V_FREQ]
     block[s + S_VEL] = block[v + V_VELOCITY]
     block[s + S_WIDTH] = block[p + P_CTRL + A_PULSE_WIDTH]
-    osc.seed(block, s + S_RNG, block[H_FRAMES] * 977.0 + v)
+    osc.seed(block, s + S_RNG, block[H_FRAMES] * 977.0 + _seed_address(v))
     # Free-running analog oscillators: each note starts at a random phase.
     block[s + S_PH1] = 0.5 + 0.5 * osc.white(block, s + S_RNG)
     block[s + S_PH2] = 0.5 + 0.5 * osc.white(block, s + S_RNG)
@@ -563,7 +720,17 @@ def _start_analog(block, v, p):
     for i in range(len(SMOOTHED)):
         block[s + S_SMOOTH + i] = _target(block, p, SMOOTHED[i])
     block[s + S_RHYTHM] = block[p + P_CTRL + A_RHYTHM_DEPTH_AMP]
+    block[s + S_BEND] = block[p + P_CTRL + A_BEND]  # a note struck while bent starts bent
     block[s + S_RHYTHM + 1] = block[p + P_CTRL + A_RHYTHM_DEPTH_CUTOFF]
+    # Osc3 draws from its own generator, seeded apart from slot 2's.
+    osc.seed(block, s + S_RNG3, block[H_FRAMES] * 1013.0 + _seed_address(v) + 7919.0)
+    block[s + S_PH3] = 0.5 + 0.5 * osc.white(block, s + S_RNG3)
+    w = osc.white(block, s + S_RNG3) + osc.white(block, s + S_RNG3) + osc.white(block, s + S_RNG3)
+    block[s + S_DRIFT3] = w / scale
+    block[s + S_L3] = block[p + P_CTRL + A_OSC3_LEVEL]
+    block[s + S_DET3] = block[p + P_CTRL + A_OSC3_DETUNE]
+    for i in range(len(MODS)):
+        block[s + S_MOD + i] = block[p + P_CTRL + MODS[i]]
 
 
 @njit(**_JIT)
@@ -594,6 +761,15 @@ def _rhythm_wave(wave, phase, edge):
 
 
 @njit(**_JIT)
+def _offset_log2(block, v, c):
+    """Voice ``v``'s pitch offset, octaves: its unison copy's share of ``unison_detune``
+    (live) plus its tolerance (drawn at its start). 0.0 for a voice alone."""
+    s = v + V_STATE
+    det = block[s + S_UNI_POS] * 0.5 * block[c + A_UNISON_DETUNE] / 1200.0
+    return det + block[s + S_TOL]
+
+
+@njit(**_JIT)
 def _render_analog(block, v, n, sr, k_glide, t0):
     p = PARAM_OFF + int(block[v + V_INSTR]) * PARAM_W
     c = p + P_CTRL
@@ -604,9 +780,16 @@ def _render_analog(block, v, n, sr, k_glide, t0):
     osc_max = 0.45 * sr  # oscillators stop below Nyquist: nothing ultrasonic to beat
     gate = block[v + V_GATE]
     t_vel = block[v + V_VELOCITY]
-    t_logf = math.log2(max(block[v + V_FREQ], 1e-3))
+    # Unison copies and tolerances: offsets of 0 (a voice alone, tolerance 0) add nothing.
+    t_logf = math.log2(max(block[v + V_FREQ], 1e-3)) + _offset_log2(block, v, c)
+    tol_cut = block[s + S_TOL + 1]
     wave1 = int(block[c + A_OSC1_WAVE])
     wave2 = int(block[c + A_OSC2_WAVE])
+    wave3 = int(block[c + A_OSC3_WAVE])
+    oct1 = block[c + A_OSC1_OCTAVE]  # 0.0 adds exactly nothing: old patches stay bit-exact
+    oct2 = block[c + A_OSC2_OCTAVE]
+    oct3 = block[c + A_OSC3_OCTAVE]
+    track3 = block[c + A_OSC3_TRACK] > 0.5
     ftype = int(block[c + A_FILTER_TYPE])
     pink = block[c + A_NOISE_COLOR] > 0.5
     glide_s = block[c + A_GLIDE]
@@ -621,12 +804,13 @@ def _render_analog(block, v, n, sr, k_glide, t0):
     if block[s + S_COEF_CALL] != block[H_CALLS]:
         block[s + S_COEF_CALL] = block[H_CALLS]
         block[cf] = env.glide_coef(max(glide_s, GLIDE_S), sr)
-        block[cf + 1] = env.rc_coef(block[c + A_ATTACK], sr, env.ATTACK_RATIO)
-        block[cf + 2] = env.rc_coef(block[c + A_DECAY], sr, env.DECAY_RATIO)
-        block[cf + 3] = env.rc_coef(block[c + A_RELEASE], sr, env.RELEASE_RATIO)
-        block[cf + 4] = env.rc_coef(block[c + A_FILTER_ATTACK], sr, env.ATTACK_RATIO)
-        block[cf + 5] = env.rc_coef(block[c + A_FILTER_DECAY], sr, env.DECAY_RATIO)
-        block[cf + 6] = env.rc_coef(block[c + A_FILTER_RELEASE], sr, env.RELEASE_RATIO)
+        et = 2.0 ** block[s + S_TOL + 2]  # the tolerance's envelope times (1.0: exact)
+        block[cf + 1] = env.rc_coef(block[c + A_ATTACK] * et, sr, env.ATTACK_RATIO)
+        block[cf + 2] = env.rc_coef(block[c + A_DECAY] * et, sr, env.DECAY_RATIO)
+        block[cf + 3] = env.rc_coef(block[c + A_RELEASE] * et, sr, env.RELEASE_RATIO)
+        block[cf + 4] = env.rc_coef(block[c + A_FILTER_ATTACK] * et, sr, env.ATTACK_RATIO)
+        block[cf + 5] = env.rc_coef(block[c + A_FILTER_DECAY] * et, sr, env.DECAY_RATIO)
+        block[cf + 6] = env.rc_coef(block[c + A_FILTER_RELEASE] * et, sr, env.RELEASE_RATIO)
         drift_a, drift_scale = osc.drift_coefs(sr)
         block[cf + 7] = drift_a
         block[cf + 8] = drift_scale
@@ -641,6 +825,24 @@ def _render_analog(block, v, n, sr, k_glide, t0):
     fa_c = block[cf + 4]
     fd_c = block[cf + 5]
     fr_c = block[cf + 6]
+    amp_source = int(block[c + A_AMP_SOURCE])
+    if amp_source == AMP_FILTER:  # the amp follows the filter ADSR, exactly
+        a_c = fa_c
+        d_c = fd_c
+        sus = fsus
+        r_c = fr_c
+    elif amp_source == AMP_GATE:  # on and off, with no click
+        a_c = env.rc_coef(GATE_S, sr, env.ATTACK_RATIO)
+        d_c = a_c
+        sus = 1.0
+        r_c = env.rc_coef(GATE_S, sr, env.RELEASE_RATIO)
+    hp_hz = block[c + A_HIGHPASS]
+    use_hp = hp_hz > 0.0  # off (0) skips it whole
+    g_hp = 0.0
+    if use_hp:
+        g_hp = flt.prewarp(hp_hz, sr4)
+    else:
+        block[s + S_HPF] = 0.0  # nothing stale when it comes on
     drift_a = block[cf + 7]
     drift_scale = block[cf + 8]
     dc_pole = block[cf + 9]
@@ -700,6 +902,9 @@ def _render_analog(block, v, n, sr, k_glide, t0):
     t_lc = block[c + A_LFO_TO_CUTOFF]
     t_lw = block[c + A_LFO_TO_PWM]
     t_kt = block[c + A_KEYTRACK]
+    t_bend = block[c + A_BEND]
+    t_l3 = block[c + A_OSC3_LEVEL]
+    t_det3 = block[c + A_OSC3_DETUNE]
     cut = block[sm]
     res = block[sm + 1]
     drive = block[sm + 2]
@@ -716,11 +921,57 @@ def _render_analog(block, v, n, sr, k_glide, t0):
     lc = block[sm + 13]
     lw = block[sm + 14]
     kt = block[sm + 15]
+    bend = block[s + S_BEND]
     vel = block[s + S_VEL]
     width0 = block[s + S_WIDTH]
     ph1 = block[s + S_PH1]
     ph2 = block[s + S_PH2]
     phs = block[s + S_PHSUB]
+    ph3 = block[s + S_PH3]
+    l3 = block[s + S_L3]
+    det3 = block[s + S_DET3]
+    # Sync and modulation: with sync off and every depth (glided and target) at 0 the
+    # voice takes the unmodulated path below, untouched, so old patches stay bit-exact.
+    sync = block[c + A_SYNC] > 0.5
+    md = s + S_MOD
+    m21 = block[md]
+    m2w = block[md + 1]
+    m2c = block[md + 2]
+    me1 = block[md + 3]
+    mew = block[md + 4]
+    m3p = block[md + 5]
+    m3c = block[md + 6]
+    t21 = block[c + A_OSC2_TO_OSC1]
+    t2w = block[c + A_OSC2_TO_PWM]
+    t2c = block[c + A_OSC2_TO_CUTOFF]
+    te1 = block[c + A_FILTER_ENV_TO_OSC1]
+    tew = block[c + A_FILTER_ENV_TO_PWM]
+    t3p = block[c + A_OSC3_TO_PITCH]
+    t3c = block[c + A_OSC3_TO_CUTOFF]
+    from2 = m21 != 0.0 or t21 != 0.0 or m2w != 0.0 or t2w != 0.0 or m2c != 0.0 or t2c != 0.0
+    from3 = m3p != 0.0 or t3p != 0.0 or m3c != 0.0 or t3c != 0.0
+    fm1 = m21 != 0.0 or t21 != 0.0 or m3p != 0.0 or t3p != 0.0  # osc1's pitch, per 8x sample
+    fm2 = m3p != 0.0 or t3p != 0.0  # osc2's
+    cmod = m2c != 0.0 or t2c != 0.0 or m3c != 0.0 or t3c != 0.0  # the cutoff, per 4x sample
+    pwmod = m2w != 0.0 or t2w != 0.0 or mew != 0.0 or tew != 0.0  # osc1's pulse width
+    envp = me1 != 0.0 or te1 != 0.0  # the filter envelope to osc1's pitch: per stream sample
+    modded = sync or from2 or from3 or mew != 0.0 or tew != 0.0
+    glide_mods = modded or envp
+    use2 = from2  # osc2's wave is a modulator: computed even at level 0
+    dt_max = osc_max / sr8
+    sy = s + S_SYNC
+    ya = block[sy]  # osc1's output two 8x samples ago (sync delays it by two),
+    yb = block[sy + 1]  # one ago,
+    yc1 = block[sy + 2]  # and the reset corrections still to add to the next two
+    yc2 = block[sy + 3]
+    prime = sync and block[s + S_SYNC_ON] == 0.0  # sync just came on: nothing in the line
+    if prime:
+        yc1 = 0.0
+        yc2 = 0.0
+    use3 = l3 != 0.0 or t_l3 != 0.0 or from3  # osc3 off (and no modulator): skipped whole
+    if not use3:
+        det3 = t_det3  # nothing to glide from when it comes on
+    dt3 = 0.0
     k = k_glide
     for j in range(n):
         cut += k * (t_cut - cut)
@@ -739,8 +990,17 @@ def _render_analog(block, v, n, sr, k_glide, t0):
         lc += k * (t_lc - lc)
         lw += k * (t_lw - lw)
         kt += k * (t_kt - kt)
+        bend += k * (t_bend - bend)
         vel += k * (t_vel - vel)
         logf += k_port * (t_logf - logf)
+        if glide_mods:
+            m21 += k * (t21 - m21)
+            m2w += k * (t2w - m2w)
+            m2c += k * (t2c - m2c)
+            me1 += k * (te1 - me1)
+            mew += k * (tew - mew)
+            m3p += k * (t3p - m3p)
+            m3c += k * (t3c - m3c)
         r_gain = 1.0
         r_cut = 0.0
         if rhythm:
@@ -774,53 +1034,175 @@ def _render_analog(block, v, n, sr, k_glide, t0):
         hiss = osc.white(block, s + S_RNG)
         noise = osc.pink(block, s + S_PINK, hiss) if pink else hiss
 
-        pitch = logf + (pea * fenv + lp * mod) / 12.0
-        dt1 = min(2.0 ** (pitch + drift_c * d1), osc_max) / sr8
-        dt2 = min(2.0 ** (pitch + det / 1200.0 + drift_c * d2), osc_max) / sr8
+        pitch = logf + (pea * fenv + lp * mod + bend) / 12.0
+        p1 = pitch + oct1 + drift_c * d1
+        if envp:
+            p1 += me1 * fenv / 12.0  # Poly-Mod: the filter envelope to osc1's pitch
+        dt1 = min(2.0**p1, osc_max) / sr8
+        dt2 = min(2.0 ** (pitch + oct2 + det / 1200.0 + drift_c * d2), osc_max) / sr8
+        if use3:
+            l3 += k * (t_l3 - l3)
+            det3 += k * (t_det3 - det3)
+            w3 = osc.white(block, s + S_RNG3)
+            d3 = osc.drift(block, s + S_DRIFT3, w3, drift_a, drift_scale)
+            base3 = pitch if track3 else LOG2_OSC3_FREE
+            dt3 = min(2.0 ** (base3 + oct3 + det3 / 1200.0 + drift_c * d3), osc_max) / sr8
         dts = 0.5 * dt1
         width = min(max(pw + lw * mod, 0.02), 0.98)
         step = (width - width0) / OVERSAMPLE  # ramp the width across the sub-samples
-        fc = cut + r_cut + fea * fenv + lc * mod + kt * (pitch - LOG2_C4)
-        g = flt.prewarp(2.0 ** min(max(fc, 3.3), cut_max), sr4)
+        fc = cut + r_cut + fea * fenv + lc * mod + kt * (pitch - LOG2_C4) + tol_cut
+        g = 0.0
+        if not cmod:  # with cutoff modulation the loop works it out per 4x sample
+            g = flt.prewarp(2.0 ** min(max(fc, 3.3), cut_max), sr4)
         gain_in = DRIVE_BASE * math.exp(drive_in * drive)
         gain_out = VOICE_GAIN / (DRIVE_BASE * math.exp(0.5 * drive_in * drive))
 
         y0 = 0.0
         y1 = 0.0
         y2 = 0.0
+        pwm1 = mew * fenv  # Poly-Mod: the filter envelope to osc1's pulse width
         for h in range(4):  # 4x: the filter and the VCA
             x0 = 0.0
-            for r in range(2):  # 8x: the oscillators and the drive
-                width0 += step
-                # The corrections span four 8x samples (as wide as at 4x): smoother
-                # edges into the drive, with the same alias rejection.
-                x = l1 * osc.wave(wave1, ph1, 2.0 * dt1, width0) + ln * noise
-                if l2 != 0.0:
-                    x += l2 * osc.wave(wave2, ph2, 2.0 * dt2, width0)
-                if ls != 0.0:
-                    x += ls * osc.pulse(phs, 2.0 * dts, 0.5)
-                ph1 += dt1
-                if ph1 >= 1.0:
-                    ph1 -= 1.0
-                ph2 += dt2
-                if ph2 >= 1.0:
-                    ph2 -= 1.0
-                phs += dts
-                if phs >= 1.0:
-                    phs -= 1.0
-                x = flt.tanh_adaa(block, s + S_SHAPE, gain_in * x)  # the drive
-                if r == 0:
-                    x0 = x
+            gh = g
+            if modded:  # sync and the audio-rate routes, at 8x
+                cm = 0.0
+                for r in range(2):
+                    width0 += step
+                    v2 = 0.0
+                    if l2 != 0.0 or use2:
+                        if wave2 < osc.MIX:
+                            v2 = osc.wave(wave2, ph2, 2.0 * dt2, width0)
+                        else:
+                            v2 = osc.mixed(wave2 - osc.MIX, ph2, 2.0 * dt2, width0)
+                    v3 = 0.0
+                    if use3:
+                        if wave3 < osc.MIX:
+                            v3 = osc.wave(wave3, ph3, 2.0 * dt3, width0)
+                        else:
+                            v3 = osc.mixed(wave3 - osc.MIX, ph3, 2.0 * dt3, width0)
+                    # Exponential FM, as an analog expo converter: osc3 moves both
+                    # oscillators' pitch, osc2 moves osc1's.
+                    e3 = m3p * v3 / 12.0
+                    da = dt2
+                    if fm2:
+                        da = min(dt2 * _exp2(e3), dt_max)
+                    db = dt1
+                    if fm1:
+                        db = min(dt1 * _exp2(m21 * v2 / 12.0 + e3), dt_max)
+                    w1 = width0
+                    if pwmod:
+                        w1 = min(max(width0 + pwm1 + m2w * v2, 0.02), 0.98)
+                    if wave1 < osc.MIX:
+                        v1 = osc.wave(wave1, ph1, 2.0 * db, w1)
+                    else:
+                        v1 = osc.mixed(wave1 - osc.MIX, ph1, 2.0 * db, w1)
+                    reset = False
+                    if sync:
+                        # Osc1 plays two 8x samples late, so a reset can still correct
+                        # the two samples before it as well as the two after
+                        # (osc.sync_reset: PolyBLEP and PolyBLAMP, centred on it).
+                        if prime:  # start the delay line at osc1's own value, no jump
+                            ya = v1
+                            yb = v1
+                            prime = False
+                        v1 += yc1
+                        yc1 = yc2
+                        yc2 = 0.0
+                        if ph2 + da >= 1.0:  # osc2 starts a cycle before the next sample
+                            tau = (1.0 - ph2) / da  # how far into this sample, (0, 1]
+                            at = ph1 + tau * db  # osc1's phase at the reset
+                            if at >= 1.0:  # osc1 began a cycle of its own first
+                                at -= 1.0
+                            cb, cv, c1, c2 = osc.sync_reset(wave1, at, tau, db, w1)
+                            yb += cb
+                            v1 += cv
+                            yc1 += c1
+                            yc2 += c2
+                            ph1 = (1.0 - tau) * db  # restarted, then (1 - tau) of a step
+                            reset = True
+                        o1 = ya
+                        ya = yb
+                        yb = v1
+                    else:
+                        o1 = v1
+                    x = l1 * o1 + ln * noise
+                    if l2 != 0.0:
+                        x += l2 * v2
+                    if use3:
+                        x += l3 * v3
+                        ph3 += dt3
+                        if ph3 >= 1.0:
+                            ph3 -= 1.0
+                    if ls != 0.0:
+                        x += ls * osc.pulse(phs, db, 0.5)  # the sub follows osc1's FM
+                    if cmod:
+                        cm += m2c * v2 + m3c * v3
+                    if not reset:
+                        ph1 += db
+                        if ph1 >= 1.0:
+                            ph1 -= 1.0
+                    ph2 += da
+                    if ph2 >= 1.0:
+                        ph2 -= 1.0
+                    phs += 0.5 * db
+                    if phs >= 1.0:
+                        phs -= 1.0
+                    x = flt.tanh_adaa(block, s + S_SHAPE, gain_in * x)  # the drive
+                    if r == 0:
+                        x0 = x
+                if cmod:  # the cutoff follows osc2 and osc3 at 4x (their mean over 8x)
+                    fm = min(max(fc + 0.5 * cm, 3.3), cut_max)
+                    gh = flt.prewarp(2.0**fm, sr4)
+            else:
+                for r in range(2):  # 8x: the oscillators and the drive
+                    width0 += step
+                    # The corrections span four 8x samples (as wide as at 4x): smoother
+                    # edges into the drive, with the same alias rejection.
+                    if wave1 < osc.MIX:
+                        x = l1 * osc.wave(wave1, ph1, 2.0 * dt1, width0) + ln * noise
+                    else:
+                        x = l1 * osc.mixed(wave1 - osc.MIX, ph1, 2.0 * dt1, width0) + ln * noise
+                    if l2 != 0.0:
+                        if wave2 < osc.MIX:
+                            x += l2 * osc.wave(wave2, ph2, 2.0 * dt2, width0)
+                        else:
+                            x += l2 * osc.mixed(wave2 - osc.MIX, ph2, 2.0 * dt2, width0)
+                    if use3:
+                        if wave3 < osc.MIX:
+                            x += l3 * osc.wave(wave3, ph3, 2.0 * dt3, width0)
+                        else:
+                            x += l3 * osc.mixed(wave3 - osc.MIX, ph3, 2.0 * dt3, width0)
+                        ph3 += dt3
+                        if ph3 >= 1.0:
+                            ph3 -= 1.0
+                    if ls != 0.0:
+                        x += ls * osc.pulse(phs, 2.0 * dts, 0.5)
+                    ph1 += dt1
+                    if ph1 >= 1.0:
+                        ph1 -= 1.0
+                    ph2 += dt2
+                    if ph2 >= 1.0:
+                        ph2 -= 1.0
+                    phs += dts
+                    if phs >= 1.0:
+                        phs -= 1.0
+                    x = flt.tanh_adaa(block, s + S_SHAPE, gain_in * x)  # the drive
+                    if r == 0:
+                        x0 = x
             x = flt.halfband_down(
                 block, s + S_UP8, x0, x, flt.HALFBAND_4X_EVEN, flt.HALFBAND_4X_ODD
             )
+            if use_hp:
+                x = flt.highpass(block, s + S_HPF, x, g_hp)
             x += NOISE_FLOOR * hiss
             if ftype == LADDER:
                 y = LADDER_OUT * flt.ladder(
-                    block, s + S_FILT, x / LADDER_OUT, g, flt.LADDER_K_MAX * res
+                    block, s + S_FILT, x / LADDER_OUT, gh, flt.LADDER_K_MAX * res
                 )
+            elif ftype == LP24:
+                y = flt.ota_lowpass(block, s + S_FILT, x, gh, flt.LADDER_K_MAX * res)
             else:
-                y = flt.svf(block, s + S_FILT, x, g, flt.svf_damping(res), ftype)
+                y = flt.svf(block, s + S_FILT, x, gh, flt.svf_damping(res), ftype)
             y = flt.knee_adaa(block, s + S_VCA, y * gain_out * amp, VCA_KNEE, VCA_LEVEL)
             if h == 0:
                 y0 = y
@@ -844,7 +1226,26 @@ def _render_analog(block, v, n, sr, k_glide, t0):
     block[s + S_PH1] = ph1
     block[s + S_PH2] = ph2
     block[s + S_PHSUB] = phs
+    block[s + S_PH3] = ph3
+    block[s + S_L3] = _settle(l3, t_l3)
+    block[s + S_DET3] = _settle(det3, t_det3)
+    block[md] = _settle(m21, t21)
+    block[md + 1] = _settle(m2w, t2w)
+    block[md + 2] = _settle(m2c, t2c)
+    block[md + 3] = _settle(me1, te1)
+    block[md + 4] = _settle(mew, tew)
+    block[md + 5] = _settle(m3p, t3p)
+    block[md + 6] = _settle(m3c, t3c)
+    block[sy] = ya
+    block[sy + 1] = yb
+    block[sy + 2] = yc1
+    block[sy + 3] = yc2
+    if not sync:  # no reset corrections outlive sync
+        block[sy + 2] = 0.0
+        block[sy + 3] = 0.0
+    block[s + S_SYNC_ON] = 1.0 if sync else 0.0
     block[s + S_VEL] = _settle(vel, t_vel)
+    block[s + S_BEND] = _settle(bend, t_bend)
     block[s + S_RHYTHM] = _settle(rda, t_rda)
     block[s + S_RHYTHM + 1] = _settle(rdc, t_rdc)
     block[s + S_WIDTH] = width0
@@ -869,8 +1270,10 @@ def _render_analog(block, v, n, sr, k_glide, t0):
         t = _target(block, p, SMOOTHED[i])
         block[sm + i] = _settle(block[sm + i], t)
     flt.flush(block, s + S_DRIFT1, 2)
+    flt.flush(block, s + S_DRIFT3, 1)
     flt.flush(block, s + S_PINK, 7)
     flt.flush(block, s + S_FILT, FILTER_SLOTS)
+    flt.flush(block, s + S_HPF, 1)
     flt.flush(block, s + S_DEC, S_SHAPE - S_DEC)  # the three half-bands
     flt.flush(block, s + S_DC, 2)
     flt.flush(block, s + S_AMP, 1)
@@ -894,6 +1297,12 @@ def _one_shot(kind):
 def _has_header(kind):
     """Kinds whose state starts with ``dsp.drums``' header (fade, level, gain, volume)."""
     return _is_drum(kind) or kind == KIND_SFX
+
+
+@njit(**_JIT)
+def _seed_address(v):
+    """Voice ``v``'s address as the seeds know it: ``VOICE_OFF + row * SEED_STRIDE``."""
+    return VOICE_OFF + ((v - VOICE_OFF) // VOICE_W) * SEED_STRIDE
 
 
 @njit(**_JIT)
@@ -933,7 +1342,7 @@ def _start_agents(block, v):
     for i in range(AG_PRIV + 16):
         block[s + i] = 0.0
     if int(block[v + V_KIND]) == KIND_CROWD:
-        osc.seed(block, s + AG_PRIV, block[H_FRAMES] * 977.0 + v)
+        osc.seed(block, s + AG_PRIV, block[H_FRAMES] * 977.0 + _seed_address(v))
     else:
         m = _memory(v)
         for r in range(BANK_MAX):  # phase, amplitudes, pitch: no row starts in phase
@@ -1156,6 +1565,117 @@ def _kind_cost(kind):
 
 
 @njit(**_JIT)
+def _analog_weight(block, p):
+    """What one analog voice of the instrument at param row ``p`` costs, in plain voices."""
+    c = p + P_CTRL
+    osc3 = (
+        block[c + A_OSC3_LEVEL] != 0.0
+        or block[c + A_OSC3_TO_PITCH] != 0.0
+        or block[c + A_OSC3_TO_CUTOFF] != 0.0
+    )
+    fm = block[c + A_OSC2_TO_OSC1] != 0.0 or block[c + A_OSC3_TO_PITCH] != 0.0
+    routes = (
+        block[c + A_OSC2_TO_PWM] != 0.0
+        or block[c + A_OSC2_TO_CUTOFF] != 0.0
+        or block[c + A_FILTER_ENV_TO_PWM] != 0.0
+        or block[c + A_OSC3_TO_CUTOFF] != 0.0
+    )
+    w = 1.0
+    if osc3:
+        w += W_OSC3
+    if block[c + A_SYNC] > 0.5 or fm or routes:
+        w += W_MODDED
+    if fm:
+        w += W_FM
+    if routes:
+        w += W_ROUTES
+    if int(block[c + A_FILTER_TYPE]) == LP24:
+        w += W_LP24
+    return w
+
+
+@njit(**_JIT)
+def _unison(block, p):
+    """The copies a new note of the analog instrument at ``p`` plays: ``unison``, 1 to
+    ``UNISON_MAX``, and at most ``UNISON_HEAVY_MAX`` with osc3, sync or cross-mod on."""
+    c = p + P_CTRL
+    n = min(max(int(block[c + A_UNISON]), 1), UNISON_MAX)
+    heavy = (
+        block[c + A_OSC3_LEVEL] != 0.0
+        or block[c + A_OSC3_TO_PITCH] != 0.0
+        or block[c + A_OSC3_TO_CUTOFF] != 0.0
+        or block[c + A_SYNC] > 0.5
+        or block[c + A_OSC2_TO_OSC1] != 0.0
+    )
+    return min(n, UNISON_HEAVY_MAX) if heavy else n
+
+
+@njit(**_JIT)
+def _card(k, i):
+    """Voice row ``k``'s fixed random number ``i``, -1 to 1 (an integer hash: the same on
+    every run and machine), as a polysynth's voice card has its own tolerances."""
+    h = (k * 747796405 + i * 289133645 + 12345) & 0xFFFFFFFF
+    h ^= h >> 16
+    h = (h * 0x45D9F3B) & 0xFFFFFFFF
+    h ^= h >> 16
+    h = (h * 0x45D9F3B) & 0xFFFFFFFF
+    h ^= h >> 16
+    return h / 2147483647.5 - 1.0
+
+
+@njit(**_JIT)
+def _grouped(block, v):
+    """True if voice ``v`` is one copy of a unison group (an analog voice of 2 or more)."""
+    return int(block[v + V_KIND]) == KIND_ANALOG and block[v + V_STATE + S_UNI_N] > 1.0
+
+
+@njit(**_JIT)
+def _leads(block, v):
+    """True if voice ``v`` stands for its note: a voice alone, or its group's copy 0."""
+    return int(block[v + V_KIND]) != KIND_ANALOG or block[v + V_STATE + S_UNI_IDX] == 0.0
+
+
+@njit(**_JIT)
+def _same_note(block, v, u):
+    """True if active voice ``u`` plays the same note as ``v`` (its unison group)."""
+    return (
+        block[u + V_ACTIVE] != 0.0
+        and block[u + V_INSTR] == block[v + V_INSTR]
+        and block[u + V_GEN] == block[v + V_GEN]
+        and block[u + V_NOTE] == block[v + V_NOTE]
+    )
+
+
+@njit(**_JIT)
+def _fade_note(block, v):
+    """Fades voice ``v`` out, with every copy of its unison group; returns the cost freed."""
+    if not _grouped(block, v):
+        cost = _cost(block, v)
+        _fade(block, v)
+        return cost
+    freed = 0.0
+    note = v
+    for k in range(MAX_VOICES):
+        u = VOICE_OFF + k * VOICE_W
+        if _same_note(block, note, u) and not _fading(block, u):
+            freed += _cost(block, u)
+            _fade(block, u)
+    return freed
+
+
+@njit(**_JIT)
+def _release_note(block, v):
+    """Releases voice ``v`` with every copy of its unison group."""
+    if not _grouped(block, v):
+        block[v + V_GATE] = 0.0
+        return
+    for k in range(MAX_VOICES):
+        u = VOICE_OFF + k * VOICE_W
+        if _same_note(block, v, u):
+            block[u + V_GATE] = 0.0
+
+
+@njit(**_JIT)
 def _cost(block, v):
     """What voice ``v`` costs against the budget now, in analog voices.
 
@@ -1168,6 +1688,8 @@ def _cost(block, v):
             p = PARAM_OFF + int(block[v + V_INSTR]) * PARAM_W + P_CTRL
             return min(max(block[p + BANK_ROWS], 0.0), BANK_MAX) * BANK_ROW_COST
         return block[v + V_STATE + AG_ROWS] * BANK_ROW_COST
+    if kind == KIND_ANALOG:
+        return _analog_weight(block, PARAM_OFF + int(block[v + V_INSTR]) * PARAM_W)
     return _kind_cost(kind)
 
 
@@ -1244,8 +1766,7 @@ def _budget(block):
         v = _victim(block, -1, total - SOUNDING_MAX - 1.0)
         if v < 0:
             break  # only fresh voices are over: they become victims next buffer
-        total -= _cost(block, v)
-        _fade(block, v)
+        total -= _fade_note(block, v)  # a unison group fades whole
 
 
 @njit(**_JIT)
@@ -1289,6 +1810,7 @@ def _held(block, slot, gen, newest):
             and block[v + V_GATE] > 0.0
             and int(block[v + V_INSTR]) == slot
             and block[v + V_GEN] == gen
+            and _leads(block, v)  # a unison group is one note
         ):
             count += 1
             age = block[v + V_AGE]
@@ -1299,12 +1821,23 @@ def _held(block, slot, gen, newest):
 
 
 @njit(**_JIT)
-def _free_voice(block):
+def _free_voice(block, rotate):
     """Returns a voice row for a new note, or -1 when every candidate has not sounded yet.
 
     An idle row if there is one; otherwise the table is full and the oldest voice
-    is reused, a released one before a held one.
+    is reused, a released one before a held one. With ``rotate`` (tolerance on) the idle
+    rows are handed out in turn, the search starting after the last row taken
+    (``H_NEXT_ROW``), so repeated notes get different voice cards; without it, the first
+    idle row, as before.
     """
+    if rotate:
+        start = int(block[H_NEXT_ROW]) % MAX_VOICES
+        for j in range(MAX_VOICES):
+            k = (start + j) % MAX_VOICES
+            v = VOICE_OFF + k * VOICE_W
+            if block[v + V_ACTIVE] == 0.0:
+                block[H_NEXT_ROW] = (k + 1) % MAX_VOICES
+                return v
     victim = -1
     victim_released = False
     victim_age = 0.0
@@ -1379,9 +1912,14 @@ def _note_on(block, slot, p, freq, velocity, started, note):
     ``note`` names the note (its event's queue index plus 1), for a release of it alone.
 
     Polyphony ``n`` holds at most ``n`` notes: a note beyond that releases the
-    instrument's oldest held note (voice stealing). Polyphony 1 is mono legato: a
-    note while one is held retunes that voice, which glides to the new pitch and
-    keeps its envelope and velocity; with nothing held, the note starts fresh.
+    instrument's oldest held note (voice stealing), which then rings out its release.
+    For an analog instrument ``n`` is lowered to fit ``SOUNDING_PER_INSTRUMENT`` (at
+    most ``floor(SOUNDING_PER_INSTRUMENT / cost)`` notes, a note's cost counting its
+    unison copies), so held notes never have to be faded to make room; a unison group's
+    release tail does not count against that cap (the global budget still trims it).
+    Polyphony 1 is mono legato: a note while one is held retunes that voice, which
+    glides to the new pitch and keeps its envelope and velocity; with nothing held, the
+    note starts fresh.
 
     Check, then act: every reason to wait is found before anything changes, so a note
     that waits has released, faded or choked nothing. A note waits while a note it
@@ -1395,54 +1933,88 @@ def _note_on(block, slot, p, freq, velocity, started, note):
     age = -started * AGE_STEP
     kind = int(block[p + P_KIND])
     drum = _one_shot(kind)  # drums and sfx: one-shots that never wait
+    copies = 1  # unison: the analog voices this note starts, one group, budgeted whole
+    cost = _kind_cost(kind)  # what the note costs
+    if kind == KIND_ANALOG:
+        copies = _unison(block, p)
+        cost = copies * _analog_weight(block, p)
+        poly = min(poly, max(1, int(SOUNDING_PER_INSTRUMENT / cost + 1e-9)))
     # 1. Check: one pass, changing nothing.
     total = 0.0  # cost of the voices sounding and not fading, fresh ones included
-    own = 0  # this instrument's voices sounding and not fading
-    own_ready = 0  # ... of which have sounded
-    held = 0  # this instrument's held notes
+    own = 0.0  # cost of this instrument's voices sounding and not fading (a voice each,
+    # for kinds other than analog)
+    own_ready = 0.0  # ... of those that have sounded
+    held = 0  # this instrument's held notes (a unison group is one)
     held_ready = 0  # ... of which have sounded
     newest = -1  # its newest held note
+    rows = 0  # rows a new voice can take: idle, or reusable (not fresh)
     for k in range(MAX_VOICES):
         v = VOICE_OFF + k * VOICE_W
+        if block[v + V_ACTIVE] == 0.0 or not _fresh(block, v):
+            rows += 1
         if block[v + V_ACTIVE] == 0.0 or _fading(block, v):
             continue
-        total += _cost(block, v)
+        c = _cost(block, v)
+        total += c
         if int(block[v + V_INSTR]) != slot:
             continue
-        own += 1
+        mine = c if kind == KIND_ANALOG else 1.0  # other kinds: a voice each, as before
+        if block[v + V_GATE] == 0.0 and _grouped(block, v):
+            mine = 0.0  # a unison tail rings on: the global budget trims it
+        own += mine
         ready = not _fresh(block, v)
         if ready:
-            own_ready += 1
+            own_ready += mine
         if block[v + V_GATE] > 0.0 and block[v + V_GEN] == gen:
-            held += 1
-            if ready:
-                held_ready += 1
+            if _leads(block, v):
+                held += 1
+                if ready:
+                    held_ready += 1
             if newest < 0 or block[v + V_AGE] < block[newest + V_AGE]:
                 newest = v
     steal = 0
-    make_room = False
+    need = 0.0  # cost to fade from this instrument to fit SOUNDING_PER_INSTRUMENT
     if not drum:
         if poly == 1 and newest >= 0 and kind == KIND_ANALOG:  # legato: retune the held note
             if _fresh(block, newest):
                 return False
-            block[newest + V_FREQ] = freq
-            block[newest + V_AGE] = age
-            block[newest + V_NOTE] = note
+            old = block[newest + V_NOTE]
+            for k in range(MAX_VOICES):  # every copy of its unison group
+                u = VOICE_OFF + k * VOICE_W
+                if (
+                    block[u + V_ACTIVE] != 0.0
+                    and block[u + V_GATE] > 0.0
+                    and int(block[u + V_INSTR]) == slot
+                    and block[u + V_GEN] == gen
+                    and block[u + V_NOTE] == old
+                ):
+                    block[u + V_FREQ] = freq
+                    block[u + V_AGE] = age
+                    block[u + V_NOTE] = note
             block[H_NOTES_ON] += 1.0
             return True
         keep = poly - 1  # held notes that may stay beside this one
         steal = max(held - keep, 0)
         if held_ready < steal:
             return False  # a note to release has not sounded yet
-        make_room = own >= SOUNDING_PER_INSTRUMENT
-        if make_room and own_ready == 0:
-            return False  # all of its voices are fresh
-        freed = _kind_cost(kind) if make_room else 0.0
-        if total - freed + _kind_cost(kind) > SOUNDING_MAX + ADMIT_SLACK:
+        need = own + (cost if kind == KIND_ANALOG else 1.0) - SOUNDING_PER_INSTRUMENT
+        if need > 1e-9 and own_ready < need - 1e-9:
+            return False  # not enough of its voices have sounded to make room
+        if copies > 1:  # the notes it steals become unison tails, which do not count
+            need -= steal * cost
+        freed = max(need, 0.0)  # in cost: analog voices are counted by cost already
+        if kind != KIND_ANALOG:
+            freed *= _kind_cost(kind)
+        # A note waits while a burst has the voices past the admission limit. One that only
+        # a whole unison group passes is let in while the budget holds (_budget then makes
+        # room), so a large group is never starved.
+        if (
+            total - freed + cost > SOUNDING_MAX + ADMIT_SLACK
+            and total - freed >= SOUNDING_MAX + 1.0
+        ):
             block[H_ADMIT_WAITS] += 1.0
             return False
-    v = _free_voice(block)
-    if v < 0:
+    if rows < copies:
         return False  # the whole table is fresh notes
     # 2. Act.
     if drum:
@@ -1450,24 +2022,67 @@ def _note_on(block, slot, p, freq, velocity, started, note):
     else:
         for _ in range(steal):
             count, oldest = _held(block, slot, gen, False)
-            block[oldest + V_GATE] = 0.0
+            _release_note(block, oldest)
             block[H_STEALS] += 1.0
-        if make_room:
+        if steal > 0 and kind == KIND_ANALOG:  # what is left to make room for, exactly
+            own = 0.0
+            for k in range(MAX_VOICES):
+                u = VOICE_OFF + k * VOICE_W
+                if (
+                    block[u + V_ACTIVE] != 0.0
+                    and int(block[u + V_INSTR]) == slot
+                    and not _fading(block, u)
+                    and not (block[u + V_GATE] == 0.0 and _grouped(block, u))
+                ):
+                    own += _cost(block, u)
+            need = own + cost - SOUNDING_PER_INSTRUMENT
+        freed = 0.0
+        while freed < need - 1e-9:
             victim = _victim(block, slot, 0.0)
-            if victim >= 0:
-                _fade(block, victim)
-    block[v + V_KIND] = block[p + P_KIND]
-    block[v + V_ACTIVE] = 1.0
-    block[v + V_INSTR] = slot
-    block[v + V_GEN] = gen
-    block[v + V_FREQ] = freq
-    block[v + V_VELOCITY] = velocity
-    block[v + V_GATE] = 0.0 if drum else 1.0  # a one-shot: nothing to release
-    block[v + V_AGE] = age
-    _start(block, v, p)
-    block[v + V_NOTE] = note
+            if victim < 0:
+                break
+            f = _fade_note(block, victim)  # (a unison tail is never needed here)
+            freed += f if kind == KIND_ANALOG else 1.0
+    c = p + P_CTRL
+    rotate = kind == KIND_ANALOG and block[c + A_TOLERANCE] > 0.0
+    for i in range(copies):
+        v = _free_voice(block, rotate)
+        block[v + V_KIND] = block[p + P_KIND]
+        block[v + V_ACTIVE] = 1.0
+        block[v + V_INSTR] = slot
+        block[v + V_GEN] = gen
+        block[v + V_FREQ] = freq
+        block[v + V_VELOCITY] = velocity
+        block[v + V_GATE] = 0.0 if drum else 1.0  # a one-shot: nothing to release
+        block[v + V_AGE] = age
+        _start(block, v, p)
+        block[v + V_NOTE] = note
+        if kind == KIND_ANALOG:
+            _start_copy(block, v, c, i, copies)
     block[H_NOTES_ON] += 1.0
     return True
+
+
+@njit(**_JIT)
+def _start_copy(block, v, c, i, copies):
+    """Sets analog voice ``v`` up as copy ``i`` of ``copies`` (its detune and pan share)
+    and draws its tolerances; a voice alone at tolerance 0 keeps every offset at 0."""
+    s = v + V_STATE
+    tol = min(max(block[c + A_TOLERANCE], 0.0), 1.0)
+    if tol > 0.0:
+        k = (v - VOICE_OFF) // VOICE_W
+        block[s + S_TOL] = tol * _card(k, 0) * TOL_CENTS / 1200.0
+        block[s + S_TOL + 1] = tol * _card(k, 1) * TOL_CUTOFF_OCT
+        block[s + S_TOL + 2] = tol * _card(k, 2) * TOL_ENV_OCT
+    if copies > 1:
+        pos = 2.0 * i / (copies - 1.0) - 1.0
+        block[s + S_UNI_N] = copies
+        block[s + S_UNI_IDX] = i
+        block[s + S_UNI_POS] = pos
+        block[s + S_PAN] = min(max(pos * block[c + A_UNISON_SPREAD], -1.0), 1.0)
+    offset = _offset_log2(block, v, c)
+    if offset != 0.0:  # a glide starts from the copy's own pitch
+        block[s + S_FREQ] = block[v + V_FREQ] * 2.0**offset
 
 
 @njit(**_JIT)
@@ -1686,8 +2301,53 @@ def _voice_begin(block, n):
 
 @njit(**_JIT)
 def _voice_end(block, v, n):
-    """Adds the voice in scratch to its instrument's mono bus (NaN and infinity become 0)."""
-    _bus_add(block, int(block[v + V_INSTR]), SCRATCH_OFF, n)
+    """Adds the voice in scratch to its instrument's mono bus (NaN and infinity become 0).
+
+    A unison copy is panned by its share of ``unison_spread``: its mid goes to the bus, its
+    side to the instrument's side bus.
+    """
+    if _grouped(block, v):
+        _bus_add_spread(block, v, n)
+    else:
+        _bus_add(block, int(block[v + V_INSTR]), SCRATCH_OFF, n)
+
+
+@njit(**_JIT)
+def _bus_add_spread(block, v, n):
+    """Adds unison copy ``v`` in scratch to its instrument's bus and side bus, equal-power
+    panned to its place (gliding over ``GLIDE_S``; NaN and infinity become 0)."""
+    slot = int(block[v + V_INSTR])
+    s = v + V_STATE
+    c = PARAM_OFF + slot * PARAM_W + P_CTRL
+    target = min(max(block[s + S_UNI_POS] * block[c + A_UNISON_SPREAD], -1.0), 1.0)
+    start = block[s + S_PAN]
+    end = target + (start - target) * math.exp(-n / (GLIDE_S * block[H_SR]))
+    if abs(end - target) <= 1e-9:
+        end = target
+    block[s + S_PAN] = end
+    l0, r0 = _pan(start)
+    l1, r1 = _pan(end)
+    dl = (l1 - l0) / n
+    dr = (r1 - r0) / n
+    b = BUS_OFF + slot * BUS_W
+    bus = BUSES_OFF + slot * MAX_FRAMES
+    side = SIDES_OFF + slot * MAX_FRAMES
+    if block[b + B_USED] == 0.0:
+        block[b + B_USED] = 1.0
+        for j in range(n):
+            block[bus + j] = 0.0
+    if block[b + B_SIDE] == 0.0:
+        block[b + B_SIDE] = 1.0
+        for j in range(n):
+            block[side + j] = 0.0
+    for j in range(n):
+        y = block[SCRATCH_OFF + j]
+        if y - y != 0.0:
+            y = 0.0
+        gl = l0 + dl * (j + 1.0)
+        gr = r0 + dr * (j + 1.0)
+        block[bus + j] += 0.5 * (gl + gr) * y
+        block[side + j] += 0.5 * (gl - gr) * y
 
 
 @njit(**_JIT)
@@ -1832,6 +2492,9 @@ def _buses(block, n, sr):
             for j in range(n):
                 block[bus + j] = 0.0
         block[b + B_USED] = 0.0
+        sides = SIDES_OFF + slot * MAX_FRAMES
+        spread = block[b + B_SIDE] != 0.0  # unison copies panned apart: left and right differ
+        block[b + B_SIDE] = 0.0
         p = PARAM_OFF + slot * PARAM_W
         target = min(max(block[p + P_PAN], -1.0), 1.0)
         if block[b + B_GEN] != block[p + P_GEN]:  # a new instrument in this slot
@@ -1846,7 +2509,18 @@ def _buses(block, n, sr):
         l1, r1 = _pan(end)
         dl = (l1 - l0) / n
         dr = (r1 - r0) / n
-        if count <= 0:
+        if spread:
+            for j in range(n):
+                y = block[bus + j]
+                d = block[sides + j]
+                block[WORK_L + j] = (y + d) * (l0 + dl * (j + 1.0))
+                block[WORK_R + j] = (y - d) * (r0 + dr * (j + 1.0))
+            if count > 0:
+                _run_chain(block, slot, WORK_L, WORK_R, n, sr)
+            for j in range(n):
+                block[MASTER_L + j] += block[WORK_L + j]
+                block[MASTER_R + j] += block[WORK_R + j]
+        elif count <= 0:
             for j in range(n):
                 y = block[bus + j]
                 block[MASTER_L + j] += y * (l0 + dl * (j + 1.0))

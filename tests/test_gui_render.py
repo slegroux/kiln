@@ -92,6 +92,7 @@ def test_the_panel_adds_at_most_four_segments_closed_and_six_with_popups_open(mo
 
 
 @pytest.mark.slow
+@pytest.mark.gpu_heavy
 def test_gpu_objects_stay_flat_over_500_frames_of_showing_hiding_folding_and_popups():
     app = Panel()
     render_frames(app, frames=2, size=SIZE)

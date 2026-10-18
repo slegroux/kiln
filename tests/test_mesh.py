@@ -12,8 +12,6 @@ import kiln
 from kiln import _state
 from kiln.graphics.renderer import SDF, TMESH
 
-pytestmark = pytest.mark.gpu
-
 QUAD = [(10, 10), (50, 10), (50, 40), (10, 40)]
 
 
@@ -68,6 +66,7 @@ def test_primitive_mode_values_are_their_lower_case_names():
     assert kiln.PrimitiveMode.POINTS.name == "POINTS"
 
 
+@pytest.mark.kiln_messages
 def test_non_integer_indices_raise():
     with pytest.raises(TypeError, match="integers"):
         kiln.Mesh(indices=[0.7, 1.9])
@@ -78,6 +77,7 @@ def test_non_integer_indices_raise():
     assert mesh.indices.ravel().tolist() == [0, 1, 2]
 
 
+@pytest.mark.gpu
 def test_bad_shapes_and_mismatched_attributes_raise():
     with pytest.raises(ValueError, match="vertices"):
         kiln.Mesh(vertices=[1, 2, 3])
@@ -100,6 +100,7 @@ def test_bad_shapes_and_mismatched_attributes_raise():
 # --- Triangle modes ------------------------------------------------------------------
 
 
+@pytest.mark.gpu
 def test_an_indexed_quad_equals_draw_rectangle():
     def mesh(app):
         kiln.tint(200, 100, 50)
@@ -115,6 +116,7 @@ def test_an_indexed_quad_equals_draw_rectangle():
     assert a[10:40, 10:50].min() > 0
 
 
+@pytest.mark.gpu
 def test_strip_and_fan_cover_their_shapes():
     strip = [(10, 10), (10, 30), (30, 10), (30, 30), (50, 10), (50, 30)]
     fan = [(40, 50), (10, 40), (10, 60), (70, 60), (70, 40)]
@@ -130,6 +132,7 @@ def test_strip_and_fan_cover_their_shapes():
     assert px[5, 5] == 0 and px[35, 40] == 0
 
 
+@pytest.mark.gpu
 def test_vertex_colors_interpolate_and_multiply_the_tint():
     tri = [(0, 0), (60, 0), (0, 60)]
 
@@ -149,6 +152,7 @@ def test_vertex_colors_interpolate_and_multiply_the_tint():
     assert t[3, 3, 0] > 200 and t[2, 52, 1:3].max() < 10 and t[52, 2, 1:3].max() < 10
 
 
+@pytest.mark.gpu
 def test_translucent_tint_fades_a_mesh():
     def draw(app):
         kiln.tint(255, 128)
@@ -157,6 +161,7 @@ def test_translucent_tint_fades_a_mesh():
     assert abs(int(render(draw)[10, 10, 0]) - 128) <= 2
 
 
+@pytest.mark.gpu
 def test_mesh_follows_the_transform():
     def draw(app):
         kiln.translate(32, 0)
@@ -167,6 +172,7 @@ def test_mesh_follows_the_transform():
     assert px[30, 40] == 255 and px[30, 20] == 0 and px[30, 62] == 255
 
 
+@pytest.mark.gpu
 def test_mesh_draw_order_with_circles_is_preserved():
     def draw(app):
         kiln.fill(255, 0, 0)
@@ -213,6 +219,7 @@ def textured_quad():
     )
 
 
+@pytest.mark.gpu
 def test_a_textured_mesh_samples_the_bound_texture_then_unbind_restores_plain():
     def draw(app):
         kiln.tint(255, 255, 0)
@@ -230,6 +237,7 @@ def test_a_textured_mesh_samples_the_bound_texture_then_unbind_restores_plain():
     assert px[62, 62, :3].tolist() == [255, 255, 0]  # the unbound mesh is plain yellow
 
 
+@pytest.mark.gpu
 def test_with_texture_and_with_image_bind_and_unbind(tmp_path):
     from PIL import Image as PILImage
 
@@ -252,6 +260,7 @@ def test_with_texture_and_with_image_bind_and_unbind(tmp_path):
     render(draw, setup)
 
 
+@pytest.mark.gpu
 def test_texture_uv_is_normalised_whatever_the_pool_image_size():
     # A 3x2 texture lives in a larger pooled image; uv 1 must still be its last column.
     pixels = np.zeros((2, 3, 4), np.uint8)
@@ -276,6 +285,7 @@ def test_texture_uv_is_normalised_whatever_the_pool_image_size():
     assert abs(px[20, 2, 0] - 10) <= 2
 
 
+@pytest.mark.gpu
 def test_textured_mesh_matches_image_draw_at_one_to_one(tmp_path):
     rng = np.random.default_rng(3)
     pixels = rng.integers(0, 256, (24, 32, 4), dtype=np.uint8)
@@ -346,6 +356,7 @@ def draw_bound_quad(u_max):
     return draw
 
 
+@pytest.mark.gpu
 def test_repeat_on_a_mesh_tiles_the_texture():
     px = render(draw_bound_quad(2), lambda a: quadrant_texture(a, "repeat"))
     assert [sample(px, x, y) for y in (8, 24, 40, 56) for x in (8, 24, 40, 56)] == [
@@ -356,6 +367,7 @@ def test_repeat_on_a_mesh_tiles_the_texture():
     ]  # fmt: skip
 
 
+@pytest.mark.gpu
 def test_mirrored_repeat_on_a_mesh_flips_the_second_tile():
     px = render(draw_bound_quad(2), lambda a: quadrant_texture(a, "mirrored_repeat"))
     assert [sample(px, x, y) for y in (8, 24, 40, 56) for x in (8, 24, 40, 56)] == [
@@ -366,6 +378,7 @@ def test_mirrored_repeat_on_a_mesh_flips_the_second_tile():
     ]  # fmt: skip
 
 
+@pytest.mark.gpu
 def test_a_mipmapped_texture_on_a_mesh_equals_the_plain_one():
     plain = render(draw_bound_quad(1), quadrant_texture).astype(int)
     mipped = render(draw_bound_quad(1), lambda a: quadrant_texture(a, mipmaps=True)).astype(int)
@@ -373,6 +386,7 @@ def test_a_mipmapped_texture_on_a_mesh_equals_the_plain_one():
     assert np.abs(plain - mipped).max() <= 1
 
 
+@pytest.mark.gpu
 def test_a_pooled_texture_on_a_mesh_does_not_bleed_past_its_edge():
     def setup(app):
         # Leave green in a pooled slot, then reuse it for a smaller red texture.
@@ -394,6 +408,7 @@ def test_a_pooled_texture_on_a_mesh_does_not_bleed_past_its_edge():
     assert px[..., 1].max() == 0 and px[..., 0].min() == 255
 
 
+@pytest.mark.gpu
 def test_a_sampler_change_between_two_mesh_draws_gives_both_halves_right():
     def draw(app):
         with app.texture:
@@ -412,6 +427,7 @@ def test_a_sampler_change_between_two_mesh_draws_gives_both_halves_right():
     ]  # fmt: skip
 
 
+@pytest.mark.gpu
 def test_a_binding_does_not_outlive_its_frame():
     seen = []
 
@@ -423,6 +439,7 @@ def test_a_binding_does_not_outlive_its_frame():
     assert seen == [None, None, None]
 
 
+@pytest.mark.gpu
 def test_nested_with_restores_the_outer_binding():
     def draw(app):
         with app.texture:
@@ -448,6 +465,7 @@ def test_nested_with_restores_the_outer_binding():
     render(draw, setup)
 
 
+@pytest.mark.gpu
 def test_releasing_the_bound_texture_clears_the_binding():
     def draw(app):
         with app.texture:
@@ -457,6 +475,7 @@ def test_releasing_the_bound_texture_clears_the_binding():
     render(draw, make_texture)
 
 
+@pytest.mark.gpu
 def test_with_exit_after_shutdown_does_not_mask_the_original_error():
     class BoomError(Exception):
         pass
@@ -480,6 +499,7 @@ def test_with_exit_after_shutdown_does_not_mask_the_original_error():
 # --- Lines and points ----------------------------------------------------------------
 
 
+@pytest.mark.gpu
 def test_lines_keep_a_constant_width_under_non_uniform_scale():
     def draw(app):
         kiln.stroke(width=4)
@@ -494,6 +514,7 @@ def test_lines_keep_a_constant_width_under_non_uniform_scale():
     assert (px[30, :] > 200).sum() == 4
 
 
+@pytest.mark.gpu
 def test_line_strip_and_loop_close_or_not():
     pts = [(10, 10), (50, 10), (50, 50), (10, 50)]
 
@@ -512,6 +533,7 @@ def test_line_strip_and_loop_close_or_not():
     assert s[10, 10] > 200  # mitred corner is filled
 
 
+@pytest.mark.gpu
 def test_points_are_anti_aliased_dots_as_wide_as_the_line_width():
     def draw(app):
         kiln.stroke(width=10)
@@ -525,6 +547,7 @@ def test_points_are_anti_aliased_dots_as_wide_as_the_line_width():
     assert px[32, 26] < 10 or px[32, 38] < 10
 
 
+@pytest.mark.gpu
 def test_wireframe_strokes_each_edge_once():
     def draw(app):
         kiln.stroke(width=2)
@@ -540,6 +563,7 @@ def test_wireframe_strokes_each_edge_once():
 # --- GPU lifetime and speed ---------------------------------------------------------
 
 
+@pytest.mark.gpu
 def test_pipeline_builds_stay_flat_over_300_frames():
     counts = []
 
@@ -559,6 +583,7 @@ def test_pipeline_builds_stay_flat_over_300_frames():
     assert counts[0] == counts[1]
 
 
+@pytest.mark.gpu
 @pytest.mark.perf
 def test_a_10k_triangle_mesh_draws_well_within_a_frame():
     n = 100

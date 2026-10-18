@@ -21,6 +21,7 @@ from kiln.sound._shared import (
     H_EV_WRITE,
     H_FRAMES,
     H_IN_CH,
+    H_NEXT_ROW,
     H_NOTES_ON,
     H_OUT_CH,
     H_RING_POS,
@@ -164,7 +165,7 @@ def _reset(collect: bool = True) -> None:
     block[LIM_OFF + LIM_C : LIM_OFF + LIM_W] = 0.0  # its settings, before LIM_C, are kept
     block[LIM_OFF + LIM_REDUCTION] = 1.0
     block[LIM_MEM_OFF:FN_OFF] = 0.0
-    block[H_FRAMES] = block[H_NOTES_ON] = block[H_RING_POS] = 0.0
+    block[H_FRAMES] = block[H_NOTES_ON] = block[H_RING_POS] = block[H_NEXT_ROW] = 0.0
     _shared.reclaim_samples()  # no voice reads a run now, and the clock restarted at 0
     block[RING_OFF:SCHED_OFF] = 0.0  # the analysis ring, then the control log
     block[H_CTRL_LOGN] = 0.0  # no stream runs, so nothing reads or writes the log

@@ -7,8 +7,6 @@ import pytest
 import kiln
 from kiln.testing import KeyPress, render_frames
 
-pytestmark = pytest.mark.gpu
-
 
 class Probe(kiln.App):
     def __init__(self, exit_at=None):
@@ -20,6 +18,7 @@ class Probe(kiln.App):
     def setup(self):
         self.frame_nums.append(("setup", kiln.clock.frame))
         self.info["size"] = (kiln.window.width, kiln.window.height, kiln.window.size)
+        self.info["pixel_size"] = kiln.window.pixel_size
 
     def update(self):
         self.frame_nums.append(("update", kiln.clock.frame))
@@ -34,6 +33,7 @@ class Probe(kiln.App):
         self.info["frames_at_exit"] = kiln.clock.frame
 
 
+@pytest.mark.gpu
 def test_frame_num_increments_per_frame():
     app = Probe()
     render_frames(app, frames=4)
@@ -45,12 +45,18 @@ def test_frame_num_increments_per_frame():
     assert app.info["frames_at_exit"] == 4
 
 
+@pytest.mark.gpu
 def test_window_size_functions():
     app = Probe()
     render_frames(app, size=(120, 80))
     assert app.info["size"] == (120, 80, (120, 80))
+    assert app.info["pixel_size"] == (120, 80)
+    retina = Probe()
+    render_frames(retina, size=(120, 80), pixel_ratio=2)
+    assert retina.info["size"][2] == (120, 80) and retina.info["pixel_size"] == (240, 160)
 
 
+@pytest.mark.gpu
 def test_exit_from_update_stops_early_and_calls_app_exit():
     app = Probe(exit_at=2)
     render_frames(app, frames=50)
@@ -66,6 +72,7 @@ def test_exit_outside_an_app_raises():
         _ = kiln.window.width
 
 
+@pytest.mark.gpu
 def test_elapsed_time_and_reset():
     seen = {}
 
@@ -84,6 +91,7 @@ def test_elapsed_time_and_reset():
     assert seen["after_reset"] < 0.5
 
 
+@pytest.mark.gpu
 def test_frame_rate_and_last_frame_time_are_measured():
     seen = []
 
@@ -102,6 +110,7 @@ def test_frame_rate_and_last_frame_time_are_measured():
     assert 0.001 < last < 0.5
 
 
+@pytest.mark.gpu
 def test_set_frame_rate_limits_the_loop():
     class Slow(kiln.App):
         def setup(self):
@@ -112,6 +121,7 @@ def test_set_frame_rate_limits_the_loop():
     assert time.perf_counter() - start >= 0.45
 
 
+@pytest.mark.gpu
 def test_frame_rate_limit_resets_after_the_window_closes():
     kiln.clock.target_fps = 10
     render_frames(kiln.App(), frames=1)
@@ -120,6 +130,7 @@ def test_frame_rate_limit_resets_after_the_window_closes():
     assert time.perf_counter() - start < 1.2
 
 
+@pytest.mark.gpu
 def test_window_setters_run_in_a_hidden_window():
     class Setters(kiln.App):
         def setup(self):
@@ -132,6 +143,7 @@ def test_window_setters_run_in_a_hidden_window():
     assert seen == [("hello", False)]
 
 
+@pytest.mark.gpu
 def test_frame_limiter_holds_the_mean_rate_without_drifting():
     stamps = []
 
@@ -147,6 +159,7 @@ def test_frame_limiter_holds_the_mean_rate_without_drifting():
     assert 51 < mean_fps < 69
 
 
+@pytest.mark.gpu
 def test_frame_rate_is_not_seeded_with_setup_time():
     rates = []
 
@@ -163,6 +176,7 @@ def test_frame_rate_is_not_seeded_with_setup_time():
     assert rates[-1] > 20
 
 
+@pytest.mark.gpu
 def test_escape_quits_can_be_set_before_the_window_exists():
     kiln.window.exit_on_escape = False
     try:
@@ -178,6 +192,7 @@ def test_escape_quits_can_be_set_before_the_window_exists():
         kiln.window.exit_on_escape = True
 
 
+@pytest.mark.gpu
 def test_app_mouse_is_seeded_from_the_cursor_before_setup():
     seen = {}
 

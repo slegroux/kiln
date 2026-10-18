@@ -91,6 +91,7 @@ def test_the_value_is_the_chosen_option():
     assert shape.value == "dashes"
 
 
+@pytest.mark.kiln_messages
 def test_bad_options_or_value_raise():
     seen = []
 

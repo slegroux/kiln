@@ -58,6 +58,8 @@ website:
             href: tutorials/pixels.qmd
           - text: "Video and webcam"
             href: tutorials/video.qmd
+          - text: "Ripples from the camera"
+            href: tutorials/ripple-pool.qmd
           - text: "Offscreen drawing"
             href: tutorials/offscreen.qmd
           - text: "Shaders"
@@ -90,6 +92,8 @@ website:
           - text: "Sound"
           - text: "Sound"
             href: tutorials/sound.qmd
+          - text: "Classic synths"
+            href: tutorials/classic-synths.qmd
           - text: "Plucks and sound effects"
             href: tutorials/sfx.qmd
           - text: "Drums"
@@ -100,6 +104,8 @@ website:
             href: tutorials/effects.qmd
           - text: "Audio-reactive visuals"
             href: tutorials/audio-reactive.qmd
+          - text: "MIDI"
+            href: tutorials/midi.qmd
           - text: "Making a track"
             href: tutorials/melodic-techno.qmd
           - text: "---"
@@ -329,6 +335,8 @@ quartodoc:
             - name: agents.Field
               package: kiln
             - name: agents.FlowField
+              package: kiln
+            - name: agents.Fluid
               package: kiln
             - name: agents.FieldEdge
               package: kiln
@@ -570,6 +578,7 @@ quartodoc:
             - save_screen
             - Video
             - Webcam
+            - Motion
     - title: Fbo
       desc: Drawing offscreen into an Fbo and reusing it as a texture.
       contents:
@@ -631,6 +640,7 @@ quartodoc:
             - SoundStream
             - Sequencer
             - sound.Hit
+            - sound.PRESETS
             - note_to_freq
     - title: Drums
       desc: Synthesised drums after the TR-808 and TR-909, one instrument per drum.
@@ -649,6 +659,19 @@ quartodoc:
             - Rimshot
             - Cowbell
             - Cymbal
+    - title: MIDI
+      desc: Keyboards, controllers and clock in and out, to play and shape a Synth.
+      contents:
+        - kind: page
+          path: midi
+          summary:
+            name: MIDI
+            desc: Keyboards, controllers and clock in and out, to play and shape a Synth.
+          contents:
+            - MidiInput
+            - MidiMessage
+            - MidiOutput
+            - MidiClock
     - title: Plucks and sound effects
       desc: A synth pluck and retro game sound effects (sfxr).
       contents:
