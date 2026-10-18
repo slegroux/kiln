@@ -59,6 +59,13 @@ def grey(a, scale=3):
     return Picture.fromarray(pixels).resize((a.shape[1] * scale, a.shape[0] * scale), Picture.Resampling.NEAREST)
 ```
 
+```{python}
+#| echo: false
+#| output: asis
+from _showcase import header
+header("ripple-pool")
+```
+
 A pool of water that ripples where you move in front of the camera. This is
 `examples/33_ripple_pool.py`, and the page builds it in four steps, each a piece of the
 example's own source:
