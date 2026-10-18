@@ -135,8 +135,11 @@ if (( tests )); then
   # changes them against main (or with --all). --full runs them with the rest of the slow tests.
   base=$(git merge-base "$sha" origin/main 2>/dev/null || print "$sha")
   if (( all )) || git diff --name-only "$base" "$sha" | grep -qE '^(src/kiln/agents/|tests/test_agents_class|pyproject.toml|uv.lock)'; then
-    (( full )) || step agents-slow uv run --no-sync pytest -q -m "slow and not gpu and not audio" \
-      tests/test_agents_class*.py
+    # On 3.13, as ci-agents-slow.yml ran them (the loop above ends on 3.11).
+    (( full )) || step agents-slow env UV_PYTHON=3.13 UV_PROJECT_ENVIRONMENT="$work/.venv-3.13" \
+      NUMBA_CACHE_DIR="${KILN_CI_LOGS:-$HOME/.cache/kiln-ci}/numba-3.13" \
+      uv run --no-sync pytest -q -m "slow and not gpu and not audio" -n "$workers" \
+      --dist loadfile tests/test_agents_class*.py
   else
     print "skip  agents-slow (no agent changes against main; --all runs it)"
   fi
