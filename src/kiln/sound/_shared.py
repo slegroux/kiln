@@ -420,6 +420,7 @@ BUS_W = 4
 B_USED = 0
 B_GEN = 1
 B_PAN = 2
+B_SIDE = 3  # 1 when a voice added to the side bus this chunk (unison spread)
 # The master limiter: settings written by Python, then the audio thread's state.
 LIM_W = 16
 LIM_CEILING = 0  # dBFS
@@ -514,7 +515,8 @@ CHAIN_OFF = FXS_OFF + FX_SLOTS * FXS_W
 CHAIN_COPY_OFF = CHAIN_OFF + CHAIN_ROWS * CHAIN_W  # [CHAIN_SLOTS]: the kernel's copy of a chain
 BUS_OFF = CHAIN_COPY_OFF + CHAIN_SLOTS
 BUSES_OFF = BUS_OFF + CHAIN_ROWS * BUS_W  # MAX_INSTR mono instrument buses
-WORK_L = BUSES_OFF + MAX_INSTR * MAX_FRAMES
+SIDES_OFF = BUSES_OFF + MAX_INSTR * MAX_FRAMES  # their side (L - R) / 2, for spread voices
+WORK_L = SIDES_OFF + MAX_INSTR * MAX_FRAMES
 WORK_R = WORK_L + MAX_FRAMES
 MASTER_L = WORK_R + MAX_FRAMES
 MASTER_R = MASTER_L + MAX_FRAMES
@@ -631,6 +633,13 @@ A_FILTER_ENV_TO_OSC1 = 49  # the filter envelope to osc1's pitch, semitones at i
 A_FILTER_ENV_TO_PWM = 50  # the filter envelope to osc1's pulse width, at its peak
 A_OSC3_TO_PITCH = 51  # osc3's wave to osc1's and osc2's pitch, semitones at full swing
 A_OSC3_TO_CUTOFF = 52  # osc3's wave to the cutoff, octaves at full swing
+# Unison and tolerances (_kernel._note_on expands a note into its unison copies).
+A_UNISON = 53  # copies of each note, 1 to UNISON_MAX (heavy patches: UNISON_HEAVY_MAX)
+A_UNISON_DETUNE = 54  # cents from the lowest copy to the highest
+A_UNISON_SPREAD = 55  # stereo spread of the copies, 0 to 1
+A_TOLERANCE = 56  # voice-to-voice variation, 0 to 1, drawn at each note's start
+UNISON_MAX = 8
+UNISON_HEAVY_MAX = 4  # with osc3, sync or cross-modulation on
 
 # The analog kind's pitch bend, semitones (glided): Synth.play writes it from a MIDI input's
 # pitch-bend messages. Not a Synth attribute; a new Synth starts at 0. It sits past every

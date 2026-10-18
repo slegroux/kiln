@@ -931,3 +931,281 @@ def test_everything_at_once_stays_finite_and_audible():
     del s
     _reset(collect=True)
     assert np.isfinite(x).all() and np.abs(x).max() > 1e-3
+
+
+# --- Unison and tolerances ----------------------------------------------------------------
+
+
+def _voices(synth) -> np.ndarray:
+    """The rows of ``synth``'s active voices in the shared block (a view per row)."""
+    from kiln.sound import _shared
+
+    rows = _shared.block[_shared.VOICE_OFF : _shared.PARAM_OFF].reshape(-1, _shared.VOICE_W)
+    mine = (rows[:, _shared.V_ACTIVE] != 0.0) & (rows[:, _shared.V_GEN] == synth._gen)
+    return rows[mine]
+
+
+def _sounding_notes(synth) -> dict:
+    """Note id -> how many of its copies sound (active, not fading)."""
+    from kiln.sound import _kernel, _shared
+
+    rows = _voices(synth)
+    rows = rows[rows[:, _shared.V_STATE + _kernel.S_FADE] == 0.0]
+    ids, counts = np.unique(rows[:, _shared.V_NOTE], return_counts=True)
+    return dict(zip(ids.tolist(), counts.tolist(), strict=True))
+
+
+def _peaks(x: np.ndarray, count: int) -> np.ndarray:
+    """The ``count`` strongest spectral peaks of ``x``, Hz, ascending (parabolic, Hann)."""
+    power = np.abs(np.fft.rfft(x * np.hanning(len(x)))) ** 2
+    is_peak = (power[1:-1] > power[:-2]) & (power[1:-1] >= power[2:])
+    idx = np.nonzero(is_peak)[0] + 1
+    idx = idx[np.argsort(power[idx])[-count:]]
+    hz = []
+    for i in idx:
+        a, b, c = np.log(power[i - 1 : i + 2] + 1e-300)
+        hz.append((i + 0.5 * (a - c) / (a - 2 * b + c)) * SR / len(x))
+    return np.sort(np.array(hz))
+
+
+@pytest.fixture
+def uni(bare):
+    bare.detune, bare.unison_spread = 0.0, 0.0
+    return bare
+
+
+def test_unison_starts_n_copies_and_note_off_releases_them_all(uni):
+    uni.unison = 4
+    uni.note_on(220.0)
+    render(0.05)
+    rows = _voices(uni)
+    from kiln.sound import _shared
+
+    assert len(rows) == 4 and len(np.unique(rows[:, _shared.V_NOTE])) == 1
+    assert (rows[:, _shared.V_GATE] > 0.0).all()
+    uni.note_off(220.0)
+    render(0.02)
+    assert (_voices(uni)[:, _shared.V_GATE] == 0.0).all()
+    render(0.2)
+    assert len(_voices(uni)) == 0
+
+
+@pytest.mark.parametrize("copies", [2, 3, 5])
+def test_unison_copies_sit_at_their_detunes(uni, copies):
+    uni.unison, uni.unison_detune = copies, 60.0
+    uni.note_on(440.0)
+    render(0.1)
+    x = render(1.0)[:, 0].astype(np.float64)
+    uni.note_off()
+    render(0.05)
+    cents = np.linspace(-30.0, 30.0, copies)
+    expected = 440.0 * 2.0 ** (cents / 1200.0)
+    measured = _peaks(x, copies)
+    print(f"\n  {copies} copies: {np.round(measured, 3)} Hz, expected {np.round(expected, 3)}")
+    assert measured == pytest.approx(expected, abs=0.05)
+
+
+def test_unison_spread_pans_the_copies_apart(uni):
+    uni.unison, uni.unison_detune, uni.unison_spread = 2, 100.0, 1.0
+    uni.note_on(440.0)
+    render(0.1)
+    x = render(1.0).astype(np.float64)
+    uni.note_off()
+    render(0.05)
+    low, high = 440.0 * 2.0 ** (-50 / 1200), 440.0 * 2.0 ** (50 / 1200)
+    spectra = [np.abs(np.fft.rfft(x[:, ch] * np.hanning(len(x)))) for ch in (0, 1)]
+
+    def level(ch, hz):
+        i = int(round(hz * len(x) / SR))
+        return float(np.sqrt((spectra[ch][i - 4 : i + 5] ** 2).sum()))  # no scalloping
+
+    left_of_low = 20 * np.log10(level(1, low) / level(0, low))  # right against left
+    right_of_high = 20 * np.log10(level(0, high) / level(1, high))
+    print(
+        f"\n  low copy in the right {left_of_low:.1f} dB, high in the left {right_of_high:.1f} dB"
+    )
+    assert left_of_low < -40.0 and right_of_high < -40.0
+    # Equal power: each copy is as loud on its side as the pair is in the middle.
+    assert level(0, low) == pytest.approx(level(1, high), rel=0.05)
+
+
+def test_unison_spread_at_0_is_the_mono_mix():
+    _reset(collect=True)
+    s = kiln.Synth()
+    s.unison, s.unison_spread = 3, 0.0
+    s.note_on(220.0)
+    x = render(0.3)
+    s.note_off()
+    del s
+    _reset(collect=True)
+    assert np.array_equal(x[:, 0], x[:, 1]) and np.abs(x).max() > 1e-3
+
+
+def test_polyphony_steals_whole_unison_groups(uni):
+    from kiln.sound import _shared
+
+    uni.unison, uni.polyphony = 4, 2
+    for f in (200.0, 300.0, 400.0):
+        uni.note_on(f)
+        render(0.02)
+    rows = _voices(uni)
+    held = rows[rows[:, _shared.V_GATE] > 0.0]
+    assert sorted(set(held[:, _shared.V_FREQ].tolist())) == [300.0, 400.0]
+    assert len(held) == 8
+    released = rows[rows[:, _shared.V_GATE] == 0.0]
+    assert set(released[:, _shared.V_FREQ].tolist()) <= {200.0}
+    assert len(released) in (0, 4)
+
+
+def test_the_per_instrument_budget_fades_whole_groups(uni):
+    uni.unison, uni.polyphony = 8, 4
+    for f in (200.0, 250.0, 300.0):
+        uni.note_on(f)
+        render(0.02)
+    notes = _sounding_notes(uni)
+    print(f"\n  sounding copies per note: {sorted(notes.values())}")
+    assert sorted(notes.values()) == [8, 8]  # 16 voices: the oldest group faded whole
+
+
+def test_the_global_budget_fades_whole_groups():
+    from kiln.sound import _shared
+
+    _reset(collect=True)
+    pads = []
+    for i in range(2):
+        pad = kiln.Synth(polyphony=16)
+        pad.volume = 0.0
+        for k in range(10):
+            pad.note_on(200.0 + 10 * (k + 20 * i))
+        pads.append(pad)
+    render(0.02)
+    lead = kiln.Synth(polyphony=4)
+    lead.volume, lead.unison = 0.0, 4
+    for f in (300.0, 400.0):
+        lead.note_on(f)
+        render(0.02)
+    render(0.02)
+    notes = _sounding_notes(lead)
+    from kiln.sound._kernel import _sounding_cost
+
+    total = _sounding_cost(_shared.block)
+    print(f"\n  lead copies per note {sorted(notes.values())}, budget {total:.2f}")
+    assert set(notes.values()) <= {4}
+    assert total < _shared.SOUNDING_MAX + 1.0
+    for s in pads + [lead]:
+        s.note_off()
+    render(0.3)
+    del pads, lead
+    _reset(collect=True)
+
+
+def test_a_heavy_patch_caps_unison_at_4_and_costs_more(uni):
+    from kiln.sound import _kernel, _shared
+
+    p = _shared.PARAM_OFF + uni._slot * _shared.PARAM_W
+    assert _kernel._analog_weight(_shared.block, p) == 1.0
+    uni.unison = 8
+    uni.sync = True
+    assert uni.unison == 8  # kept as asked
+    uni.note_on(220.0)
+    render(0.02)
+    assert len(_voices(uni)) == 4
+    assert _kernel._analog_weight(_shared.block, p) == pytest.approx(1.15)
+    uni.osc2_to_osc1 = 7.0
+    assert _kernel._analog_weight(_shared.block, p) == pytest.approx(1.35)
+    uni.osc2_to_pwm, uni.filter_env_to_pwm = 0.2, 0.2
+    assert _kernel._analog_weight(_shared.block, p) == pytest.approx(1.65)
+    uni.osc3_level = 0.5
+    assert _kernel._analog_weight(_shared.block, p) == pytest.approx(1.8)
+    uni.note_off()
+    render(0.05)
+
+
+def test_mono_legato_moves_every_copy(uni):
+    from kiln.sound import _shared
+
+    uni.polyphony, uni.unison, uni.unison_detune = 1, 3, 40.0
+    uni.note_on(220.0)
+    render(0.05)
+    first = _voices(uni)[:, _shared.V_NOTE]
+    uni.note_on(330.0)  # legato
+    render(0.3)
+    rows = _voices(uni)
+    assert len(rows) == 3
+    assert (rows[:, _shared.V_FREQ] == 330.0).all()
+    assert len(np.unique(rows[:, _shared.V_NOTE])) == 1 and rows[0, _shared.V_NOTE] != first[0]
+    x = render(1.0)[:, 0].astype(np.float64)
+    expected = 330.0 * 2.0 ** (np.array([-20.0, 0.0, 20.0]) / 1200.0)
+    assert _peaks(x, 3) == pytest.approx(expected, abs=0.05)
+    uni.note_off()
+    render(0.02)
+    assert (_voices(uni)[:, _shared.V_GATE] == 0.0).all()
+    render(0.1)
+
+
+def _tolerance_render(tolerance: float) -> np.ndarray:
+    _reset(collect=True)
+    s = kiln.Synth()
+    s.tolerance = tolerance
+    for f in (110.0, 165.0, 220.0):
+        s.note_on(f)
+    x = render(0.3)
+    s.note_off()
+    x = np.concatenate([x, render(0.1)])
+    del s
+    _reset(collect=True)
+    return x
+
+
+def test_tolerance_is_seeded_and_bounded():
+    from kiln.sound import _kernel, _shared
+
+    a = _tolerance_render(1.0)
+    assert np.array_equal(a, _tolerance_render(1.0))  # the same on every run
+    assert not np.array_equal(a, _tolerance_render(0.0))
+    # Every row's offsets lie within the documented reach, and rows differ.
+    offsets = np.array([[_kernel._card(k, i) for i in range(3)] for k in range(_shared.MAX_VOICES)])
+    assert np.abs(offsets).max() <= 1.0 and offsets.std(axis=0).min() > 0.4
+    _reset(collect=True)
+    s = kiln.Synth()
+    s.tolerance = 0.5
+    s.note_on(220.0)
+    s.note_on(330.0)
+    render(0.02)
+    tol = _voices(s)[:, _shared.V_STATE + _kernel.S_TOL : _shared.V_STATE + _kernel.S_TOL + 3]
+    limits = 0.5 * np.array([_kernel.TOL_CENTS / 1200, _kernel.TOL_CUTOFF_OCT, _kernel.TOL_ENV_OCT])
+    assert (np.abs(tol) <= limits).all() and not np.array_equal(tol[0], tol[1])
+    s.note_off()
+    render(0.3)
+    del s
+    _reset(collect=True)
+
+
+def test_tolerance_moves_the_pitch_by_its_cents(bare):
+    from kiln.sound import _kernel, _shared
+
+    bare.tolerance = 1.0
+    bare.note_on(440.0)
+    render(0.02)
+    row = _voices(bare)[0]
+    cents = row[_shared.V_STATE + _kernel.S_TOL] * 1200.0
+    x = render(1.0)[:, 0].astype(np.float64)
+    hz = _peak_hz(x)
+    print(f"\n  tolerance pitch {cents:+.2f} cents, measured {1200 * math.log2(hz / 440):+.2f}")
+    assert hz == pytest.approx(440.0 * 2.0 ** (cents / 1200.0), abs=0.02)
+    bare.note_off()
+    render(0.05)
+
+
+def test_unison_validation_and_defaults():
+    s = kiln.Synth()
+    assert (s.unison, s.unison_detune, s.unison_spread, s.tolerance) == (1, 20.0, 0.5, 0.0)
+    s.unison = 12
+    assert s.unison == 8
+    s.unison = 0
+    assert s.unison == 1
+    for bad in (2.5, True, float("nan")):
+        with pytest.raises(ValueError):
+            s.unison = bad
+    s.unison_detune, s.unison_spread, s.tolerance = 500.0, -1.0, 3.0
+    assert (s.unison_detune, s.unison_spread, s.tolerance) == (100.0, 0.0, 1.0)

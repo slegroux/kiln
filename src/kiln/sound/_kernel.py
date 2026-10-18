@@ -16,7 +16,8 @@ Per buffer it:
    (``_bank``), keeps the sounding voices within budget (``_budget`` and
    ``_note_on``: ``SOUNDING_PER_INSTRUMENT`` each, ``SOUNDING_MAX`` analog voices'
    worth in all; the quietest released voice, else the oldest held one, fades out, and new
-   voices past ``SOUNDING_MAX + ADMIT_SLACK`` wait a buffer), then runs every
+   voices past ``SOUNDING_MAX + ADMIT_SLACK`` wait a buffer; an analog voice weighs
+   ``_analog_weight``, and a unison note's copies start and fade as one), then runs every
    active voice by its ``kind`` into scratch and adds it to its instrument's bus
    (NaN to 0);
 4. pans each instrument bus to stereo, runs its effects (``synth.fx``), sums the
@@ -312,12 +313,17 @@ from kiln.sound._shared import (
     A_SUB_LEVEL,
     A_SUSTAIN,
     A_SYNC,
+    A_TOLERANCE,
+    A_UNISON,
+    A_UNISON_DETUNE,
+    A_UNISON_SPREAD,
     AG_FADING,
     AG_PRIV,
     AG_ROWS,
     AGE_STEP,
     B_GEN,
     B_PAN,
+    B_SIDE,
     B_USED,
     BANK_COPY_OFF,
     BANK_HALF,
@@ -423,6 +429,7 @@ from kiln.sound._shared import (
     SCHED_W,
     SCRATCH_OFF,
     SCRATCH_R_OFF,
+    SIDES_OFF,
     SM_LOOP,
     SM_OFFSET,
     SM_PAIR,
@@ -441,6 +448,8 @@ from kiln.sound._shared import (
     SV_RATE,
     SV_RELEASE,
     SV_SPEED,
+    UNISON_HEAVY_MAX,
+    UNISON_MAX,
     V_ACTIVE,
     V_AGE,
     V_FREQ,
@@ -510,6 +519,11 @@ S_DET3 = 98  # and detune (outside SMOOTHED, so the slots before keep their plac
 S_MOD = 99  # the modulation depths, glided (7 slots, in MODS order)
 S_SYNC = 106  # hard sync: osc1's two delayed samples and two corrections to come
 S_SYNC_ON = 110  # 1 if the voice's last chunk was synced
+S_UNI_N = 111  # the voice's unison group: its size (0 or 1: alone),
+S_UNI_IDX = 112  # its copy number (0 leads the group),
+S_UNI_POS = 113  # and its place in it, -1 to 1 (its share of the detune and the spread)
+S_PAN = 114  # its glided stereo position (unison_spread * S_UNI_POS)
+S_TOL = 115  # tolerance offsets: pitch (octaves), cutoff (octaves), envelope times (log2)
 S_BEND = 119  # the glided pitch bend, semitones (past every classic-synth slot)
 S_END = 120
 FILTER_SLOTS = 6
@@ -604,6 +618,18 @@ assert V_STATE + SV_LEN <= V_NOTE, (V_STATE, SV_LEN, V_NOTE)
 # M3 Pro, 16 looping stereo plays): 5.3 us a 256-frame buffer at speed 1, 8.4 us at 1.3
 # (interpolating), against 83 us for an analog voice. Rounded up.
 SAMPLE_COST = 0.1
+# What an analog voice's patch adds to its cost against the budget (1.0 plain), from
+# µs per voice per 256-frame buffer measured offline (2026-10-18, M3 Pro, load 5 to 6,
+# min of 12 rounds): plain 84.5, osc3 on 94.1 (1.11), sync 94.2 (1.12), sync with
+# cross-mod 111.4 (1.32), a full Poly-Mod patch 139.9 (1.66). Rounded up.
+W_OSC3 = 0.15  # osc3 sounding or modulating
+W_MODDED = 0.15  # the modulated 8x loop: sync, or any audio-rate route
+W_FM = 0.2  # exponential FM: osc2_to_osc1, osc3_to_pitch
+W_ROUTES = 0.3  # pulse-width and cutoff routes (per-sample widths, a cutoff per 4x sample)
+# Tolerance at 1: each voice row's fixed offsets reach these (uniform, either way).
+TOL_CENTS = 10.0
+TOL_CUTOFF_OCT = 0.25
+TOL_ENV_OCT = 0.32  # envelope times x0.8 to x1.25
 SAMPLE_SPEED_MIN = 1.0 / 16.0  # four octaves down,
 SAMPLE_SPEED_MAX = 16.0  # and four up
 HALF_POWER = 1.0 / math.sqrt(2.0)  # a stereo file's channel before its hard-panned bus
@@ -710,6 +736,15 @@ def _rhythm_wave(wave, phase, edge):
 
 
 @njit(**_JIT)
+def _offset_log2(block, v, c):
+    """Voice ``v``'s pitch offset, octaves: its unison copy's share of ``unison_detune``
+    (live) plus its tolerance (drawn at its start). 0.0 for a voice alone."""
+    s = v + V_STATE
+    det = block[s + S_UNI_POS] * 0.5 * block[c + A_UNISON_DETUNE] / 1200.0
+    return det + block[s + S_TOL]
+
+
+@njit(**_JIT)
 def _render_analog(block, v, n, sr, k_glide, t0):
     p = PARAM_OFF + int(block[v + V_INSTR]) * PARAM_W
     c = p + P_CTRL
@@ -720,7 +755,9 @@ def _render_analog(block, v, n, sr, k_glide, t0):
     osc_max = 0.45 * sr  # oscillators stop below Nyquist: nothing ultrasonic to beat
     gate = block[v + V_GATE]
     t_vel = block[v + V_VELOCITY]
-    t_logf = math.log2(max(block[v + V_FREQ], 1e-3))
+    # Unison copies and tolerances: offsets of 0 (a voice alone, tolerance 0) add nothing.
+    t_logf = math.log2(max(block[v + V_FREQ], 1e-3)) + _offset_log2(block, v, c)
+    tol_cut = block[s + S_TOL + 1]
     wave1 = int(block[c + A_OSC1_WAVE])
     wave2 = int(block[c + A_OSC2_WAVE])
     wave3 = int(block[c + A_OSC3_WAVE])
@@ -742,12 +779,13 @@ def _render_analog(block, v, n, sr, k_glide, t0):
     if block[s + S_COEF_CALL] != block[H_CALLS]:
         block[s + S_COEF_CALL] = block[H_CALLS]
         block[cf] = env.glide_coef(max(glide_s, GLIDE_S), sr)
-        block[cf + 1] = env.rc_coef(block[c + A_ATTACK], sr, env.ATTACK_RATIO)
-        block[cf + 2] = env.rc_coef(block[c + A_DECAY], sr, env.DECAY_RATIO)
-        block[cf + 3] = env.rc_coef(block[c + A_RELEASE], sr, env.RELEASE_RATIO)
-        block[cf + 4] = env.rc_coef(block[c + A_FILTER_ATTACK], sr, env.ATTACK_RATIO)
-        block[cf + 5] = env.rc_coef(block[c + A_FILTER_DECAY], sr, env.DECAY_RATIO)
-        block[cf + 6] = env.rc_coef(block[c + A_FILTER_RELEASE], sr, env.RELEASE_RATIO)
+        et = 2.0 ** block[s + S_TOL + 2]  # the tolerance's envelope times (1.0: exact)
+        block[cf + 1] = env.rc_coef(block[c + A_ATTACK] * et, sr, env.ATTACK_RATIO)
+        block[cf + 2] = env.rc_coef(block[c + A_DECAY] * et, sr, env.DECAY_RATIO)
+        block[cf + 3] = env.rc_coef(block[c + A_RELEASE] * et, sr, env.RELEASE_RATIO)
+        block[cf + 4] = env.rc_coef(block[c + A_FILTER_ATTACK] * et, sr, env.ATTACK_RATIO)
+        block[cf + 5] = env.rc_coef(block[c + A_FILTER_DECAY] * et, sr, env.DECAY_RATIO)
+        block[cf + 6] = env.rc_coef(block[c + A_FILTER_RELEASE] * et, sr, env.RELEASE_RATIO)
         drift_a, drift_scale = osc.drift_coefs(sr)
         block[cf + 7] = drift_a
         block[cf + 8] = drift_scale
@@ -969,7 +1007,7 @@ def _render_analog(block, v, n, sr, k_glide, t0):
         dts = 0.5 * dt1
         width = min(max(pw + lw * mod, 0.02), 0.98)
         step = (width - width0) / OVERSAMPLE  # ramp the width across the sub-samples
-        fc = cut + r_cut + fea * fenv + lc * mod + kt * (pitch - LOG2_C4)
+        fc = cut + r_cut + fea * fenv + lc * mod + kt * (pitch - LOG2_C4) + tol_cut
         g = 0.0
         if not cmod:  # with cutoff modulation the loop works it out per 4x sample
             g = flt.prewarp(2.0 ** min(max(fc, 3.3), cut_max), sr4)
@@ -1479,6 +1517,115 @@ def _kind_cost(kind):
 
 
 @njit(**_JIT)
+def _analog_weight(block, p):
+    """What one analog voice of the instrument at param row ``p`` costs, in plain voices."""
+    c = p + P_CTRL
+    osc3 = (
+        block[c + A_OSC3_LEVEL] != 0.0
+        or block[c + A_OSC3_TO_PITCH] != 0.0
+        or block[c + A_OSC3_TO_CUTOFF] != 0.0
+    )
+    fm = block[c + A_OSC2_TO_OSC1] != 0.0 or block[c + A_OSC3_TO_PITCH] != 0.0
+    routes = (
+        block[c + A_OSC2_TO_PWM] != 0.0
+        or block[c + A_OSC2_TO_CUTOFF] != 0.0
+        or block[c + A_FILTER_ENV_TO_PWM] != 0.0
+        or block[c + A_OSC3_TO_CUTOFF] != 0.0
+    )
+    w = 1.0
+    if osc3:
+        w += W_OSC3
+    if block[c + A_SYNC] > 0.5 or fm or routes:
+        w += W_MODDED
+    if fm:
+        w += W_FM
+    if routes:
+        w += W_ROUTES
+    return w
+
+
+@njit(**_JIT)
+def _unison(block, p):
+    """The copies a new note of the analog instrument at ``p`` plays: ``unison``, 1 to
+    ``UNISON_MAX``, and at most ``UNISON_HEAVY_MAX`` with osc3, sync or cross-mod on."""
+    c = p + P_CTRL
+    n = min(max(int(block[c + A_UNISON]), 1), UNISON_MAX)
+    heavy = (
+        block[c + A_OSC3_LEVEL] != 0.0
+        or block[c + A_OSC3_TO_PITCH] != 0.0
+        or block[c + A_OSC3_TO_CUTOFF] != 0.0
+        or block[c + A_SYNC] > 0.5
+        or block[c + A_OSC2_TO_OSC1] != 0.0
+    )
+    return min(n, UNISON_HEAVY_MAX) if heavy else n
+
+
+@njit(**_JIT)
+def _card(k, i):
+    """Voice row ``k``'s fixed random number ``i``, -1 to 1 (an integer hash: the same on
+    every run and machine), as a polysynth's voice card has its own tolerances."""
+    h = (k * 747796405 + i * 289133645 + 12345) & 0xFFFFFFFF
+    h ^= h >> 16
+    h = (h * 0x45D9F3B) & 0xFFFFFFFF
+    h ^= h >> 16
+    h = (h * 0x45D9F3B) & 0xFFFFFFFF
+    h ^= h >> 16
+    return h / 2147483647.5 - 1.0
+
+
+@njit(**_JIT)
+def _grouped(block, v):
+    """True if voice ``v`` is one copy of a unison group (an analog voice of 2 or more)."""
+    return int(block[v + V_KIND]) == KIND_ANALOG and block[v + V_STATE + S_UNI_N] > 1.0
+
+
+@njit(**_JIT)
+def _leads(block, v):
+    """True if voice ``v`` stands for its note: a voice alone, or its group's copy 0."""
+    return int(block[v + V_KIND]) != KIND_ANALOG or block[v + V_STATE + S_UNI_IDX] == 0.0
+
+
+@njit(**_JIT)
+def _same_note(block, v, u):
+    """True if active voice ``u`` plays the same note as ``v`` (its unison group)."""
+    return (
+        block[u + V_ACTIVE] != 0.0
+        and block[u + V_INSTR] == block[v + V_INSTR]
+        and block[u + V_GEN] == block[v + V_GEN]
+        and block[u + V_NOTE] == block[v + V_NOTE]
+    )
+
+
+@njit(**_JIT)
+def _fade_note(block, v):
+    """Fades voice ``v`` out, with every copy of its unison group; returns the cost freed."""
+    if not _grouped(block, v):
+        cost = _cost(block, v)
+        _fade(block, v)
+        return cost
+    freed = 0.0
+    note = v
+    for k in range(MAX_VOICES):
+        u = VOICE_OFF + k * VOICE_W
+        if _same_note(block, note, u) and not _fading(block, u):
+            freed += _cost(block, u)
+            _fade(block, u)
+    return freed
+
+
+@njit(**_JIT)
+def _release_note(block, v):
+    """Releases voice ``v`` with every copy of its unison group."""
+    if not _grouped(block, v):
+        block[v + V_GATE] = 0.0
+        return
+    for k in range(MAX_VOICES):
+        u = VOICE_OFF + k * VOICE_W
+        if _same_note(block, v, u):
+            block[u + V_GATE] = 0.0
+
+
+@njit(**_JIT)
 def _cost(block, v):
     """What voice ``v`` costs against the budget now, in analog voices.
 
@@ -1491,6 +1638,8 @@ def _cost(block, v):
             p = PARAM_OFF + int(block[v + V_INSTR]) * PARAM_W + P_CTRL
             return min(max(block[p + BANK_ROWS], 0.0), BANK_MAX) * BANK_ROW_COST
         return block[v + V_STATE + AG_ROWS] * BANK_ROW_COST
+    if kind == KIND_ANALOG:
+        return _analog_weight(block, PARAM_OFF + int(block[v + V_INSTR]) * PARAM_W)
     return _kind_cost(kind)
 
 
@@ -1567,8 +1716,7 @@ def _budget(block):
         v = _victim(block, -1, total - SOUNDING_MAX - 1.0)
         if v < 0:
             break  # only fresh voices are over: they become victims next buffer
-        total -= _cost(block, v)
-        _fade(block, v)
+        total -= _fade_note(block, v)  # a unison group fades whole
 
 
 @njit(**_JIT)
@@ -1612,6 +1760,7 @@ def _held(block, slot, gen, newest):
             and block[v + V_GATE] > 0.0
             and int(block[v + V_INSTR]) == slot
             and block[v + V_GEN] == gen
+            and _leads(block, v)  # a unison group is one note
         ):
             count += 1
             age = block[v + V_AGE]
@@ -1718,54 +1867,81 @@ def _note_on(block, slot, p, freq, velocity, started, note):
     age = -started * AGE_STEP
     kind = int(block[p + P_KIND])
     drum = _one_shot(kind)  # drums and sfx: one-shots that never wait
+    copies = 1  # unison: the analog voices this note starts, one group, budgeted whole
+    cost = _kind_cost(kind)  # what the note costs
+    if kind == KIND_ANALOG:
+        copies = _unison(block, p)
+        cost = copies * _analog_weight(block, p)
     # 1. Check: one pass, changing nothing.
     total = 0.0  # cost of the voices sounding and not fading, fresh ones included
-    own = 0  # this instrument's voices sounding and not fading
-    own_ready = 0  # ... of which have sounded
-    held = 0  # this instrument's held notes
+    own = 0.0  # cost of this instrument's voices sounding and not fading (a voice each,
+    # for kinds other than analog)
+    own_ready = 0.0  # ... of those that have sounded
+    held = 0  # this instrument's held notes (a unison group is one)
     held_ready = 0  # ... of which have sounded
     newest = -1  # its newest held note
+    rows = 0  # rows a new voice can take: idle, or reusable (not fresh)
     for k in range(MAX_VOICES):
         v = VOICE_OFF + k * VOICE_W
+        if block[v + V_ACTIVE] == 0.0 or not _fresh(block, v):
+            rows += 1
         if block[v + V_ACTIVE] == 0.0 or _fading(block, v):
             continue
-        total += _cost(block, v)
+        c = _cost(block, v)
+        total += c
         if int(block[v + V_INSTR]) != slot:
             continue
-        own += 1
+        mine = c if kind == KIND_ANALOG else 1.0  # other kinds: a voice each, as before
+        own += mine
         ready = not _fresh(block, v)
         if ready:
-            own_ready += 1
+            own_ready += mine
         if block[v + V_GATE] > 0.0 and block[v + V_GEN] == gen:
-            held += 1
-            if ready:
-                held_ready += 1
+            if _leads(block, v):
+                held += 1
+                if ready:
+                    held_ready += 1
             if newest < 0 or block[v + V_AGE] < block[newest + V_AGE]:
                 newest = v
     steal = 0
-    make_room = False
+    need = 0.0  # cost to fade from this instrument to fit SOUNDING_PER_INSTRUMENT
     if not drum:
         if poly == 1 and newest >= 0 and kind == KIND_ANALOG:  # legato: retune the held note
             if _fresh(block, newest):
                 return False
-            block[newest + V_FREQ] = freq
-            block[newest + V_AGE] = age
-            block[newest + V_NOTE] = note
+            old = block[newest + V_NOTE]
+            for k in range(MAX_VOICES):  # every copy of its unison group
+                u = VOICE_OFF + k * VOICE_W
+                if (
+                    block[u + V_ACTIVE] != 0.0
+                    and block[u + V_GATE] > 0.0
+                    and int(block[u + V_INSTR]) == slot
+                    and block[u + V_GEN] == gen
+                    and block[u + V_NOTE] == old
+                ):
+                    block[u + V_FREQ] = freq
+                    block[u + V_AGE] = age
+                    block[u + V_NOTE] = note
             block[H_NOTES_ON] += 1.0
             return True
         keep = poly - 1  # held notes that may stay beside this one
         steal = max(held - keep, 0)
         if held_ready < steal:
             return False  # a note to release has not sounded yet
-        make_room = own >= SOUNDING_PER_INSTRUMENT
-        if make_room and own_ready == 0:
-            return False  # all of its voices are fresh
-        freed = _kind_cost(kind) if make_room else 0.0
-        if total - freed + _kind_cost(kind) > SOUNDING_MAX + ADMIT_SLACK:
+        need = own + (cost if kind == KIND_ANALOG else 1.0) - SOUNDING_PER_INSTRUMENT
+        if need > 1e-9 and own_ready < need - 1e-9:
+            return False  # not enough of its voices have sounded to make room
+        freed = max(need, 0.0)
+        # A note waits while a burst has the voices past the admission limit. One that only
+        # a whole unison group passes is let in while the budget holds (_budget then makes
+        # room), so a large group is never starved.
+        if (
+            total - freed + cost > SOUNDING_MAX + ADMIT_SLACK
+            and total - freed >= SOUNDING_MAX + 1.0
+        ):
             block[H_ADMIT_WAITS] += 1.0
             return False
-    v = _free_voice(block)
-    if v < 0:
+    if rows < copies:
         return False  # the whole table is fresh notes
     # 2. Act.
     if drum:
@@ -1773,24 +1949,54 @@ def _note_on(block, slot, p, freq, velocity, started, note):
     else:
         for _ in range(steal):
             count, oldest = _held(block, slot, gen, False)
-            block[oldest + V_GATE] = 0.0
+            _release_note(block, oldest)
             block[H_STEALS] += 1.0
-        if make_room:
+        freed = 0.0
+        while freed < need - 1e-9:
             victim = _victim(block, slot, 0.0)
-            if victim >= 0:
-                _fade(block, victim)
-    block[v + V_KIND] = block[p + P_KIND]
-    block[v + V_ACTIVE] = 1.0
-    block[v + V_INSTR] = slot
-    block[v + V_GEN] = gen
-    block[v + V_FREQ] = freq
-    block[v + V_VELOCITY] = velocity
-    block[v + V_GATE] = 0.0 if drum else 1.0  # a one-shot: nothing to release
-    block[v + V_AGE] = age
-    _start(block, v, p)
-    block[v + V_NOTE] = note
+            if victim < 0:
+                break
+            f = _fade_note(block, victim)
+            freed += f if kind == KIND_ANALOG else 1.0
+    c = p + P_CTRL
+    for i in range(copies):
+        v = _free_voice(block)
+        block[v + V_KIND] = block[p + P_KIND]
+        block[v + V_ACTIVE] = 1.0
+        block[v + V_INSTR] = slot
+        block[v + V_GEN] = gen
+        block[v + V_FREQ] = freq
+        block[v + V_VELOCITY] = velocity
+        block[v + V_GATE] = 0.0 if drum else 1.0  # a one-shot: nothing to release
+        block[v + V_AGE] = age
+        _start(block, v, p)
+        block[v + V_NOTE] = note
+        if kind == KIND_ANALOG:
+            _start_copy(block, v, c, i, copies)
     block[H_NOTES_ON] += 1.0
     return True
+
+
+@njit(**_JIT)
+def _start_copy(block, v, c, i, copies):
+    """Sets analog voice ``v`` up as copy ``i`` of ``copies`` (its detune and pan share)
+    and draws its tolerances; a voice alone at tolerance 0 keeps every offset at 0."""
+    s = v + V_STATE
+    tol = min(max(block[c + A_TOLERANCE], 0.0), 1.0)
+    if tol > 0.0:
+        k = (v - VOICE_OFF) // VOICE_W
+        block[s + S_TOL] = tol * _card(k, 0) * TOL_CENTS / 1200.0
+        block[s + S_TOL + 1] = tol * _card(k, 1) * TOL_CUTOFF_OCT
+        block[s + S_TOL + 2] = tol * _card(k, 2) * TOL_ENV_OCT
+    if copies > 1:
+        pos = 2.0 * i / (copies - 1.0) - 1.0
+        block[s + S_UNI_N] = copies
+        block[s + S_UNI_IDX] = i
+        block[s + S_UNI_POS] = pos
+        block[s + S_PAN] = min(max(pos * block[c + A_UNISON_SPREAD], -1.0), 1.0)
+    offset = _offset_log2(block, v, c)
+    if offset != 0.0:  # a glide starts from the copy's own pitch
+        block[s + S_FREQ] = block[v + V_FREQ] * 2.0**offset
 
 
 @njit(**_JIT)
@@ -2009,8 +2215,53 @@ def _voice_begin(block, n):
 
 @njit(**_JIT)
 def _voice_end(block, v, n):
-    """Adds the voice in scratch to its instrument's mono bus (NaN and infinity become 0)."""
-    _bus_add(block, int(block[v + V_INSTR]), SCRATCH_OFF, n)
+    """Adds the voice in scratch to its instrument's mono bus (NaN and infinity become 0).
+
+    A unison copy is panned by its share of ``unison_spread``: its mid goes to the bus, its
+    side to the instrument's side bus.
+    """
+    if _grouped(block, v):
+        _bus_add_spread(block, v, n)
+    else:
+        _bus_add(block, int(block[v + V_INSTR]), SCRATCH_OFF, n)
+
+
+@njit(**_JIT)
+def _bus_add_spread(block, v, n):
+    """Adds unison copy ``v`` in scratch to its instrument's bus and side bus, equal-power
+    panned to its place (gliding over ``GLIDE_S``; NaN and infinity become 0)."""
+    slot = int(block[v + V_INSTR])
+    s = v + V_STATE
+    c = PARAM_OFF + slot * PARAM_W + P_CTRL
+    target = min(max(block[s + S_UNI_POS] * block[c + A_UNISON_SPREAD], -1.0), 1.0)
+    start = block[s + S_PAN]
+    end = target + (start - target) * math.exp(-n / (GLIDE_S * block[H_SR]))
+    if abs(end - target) <= 1e-9:
+        end = target
+    block[s + S_PAN] = end
+    l0, r0 = _pan(start)
+    l1, r1 = _pan(end)
+    dl = (l1 - l0) / n
+    dr = (r1 - r0) / n
+    b = BUS_OFF + slot * BUS_W
+    bus = BUSES_OFF + slot * MAX_FRAMES
+    side = SIDES_OFF + slot * MAX_FRAMES
+    if block[b + B_USED] == 0.0:
+        block[b + B_USED] = 1.0
+        for j in range(n):
+            block[bus + j] = 0.0
+    if block[b + B_SIDE] == 0.0:
+        block[b + B_SIDE] = 1.0
+        for j in range(n):
+            block[side + j] = 0.0
+    for j in range(n):
+        y = block[SCRATCH_OFF + j]
+        if y - y != 0.0:
+            y = 0.0
+        gl = l0 + dl * (j + 1.0)
+        gr = r0 + dr * (j + 1.0)
+        block[bus + j] += 0.5 * (gl + gr) * y
+        block[side + j] += 0.5 * (gl - gr) * y
 
 
 @njit(**_JIT)
@@ -2155,6 +2406,9 @@ def _buses(block, n, sr):
             for j in range(n):
                 block[bus + j] = 0.0
         block[b + B_USED] = 0.0
+        sides = SIDES_OFF + slot * MAX_FRAMES
+        spread = block[b + B_SIDE] != 0.0  # unison copies panned apart: left and right differ
+        block[b + B_SIDE] = 0.0
         p = PARAM_OFF + slot * PARAM_W
         target = min(max(block[p + P_PAN], -1.0), 1.0)
         if block[b + B_GEN] != block[p + P_GEN]:  # a new instrument in this slot
@@ -2169,7 +2423,18 @@ def _buses(block, n, sr):
         l1, r1 = _pan(end)
         dl = (l1 - l0) / n
         dr = (r1 - r0) / n
-        if count <= 0:
+        if spread:
+            for j in range(n):
+                y = block[bus + j]
+                d = block[sides + j]
+                block[WORK_L + j] = (y + d) * (l0 + dl * (j + 1.0))
+                block[WORK_R + j] = (y - d) * (r0 + dr * (j + 1.0))
+            if count > 0:
+                _run_chain(block, slot, WORK_L, WORK_R, n, sr)
+            for j in range(n):
+                block[MASTER_L + j] += block[WORK_L + j]
+                block[MASTER_R + j] += block[WORK_R + j]
+        elif count <= 0:
             for j in range(n):
                 y = block[bus + j]
                 block[MASTER_L + j] += y * (l0 + dl * (j + 1.0))

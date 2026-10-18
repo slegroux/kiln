@@ -59,6 +59,10 @@ from kiln.sound._shared import (
     A_SUB_LEVEL,
     A_SUSTAIN,
     A_SYNC,
+    A_TOLERANCE,
+    A_UNISON,
+    A_UNISON_DETUNE,
+    A_UNISON_SPREAD,
     EV_CONTROL,
     EV_NOTE_OFF,
     EV_NOTE_ON,
@@ -98,6 +102,7 @@ from kiln.sound._shared import (
     SFX_VIBRATO_RATE,
     SFX_WAVE,
     SOUNDING_PER_INSTRUMENT,
+    UNISON_MAX,
 )
 from kiln.sound.stream import _ensure_output, _preload_output
 
@@ -236,6 +241,21 @@ class _Octave(_Control):
         return float(value)
 
 
+class _Copies(_Control):
+    """A whole number of unison copies, 1 to ``UNISON_MAX`` (clamped)."""
+
+    def __get__(self, instrument, owner=None) -> Any:  # the control, or its value
+        if instrument is None:
+            return self
+        return int(super().__get__(instrument, owner))
+
+    def number(self, value) -> float:
+        """The count as a float; raises ValueError for a fraction, NaN or a bool."""
+        if isinstance(value, bool) or not float(value).is_integer():
+            raise ValueError(f"{self.name} is a whole number, 1 to {UNISON_MAX}; got {value!r}")
+        return float(value)
+
+
 # Every live Instrument, so a run's end can release what a sketch left held.
 _live: weakref.WeakSet = weakref.WeakSet()
 
@@ -297,7 +317,10 @@ class Instrument(Bindable):
     quietest release tail, else the oldest held note, fades out within 5 ms
     (less than one voice over, as drums make it, is let be), and a burst of new
     synth notes beyond the total waits one buffer (about 5 ms) for room; drum
-    hits never wait. A release tail stops once it falls below -90 dBFS.
+    hits never wait. A release tail stops once it falls below -90 dBFS. Both caps
+    weigh a Synth voice by what it costs to render: 1 plain, more with osc3 on, sync
+    or audio-rate modulation (about 1.15 to 1.8). A ``unison`` note is its copies
+    together: it starts, is stolen and fades as one note, never in part.
 
     Args:
         polyphony: How many notes it holds at once, 1 to 16 (more is clamped to
@@ -665,6 +688,26 @@ class Synth(Instrument):
             modulation mix). Osc3 modulates even at ``osc3_level`` 0.
         osc3_to_cutoff: Oscillator 3's wave to the cutoff, octaves at full swing, -8 to 8
             (default 0), at the filter's rate.
+        unison: Copies of each note, 1 to 8 (default 1: off). Each copy is a whole voice,
+            detuned by its share of ``unison_detune`` and panned by its share of
+            ``unison_spread``; ``note_off`` releases them all, and the voice budget starts,
+            steals and fades them as one note. Applies from the next note. A patch with
+            osc3 on (or modulating), ``sync`` or ``osc2_to_osc1`` plays at most 4 copies:
+            a larger value is kept, and plays as 4 (no error). The copies count against
+            the budget, so with ``unison`` 4 an instrument holds 4 notes (16 voices) at
+            most, and fewer with costly settings (sync, modulation: see ``Instrument``).
+            ``polyphony`` counts notes, not copies; ``polyphony=1`` stays mono and legato,
+            all copies sliding together.
+        unison_detune: How far apart the copies are, cents from the lowest to the highest,
+            0 to 100 (default 20), spread evenly around the note. Live: it glides.
+        unison_spread: How far the copies spread across the stereo field, 0 to 1 (default
+            0.5): the lowest copy towards the left, the highest towards the right, equal
+            power. Live: it glides. The instrument's ``pan`` then moves the whole image.
+        tolerance: Voice-to-voice variation, as analog voice cards have it, 0 to 1
+            (default 0: none). Each of the engine's voice rows has its own fixed offsets,
+            the same on every run (so offline renders reproduce): at 1, pitch within +-10
+            cents, cutoff within +-1/4 octave and envelope times x0.8 to x1.25, scaled
+            by ``tolerance``. Drawn when a note starts: changes apply from the next note.
         volume: Output level, 0 to 1 (default 0.5).
     """
 
@@ -730,6 +773,12 @@ class Synth(Instrument):
         P_CTRL + A_OSC3_TO_PITCH, 0.0, -24.0, 24.0, "Osc3 to osc1 and osc2's pitch, semitones."
     )
     osc3_to_cutoff = _Control(P_CTRL + A_OSC3_TO_CUTOFF, 0.0, -8.0, 8.0, "Osc3 to cutoff, octaves.")
+    unison = _Copies(P_CTRL + A_UNISON, 1.0, 1.0, float(UNISON_MAX), "Copies of each note.")
+    unison_detune = _Control(
+        P_CTRL + A_UNISON_DETUNE, 20.0, 0.0, 100.0, "Unison copies' spread, cents."
+    )
+    unison_spread = _Control(P_CTRL + A_UNISON_SPREAD, 0.5, 0.0, 1.0, "Unison stereo spread.")
+    tolerance = _Control(P_CTRL + A_TOLERANCE, 0.0, 0.0, 1.0, "Voice-to-voice variation.")
 
     _midi_maps: dict | None = None  # Synth.map's {input: {controller: setting}}
     _midi_played: dict | None = None  # Synth.play's {input: (held notes, [latest bend])}
