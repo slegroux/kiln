@@ -65,9 +65,10 @@ def advect(values, out, flow, flow_cell, flow_wrap, cell, wrap, dt):
             else:
                 # Beyond a closed wall there is nothing: those corners read 0, so no
                 # inflow, and the cell fades toward 0 over the cell nearest the wall.
+                u, v = min(max(u, -1.0), float(nx)), min(max(v, -1.0), float(ny))
                 fu, fv = math.floor(u), math.floor(v)
                 fx, fy = u - fu, v - fv
-                i0, j0 = int(max(min(fu, nx), -1)), int(max(min(fv, ny), -1))
+                i0, j0 = int(fu), int(fv)
                 i1, j1 = i0 + 1, j0 + 1
                 wx0 = (1 - fx) if 0 <= i0 < nx else 0.0
                 wx1 = fx if 0 <= i1 < nx else 0.0

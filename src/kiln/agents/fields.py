@@ -192,7 +192,7 @@ def _amounts(amount: ArrayLike, shape: tuple[int, ...], what: str, hint: str = "
     except ValueError:
         raise ValueError(
             f"{what} amounts must broadcast to {shape}, got shape {amount.shape}"
-            + (f" ({hint}, not (n,))" if hint and amount.ndim == 1 else "")
+            + (f" ({hint}, not (n,))" if hint and amount.shape == (shape[0],) else "")
         ) from None
 
 
@@ -535,8 +535,8 @@ class Field(_Grid):
                 flow's own edge. None, the default, for a field that stays where it is.
 
         Raises:
-            ValueError: If ``dt`` is negative, or with a flow, if the flow is not finite
-                everywhere or ``dt`` times its fastest speed is not finite.
+            ValueError: If ``dt`` is negative or not finite, or with a flow, if the flow is
+                not finite everywhere or ``dt`` times its fastest speed is not finite.
             TypeError: If ``flow`` is not a ``FlowField``.
         """
         _check_dt(dt)
@@ -809,10 +809,12 @@ class FlowField(_Grid):
         Over ``dt`` seconds, the flow round each swimmer moves ``1 - exp(-rate * dt)`` of
         the way toward its velocity, into the wakes, split between the four nearest cells
         as ``stir`` splits a push: a fast swimmer leaves a wake behind it, and one going
-        with the flow leaves none. Where the swimmers' shares in a cell add up to more
-        than one swimmer's, the cell is pulled toward their mean instead, so a crowd pulls
-        it no harder than one swimmer on its centre does, and the flow never overshoots,
-        for any number of swimmers and any ``dt``.
+        with a uniform flow leaves none. Each cell is pulled by its own difference from the
+        swimmer's velocity, so in a flow that varies across the swimmer, even one going
+        with the flow at its own spot smooths it toward its velocity. Where the swimmers'
+        shares in a cell add up to more than one swimmer's, the cell is pulled toward their
+        mean instead, so a crowd pulls it no harder than one swimmer on its centre does,
+        and the flow never overshoots, for any number of swimmers and any ``dt``.
 
         Args:
             pos: (n, 2) positions in world units.
@@ -825,7 +827,7 @@ class FlowField(_Grid):
 
         Raises:
             ValueError: If the positions are not (n, 2) or not finite, ``vel`` is not
-                finite or doesn't match them, or ``dt`` or ``rate`` is negative.
+                finite or doesn't match them, or ``dt`` or ``rate`` is negative or not finite.
         """
         _check_dt(dt)
         rate = Field._rate("rate", rate)
@@ -983,7 +985,7 @@ class FlowField(_Grid):
                 clock: the sum of its steps, from 0 or from the last ``t`` given.
 
         Raises:
-            ValueError: If ``dt`` is negative, or ``t`` is not finite.
+            ValueError: If ``dt`` is negative or not finite, or ``t`` is not finite.
         """
         _check_dt(dt)
         if t is None:

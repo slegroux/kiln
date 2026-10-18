@@ -584,6 +584,7 @@ def test_drag_never_pushes_a_cell_past_the_swimmer_it_is_pulled_by():
     for _ in range(200):
         flow.drag(np.array([[1.0, 0.5]]), (10.0, 0.0), 1 / 60)  # halfway between the cells
     assert wakes(flow)[..., 0].max() <= 10.0 + 1e-9
+    assert wakes(flow)[..., 0].min() > 9.0  # and the pull gets there
 
 
 def test_a_non_finite_step_raises_and_leaves_the_flows_clock_alone():
@@ -600,6 +601,26 @@ def test_a_non_finite_step_raises_and_leaves_the_flows_clock_alone():
         np.testing.assert_array_equal(flow.sample(centres(flow)), before)
     with pytest.raises(ValueError, match="dt"):
         agents.Field((4, 4), extent=(4.0, 4.0)).step(np.inf)
+
+
+@pytest.mark.parametrize("axis, sign", [(0, 1), (0, -1), (1, 1), (1, -1)])
+def test_a_fast_flow_against_a_closed_wall_brings_nothing_in(axis, sign):
+    shape = (6, 1) if axis == 0 else (1, 6)
+    flow = agents.FlowField(shape, extent=(6.0, 1.0) if axis == 0 else (1.0, 6.0), edge="closed")
+    flow.vectors[..., axis] = 2.3 * sign  # cells a step, so the upstream point is out of range
+    food = agents.Field(shape, extent=flow.extent, edge="closed")
+    line = food.values.reshape(6)
+    line[0 if sign > 0 else -1] = 1.0  # against the wall the flow runs into
+    food.step(1.0, flow=flow)
+    expected = np.array([0.0, 0.0, 0.7, 0.3, 0.0, 0.0])
+    np.testing.assert_allclose(line, expected if sign > 0 else expected[::-1], atol=1e-12)
+
+
+def test_a_step_too_long_to_carry_a_field_raises():
+    flow = agents.FlowField((4, 4), extent=(4.0, 4.0))
+    flow.vectors[:] = (1e3, 0.0)
+    with pytest.raises(ValueError, match="dt must be finite to carry a field"):
+        agents.Field((4, 4), extent=(4.0, 4.0)).step(1e308, flow=flow)
 
 
 def test_nothing_flows_in_through_a_closed_wall_but_wrapped_fields_carry_on():
@@ -849,17 +870,21 @@ def test_advect_takes_each_cell_from_upstream_as_sample_reads_it(edge):
     field.values[:] = rng.uniform(0, 1, (64, 40))
     upstream = centres(field) - flow.sample(centres(field)) * 0.4
     expected = field.sample(upstream).reshape(64, 40)
-    field.step(0.4, flow=flow)
-    # Upstream of a closed wall's outermost centres nothing is there, so only the cells
-    # whose upstream lies between the centres read as sample does.
-    inside = np.ones(len(upstream), bool)
     if edge == "closed":
-        c = centres(field)
-        inside = ((upstream >= c[0]) & (upstream <= c[-1])).all(axis=1)
-    assert inside.sum() > 1000
-    np.testing.assert_allclose(
-        field.values.reshape(-1)[inside], expected.reshape(-1)[inside], rtol=1e-12, atol=1e-15
-    )
+        # Beyond the outermost centres the field reads 0, as if a ring of empty cells lay there.
+        ring = np.pad(field.values, 1)
+        g = np.clip(upstream / field.cell + 0.5, 0.0, np.array(ring.shape) - 1.0)
+        i0 = np.minimum(np.floor(g[:, 0]).astype(int), ring.shape[0] - 2)
+        j0 = np.minimum(np.floor(g[:, 1]).astype(int), ring.shape[1] - 2)
+        fx, fy = g[:, 0] - i0, g[:, 1] - j0
+        expected = (
+            ring[i0, j0] * (1 - fx) * (1 - fy)
+            + ring[i0 + 1, j0] * fx * (1 - fy)
+            + ring[i0, j0 + 1] * (1 - fx) * fy
+            + ring[i0 + 1, j0 + 1] * fx * fy
+        ).reshape(64, 40)
+    field.step(0.4, flow=flow)
+    np.testing.assert_allclose(field.values, expected, rtol=1e-12, atol=1e-15)
 
 
 def test_a_blob_advects_v_times_t_in_a_uniform_flow():
