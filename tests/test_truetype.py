@@ -16,8 +16,6 @@ from kiln.graphics.renderer import FLOATS_PER_INSTANCE, TEX
 from kiln.graphics.truetype import BUNDLED_FONTS, CHARSET
 from kiln.testing import render_frames
 
-pytestmark = pytest.mark.gpu
-
 TEXTS = ["Hello, Kiln!", "AVATAR To Wy", "gjpqy |{[()]}", "0.0035 12,000 °×…−•"]
 
 
@@ -150,6 +148,7 @@ def test_a_font_loads_from_a_file_path():
 # --- drawing ----------------------------------------------------------------------
 
 
+@pytest.mark.gpu
 @pytest.mark.parametrize("ratio", [1, 2])
 @pytest.mark.parametrize("x, y", [(20, 50), (20.37, 50.61)])
 def test_ink_lands_inside_its_bounds(font, ratio, x, y):
@@ -174,6 +173,7 @@ def test_ink_lands_inside_its_bounds(font, ratio, x, y):
         assert bottom >= box.y + box.height - slack, text
 
 
+@pytest.mark.gpu
 def test_a_thousand_glyphs_of_one_font_make_one_draw_call(font):
     text = "abcdefghijKLMNOPQRST"  # 20 glyphs, no spaces
 
@@ -197,6 +197,7 @@ def test_a_thousand_glyphs_of_one_font_make_one_draw_call(font):
 STYLES = [("Inter", 12), ("Inter Medium", 12), ("Inter SemiBold", 13), ("Inter SemiBold", 10)]
 
 
+@pytest.mark.gpu
 @pytest.mark.parametrize("ratio", [1, 2])
 def test_four_fonts_interleaved_are_one_segment_and_one_draw_call(ratio):
     fonts = [kiln.Font(name, size) for name, size in STYLES]
@@ -214,6 +215,7 @@ def test_four_fonts_interleaved_are_one_segment_and_one_draw_call(ratio):
     assert len(app.pages) == 1
 
 
+@pytest.mark.gpu
 def test_fonts_of_one_file_and_size_share_their_glyphs():
     a, b = kiln.Font("Inter", 12), kiln.Font("Inter", 12)
 
@@ -227,6 +229,7 @@ def test_fonts_of_one_file_and_size_share_their_glyphs():
     assert app.places and app.fonts == 1
 
 
+@pytest.mark.gpu
 def test_a_growing_atlas_keeps_the_text_drawn_before_and_after(monkeypatch):
     """Fonts packed mid-frame grow the page; text recorded earlier still draws right."""
     monkeypatch.setattr(truetype, "_PAGE_START", 64)
@@ -261,6 +264,7 @@ def test_a_growing_atlas_keeps_the_text_drawn_before_and_after(monkeypatch):
         assert np.array_equal(pixels[:, x - 2 : right], ref[:, x - 2 : right])
 
 
+@pytest.mark.gpu
 def test_fonts_past_the_largest_page_start_another_page(monkeypatch):
     monkeypatch.setattr(truetype, "_PAGE_START", 64)
     monkeypatch.setattr(truetype, "_MAX_SIDE", 128)
@@ -284,6 +288,7 @@ def test_fonts_past_the_largest_page_start_another_page(monkeypatch):
         assert np.array_equal(pixels[:, x - 2 : x + 56], ref[:, x - 2 : x + 56])
 
 
+@pytest.mark.gpu
 def test_an_atlas_starts_over_after_its_last_page(monkeypatch):
     monkeypatch.setattr(truetype, "_PAGE_START", 64)
     monkeypatch.setattr(truetype, "_MAX_SIDE", 128)
@@ -305,6 +310,7 @@ def test_an_atlas_starts_over_after_its_last_page(monkeypatch):
         assert np.array_equal(pixels[:, x - 2 : x + 36], ref[:, x - 2 : x + 36])
 
 
+@pytest.mark.gpu
 def test_a_font_too_big_for_the_largest_page_raises_clearly(monkeypatch):
     monkeypatch.setattr(truetype, "_MAX_SIDE", 64)
     font = kiln.Font("Inter", 40)
@@ -316,6 +322,7 @@ def test_a_font_too_big_for_the_largest_page_raises_clearly(monkeypatch):
     render(draw)
 
 
+@pytest.mark.gpu
 def test_a_font_with_no_ink_raises_clearly(monkeypatch):
     monkeypatch.setattr(truetype, "_glyph", lambda font, ch, scale: None)
     font = kiln.Font("Inter", 14)
@@ -327,6 +334,7 @@ def test_a_font_with_no_ink_raises_clearly(monkeypatch):
     render(draw)
 
 
+@pytest.mark.gpu
 @pytest.mark.slow
 def test_500_frames_of_fonts_created_and_dropped_build_nothing_new():
     sizes = [9, 10, 11, 12, 13, 14, 16]
@@ -360,6 +368,7 @@ def test_500_frames_of_fonts_created_and_dropped_build_nothing_new():
     assert counts[499, "fonts"] == len(seen)
 
 
+@pytest.mark.gpu
 def test_glyphs_snap_to_whole_pixels_on_an_untransformed_matrix(font):
     def at(x, y, shift=0.0):
         def draw(app):
@@ -386,6 +395,7 @@ def shifted(font, dx, transform, text="Kiln", ratio=2):
     return render(draw, pixel_ratio=ratio)[0]
 
 
+@pytest.mark.gpu
 def test_scaled_text_is_placed_exactly_not_snapped(font):
     def scale():
         kiln.translate(10, 10)
@@ -402,6 +412,7 @@ def test_scaled_text_is_placed_exactly_not_snapped(font):
     assert bottom == pytest.approx(10 + 1.5 * (box.y + box.height), abs=slack)
 
 
+@pytest.mark.gpu
 def test_rotated_text_is_placed_exactly_not_snapped(font):
     def turn():
         kiln.rotate(math.radians(10))
@@ -409,6 +420,7 @@ def test_rotated_text_is_placed_exactly_not_snapped(font):
     assert not np.array_equal(shifted(font, 0.1, turn), shifted(font, 0.0, turn))
 
 
+@pytest.mark.gpu
 def test_every_line_snaps_to_whole_pixels():
     font = kiln.Font("Inter", 13)  # line_height 15.74: a fractional step
     assert font.line_height % 1 > 0.5
@@ -423,6 +435,7 @@ def test_every_line_snaps_to_whole_pixels():
     assert (second == 255).sum() > 10
 
 
+@pytest.mark.gpu
 def test_the_atlas_is_rasterized_again_for_another_pixel_ratio(font):
     heights, atlases = {}, {}
     for ratio in (1, 2, 1):  # the second 1x run is a new window: a new atlas
@@ -447,6 +460,7 @@ def test_the_atlas_is_rasterized_again_for_another_pixel_ratio(font):
     assert heights[2] == pytest.approx(20.4, abs=1)
 
 
+@pytest.mark.gpu
 def test_setting_line_height_spaces_the_lines():
     font = kiln.Font("Inter", 14)
 
@@ -464,6 +478,7 @@ def test_setting_line_height_spaces_the_lines():
     assert spaced.max() - spaced.min() == pytest.approx(10 + 40, abs=1)
 
 
+@pytest.mark.gpu
 def test_changing_text_does_not_grow_the_layout_cache(font):
     from kiln.graphics.truetype import _RUNS
 
@@ -476,6 +491,7 @@ def test_changing_text_does_not_grow_the_layout_cache(font):
     assert 0 < app.runs <= _RUNS
 
 
+@pytest.mark.gpu
 def test_text_is_tinted_by_the_current_colour(font):
     def draw(app):
         kiln.fill(255, 122, 69)
@@ -487,6 +503,7 @@ def test_text_is_tinted_by_the_current_colour(font):
     assert (solid[:, :3] == (255, 122, 69)).all()
 
 
+@pytest.mark.gpu
 def test_unknown_characters_draw_as_question_marks(font):
     def draw_text(text):
         def draw(app):
@@ -498,6 +515,7 @@ def test_unknown_characters_draw_as_question_marks(font):
     assert np.array_equal(draw_text("a日b"), draw_text("a?b"))
 
 
+@pytest.mark.gpu
 def test_text_follows_the_matrix(font):
     def draw(app):
         kiln.fill(255)
@@ -512,6 +530,7 @@ def test_text_follows_the_matrix(font):
     assert right - left < font.line_height and left >= 128 - 1
 
 
+@pytest.mark.gpu
 @pytest.mark.parametrize("target", ["screen", "opaque fbo", "transparent fbo"])
 def test_light_text_over_light_backgrounds_has_no_dark_fringe(font, target):
     """White glyphs with straight alpha: no edge pixel darker than the background.
@@ -554,6 +573,7 @@ def fbo_mask(font, text, x, y):
     return fbo.read()[..., 3]
 
 
+@pytest.mark.gpu
 def test_text_in_an_fbo_is_rasterized_at_one_pixel_per_unit():
     font = kiln.Font("Inter", 14)  # fresh: no rasterization at any ratio yet
 
@@ -569,6 +589,7 @@ def test_text_in_an_fbo_is_rasterized_at_one_pixel_per_unit():
     assert np.abs(app.mask.astype(int) - screen).max() <= 1
 
 
+@pytest.mark.gpu
 def test_a_2x_screen_and_a_1x_fbo_in_one_frame_get_their_own_rasterizations():
     font = kiln.Font("Inter", 14)
 
@@ -591,6 +612,7 @@ def test_a_2x_screen_and_a_1x_fbo_in_one_frame_get_their_own_rasterizations():
     assert np.abs(app.mask.astype(int) - one).max() <= 1
 
 
+@pytest.mark.gpu
 def test_a_window_whose_ratio_changes_rasterizes_again():
     """As when a window moves from a 1x display to a Retina one."""
     font = kiln.Font("Inter", 14)
@@ -612,6 +634,7 @@ def test_a_window_whose_ratio_changes_rasterizes_again():
     assert np.array_equal(pixels, alone(font, "Kiln", 20, 40, size=(128, 64), pixel_ratio=2))
 
 
+@pytest.mark.gpu
 def test_fractional_ratios_are_rounded_and_few_are_kept():
     font = kiln.Font("Inter", 12)
     # A 150% display: the ratio drifts with the window's width.
@@ -635,6 +658,7 @@ def test_fractional_ratios_are_rounded_and_few_are_kept():
     assert app.kept == (truetype._RATIOS,) * 3  # 1.5, 2, 2.5, 1.25 seen: oldest dropped
 
 
+@pytest.mark.gpu
 def test_the_layout_cache_is_bounded_by_glyphs_too(font, monkeypatch):
     monkeypatch.setattr(truetype, "_RUN_GLYPHS", 2000)
     line = "".join(chr(c) for c in range(33, 127)) * 2  # 188 glyphs

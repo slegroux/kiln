@@ -21,8 +21,6 @@ from kiln.testing import (
     MouseRelease,
 )
 
-pytestmark = pytest.mark.gpu
-
 SIZE = (400, 300)
 run = functools.partial(run_events, size=SIZE)
 BG = (20, 24, 32)
@@ -119,6 +117,7 @@ def test_a_range_keeps_low_first_and_inside_its_bounds():
     assert r._to_json() == [4.0, 4.0]
 
 
+@pytest.mark.gpu
 @pytest.mark.kiln_messages
 def test_the_api_validates_and_keys_by_path():
     class Make(kiln.App):
@@ -150,6 +149,7 @@ def test_the_api_validates_and_keys_by_path():
 # --- the XY pad ---------------------------------------------------------------------------
 
 
+@pytest.mark.gpu
 def test_corner_drags_reach_min_min_and_max_max():
     app = Pads()
     run(app, drag(0, CENTRE, (PAD[0] - 40, PAD[1] - 40)))  # past the top left corner
@@ -163,6 +163,7 @@ def test_corner_drags_reach_min_min_and_max_max():
     assert app.log == []  # the panel's, never the App's
 
 
+@pytest.mark.gpu
 def test_a_click_jumps_to_the_pointer_and_the_centre_is_zero():
     app = Pads()
     run(app, [(0, MousePress(x=CENTRE[0], y=CENTRE[1])), (1, MouseRelease())])
@@ -172,6 +173,7 @@ def test_a_click_jumps_to_the_pointer_and_the_centre_is_zero():
     assert app.pad.value == pytest.approx((0.5, -0.5), abs=0.02)
 
 
+@pytest.mark.gpu
 def test_shift_drags_a_tenth_as_far_and_works_mid_drag():
     plain, fine = Pads(), Pads()
     move = [(1, MouseMove(CENTRE[0] + 30, CENTRE[1] + 15)), (2, MouseRelease())]
@@ -202,6 +204,7 @@ def test_shift_drags_a_tenth_as_far_and_works_mid_drag():
     assert mid.pad.value[0] == pytest.approx(33 / 150 * 2, abs=0.03)
 
 
+@pytest.mark.gpu
 def test_a_double_click_resets_both_numbers(pinned_clock):
     class Start(Pads):
         def setup(self):
@@ -221,12 +224,14 @@ def test_a_double_click_resets_both_numbers(pinned_clock):
     assert app.pad.value == (0.5, -0.25)
 
 
+@pytest.mark.gpu
 def test_a_press_in_the_label_column_does_nothing_and_stays_off_the_app():
     app = Pads()
     run(app, [(0, MousePress(x=40, y=100)), (1, MouseMove(200, 120)), (2, MouseRelease())])
     assert app.pad.value == (0.0, 0.0) and app.log == []
 
 
+@pytest.mark.gpu
 def test_the_pad_is_one_pad_tall_and_its_cursor_follows_the_part():
     app = Pads()
     run(app, [(0, AWAY)], frames=2)
@@ -236,6 +241,7 @@ def test_the_pad_is_one_pad_tall_and_its_cursor_follows_the_part():
     assert pad.cursor_at(40, 100) is None  # the name and values
 
 
+@pytest.mark.gpu
 def test_the_handle_is_drawn_where_the_value_is():
     shots = []
     run(Pads(), [(0, AWAY)], frames=3, on_frame=shots.append, with_gui=True)
@@ -255,6 +261,7 @@ def test_the_handle_is_drawn_where_the_value_is():
     assert min(shots[-1][166, 258, :3]) >= 240  # the bottom right of the handle's travel
 
 
+@pytest.mark.gpu
 def test_the_values_show_with_a_sign(pinned_clock):
     class Show(Pads):
         def setup(self):
@@ -269,6 +276,7 @@ def test_the_values_show_with_a_sign(pinned_clock):
 # --- the range slider ---------------------------------------------------------------------
 
 
+@pytest.mark.gpu
 def test_the_nearest_handle_grabs_and_moves_to_the_pointer():
     low = Ranges()
     run(low, drag(0, (x_of(3.0), ROW_Y), (x_of(1.0), ROW_Y)))  # nearer to 2 than to 8
@@ -279,6 +287,7 @@ def test_the_nearest_handle_grabs_and_moves_to_the_pointer():
     assert low.log == high.log == []
 
 
+@pytest.mark.gpu
 def test_drags_to_the_ends_reach_min_and_max():
     app = Ranges()
     run(app, drag(0, (x_of(2.0), ROW_Y), (TRACK_X - 80, ROW_Y)))
@@ -288,6 +297,7 @@ def test_drags_to_the_ends_reach_min_and_max():
     assert app.range.value == (2.0, 10.0)
 
 
+@pytest.mark.gpu
 def test_the_handles_never_cross():
     app = Ranges()
     run(app, drag(0, (x_of(2.0), ROW_Y), (x_of(9.5), ROW_Y)))  # the low one dragged past the high
@@ -299,6 +309,7 @@ def test_the_handles_never_cross():
     assert lo == hi == pytest.approx(2.0)
 
 
+@pytest.mark.gpu
 def test_meeting_handles_separate_to_the_side_of_the_press():
     class Met(Ranges):
         def setup(self):
@@ -313,6 +324,7 @@ def test_meeting_handles_separate_to_the_side_of_the_press():
     assert right.range.value == pytest.approx((5.0, 8.0), abs=0.1)
 
 
+@pytest.mark.gpu
 def test_range_shift_fine_and_double_click_reset(pinned_clock):
     plain, fine = Ranges(), Ranges()
     steps = [(x_of(2.0), ROW_Y), (x_of(2.0) + 20, ROW_Y)]
@@ -336,6 +348,7 @@ def test_range_shift_fine_and_double_click_reset(pinned_clock):
     assert app.range.value == (2.0, 8.0)
 
 
+@pytest.mark.gpu
 def test_a_range_shows_both_ends_and_takes_a_format():
     class Fmt(Ranges):
         def setup(self):
@@ -357,6 +370,7 @@ def test_a_range_shows_both_ends_and_takes_a_format():
         run(Bad(), [(0, AWAY)], frames=2)
 
 
+@pytest.mark.gpu
 def test_the_range_cursor_is_a_hand_on_a_handle_and_a_resize_arrow_elsewhere():
     app = Ranges()
     run(app, [(0, AWAY)], frames=2)
@@ -367,6 +381,7 @@ def test_the_range_cursor_is_a_hand_on_a_handle_and_a_resize_arrow_elsewhere():
     assert row.cursor_at(40, ROW_Y) == "resize"
 
 
+@pytest.mark.gpu
 def test_the_handles_are_drawn_at_their_values():
     shots = []
     run(Ranges(), [(0, AWAY)], frames=3, on_frame=shots.append, with_gui=True)
@@ -376,6 +391,7 @@ def test_the_handles_are_drawn_at_their_values():
     assert min(frame[ROW_Y, round(x_of(5.0)), :3]) < 200  # the accent between them, not white
 
 
+@pytest.mark.gpu
 def test_xy_and_range_stay_within_the_segment_budget(pinned_clock, monkeypatch):
     from kiln.graphics.renderer import SDF, TEX, Renderer2D
 
@@ -397,6 +413,7 @@ def test_xy_and_range_stay_within_the_segment_budget(pinned_clock, monkeypatch):
     assert kinds[-1] == [SDF, TEX] and len(kinds[-1]) <= theme.SEGMENT_BUDGET
 
 
+@pytest.mark.gpu
 @pytest.mark.parametrize(
     "args",
     [
@@ -434,12 +451,14 @@ def test_the_range_text_never_runs_under_the_track_or_the_handles(args):
         assert " to " in text and "--" not in text, text
 
 
+@pytest.mark.gpu
 def test_the_range_track_does_not_move_while_a_handle_is_dragged():
     app = Ranges()
     run(app, drag(0, (x_of(2.0), ROW_Y), (x_of(9.0), ROW_Y)), on_frame=lambda f: None)
     assert app.gui._rows[0]._track() == (TRACK_X, TRACK_W)
 
 
+@pytest.mark.gpu
 def test_the_pad_shows_a_crosshair_cursor(cursor_calls):
     run(Pads(), [(0, AWAY), (1, MouseMove(*CENTRE))], frames=3)
     assert cursor_calls == ["crosshair"]

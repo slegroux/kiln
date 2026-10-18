@@ -20,8 +20,6 @@ from kiln.testing import (
     MouseRelease,
 )
 
-pytestmark = pytest.mark.gpu
-
 SIZE = (400, 300)
 run = functools.partial(run_events, size=SIZE)
 BG = (20, 24, 32)
@@ -53,6 +51,7 @@ def click(frame, r, c):
     return [(frame, MousePress(x=x, y=y)), (frame + 1, MouseRelease())]
 
 
+@pytest.mark.gpu
 def test_a_new_grid_is_all_off_and_a_kind_of_its_own():
     app = Machine()
     run(app, [(0, AWAY)], frames=2)
@@ -62,6 +61,7 @@ def test_a_new_grid_is_all_off_and_a_kind_of_its_own():
     assert app.gui._rows[0].height == 3 * 14 + 8
 
 
+@pytest.mark.gpu
 def test_click_toggles_hit_and_shift_click_sets_accent():
     app = Machine()
     events = click(0, 0, 0) + click(2, 1, 3)  # kick 0 on; snare 3 on
@@ -76,6 +76,7 @@ def test_click_toggles_hit_and_shift_click_sets_accent():
     assert app.log == []  # the App never saw a press
 
 
+@pytest.mark.gpu
 def test_a_plain_click_on_an_accent_turns_it_off():
     app = Machine()
     app.start = [[2] + [0] * 15] + [[0] * 16] * 2
@@ -83,6 +84,7 @@ def test_a_plain_click_on_an_accent_turns_it_off():
     assert app.grid[0][0] == 0
 
 
+@pytest.mark.gpu
 def test_a_drag_paints_the_pressed_value_across_cells_and_rows():
     app = Machine()
     x0, y0 = at(0, 2)
@@ -99,6 +101,7 @@ def test_a_drag_paints_the_pressed_value_across_cells_and_rows():
     assert app.grid[2] == (0,) * 16
 
 
+@pytest.mark.gpu
 def test_a_drag_that_began_on_a_hit_erases():
     app = Machine()
     app.start = [[1] * 16, [0] * 16, [0] * 16]
@@ -107,6 +110,7 @@ def test_a_drag_that_began_on_a_hit_erases():
     assert app.grid[0] == (1,) * 4 + (0,) * 5 + (1,) * 7
 
 
+@pytest.mark.gpu
 def test_a_double_click_on_a_name_clears_the_row(pinned_clock):
     app = Machine()
     app.start = [[1] * 16, [0] * 16, [1] * 16]
@@ -124,6 +128,7 @@ def test_a_double_click_on_a_name_clears_the_row(pinned_clock):
     assert app.grid.patterns["kick"] == "x" * 16
 
 
+@pytest.mark.gpu
 def test_pattern_and_set_pattern_round_trip():
     app = Machine()
     run(app, [(0, AWAY)], frames=2)
@@ -142,6 +147,7 @@ def test_pattern_and_set_pattern_round_trip():
     assert app.grid.patterns["kick"] == "x...x...X......."
 
 
+@pytest.mark.gpu
 def test_the_value_is_validated_and_immutable():
     app = Machine()
     run(app, [(0, AWAY)], frames=2)
@@ -158,6 +164,7 @@ def test_the_value_is_validated_and_immutable():
     assert app.grid.value == ((0,) * 16,) * 3 and len(seen) == 1
 
 
+@pytest.mark.gpu
 def test_a_preset_round_trips(tmp_path):
     app = Machine()
     run(app, [(0, AWAY)], frames=2)
@@ -170,6 +177,7 @@ def test_a_preset_round_trips(tmp_path):
     assert app.grid.patterns["kick"] == PATTERN and app.grid.kind == "grid"
 
 
+@pytest.mark.gpu
 @pytest.mark.kiln_messages
 def test_steps_checks_its_arguments():
     class Check(kiln.App):
@@ -204,6 +212,7 @@ def check_arguments(gui):
     assert g.playhead is None
 
 
+@pytest.mark.gpu
 def test_the_cells_the_playhead_and_the_bar_lines_are_drawn(pinned_clock):
     class Play(Machine):
         def update(self):
@@ -231,6 +240,7 @@ def test_the_cells_the_playhead_and_the_bar_lines_are_drawn(pinned_clock):
     assert sum(bar) > 0 and sum(gap) > 0
 
 
+@pytest.mark.gpu
 def test_a_grid_is_two_segments_within_the_budget(pinned_clock, monkeypatch):
     from kiln.graphics.renderer import SDF, TEX, Renderer2D
 
@@ -253,6 +263,7 @@ def test_a_grid_is_two_segments_within_the_budget(pinned_clock, monkeypatch):
     assert kinds[-1] == [SDF, TEX] and len(kinds[-1]) <= 4
 
 
+@pytest.mark.gpu
 def test_the_cursor_is_a_hand_over_cells_only():
     app = Machine()
     run(app, [(0, AWAY)], frames=2)

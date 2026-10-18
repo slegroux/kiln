@@ -20,8 +20,6 @@ from kiln.testing import (
     MouseRelease,
 )
 
-pytestmark = pytest.mark.gpu
-
 SIZE = (400, 300)
 run = functools.partial(run_events, size=SIZE)
 AWAY = MouseMove(390, 290)
@@ -97,6 +95,7 @@ def test_note_names_follow_c4_is_60():
         note_number(60.0)
 
 
+@pytest.mark.gpu
 def test_a_click_on_a_black_key_plays_its_number_with_a_velocity_in_range():
     app = Keys()
     run(app, press(0, CSHARP_X, BLACK_Y) + [(2, MouseRelease())])
@@ -105,6 +104,7 @@ def test_a_click_on_a_black_key_plays_its_number_with_a_velocity_in_range():
     assert app.app_log == []  # a press on the strip never reaches the App
 
 
+@pytest.mark.gpu
 def test_a_press_lower_on_the_key_is_louder_and_the_white_key_is_below_the_black_one():
     top, bottom = Keys(), Keys()
     run(top, press(0, C3_X, 66) + [(2, MouseRelease())])
@@ -116,6 +116,7 @@ def test_a_press_lower_on_the_key_is_louder_and_the_white_key_is_below_the_black
     assert low.log[0][1] in (48, 50)
 
 
+@pytest.mark.gpu
 def test_dragging_across_three_keys_plays_and_releases_each_in_order():
     app = Keys()
     events = press(0, C3_X, WHITE_Y) + [
@@ -134,6 +135,7 @@ def test_dragging_across_three_keys_plays_and_releases_each_in_order():
     ]
 
 
+@pytest.mark.gpu
 def test_moving_within_a_key_does_not_retrigger_it():
     app = Keys()
     events = press(0, C3_X, WHITE_Y) + [(1, MouseMove(C3_X + 5, WHITE_Y)), (2, MouseRelease())]
@@ -141,6 +143,7 @@ def test_moving_within_a_key_does_not_retrigger_it():
     assert [e[:2] for e in app.log] == [("on", 48), ("off", 48)]
 
 
+@pytest.mark.gpu
 def test_leaving_the_strip_releases_and_a_release_outside_releases_nothing_twice():
     app = Keys()
     events = press(0, C3_X, WHITE_Y) + [
@@ -154,6 +157,7 @@ def test_leaving_the_strip_releases_and_a_release_outside_releases_nothing_twice
     assert notes(app.log, "off") == [48]
 
 
+@pytest.mark.gpu
 def test_hiding_the_panel_or_removing_it_mid_press_releases_the_note():
     class Hide(Keys):
         def update(self):
@@ -174,6 +178,7 @@ def test_hiding_the_panel_or_removing_it_mid_press_releases_the_note():
     assert [e[:2] for e in app.log] == [("on", 48), ("off", 48)]
 
 
+@pytest.mark.gpu
 def test_losing_the_window_releases_every_held_note():
     class Lose(Keys):
         def update(self):
@@ -187,6 +192,7 @@ def test_losing_the_window_releases_every_held_note():
     assert notes(app.log, "off").count(48) == 1
 
 
+@pytest.mark.gpu
 def test_pads_fire_base_plus_index_row_major_from_the_top_left():
     # 4 x 4 pads of 57 pt with 4 between, from (26, 64).
     def centre(i):
@@ -205,6 +211,7 @@ def test_pads_fire_base_plus_index_row_major_from_the_top_left():
     assert app.app_log == []
 
 
+@pytest.mark.gpu
 def test_a_pad_stays_held_until_the_button_goes_up_wherever_it_is_and_the_gap_is_dead():
     app = Pad()
     events = press(0, 40, 80) + [(1, MouseMove(380, 290)), (2, MouseRelease())]
@@ -213,6 +220,7 @@ def test_a_pad_stays_held_until_the_button_goes_up_wherever_it_is_and_the_gap_is
     assert [e[:2] for e in app.log] == [("on", 36), ("off", 36)]
 
 
+@pytest.mark.gpu
 def test_hiding_the_panel_releases_a_held_pad():
     class Hide(Pad):
         def update(self):
@@ -228,6 +236,7 @@ def key(frame, code, hold=2):
     return [(frame, KeyPress(code)), (frame + hold, KeyRelease(code))]
 
 
+@pytest.mark.gpu
 def test_a_focused_strip_plays_from_the_computer_keyboard_and_esc_ends_it_without_quitting():
     frames = []
 
@@ -248,6 +257,7 @@ def test_a_focused_strip_plays_from_the_computer_keyboard_and_esc_ends_it_withou
     assert ("key", ord("a")) in app.app_log and app.app_log.count(("key", ord("a"))) == 1
 
 
+@pytest.mark.gpu
 def test_z_and_x_shift_the_octave_and_a_held_key_repeating_plays_once():
     class Repeat(Keys):
         def update(self):
@@ -264,6 +274,7 @@ def test_z_and_x_shift_the_octave_and_a_held_key_repeating_plays_once():
     assert notes(app.log, "off")[1:] == [60, 36]
 
 
+@pytest.mark.gpu
 def test_losing_the_focus_releases_the_typed_notes_and_a_click_elsewhere_ends_it():
     app = Keys()
     events = press(0, C3_X, WHITE_Y) + [(1, MouseRelease())]
@@ -275,6 +286,7 @@ def test_losing_the_focus_releases_the_typed_notes_and_a_click_elsewhere_ends_it
     assert notes(app.log, "off") == [48, 48]
 
 
+@pytest.mark.gpu
 @pytest.mark.parametrize("how", ["hide", "collapse", "remove"])
 def test_hiding_collapsing_or_removing_the_panel_releases_a_held_typed_note(how):
     class Away(Keys):
@@ -303,6 +315,7 @@ def test_hiding_collapsing_or_removing_the_panel_releases_a_held_typed_note(how)
     assert notes(app.log, "off") == [48, 50]  # the late key-up releases nothing twice
 
 
+@pytest.mark.gpu
 def test_blur_releases_the_typed_notes_even_if_the_release_callback_raises():
     released = []
 
@@ -327,6 +340,7 @@ def test_blur_releases_the_typed_notes_even_if_the_release_callback_raises():
     assert keyboard.typed == {} and keyboard.mouse is None
 
 
+@pytest.mark.gpu
 def test_the_keys_hold_no_parameter_and_are_not_saved(tmp_path):
     app = Keys()
     run(app, [(0, AWAY)], frames=2)
@@ -335,6 +349,7 @@ def test_the_keys_hold_no_parameter_and_are_not_saved(tmp_path):
     assert tmp_path.joinpath("p.json").read_text().strip() in ("{}", "{\n}")
 
 
+@pytest.mark.gpu
 @pytest.mark.kiln_messages
 def test_arguments_are_checked():
     gui = {}
@@ -361,6 +376,7 @@ def test_arguments_are_checked():
         g.pads("p", on_release="x")
 
 
+@pytest.mark.gpu
 def test_cursor_is_a_hand_and_a_tip_shows():
     class Tipped(Keys):
         def setup(self):
@@ -375,6 +391,7 @@ def test_cursor_is_a_hand_and_a_tip_shows():
     assert all(row.saved is False for row in rows)
 
 
+@pytest.mark.gpu
 def test_a_folded_folder_hides_the_strip_and_takes_no_input():
     class Folded(kiln.App):
         def setup(self):
@@ -388,6 +405,7 @@ def test_a_folded_folder_hides_the_strip_and_takes_no_input():
     assert app.log == []
 
 
+@pytest.mark.gpu
 def test_held_keys_and_pads_are_lit_in_the_accent_colour():
     def pixel(app, events, x, y):
         frame = run(app, events, frames=4, with_gui=True)
@@ -404,6 +422,7 @@ def test_held_keys_and_pads_are_lit_in_the_accent_colour():
     assert pad[0] > 200 and pad[2] < 160  # the accent over the dark panel
 
 
+@pytest.mark.gpu
 def test_a_strip_and_a_pad_grid_stay_within_the_segment_budget(monkeypatch):
     kinds = []
     original = Renderer2D.end_overlay
