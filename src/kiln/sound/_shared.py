@@ -622,6 +622,15 @@ A_OSC3_TRACK = 41  # 1: osc3 follows the note; 0: it runs at OSC3_FREE_HZ (_kern
 A_OSC1_OCTAVE = 42  # whole octaves, -2 to 2 (the footage switches: 0 is 8')
 A_OSC2_OCTAVE = 43
 A_OSC3_OCTAVE = 44
+# Sync and the cross- and poly-modulation routes (_kernel: at the oscillators' 8x rate).
+A_SYNC = 45  # 1: osc1 restarts at each of osc2's cycles (osc2 is the master)
+A_OSC2_TO_OSC1 = 46  # osc2's wave to osc1's pitch, semitones at full swing (exponential FM)
+A_OSC2_TO_PWM = 47  # osc2's wave to osc1's pulse width, -0.45 to 0.45
+A_OSC2_TO_CUTOFF = 48  # osc2's wave to the cutoff, octaves at full swing
+A_FILTER_ENV_TO_OSC1 = 49  # the filter envelope to osc1's pitch, semitones at its peak
+A_FILTER_ENV_TO_PWM = 50  # the filter envelope to osc1's pulse width, at its peak
+A_OSC3_TO_PITCH = 51  # osc3's wave to osc1's and osc2's pitch, semitones at full swing
+A_OSC3_TO_CUTOFF = 52  # osc3's wave to the cutoff, octaves at full swing
 
 # The analog kind's pitch bend, semitones (glided): Synth.play writes it from a MIDI input's
 # pitch-bend messages. Not a Synth attribute; a new Synth starts at 0. It sits past every

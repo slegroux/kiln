@@ -442,3 +442,376 @@ def test_a_mix_is_about_as_loud_as_its_shapes(wave):
     level_db = 20 * np.log10(rms(_number(wave)) / shapes)
     print(f"\n  {wave}: {level_db:+.2f} dB against its shapes' mean")
     assert abs(level_db) < 3.0
+
+
+# --- Sync and cross- and poly-modulation ------------------------------------------------
+
+
+def _alias_total_db(x: np.ndarray, f0: float) -> float:
+    """Energy off the harmonics of ``f0``, 20 Hz to 20 kHz, relative to the energy on them.
+
+    A synced oscillator's fundamental can be weak (its harmonics cluster at the slave's
+    pitch), so this measures against the whole tone rather than the fundamental.
+    """
+    n = len(x)
+    i = np.arange(n)
+    window = (
+        0.35875
+        - 0.48829 * np.cos(2 * np.pi * i / n)
+        + 0.14128 * np.cos(4 * np.pi * i / n)
+        - 0.01168 * np.cos(6 * np.pi * i / n)
+    )
+    power = np.abs(np.fft.rfft(x * window)) ** 2
+    freqs = np.fft.rfftfreq(n, 1 / SR)
+    bw = 6 * SR / n
+    harmonic = np.zeros(len(freqs), bool)
+    for h in range(1, int(SR / 2 / f0) + 1):
+        harmonic |= np.abs(freqs - h * f0) < bw
+    band = (freqs > 20) & (freqs < 20000)
+    return float(10 * np.log10(power[~harmonic & band].sum() / power[harmonic & band].sum()))
+
+
+@njit
+def _synced_decimated(number, f1, f2, width, n, correct):
+    """``n`` samples of osc1 (``number`` at ``f1``) hard-synced to a master at ``f2``.
+
+    The voice's loop, alone: 8x, osc1 two 8x samples late, each reset corrected by
+    ``osc.sync_reset`` (or not, ``correct`` False), then the voice's half-bands.
+    """
+    st = np.zeros(20)
+    out = np.empty(n)
+    d1 = f1 / (8 * SR)
+    d2 = f2 / (8 * SR)
+    p1 = 0.0
+    p2 = 0.0
+    ya = 0.0
+    yb = 0.0
+    c1 = 0.0
+    c2 = 0.0
+    for i in range(n):
+        y2 = np.zeros(2)
+        for h in range(2):
+            y4 = np.zeros(2)
+            for q in range(2):
+                x = np.zeros(2)
+                for r in range(2):
+                    if number < osc.MIX:
+                        v = osc.wave(number, p1, 2 * d1, width)
+                    else:
+                        v = osc.mixed(number - osc.MIX, p1, 2 * d1, width)
+                    v += c1
+                    c1 = c2
+                    c2 = 0.0
+                    reset = False
+                    if p2 + d2 >= 1.0:
+                        tau = (1.0 - p2) / d2
+                        at = p1 + tau * d1
+                        wrapped = at >= 1.0
+                        if wrapped:
+                            at -= 1.0
+                        if correct:
+                            cb, cv, e1, e2 = osc.sync_reset(number, at, wrapped, tau, d1, width)
+                            yb += cb
+                            v += cv
+                            c1 += e1
+                            c2 += e2
+                        p1 = (1.0 - tau) * d1
+                        reset = True
+                    x[r] = ya
+                    ya = yb
+                    yb = v
+                    if not reset:
+                        p1 += d1
+                        p1 -= math.floor(p1)
+                    p2 += d2
+                    p2 -= math.floor(p2)
+                y4[q] = flt.halfband_down(
+                    st, 14, x[0], x[1], flt.HALFBAND_4X_EVEN, flt.HALFBAND_4X_ODD
+                )
+            y2[h] = flt.halfband_down(
+                st, 8, y4[0], y4[1], flt.HALFBAND_4X_EVEN, flt.HALFBAND_4X_ODD
+            )
+        out[i] = flt.halfband_down(st, 0, y2[0], y2[1], flt.HALFBAND_EVEN, flt.HALFBAND_ODD)
+    return out
+
+
+SYNC_WAVES = ["saw", "triangle", "pulse", "sine", "tri_saw", "saw+pulse"]
+SYNC_CASES = [(1000.0, 2.71), (2000.0, 4.13), (2000.0, 2.31), (1500.0, 3.5), (3951.07, 2.71)]
+SYNC_ALIAS_DB = -50.0
+
+
+@pytest.mark.parametrize("wave", SYNC_WAVES)
+def test_sync_reset_correction_takes_the_aliases_down(wave):
+    # The oscillator alone (no hiss): the reset's PolyBLEP/BLAMP against no correction.
+    number = _number(wave)
+    worst = worst_raw = -200.0
+    for f2, ratio in SYNC_CASES:
+        good = _synced_decimated(number, f2 * ratio, f2, 0.3, 1 << 16, True)
+        raw = _synced_decimated(number, f2 * ratio, f2, 0.3, 1 << 16, False)
+        worst = max(worst, _alias_total_db(good, f2))
+        worst_raw = max(worst_raw, _alias_total_db(raw, f2))
+    print(f"\n  {wave}: sync alias floor {worst:.1f} dB corrected, {worst_raw:.1f} dB naive")
+    assert worst < -65.0
+    assert worst < worst_raw - 15.0
+
+
+def _sync_voice(f1: float, f2: float, wave: str = "saw", level: float = 1.0) -> np.ndarray:
+    """One synced note: osc1 ``wave`` at ``f1`` heard alone, restarted by osc2 at ``f2``."""
+    _reset(collect=True)
+    s = kiln.Synth()
+    s.osc1_wave, s.osc2_wave, s.osc1_level, s.osc2_level = wave, "sine", level, 0.0
+    s.drift, s.attack, s.release = 0.0, 0.0, 0.0
+    s.filter_type, s.cutoff, s.drive = "lp", 20000.0, 0.0
+    octave = int(math.floor(math.log2(f1 / f2)))  # osc1's octave, then detune for the rest
+    note = f1 / 2.0**octave
+    s.osc1_octave, s.detune, s.sync = octave, 1200.0 * math.log2(f2 / note), True
+    s.note_on(note)
+    render(0.1)
+    x = render(1.4)[: 1 << 16, 0].astype(np.float64)
+    s.note_off()
+    render(0.05)
+    del s
+    return x
+
+
+@pytest.mark.parametrize("wave", SYNC_WAVES)
+def test_sync_through_the_synth_keeps_its_alias_floor(wave):
+    # The whole voice: the reset, the drive, the filter and the hiss (NOISE_FLOOR, about
+    # -75 dB here, is most of what this measures).
+    worst = max(_alias_total_db(_sync_voice(f2 * r, f2, wave), f2) for f2, r in SYNC_CASES)
+    print(f"\n  {wave}: worst energy off osc2's harmonics {worst:.1f} dB")
+    assert worst < SYNC_ALIAS_DB
+
+
+def _synced_saw_series(ratio: float, k: np.ndarray) -> np.ndarray:
+    """Harmonic amplitudes of a saw restarted every cycle of a master ``ratio`` times slower.
+
+    One master period of the naive slave, ``2 frac(ratio u) - 1`` for ``u`` in [0, 1),
+    sampled finely enough that its jumps cost nothing at these harmonics.
+    """
+    u = np.arange(1 << 18) / (1 << 18)
+    x = 2.0 * ((ratio * u) % 1.0) - 1.0
+    return 2.0 * np.abs(np.fft.rfft(x)[k]) / len(u)
+
+
+@pytest.mark.parametrize("ratio", [1.5, 2.37, 3.7, 5.2])
+def test_sync_sweep_period_is_osc2s_and_harmonics_follow_osc1(ratio):
+    f2 = SPECTRUM_F0  # every harmonic of the master on a bin
+    x = _sync_voice(f2 * ratio, f2, "saw", level=0.1)[:SR]  # the drive stays near linear
+    # The period is osc2's: nothing off its harmonics but the hiss.
+    assert _alias_total_db(x, f2) < SYNC_ALIAS_DB
+    # The harmonics have the synced saw's shape: a peak near osc1's pitch, moving with it.
+    measured = _measured_amplitudes(x, f2, HARMONICS)
+    expected = _synced_saw_series(ratio, HARMONICS)
+    loud = expected > 0.03 * expected.max()
+    shape_db = 20 * np.log10((measured / measured.max()) / (expected / expected.max()))
+    print(f"\n  sync at {ratio}: harmonics vs series {np.round(shape_db[loud], 2)} dB")
+    assert np.abs(shape_db[loud]).max() < 0.3
+    assert np.argmax(measured) == np.argmax(expected)
+
+
+def _bare_note(synth, freq: float, seconds: float) -> np.ndarray:
+    synth.note_on(freq)
+    render(0.2)
+    x = render(seconds)[:, 0].astype(np.float64)
+    synth.note_off()
+    render(0.05)
+    return x
+
+
+def _log2_hz_swing(x: np.ndarray, rate: float) -> float:
+    """How far ``x``'s pitch swings, in octaves (amplitude), at modulation ``rate`` Hz.
+
+    Each cycle's frequency from its rising zero crossings (interpolated), then a sine and a
+    cosine at ``rate`` fitted to its log2 by least squares.
+    """
+    i = np.nonzero((x[:-1] < 0.0) & (x[1:] >= 0.0))[0]
+    t = (i + x[i] / (x[i] - x[i + 1])) / SR
+    period = np.diff(t)
+    mid = 0.5 * (t[1:] + t[:-1])
+    basis = np.stack(
+        [np.ones_like(mid), np.sin(2 * np.pi * rate * mid), np.cos(2 * np.pi * rate * mid)], 1
+    )
+    coef, *_ = np.linalg.lstsq(basis, -np.log2(period), rcond=None)
+    return float(np.hypot(coef[1], coef[2]))
+
+
+DEPTH_REL = 0.05  # every modulation measured within 5% of its parameter
+
+
+@pytest.mark.parametrize("osc_n", [1, 2])
+def test_osc3_to_pitch_at_level_0_is_vibrato_on_osc1_and_osc2(bare, osc_n):
+    # Osc3 off the keyboard at 2 Hz, silent in the mixer (level 0), still modulates.
+    bare.osc1_level = 0.1 if osc_n == 1 else 0.0
+    bare.osc2_level = 0.1 if osc_n == 2 else 0.0
+    bare.detune, bare.osc3_level, bare.osc3_track = 0.0, 0.0, False
+    bare.osc3_to_pitch = 2.0
+    swing = _log2_hz_swing(_bare_note(bare, 1000.0, 2.0), 2.0)
+    print(f"\n  osc3_to_pitch 2 on osc{osc_n}: {swing * 12:.3f} semitones")
+    assert swing * 12 == pytest.approx(2.0, rel=DEPTH_REL)
+
+
+def test_filter_env_to_osc1_moves_osc1_only(bare):
+    # A held filter envelope at 1 (no attack, full sustain) holds osc1 7 semitones up.
+    bare.filter_attack, bare.filter_sustain, bare.filter_env_to_osc1 = 0.0, 1.0, 7.0
+    bare.detune = 0.0
+    up = _peak_hz(_bare_note(bare, 440.0, 1.0))
+    bare.osc1_level, bare.osc2_level = 0.0, 1.0
+    still = _peak_hz(_bare_note(bare, 440.0, 1.0))
+    print(f"\n  filter_env_to_osc1 7: osc1 {12 * math.log2(up / 440):.4f} st, osc2 {still:.3f} Hz")
+    assert 12 * math.log2(up / 440.0) == pytest.approx(7.0, rel=DEPTH_REL)
+    assert still == pytest.approx(440.0, rel=1e-4)
+
+
+def _exp_fm_sidebands(ratio: float, depth: float) -> np.ndarray:
+    """Exponential FM's line amplitudes, carrier first: sidebands 0, +-1 and +-2.
+
+    A carrier ``ratio`` times the modulator, its pitch moved ``depth`` octaves by a sine:
+    one modulator period of the phase's periodic part, transformed.
+    """
+    n = 1 << 14
+    u = np.arange(n) / n
+    rise = ratio * 2.0 ** (depth * np.sin(2 * np.pi * u))  # cycles per modulator period
+    phase = np.cumsum(rise) / n
+    lines = np.fft.fft(np.exp(2j * np.pi * (phase - np.mean(rise) * u))) / n
+    return np.abs(lines[[0, 1, -1, 2, -2]])
+
+
+@pytest.mark.parametrize("semitones", [1.0, 3.0])
+def test_osc2_to_osc1_fm_sidebands_match_its_depth(bare, semitones):
+    # Osc1 a 2 kHz sine, osc2 (silent) a sine three octaves below: exponential FM.
+    fc, ratio = 2000.0, 8.0
+    bare.osc1_level, bare.detune, bare.osc2_octave = 0.1, -1200.0, -2
+    bare.osc2_to_osc1 = semitones
+    x = _bare_note(bare, fc, 1.0)
+    fm = fc / ratio
+    centre = fc * float(
+        np.mean(2.0 ** ((semitones / 12) * np.sin(np.linspace(0, 2 * np.pi, 4096))))
+    )
+    t = np.arange(len(x)) / SR
+    hann = np.hanning(len(x))
+
+    def line(f):
+        return abs(np.dot(x * hann, np.exp(-2j * np.pi * f * t)))
+
+    measured = np.array([line(centre + d * fm) for d in (0, 1, -1, 2, -2)])
+    first = (measured[1] + measured[2]) / (2 * measured[0])
+
+    def model_first(octaves):
+        m = _exp_fm_sidebands(ratio, octaves)
+        return (m[1] + m[2]) / (2 * m[0])
+
+    lo, hi = 0.0, 2.0 * semitones / 12  # the first sidebands grow with depth: bisect
+    for _ in range(50):
+        mid = 0.5 * (lo + hi)
+        lo, hi = (mid, hi) if model_first(mid) < first else (lo, mid)
+    depth = 12 * 0.5 * (lo + hi)
+    print(f"\n  osc2_to_osc1 {semitones}: sidebands say {depth:.4f} semitones")
+    assert depth == pytest.approx(semitones, rel=DEPTH_REL)
+
+
+def _pulse_width_from_harmonics(x: np.ndarray, f0: float) -> float:
+    """A pulse's width above 0.5 from its first two harmonics: ``h2 / h1 = |cos(pi w)|``."""
+    h1, h2 = _measured_amplitudes(x, f0, np.array([1, 2]))
+    return 1.0 - math.acos(min(h2 / h1, 1.0)) / math.pi
+
+
+def test_filter_env_to_pwm_widens_osc1s_pulse(bare):
+    bare.osc1_wave, bare.osc1_level, bare.pulse_width = "pulse", 0.1, 0.5
+    bare.filter_attack, bare.filter_sustain, bare.filter_env_to_pwm = 0.0, 1.0, 0.2
+    width = _pulse_width_from_harmonics(_bare_note(bare, SPECTRUM_F0, 1.0)[:SR], SPECTRUM_F0)
+    print(f"\n  filter_env_to_pwm 0.2: width {width:.4f}")
+    assert width - 0.5 == pytest.approx(0.2, rel=DEPTH_REL)
+
+
+def test_osc2_to_pwm_swings_osc1s_width_at_osc2s_rate(bare):
+    # Osc1 a pulse at 375 Hz, osc2 (silent) a sine three octaves below swinging its width.
+    bare.osc1_wave, bare.osc1_level, bare.pulse_width = "pulse", 0.1, 0.5
+    bare.detune, bare.osc2_octave, bare.osc2_to_pwm = -1200.0, -2, 0.2
+    x = _bare_note(bare, SPECTRUM_F0, 1.0)
+    # Each cycle's duty from its edges, at the midpoint of its own high and low levels.
+    per = SR // int(SPECTRUM_F0)
+    rises, falls = [], []
+    for start in range(0, len(x) - per, per):
+        c = x[start : start + per + 1]
+        y = c - 0.5 * (c.max() + c.min())
+        for i in np.nonzero(np.sign(y[:-1]) != np.sign(y[1:]))[0]:
+            at = start + i + y[i] / (y[i] - y[i + 1])
+            (rises if y[i] < y[i + 1] else falls).append(at)
+    rises, falls = np.array(rises), np.array(falls)
+    duty, when = [], []
+    for r in rises:
+        after = falls[falls > r]
+        if len(after) and after[0] - r < per:
+            duty.append((after[0] - r) / per)
+            when.append(after[0] / SR)
+    duty, when = np.array(duty), np.array(when)
+    rate = SPECTRUM_F0 / 8
+    basis = np.stack(
+        [np.ones_like(when), np.sin(2 * np.pi * rate * when), np.cos(2 * np.pi * rate * when)],
+        1,
+    )
+    coef, *_ = np.linalg.lstsq(basis, duty, rcond=None)
+    swing = float(np.hypot(coef[1], coef[2]))
+    print(f"\n  osc2_to_pwm 0.2: width swings {swing:.4f} around {coef[0]:.4f}")
+    assert swing == pytest.approx(0.2, rel=DEPTH_REL)
+
+
+@pytest.mark.parametrize("source", ["osc2", "osc3"])
+def test_cutoff_modulation_swings_a_singing_ladder(bare, source):
+    # The ladder at resonance 1 sings at its cutoff; a 2 Hz sine moves it an octave each way.
+    bare.osc1_level, bare.filter_type, bare.resonance, bare.cutoff = 0.0, "ladder", 1.0, 1000.0
+    if source == "osc2":
+        bare.detune = 0.0
+        bare.osc2_to_cutoff = 1.0
+        note = 2.0  # osc2 runs at the note: 2 Hz
+    else:
+        bare.osc3_track, bare.osc3_to_cutoff = False, 1.0
+        note = 220.0
+    render(0.05)
+    bare.note_on(note)
+    render(1.0)  # the oscillation builds up from the hiss
+    x = render(2.0)[:, 0].astype(np.float64)
+    bare.note_off()
+    swing = _log2_hz_swing(x, 2.0)
+    print(f"\n  {source}_to_cutoff 1: the ladder swings {swing:.4f} octaves")
+    assert swing == pytest.approx(1.0, rel=DEPTH_REL)
+
+
+def test_sync_and_modulation_validation_and_defaults():
+    synth = kiln.Synth()
+    names = (
+        "osc2_to_osc1",
+        "osc2_to_pwm",
+        "osc2_to_cutoff",
+        "filter_env_to_osc1",
+        "filter_env_to_pwm",
+        "osc3_to_pitch",
+        "osc3_to_cutoff",
+    )
+    assert synth.sync is False and all(getattr(synth, name) == 0.0 for name in names)
+    with pytest.raises(ValueError, match="True or False"):
+        synth.sync = 1
+    synth.sync = True
+    assert synth.sync is True and synth._bound_form("sync") == "switch"
+    synth.osc2_to_pwm, synth.osc2_to_osc1, synth.osc3_to_pitch = 1.0, -99.0, 30.0
+    assert (synth.osc2_to_pwm, synth.osc2_to_osc1, synth.osc3_to_pitch) == (0.45, -48.0, 24.0)
+
+
+def test_everything_at_once_stays_finite_and_audible():
+    # A Prophet-style Poly-Mod sync sweep with every route on, at the extremes.
+    _reset(collect=True)
+    s = kiln.Synth()
+    s.sync, s.osc1_wave, s.osc2_wave, s.osc3_wave = True, "saw+pulse", "triangle", "pulse"
+    s.osc2_to_osc1, s.osc2_to_pwm, s.osc2_to_cutoff = 48.0, 0.45, 8.0
+    s.filter_env_to_osc1, s.filter_env_to_pwm = 48.0, -0.45
+    s.osc3_to_pitch, s.osc3_to_cutoff, s.osc3_level = 24.0, -8.0, 0.0
+    s.resonance = 0.9
+    for f in (55.0, 440.0, 3000.0):
+        s.note_on(f)
+    x = render(0.5)
+    s.note_off()
+    x = np.concatenate([x, render(0.5)])
+    del s
+    _reset(collect=True)
+    assert np.isfinite(x).all() and np.abs(x).max() > 1e-3

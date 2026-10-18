@@ -20,6 +20,8 @@ from kiln.sound._shared import (
     A_FILTER_ATTACK,
     A_FILTER_DECAY,
     A_FILTER_ENV_AMOUNT,
+    A_FILTER_ENV_TO_OSC1,
+    A_FILTER_ENV_TO_PWM,
     A_FILTER_RELEASE,
     A_FILTER_SUSTAIN,
     A_FILTER_TYPE,
@@ -37,10 +39,15 @@ from kiln.sound._shared import (
     A_OSC1_WAVE,
     A_OSC2_LEVEL,
     A_OSC2_OCTAVE,
+    A_OSC2_TO_CUTOFF,
+    A_OSC2_TO_OSC1,
+    A_OSC2_TO_PWM,
     A_OSC2_WAVE,
     A_OSC3_DETUNE,
     A_OSC3_LEVEL,
     A_OSC3_OCTAVE,
+    A_OSC3_TO_CUTOFF,
+    A_OSC3_TO_PITCH,
     A_OSC3_TRACK,
     A_OSC3_WAVE,
     A_PITCH_ENV_AMOUNT,
@@ -51,6 +58,7 @@ from kiln.sound._shared import (
     A_RESONANCE,
     A_SUB_LEVEL,
     A_SUSTAIN,
+    A_SYNC,
     EV_CONTROL,
     EV_NOTE_OFF,
     EV_NOTE_ON,
@@ -553,7 +561,10 @@ class Synth(Instrument):
     ``"lp"``, ``"bp"`` or ``"hp"``. An amp envelope shapes the loudness of each
     note; a filter envelope moves the cutoff (and, with ``pitch_env_amount``,
     the pitch); an LFO wobbles pitch, cutoff or pulse width. Each oscillator
-    drifts slightly, as analog ones do.
+    drifts slightly, as analog ones do. Osc1 can be hard-synced to osc2 (``sync``),
+    and osc2, osc3 and the filter envelope can modulate pitch, pulse width and
+    cutoff at audio rate (``osc2_to_osc1``... ``osc3_to_cutoff``: a Prophet-5's
+    Poly-Mod, a Minimoog's modulation mix).
 
         synth = kiln.Synth()
         synth.filter_type = "ladder"
@@ -629,6 +640,31 @@ class Synth(Instrument):
         glide: Portamento with ``polyphony=1``: how long the pitch takes to slide to a
             note played while another is held, seconds, 0 to 10 (a time constant;
             default 0, with a 5 ms minimum).
+        sync: Hard sync (default False): oscillator 1 restarts its cycle whenever
+            oscillator 2 starts one, so osc2 sets the pitch and osc1's own pitch (its
+            ``osc1_octave``, ``filter_env_to_osc1``, ``osc2_to_osc1``...) sets the
+            harmonics: sweep osc1 for the classic sync lead. Band-limited at the reset
+            (PolyBLEP and PolyBLAMP, at 8x); osc1 then sounds two 8x samples (about
+            5 microseconds) late. The sub-oscillator is not synced.
+        osc2_to_osc1: Cross-modulation: oscillator 2's wave bends oscillator 1's pitch at
+            audio rate, semitones at full swing, -48 to 48 (default 0). Exponential, as
+            an analog expo converter: FM with sidebands at osc1 plus and minus multiples
+            of osc2. Osc2 modulates even at ``osc2_level`` 0.
+        osc2_to_pwm: Oscillator 2's wave to oscillator 1's pulse width, -0.45 to 0.45
+            (default 0), at audio rate (the Prophet-5's Poly-Mod to PW A).
+        osc2_to_cutoff: Oscillator 2's wave to the cutoff, octaves at full swing, -8 to 8
+            (default 0), at the filter's rate (4x).
+        filter_env_to_osc1: The filter envelope to oscillator 1's pitch only, semitones
+            at its peak, -48 to 48 (default 0; Poly-Mod's envelope to Freq A, the sync
+            sweep). ``pitch_env_amount`` moves every oscillator instead.
+        filter_env_to_pwm: The filter envelope to oscillator 1's pulse width, at its
+            peak, -0.45 to 0.45 (default 0).
+        osc3_to_pitch: Oscillator 3's wave to oscillators 1 and 2's pitch, semitones at
+            full swing, -24 to 24 (default 0), exponential: vibrato from a free-running
+            osc3 (``osc3_track`` False), FM from a tracking one (the Minimoog's
+            modulation mix). Osc3 modulates even at ``osc3_level`` 0.
+        osc3_to_cutoff: Oscillator 3's wave to the cutoff, octaves at full swing, -8 to 8
+            (default 0), at the filter's rate.
         volume: Output level, 0 to 1 (default 0.5).
     """
 
@@ -678,6 +714,22 @@ class Synth(Instrument):
     lfo_to_cutoff = _Control(P_CTRL + A_LFO_TO_CUTOFF, 0.0, -8.0, 8.0, "Wah, octaves.")
     lfo_to_pwm = _Control(P_CTRL + A_LFO_TO_PWM, 0.0, -0.45, 0.45, "Pulse-width modulation.")
     glide = _Control(P_CTRL + A_GLIDE, 0.0, 0.0, 10.0, "Portamento time, seconds.")
+    sync = _Switch(P_CTRL + A_SYNC, 0.0, 0.0, 1.0, "Osc1 restarts with osc2's cycle.")
+    osc2_to_osc1 = _Control(
+        P_CTRL + A_OSC2_TO_OSC1, 0.0, -48.0, 48.0, "Osc2 to osc1's pitch (FM), semitones."
+    )
+    osc2_to_pwm = _Control(P_CTRL + A_OSC2_TO_PWM, 0.0, -0.45, 0.45, "Osc2 to osc1's pulse width.")
+    osc2_to_cutoff = _Control(P_CTRL + A_OSC2_TO_CUTOFF, 0.0, -8.0, 8.0, "Osc2 to cutoff, octaves.")
+    filter_env_to_osc1 = _Control(
+        P_CTRL + A_FILTER_ENV_TO_OSC1, 0.0, -48.0, 48.0, "Filter envelope to osc1, semitones."
+    )
+    filter_env_to_pwm = _Control(
+        P_CTRL + A_FILTER_ENV_TO_PWM, 0.0, -0.45, 0.45, "Filter envelope to osc1's pulse width."
+    )
+    osc3_to_pitch = _Control(
+        P_CTRL + A_OSC3_TO_PITCH, 0.0, -24.0, 24.0, "Osc3 to osc1 and osc2's pitch, semitones."
+    )
+    osc3_to_cutoff = _Control(P_CTRL + A_OSC3_TO_CUTOFF, 0.0, -8.0, 8.0, "Osc3 to cutoff, octaves.")
 
     _midi_maps: dict | None = None  # Synth.map's {input: {controller: setting}}
     _midi_played: dict | None = None  # Synth.play's {input: (held notes, [latest bend])}

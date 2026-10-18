@@ -71,7 +71,19 @@ A virtual-analog subtractive voice, built from ``kiln.sound.dsp``::
   included); white or pink noise. Each oscillator drifts on its own within ``drift``
   cents, and none goes above ``0.45 * sr`` (so two oscillators pushed past the audio
   band meet there instead of beating through the saturating filter). Osc3 at level 0
-  (the default) is skipped whole: no phase, drift or wave is computed for it.
+  (the default) is skipped whole: no phase, drift or wave is computed for it, unless it
+  modulates.
+- Sync and modulation (``A_SYNC`` .. ``A_OSC3_TO_CUTOFF``), all at the 8x rate inside
+  the oscillator loop. Hard sync restarts osc1 whenever osc2 starts a cycle, at the
+  sub-sample instant osc2 crosses 1; ``osc.sync_reset`` band-limits the restart with
+  PolyBLEP and PolyBLAMP residuals two 8x samples either side of it, so osc1 plays two
+  8x samples late (osc1 alone, only while ``sync`` is on). Osc2's wave bends osc1's
+  pitch, osc3's both oscillators' pitch, exponentially (``_exp2`` per 8x sample); osc2
+  also moves osc1's pulse width, and osc2 and osc3 the cutoff (their mean over each 4x
+  step, so the filter's coefficient is worked out per 4x sample). The filter envelope
+  moves osc1's pitch (per stream sample) and pulse width. A modulator runs even at
+  level 0 in the mixer. With sync off and every depth at 0 (glided and target) the
+  voice takes the unmodulated loop, unchanged, so existing patches render bit-exact.
 - The oscillators and the drive run at eight times the sample rate (their
   corrections spread over four samples), the filter and the VCA at four, and
   three polyphase half-bands bring it back: the oscillators' residual aliases
@@ -189,7 +201,7 @@ Controls, at ``P_CTRL + A_*`` (``_shared``; ``Synth`` documents units and ranges
     43 osc2_octave, 44 osc3_octave, and 59 the pitch bend (semitones; ``Synth.play``
     writes it)
 
-State slots, from ``V_STATE`` (100 of the 128):
+State slots, from ``V_STATE`` (111 of the 128):
 
     | Slots  | Holds                                                             |
     |--------|-------------------------------------------------------------------|
@@ -227,6 +239,10 @@ State slots, from ``V_STATE`` (100 of the 128):
     | 96     | osc3's own xorshift32 state (its start phase and drift), so osc3  |
     |        | never moves slot 2's sequence: patches without it sound as before |
     | 97, 98 | osc3's glided level and detune                                    |
+    | 99..105| the modulation depths, glided (``MODS`` order: osc2 to osc1, PWM  |
+    |        | and cutoff; filter env to osc1 and PWM; osc3 to pitch and cutoff) |
+    |106..109| sync: osc1's two delayed 8x samples, then the reset's corrections |
+    |        | still owed to the next two                                        |
     | 119    | glided pitch bend, semitones                                      |
 
 The voice stops (``V_ACTIVE`` 0) when its release is below ``SILENT`` (-90 dBFS at
@@ -251,6 +267,8 @@ from kiln.sound._shared import (
     A_FILTER_ATTACK,
     A_FILTER_DECAY,
     A_FILTER_ENV_AMOUNT,
+    A_FILTER_ENV_TO_OSC1,
+    A_FILTER_ENV_TO_PWM,
     A_FILTER_RELEASE,
     A_FILTER_SUSTAIN,
     A_FILTER_TYPE,
@@ -268,10 +286,15 @@ from kiln.sound._shared import (
     A_OSC1_WAVE,
     A_OSC2_LEVEL,
     A_OSC2_OCTAVE,
+    A_OSC2_TO_CUTOFF,
+    A_OSC2_TO_OSC1,
+    A_OSC2_TO_PWM,
     A_OSC2_WAVE,
     A_OSC3_DETUNE,
     A_OSC3_LEVEL,
     A_OSC3_OCTAVE,
+    A_OSC3_TO_CUTOFF,
+    A_OSC3_TO_PITCH,
     A_OSC3_TRACK,
     A_OSC3_WAVE,
     A_PITCH_ENV_AMOUNT,
@@ -285,6 +308,7 @@ from kiln.sound._shared import (
     A_RHYTHM_WAVE,
     A_SUB_LEVEL,
     A_SUSTAIN,
+    A_SYNC,
     AG_FADING,
     AG_PRIV,
     AG_ROWS,
@@ -480,6 +504,8 @@ S_DRIFT3 = 95
 S_RNG3 = 96  # osc3's own random numbers: slot 2's sequence stays as without osc3
 S_L3 = 97  # osc3's glided level
 S_DET3 = 98  # and detune (outside SMOOTHED, so the slots before keep their places)
+S_MOD = 99  # the modulation depths, glided (7 slots, in MODS order)
+S_SYNC = 106  # hard sync: osc1's two delayed samples and two corrections to come
 S_BEND = 119  # the glided pitch bend, semitones (past every classic-synth slot)
 S_END = 120
 FILTER_SLOTS = 6
@@ -509,6 +535,17 @@ SMOOTHED = (
     A_LFO_TO_PWM,
     A_KEYTRACK,
 )
+# The modulation depths, in slot order from S_MOD. Each glides like SMOOTHED; at 0 (with
+# sync off) the voice takes the unmodulated path, which renders as before they existed.
+MODS = (
+    A_OSC2_TO_OSC1,
+    A_OSC2_TO_PWM,
+    A_OSC2_TO_CUTOFF,
+    A_FILTER_ENV_TO_OSC1,
+    A_FILTER_ENV_TO_PWM,
+    A_OSC3_TO_PITCH,
+    A_OSC3_TO_CUTOFF,
+)
 LADDER = 3  # filter_type 3; 0 to 2 are the SVF outputs (dsp.filter.LOWPASS ...)
 OVERSAMPLE = 8  # oscillators and drive; the filters and VCA run at 4x
 DRIVE_BASE = 0.5  # drive gain at drive 0
@@ -524,6 +561,13 @@ LOG2_C4 = math.log2(261.6255653005986)  # keytracking pivot: middle C keeps the 
 # drift), a low rate for a slow wobble now and a modulation source later.
 OSC3_FREE_HZ = 2.0
 LOG2_OSC3_FREE = math.log2(OSC3_FREE_HZ)
+# _exp2's Taylor coefficients.
+LN2 = math.log(2.0)
+C3 = 1.0 / 6.0
+C4 = 1.0 / 24.0
+C5 = 1.0 / 120.0
+C6 = 1.0 / 720.0
+C7 = 1.0 / 5040.0
 DC_HZ = 10.0
 # Sounding-voice budget (SOUNDING_MAX, SOUNDING_PER_INSTRUMENT in _shared). One analog
 # voice costs about 1/60 of an M3 Pro core (measured 56-74 voices per core on a quiet
@@ -559,6 +603,22 @@ SAMPLE_COST = 0.1
 SAMPLE_SPEED_MIN = 1.0 / 16.0  # four octaves down,
 SAMPLE_SPEED_MAX = 16.0  # and four up
 HALF_POWER = 1.0 / math.sqrt(2.0)  # a stereo file's channel before its hard-panned bus
+
+
+@njit(**_JIT)
+def _exp2(x):
+    """``2 ** x`` for the per-sample exponential FM, ``|x|`` up to 8: inline arithmetic.
+
+    ``(2 ** (x / 8)) ** 8``: the 7th-order Taylor series of ``exp(x ln 2 / 8)``, squared
+    three times. A call to ``pow`` there would cost the loop around it its registers;
+    this costs ten multiply-adds. Relative error under 2e-6 up to ``|x|`` 6 (0.003 cents),
+    under 3e-5 at 8 (0.05 cents): far under the oscillators' drift.
+    """
+    f = x * (LN2 / 8.0)
+    p = 1.0 + f * (1.0 + f * (0.5 + f * (C3 + f * (C4 + f * (C5 + f * (C6 + f * C7))))))
+    p = p * p
+    p = p * p
+    return p * p
 
 
 @njit(**_JIT)
@@ -610,6 +670,8 @@ def _start_analog(block, v, p):
     block[s + S_DRIFT3] = w / scale
     block[s + S_L3] = block[p + P_CTRL + A_OSC3_LEVEL]
     block[s + S_DET3] = block[p + P_CTRL + A_OSC3_DETUNE]
+    for i in range(len(MODS)):
+        block[s + S_MOD + i] = block[p + P_CTRL + MODS[i]]
 
 
 @njit(**_JIT)
@@ -779,7 +841,41 @@ def _render_analog(block, v, n, sr, k_glide, t0):
     ph3 = block[s + S_PH3]
     l3 = block[s + S_L3]
     det3 = block[s + S_DET3]
-    use3 = l3 != 0.0 or t_l3 != 0.0  # osc3 off: skipped whole
+    # Sync and modulation: with sync off and every depth (glided and target) at 0 the
+    # voice takes the unmodulated path below, untouched, so old patches stay bit-exact.
+    sync = block[c + A_SYNC] > 0.5
+    md = s + S_MOD
+    m21 = block[md]
+    m2w = block[md + 1]
+    m2c = block[md + 2]
+    me1 = block[md + 3]
+    mew = block[md + 4]
+    m3p = block[md + 5]
+    m3c = block[md + 6]
+    t21 = block[c + A_OSC2_TO_OSC1]
+    t2w = block[c + A_OSC2_TO_PWM]
+    t2c = block[c + A_OSC2_TO_CUTOFF]
+    te1 = block[c + A_FILTER_ENV_TO_OSC1]
+    tew = block[c + A_FILTER_ENV_TO_PWM]
+    t3p = block[c + A_OSC3_TO_PITCH]
+    t3c = block[c + A_OSC3_TO_CUTOFF]
+    from2 = m21 != 0.0 or t21 != 0.0 or m2w != 0.0 or t2w != 0.0 or m2c != 0.0 or t2c != 0.0
+    from3 = m3p != 0.0 or t3p != 0.0 or m3c != 0.0 or t3c != 0.0
+    fm1 = m21 != 0.0 or t21 != 0.0 or m3p != 0.0 or t3p != 0.0  # osc1's pitch, per 8x sample
+    fm2 = m3p != 0.0 or t3p != 0.0  # osc2's
+    cmod = m2c != 0.0 or t2c != 0.0 or m3c != 0.0 or t3c != 0.0  # the cutoff, per 4x sample
+    pwmod = m2w != 0.0 or t2w != 0.0 or mew != 0.0 or tew != 0.0  # osc1's pulse width
+    envp = me1 != 0.0 or te1 != 0.0  # the filter envelope to osc1's pitch: per stream sample
+    modded = sync or from2 or from3 or mew != 0.0 or tew != 0.0
+    glide_mods = modded or envp
+    use2 = from2  # osc2's wave is a modulator: computed even at level 0
+    dt_max = osc_max / sr8
+    sy = s + S_SYNC
+    ya = block[sy]  # osc1's output two 8x samples ago (sync delays it by two),
+    yb = block[sy + 1]  # one ago,
+    yc1 = block[sy + 2]  # and the reset corrections still to add to the next two
+    yc2 = block[sy + 3]
+    use3 = l3 != 0.0 or t_l3 != 0.0 or from3  # osc3 off (and no modulator): skipped whole
     if not use3:
         det3 = t_det3  # nothing to glide from when it comes on
     dt3 = 0.0
@@ -804,6 +900,14 @@ def _render_analog(block, v, n, sr, k_glide, t0):
         bend += k * (t_bend - bend)
         vel += k * (t_vel - vel)
         logf += k_port * (t_logf - logf)
+        if glide_mods:
+            m21 += k * (t21 - m21)
+            m2w += k * (t2w - m2w)
+            m2c += k * (t2c - m2c)
+            me1 += k * (te1 - me1)
+            mew += k * (tew - mew)
+            m3p += k * (t3p - m3p)
+            m3c += k * (t3c - m3c)
         r_gain = 1.0
         r_cut = 0.0
         if rhythm:
@@ -838,7 +942,10 @@ def _render_analog(block, v, n, sr, k_glide, t0):
         noise = osc.pink(block, s + S_PINK, hiss) if pink else hiss
 
         pitch = logf + (pea * fenv + lp * mod + bend) / 12.0
-        dt1 = min(2.0 ** (pitch + oct1 + drift_c * d1), osc_max) / sr8
+        p1 = pitch + oct1 + drift_c * d1
+        if envp:
+            p1 += me1 * fenv / 12.0  # Poly-Mod: the filter envelope to osc1's pitch
+        dt1 = min(2.0**p1, osc_max) / sr8
         dt2 = min(2.0 ** (pitch + oct2 + det / 1200.0 + drift_c * d2), osc_max) / sr8
         if use3:
             l3 += k * (t_l3 - l3)
@@ -858,53 +965,142 @@ def _render_analog(block, v, n, sr, k_glide, t0):
         y0 = 0.0
         y1 = 0.0
         y2 = 0.0
+        pwm1 = mew * fenv  # Poly-Mod: the filter envelope to osc1's pulse width
         for h in range(4):  # 4x: the filter and the VCA
             x0 = 0.0
-            for r in range(2):  # 8x: the oscillators and the drive
-                width0 += step
-                # The corrections span four 8x samples (as wide as at 4x): smoother
-                # edges into the drive, with the same alias rejection.
-                if wave1 < osc.MIX:
-                    x = l1 * osc.wave(wave1, ph1, 2.0 * dt1, width0) + ln * noise
-                else:
-                    x = l1 * osc.mixed(wave1 - osc.MIX, ph1, 2.0 * dt1, width0) + ln * noise
-                if l2 != 0.0:
-                    if wave2 < osc.MIX:
-                        x += l2 * osc.wave(wave2, ph2, 2.0 * dt2, width0)
+            gh = g
+            if modded:  # sync and the audio-rate routes, at 8x
+                cm = 0.0
+                for r in range(2):
+                    width0 += step
+                    v2 = 0.0
+                    if l2 != 0.0 or use2:
+                        if wave2 < osc.MIX:
+                            v2 = osc.wave(wave2, ph2, 2.0 * dt2, width0)
+                        else:
+                            v2 = osc.mixed(wave2 - osc.MIX, ph2, 2.0 * dt2, width0)
+                    v3 = 0.0
+                    if use3:
+                        if wave3 < osc.MIX:
+                            v3 = osc.wave(wave3, ph3, 2.0 * dt3, width0)
+                        else:
+                            v3 = osc.mixed(wave3 - osc.MIX, ph3, 2.0 * dt3, width0)
+                    # Exponential FM, as an analog expo converter: osc3 moves both
+                    # oscillators' pitch, osc2 moves osc1's.
+                    e3 = m3p * v3 / 12.0
+                    da = dt2
+                    if fm2:
+                        da = min(dt2 * _exp2(e3), dt_max)
+                    db = dt1
+                    if fm1:
+                        db = min(dt1 * _exp2(m21 * v2 / 12.0 + e3), dt_max)
+                    w1 = width0
+                    if pwmod:
+                        w1 = min(max(width0 + pwm1 + m2w * v2, 0.02), 0.98)
+                    if wave1 < osc.MIX:
+                        v1 = osc.wave(wave1, ph1, 2.0 * db, w1)
                     else:
-                        x += l2 * osc.mixed(wave2 - osc.MIX, ph2, 2.0 * dt2, width0)
-                if use3:
-                    if wave3 < osc.MIX:
-                        x += l3 * osc.wave(wave3, ph3, 2.0 * dt3, width0)
+                        v1 = osc.mixed(wave1 - osc.MIX, ph1, 2.0 * db, w1)
+                    reset = False
+                    if sync:
+                        # Osc1 plays two 8x samples late, so a reset can still correct
+                        # the two samples before it as well as the two after
+                        # (osc.sync_reset: PolyBLEP and PolyBLAMP, centred on it).
+                        v1 += yc1
+                        yc1 = yc2
+                        yc2 = 0.0
+                        if ph2 + da >= 1.0:  # osc2 starts a cycle before the next sample
+                            tau = (1.0 - ph2) / da  # how far into this sample, (0, 1]
+                            at = ph1 + tau * db  # osc1's phase at the reset
+                            wrapped = at >= 1.0  # osc1 began a cycle of its own first
+                            if wrapped:
+                                at -= 1.0
+                            cb, cv, c1, c2 = osc.sync_reset(wave1, at, wrapped, tau, db, w1)
+                            yb += cb
+                            v1 += cv
+                            yc1 += c1
+                            yc2 += c2
+                            ph1 = (1.0 - tau) * db  # restarted, then (1 - tau) of a step
+                            reset = True
+                        o1 = ya
+                        ya = yb
+                        yb = v1
                     else:
-                        x += l3 * osc.mixed(wave3 - osc.MIX, ph3, 2.0 * dt3, width0)
-                    ph3 += dt3
-                    if ph3 >= 1.0:
-                        ph3 -= 1.0
-                if ls != 0.0:
-                    x += ls * osc.pulse(phs, 2.0 * dts, 0.5)
-                ph1 += dt1
-                if ph1 >= 1.0:
-                    ph1 -= 1.0
-                ph2 += dt2
-                if ph2 >= 1.0:
-                    ph2 -= 1.0
-                phs += dts
-                if phs >= 1.0:
-                    phs -= 1.0
-                x = flt.tanh_adaa(block, s + S_SHAPE, gain_in * x)  # the drive
-                if r == 0:
-                    x0 = x
+                        o1 = v1
+                    x = l1 * o1 + ln * noise
+                    if l2 != 0.0:
+                        x += l2 * v2
+                    if use3:
+                        x += l3 * v3
+                        ph3 += dt3
+                        if ph3 >= 1.0:
+                            ph3 -= 1.0
+                    if ls != 0.0:
+                        x += ls * osc.pulse(phs, db, 0.5)  # the sub follows osc1's FM
+                    if cmod:
+                        cm += m2c * v2 + m3c * v3
+                    if not reset:
+                        ph1 += db
+                        if ph1 >= 1.0:
+                            ph1 -= 1.0
+                    ph2 += da
+                    if ph2 >= 1.0:
+                        ph2 -= 1.0
+                    phs += 0.5 * db
+                    if phs >= 1.0:
+                        phs -= 1.0
+                    x = flt.tanh_adaa(block, s + S_SHAPE, gain_in * x)  # the drive
+                    if r == 0:
+                        x0 = x
+                if cmod:  # the cutoff follows osc2 and osc3 at 4x (their mean over 8x)
+                    fm = min(max(fc + 0.5 * cm, 3.3), cut_max)
+                    gh = flt.prewarp(2.0**fm, sr4)
+            else:
+                for r in range(2):  # 8x: the oscillators and the drive
+                    width0 += step
+                    # The corrections span four 8x samples (as wide as at 4x): smoother
+                    # edges into the drive, with the same alias rejection.
+                    if wave1 < osc.MIX:
+                        x = l1 * osc.wave(wave1, ph1, 2.0 * dt1, width0) + ln * noise
+                    else:
+                        x = l1 * osc.mixed(wave1 - osc.MIX, ph1, 2.0 * dt1, width0) + ln * noise
+                    if l2 != 0.0:
+                        if wave2 < osc.MIX:
+                            x += l2 * osc.wave(wave2, ph2, 2.0 * dt2, width0)
+                        else:
+                            x += l2 * osc.mixed(wave2 - osc.MIX, ph2, 2.0 * dt2, width0)
+                    if use3:
+                        if wave3 < osc.MIX:
+                            x += l3 * osc.wave(wave3, ph3, 2.0 * dt3, width0)
+                        else:
+                            x += l3 * osc.mixed(wave3 - osc.MIX, ph3, 2.0 * dt3, width0)
+                        ph3 += dt3
+                        if ph3 >= 1.0:
+                            ph3 -= 1.0
+                    if ls != 0.0:
+                        x += ls * osc.pulse(phs, 2.0 * dts, 0.5)
+                    ph1 += dt1
+                    if ph1 >= 1.0:
+                        ph1 -= 1.0
+                    ph2 += dt2
+                    if ph2 >= 1.0:
+                        ph2 -= 1.0
+                    phs += dts
+                    if phs >= 1.0:
+                        phs -= 1.0
+                    x = flt.tanh_adaa(block, s + S_SHAPE, gain_in * x)  # the drive
+                    if r == 0:
+                        x0 = x
             x = flt.halfband_down(
                 block, s + S_UP8, x0, x, flt.HALFBAND_4X_EVEN, flt.HALFBAND_4X_ODD
             )
             x += NOISE_FLOOR * hiss
             if ftype == LADDER:
                 y = LADDER_OUT * flt.ladder(
-                    block, s + S_FILT, x / LADDER_OUT, g, flt.LADDER_K_MAX * res
+                    block, s + S_FILT, x / LADDER_OUT, gh, flt.LADDER_K_MAX * res
                 )
             else:
-                y = flt.svf(block, s + S_FILT, x, g, flt.svf_damping(res), ftype)
+                y = flt.svf(block, s + S_FILT, x, gh, flt.svf_damping(res), ftype)
             y = flt.knee_adaa(block, s + S_VCA, y * gain_out * amp, VCA_KNEE, VCA_LEVEL)
             if h == 0:
                 y0 = y
@@ -931,6 +1127,17 @@ def _render_analog(block, v, n, sr, k_glide, t0):
     block[s + S_PH3] = ph3
     block[s + S_L3] = _settle(l3, t_l3)
     block[s + S_DET3] = _settle(det3, t_det3)
+    block[md] = _settle(m21, t21)
+    block[md + 1] = _settle(m2w, t2w)
+    block[md + 2] = _settle(m2c, t2c)
+    block[md + 3] = _settle(me1, te1)
+    block[md + 4] = _settle(mew, tew)
+    block[md + 5] = _settle(m3p, t3p)
+    block[md + 6] = _settle(m3c, t3c)
+    block[sy] = ya
+    block[sy + 1] = yb
+    block[sy + 2] = yc1
+    block[sy + 3] = yc2
     block[s + S_VEL] = _settle(vel, t_vel)
     block[s + S_BEND] = _settle(bend, t_bend)
     block[s + S_RHYTHM] = _settle(rda, t_rda)
