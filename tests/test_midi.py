@@ -825,7 +825,7 @@ def test_following_clock_counts_beats_with_the_transport(fake):
         clock._follow(MidiMessage("song_position", b"\xf2\x10\x00", 2.0, position=16))
         clock._follow(MidiMessage("continue", b"\xfb", 2.0))
         _pulses(clock, [2.0 + period])  # the first pulse after it lands on sixteenth 16
-        assert clock.beat == pytest.approx(4.0, abs=1 / 24)
+        assert 4.0 <= clock.beat <= 4.0 + 1 / 24  # (the pulse's time is made up: up to a pulse on)
         for data in ([0xFC], [0xFA], [0xF8]):  # the same, through the input's thread
             fake.inject(data)
         assert clock.playing and 0.0 <= clock.beat <= 1 / 24
