@@ -1,0 +1,429 @@
+"""kiln.midi: the parser, the input, its live state and delivery, with a fake backend.
+
+No device is needed: ``FakeBackend`` stands in for python-rtmidi and injects bytes from
+any thread, as RtMidi's callback thread would. The ``midi``-marked test at the end opens
+real virtual ports (macOS, the midi extra) and is skipped unless asked for.
+"""
+
+import json
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+import pytest
+
+import kiln
+import kiln.testing
+from kiln import _state, midi
+from kiln.midi import MidiInput, MidiMessage, _Parser
+
+CAPTURE = Path(__file__).parent / "data" / "sfc60_capture.jsonl"
+
+
+class FakePort:
+    def __init__(self, backend, index, callback):
+        self.backend, self.index, self.callback = backend, index, callback
+        self.closed = False
+
+    def close(self):
+        self.closed = True
+        self.callback = None
+
+
+class FakeBackend:
+    """python-rtmidi's role: ports by name, and a callback fed from another thread."""
+
+    def __init__(self, inputs, outputs=()):
+        self._inputs, self._outputs = list(inputs), list(outputs)
+        self.ports = []
+
+    def input_names(self):
+        return list(self._inputs)
+
+    def output_names(self):
+        return list(self._outputs)
+
+    def open_input(self, index, callback):
+        port = FakePort(self, index, callback)
+        self.ports.append(port)
+        return port
+
+    def inject(self, data, index=0):
+        """Delivers ``data`` as the backend's thread would; dropped once the port closed."""
+        callback = self.ports[index].callback
+        if callback is not None:
+            callback(data)
+
+
+@pytest.fixture
+def fake(monkeypatch):
+    backend = FakeBackend(["SFC-60", "SFC-Mini V4", "IAC Driver Bus 1"], ["IAC Driver Bus 1"])
+    monkeypatch.setattr(midi, "_backend", backend)
+    yield backend
+    midi._close_all()
+    _state.inbox.clear()
+
+
+class Recorder(kiln.App):
+    def __init__(self):
+        self.events = []
+
+    def midi_received(self, message):
+        self.events.append(("midi", message))
+
+    def update(self):
+        self.events.append(("update", None))
+
+
+def feed(data, parser=None):
+    return (parser or _Parser()).feed(data, 1.0)
+
+
+# --- the parser
+
+
+@pytest.mark.parametrize(
+    ("data", "expected"),
+    [
+        ([0x90, 60, 127], dict(type="note_on", channel=1, note=60, value=1.0)),
+        ([0x95, 61, 64], dict(type="note_on", channel=6, note=61, value=64 / 127)),
+        ([0x80, 60, 10], dict(type="note_off", channel=1, note=60, value=10 / 127)),
+        ([0x9F, 0, 0], dict(type="note_off", channel=16, note=0, value=0.0)),
+        ([0xB0, 74, 127], dict(type="control_change", channel=1, control=74, value=1.0)),
+        ([0xB3, 1, 0], dict(type="control_change", channel=4, control=1, value=0.0)),
+        ([0xA0, 60, 127], dict(type="poly_aftertouch", channel=1, note=60, value=1.0)),
+        ([0xD2, 127], dict(type="aftertouch", channel=3, value=1.0)),
+        ([0xC0, 5], dict(type="program_change", channel=1, program=5, value=5 / 127)),
+        ([0xE0, 0, 64], dict(type="pitch_bend", channel=1, value=0.0)),
+        ([0xE0, 0, 0], dict(type="pitch_bend", channel=1, value=-1.0)),
+        ([0xE0, 127, 127], dict(type="pitch_bend", channel=1, value=1.0)),
+        ([0xF2, 1, 1], dict(type="song_position", position=129, value=129 / 16383)),
+        ([0xF8], dict(type="clock")),
+        ([0xFA], dict(type="start")),
+        ([0xFB], dict(type="continue")),
+        ([0xFC], dict(type="stop")),
+        ([0xF0, 0x7E, 0x7F, 6, 1, 0xF7], dict(type="sysex")),
+    ],
+)
+def test_parses_every_message_type(data, expected):
+    (message,) = feed(data)
+    assert isinstance(message, MidiMessage)
+    for field, value in expected.items():
+        assert getattr(message, field) == value, field
+    assert message.raw == bytes(data)
+    assert message.time == 1.0
+    if message.type in ("clock", "start", "stop", "continue", "song_position", "sysex"):
+        assert message.channel is None
+    if message.type in ("clock", "start", "stop", "continue", "sysex"):
+        assert message.value is None
+
+
+def test_unused_fields_are_none():
+    (message,) = feed([0x90, 60, 100])
+    assert (message.control, message.program, message.position) == (None, None, None)
+    (message,) = feed([0xB0, 7, 100])
+    assert (message.note, message.program, message.position) == (None, None, None)
+
+
+def test_running_status_and_bytes_in_pieces():
+    parser = _Parser()
+    messages = feed([0x90, 60, 100, 62, 100, 64], parser)
+    assert [(m.type, m.note) for m in messages] == [("note_on", 60), ("note_on", 62)]
+    messages = feed([90, 0x80, 60], parser)  # completes 64's velocity, then a new status
+    assert [(m.type, m.note, m.raw) for m in messages] == [("note_on", 64, b"\x90\x40\x5a")]
+    messages = feed([0], parser)
+    assert [(m.type, m.note, m.raw) for m in messages] == [("note_off", 60, b"\x80\x3c\x00")]
+    # Running status survives a different message in between only if it is the same status.
+    messages = feed([0xB0, 1, 2, 3, 4], parser)
+    assert [m.control for m in messages] == [1, 3]
+
+
+def test_note_on_velocity_zero_is_note_off_in_running_status():
+    messages = feed([0x90, 60, 100, 60, 0])
+    assert [m.type for m in messages] == ["note_on", "note_off"]
+    assert messages[1].raw == b"\x90\x3c\x00"
+
+
+def test_realtime_bytes_interleave_without_breaking_a_message():
+    messages = feed([0xB0, 74, 0xF8, 64, 0xF8])
+    assert [m.type for m in messages] == ["clock", "control_change", "clock"]
+    assert messages[1].control == 74 and messages[1].value == 64 / 127
+
+
+def test_sysex_across_calls_and_interrupted():
+    parser = _Parser()
+    assert feed([0xF0, 1, 2], parser) == []
+    (message,) = feed([3, 0xF7], parser)
+    assert message.type == "sysex" and message.raw == bytes([0xF0, 1, 2, 3, 0xF7])
+    # A status byte inside an unfinished sysex drops it and starts the new message.
+    messages = feed([0xF0, 1, 2, 0x90, 60, 100], parser)
+    assert [m.type for m in messages] == ["note_on"]
+    # A closed sysex cancels running status: stray data bytes are dropped.
+    feed([0xF0, 1, 0xF7], parser)
+    assert feed([5, 6], parser) == []
+
+
+def test_ignores_what_it_cannot_place():
+    assert feed([0x40, 0x41]) == []  # data with no status
+    assert feed([0xFE, 0xFF, 0xF6]) == []  # active sensing, reset, tune request
+    assert feed([0xF1, 5, 0xF3, 4]) == []  # quarter frame, song select
+    assert [m.type for m in feed([0xFE, 0x90, 60, 1])] == ["note_on"]
+
+
+# --- the SFC-60 capture
+
+
+def test_replays_the_sfc60_capture_as_cc_sweeps(fake):
+    records = [json.loads(line) for line in CAPTURE.read_text().splitlines()]
+    assert len(records) > 100
+    with MidiInput("SFC-60") as controller:
+        for record in records:
+            fake.inject(bytes(record["bytes"]))
+        kiln.testing.drain_calls()
+    sweeps = {16: [], 17: []}
+    expected = {16: [], 17: []}
+    for record in records:
+        status, *data = record["bytes"]
+        if status == 0xB0 and data[0] in sweeps:
+            expected[data[0]].append(data[1] / 127)
+    assert expected[16] and expected[17]
+    assert max(expected[16]) - min(expected[16]) > 0.5  # a real sweep
+    assert controller.cc[16] == expected[16][-1]
+    assert controller.cc[17] == expected[17][-1]
+    del sweeps
+
+
+def test_capture_messages_arrive_as_the_recorded_sweep(fake):
+    records = [json.loads(line) for line in CAPTURE.read_text().splitlines()]
+    app = Recorder()
+    seen = []
+    app.midi_received = lambda m: seen.append(m)
+    kiln._state.app = app
+    try:
+        with MidiInput("SFC-60"):
+            for record in records:
+                fake.inject(bytes(record["bytes"]))
+            kiln.testing.drain_calls()
+    finally:
+        kiln._state.app = None
+    assert [bytes(m.raw) for m in seen] == [bytes(r["bytes"]) for r in records]
+    cc16 = [m.value for m in seen if m.type == "control_change" and m.control == 16]
+    cc17 = [m.value for m in seen if m.type == "control_change" and m.control == 17]
+    assert cc16 and cc17 and max(cc16) - min(cc16) > 0.5
+    assert all(m.channel == 1 for m in seen if m.type == "control_change")
+
+
+# --- delivery and order
+
+
+def test_messages_from_another_thread_arrive_in_order_on_the_main_thread(fake, monkeypatch):
+    app = Recorder()
+    monkeypatch.setattr(_state, "app", app)
+    threads = set()
+    app.midi_received = lambda m: (threads.add(threading.get_ident()), app.events.append(m))
+    with MidiInput("SFC-60"):
+        sender = threading.Thread(
+            target=lambda: [fake.inject([0xB0, 1, i % 128]) for i in range(1000)]
+        )
+        sender.start()
+        sender.join()
+        assert app.events == []  # nothing runs off the main thread
+        kiln.testing.drain_calls()
+    assert [m.value for m in app.events] == [(i % 128) / 127 for i in range(1000)]
+    assert threads == {threading.get_ident()}
+    times = [m.time for m in app.events]
+    assert times == sorted(times)
+
+
+def test_live_state_is_updated_before_the_callback(fake, monkeypatch):
+    app = Recorder()
+    monkeypatch.setattr(_state, "app", app)
+    with MidiInput("SFC-60") as keys:
+        snapshots = []
+        app.midi_received = lambda m: snapshots.append((m.type, keys.cc[74], dict(keys.notes)))
+        fake.inject([0xB0, 74, 127])
+        fake.inject([0x90, 60, 127])
+        fake.inject([0x80, 60, 0])
+        kiln.testing.drain_calls()
+    assert snapshots == [
+        ("control_change", 1.0, {}),
+        ("note_on", 1.0, {60: 1.0}),
+        ("note_off", 1.0, {}),
+    ]
+
+
+@pytest.mark.gpu
+def test_arrives_before_update_in_the_frame_loop(fake):
+    app = Recorder()
+    app.setup = lambda: fake.inject([0xB0, 1, 10])  # queued before the first frame
+
+    def update():
+        app.events.append(("update", None))
+        fake.inject([0xB0, 1, len(app.events)])  # arrives in the next frame, before its update
+
+    app.update = update
+    with MidiInput("SFC-60") as keys:  # opened before the run: closed at its end
+        kiln.testing.render_frames(app, frames=3)
+    assert [kind for kind, _ in app.events] == ["midi", "update"] * 3
+    assert keys.closed
+
+
+# --- live state
+
+
+def test_live_state(fake):
+    with MidiInput("SFC-60") as keys:
+        assert keys.cc[74] == 0.0 and keys.notes == {} and keys.bend == 0.0
+        for data in ([0xB0, 74, 127], [0xB5, 74, 0], [0x90, 60, 100], [0x91, 64, 50], [0xE0, 0, 0]):
+            fake.inject(data)
+        assert keys.cc[74] == 0.0 and keys.notes == {}  # nothing before the main thread's turn
+        kiln.testing.drain_calls()
+        assert keys.cc[74] == 0.0  # the last write, channel 6
+        assert keys.notes == {60: 100 / 127, 64: 50 / 127}
+        assert keys.bend == -1.0
+        fake.inject([0x80, 60, 0])
+        fake.inject([0x91, 64, 0])  # note-on velocity 0 releases
+        fake.inject([0xE0, 0, 64])
+        kiln.testing.drain_calls()
+        assert keys.notes == {} and keys.bend == 0.0
+        fake.inject([0x90, 70, 90])
+        fake.inject([0xB0, 123, 0])  # all notes off
+        kiln.testing.drain_calls()
+        assert keys.notes == {}
+
+
+# --- opening, errors
+
+
+def test_lists_ports(fake):
+    assert kiln.midi.inputs() == ["SFC-60", "SFC-Mini V4", "IAC Driver Bus 1"]
+    assert kiln.midi.outputs() == ["IAC Driver Bus 1"]
+
+
+def test_open_by_part_of_the_name(fake):
+    with MidiInput("sfc-mini") as keys:
+        assert keys.name == "SFC-Mini V4"
+        assert fake.ports[0].index == 1
+        assert "SFC-Mini V4" in repr(keys)
+    with MidiInput("IAC") as keys:
+        assert keys.name == "IAC Driver Bus 1"
+
+
+def test_unknown_name_lists_the_ports(fake):
+    with pytest.raises(ValueError) as error:
+        MidiInput("Nope")
+    message = str(error.value)
+    assert "'Nope'" in message and "'SFC-60'" in message and "'IAC Driver Bus 1'" in message
+    assert fake.ports == []
+
+
+def test_ambiguous_name_says_which(fake):
+    with pytest.raises(ValueError, match="more than one") as error:
+        MidiInput("SFC")
+    assert "'SFC-60'" in str(error.value) and "'SFC-Mini V4'" in str(error.value)
+
+
+def test_exact_name_wins_over_a_longer_one(monkeypatch):
+    backend = FakeBackend(["SFC", "SFC-60"])
+    monkeypatch.setattr(midi, "_backend", backend)
+    with MidiInput("SFC") as keys:
+        assert keys.name == "SFC"
+
+
+def test_no_ports_says_so(monkeypatch):
+    monkeypatch.setattr(midi, "_backend", FakeBackend([]))
+    with pytest.raises(ValueError, match="none found"):
+        MidiInput("anything")
+
+
+def test_missing_extra_names_the_install(monkeypatch):
+    monkeypatch.setattr(midi, "_backend", None)
+    monkeypatch.setitem(sys.modules, "rtmidi", None)  # makes `import rtmidi` fail
+    for call in (midi.inputs, midi.outputs, lambda: MidiInput("SFC")):
+        with pytest.raises(ImportError, match=r'pip install "kiln-gl\[midi\]"'):
+            call()
+
+
+def test_import_kiln_does_not_load_rtmidi():
+    code = (
+        "import sys, kiln\n"
+        "kiln.MidiInput, kiln.MidiMessage, kiln.midi\n"
+        "assert 'rtmidi' not in sys.modules\n"
+        "assert 'MidiInput' not in kiln.__all__ and 'MidiInput' in dir(kiln)\n"
+    )
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+
+
+# --- cleanup
+
+
+def test_close_stops_the_port_and_drops_queued_messages(fake, monkeypatch):
+    app = Recorder()
+    monkeypatch.setattr(_state, "app", app)
+    keys = MidiInput("SFC-60")
+    fake.inject([0xB0, 1, 1])
+    keys.close()
+    assert keys.closed and fake.ports[0].closed
+    fake.inject([0xB0, 1, 2])  # after the close: the callback is gone
+    kiln.testing.drain_calls()
+    assert app.events == [] and keys.cc[1] == 0.0
+    keys.close()  # twice is fine
+
+
+def test_app_end_closes_every_open_input(fake):
+    a, b = MidiInput("SFC-60"), MidiInput("IAC")
+    _state.run_reset_hooks()  # what the end of a run does
+    assert a.closed and b.closed
+    assert all(port.closed for port in fake.ports)
+    assert midi._open == set()
+
+
+@pytest.mark.gpu
+def test_a_run_closes_the_inputs_it_ends_with(fake):
+    app = Recorder()
+    opened = []
+    app.setup = lambda: opened.append(MidiInput("SFC-60"))
+    kiln.testing.render_frames(app, frames=2)
+    assert opened[0].closed and fake.ports[0].closed
+
+
+# --- real ports
+
+
+@pytest.mark.midi
+def test_virtual_port_loopback_round_trips_in_order(monkeypatch):
+    rtmidi = pytest.importorskip("rtmidi")
+    monkeypatch.setattr(midi, "_backend", None)  # the real backend
+    out = rtmidi.MidiOut()
+    out.open_virtual_port("KilnMidiTest")
+    try:
+        with MidiInput("KilnMidiTest") as keys:
+            assert keys.name.endswith("KilnMidiTest")
+            for i in range(200):
+                out.send_message([0xB0, 1, i % 128] if i % 2 == 0 else [0x90, i % 128, 100])
+            received = []
+            app = Recorder()
+            monkeypatch.setattr(_state, "app", app)
+            app.midi_received = received.append
+            deadline = threading.Event()
+            for _ in range(200):
+                kiln.testing.drain_calls()
+                if len(received) >= 200:
+                    break
+                deadline.wait(0.01)
+            assert len(received) == 200
+            for i, message in enumerate(received):
+                if i % 2 == 0:
+                    assert (message.type, message.control, message.value) == (
+                        "control_change",
+                        1,
+                        (i % 128) / 127,
+                    )
+                else:
+                    assert (message.type, message.note) == ("note_on", i % 128)
+        assert keys.closed
+    finally:
+        out.close_port()
+        del out

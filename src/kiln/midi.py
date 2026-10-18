@@ -1,0 +1,389 @@
+"""MIDI in: ``kiln.midi.inputs()``, ``kiln.MidiInput`` and the messages it receives.
+
+Open a controller by name and read it two ways: ``App.midi_received(message)`` is called
+for every message, on the main thread, before ``update``; and the input's live state
+(``input.cc[n]``, ``input.notes``, ``input.bend``) always holds the latest values::
+
+    class Sketch(kiln.App):
+        def setup(self):
+            self.keys = kiln.MidiInput("SFC-60")
+
+        def midi_received(self, message):
+            if message.type == "note_on":
+                print(message.note, message.value)
+
+        def draw(self):
+            kiln.circle(200, 200, 20 + 100 * self.keys.cc[16])
+
+MIDI needs the ``midi`` extra, ``pip install "kiln-gl[midi]"``. ``import kiln`` does not
+load it: it loads when a port is listed or opened.
+
+Values are 0 to 1 (a pitch bend is -1 to 1) and channels are 1 to 16. The backend's
+callback thread only parses the bytes and queues the message with ``kiln.call_soon``; no
+other Kiln state is touched off the main thread. An open input is closed when the App ends.
+"""
+
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any, Protocol, runtime_checkable
+
+from kiln import _state
+from kiln.utils import call_soon
+
+__all__ = ["MidiInput", "MidiMessage", "inputs", "outputs"]
+
+_INSTALL_HINT = 'MIDI needs the midi extra: pip install "kiln-gl[midi]"'
+
+# Data bytes a channel message takes, by status high nibble.
+_CHANNEL_DATA = {0x80: 2, 0x90: 2, 0xA0: 2, 0xB0: 2, 0xC0: 1, 0xD0: 1, 0xE0: 2}
+_CHANNEL_TYPE = {
+    0x80: "note_off",
+    0x90: "note_on",
+    0xA0: "poly_aftertouch",
+    0xB0: "control_change",
+    0xC0: "program_change",
+    0xD0: "aftertouch",
+    0xE0: "pitch_bend",
+}
+_REALTIME_TYPE = {0xF8: "clock", 0xFA: "start", 0xFB: "continue", 0xFC: "stop"}
+
+
+@dataclass(frozen=True, slots=True)
+class MidiMessage:
+    """One MIDI message, as ``App.midi_received`` gets it.
+
+    Fields that do not apply to a type are ``None``.
+
+    Attributes:
+        type: ``"note_on"``, ``"note_off"``, ``"control_change"``, ``"pitch_bend"``,
+            ``"aftertouch"`` (channel pressure), ``"poly_aftertouch"``, ``"program_change"``,
+            ``"clock"``, ``"start"``, ``"stop"``, ``"continue"``, ``"song_position"`` or
+            ``"sysex"``. A note-on with velocity 0 is a ``"note_off"``.
+        channel: The channel, 1 to 16; ``None`` for clock, transport, song position
+            and sysex.
+        value: The velocity, controller value, pressure or program number as 0 to 1
+            (the byte over 127); a pitch bend as -1 to 1; a song position as 0 to 1 over
+            its 14 bits. ``None`` for clock, transport and sysex.
+        note: The note number, 0 to 127, for note and poly aftertouch messages.
+        control: The controller number, 0 to 127, for ``"control_change"``.
+        program: The program number, 0 to 127, for ``"program_change"``.
+        position: The song position in MIDI beats (sixteenth notes) for ``"song_position"``.
+        raw: The whole message's bytes, status byte included even when the sender left it
+            out (running status). A sysex message starts with 0xF0 and ends with 0xF7.
+        time: When the message arrived, in seconds on ``kiln.clock.time``'s timeline.
+    """
+
+    type: str
+    raw: bytes
+    time: float
+    channel: int | None = None
+    value: float | None = None
+    note: int | None = None
+    control: int | None = None
+    program: int | None = None
+    position: int | None = None
+
+
+class _Parser:
+    """Turns a stream of MIDI bytes into messages, across calls.
+
+    It keeps running status (a data byte after a complete channel message starts the next
+    message of the same status), accepts real-time bytes anywhere, even inside another
+    message, and collects sysex across calls until its 0xF7. Bytes it cannot place are
+    dropped. Only one thread feeds it, the backend's callback.
+    """
+
+    def __init__(self) -> None:
+        self._status = 0  # the running status (0 for none)
+        self._data: list[int] = []
+        self._sysex: bytearray | None = None
+
+    def feed(self, data: "bytes | list[int]", when: float) -> list[MidiMessage]:
+        """Returns the messages completed by ``data``, which arrived at ``when``."""
+        out: list[MidiMessage] = []
+        for b in data:
+            if b >= 0xF8:  # real-time: interleaves with anything, changes no state
+                kind = _REALTIME_TYPE.get(b)
+                if kind:
+                    out.append(MidiMessage(kind, bytes((b,)), when))
+            elif b == 0xF0:
+                self._sysex = bytearray((b,))
+                self._status = 0
+                self._data = []
+            elif b == 0xF7:
+                if self._sysex is not None:
+                    self._sysex.append(b)
+                    out.append(MidiMessage("sysex", bytes(self._sysex), when))
+                    self._sysex = None
+                self._status = 0
+                self._data = []
+            elif b >= 0x80:  # a status byte ends a sysex that was not closed
+                self._sysex = None
+                self._data = []
+                self._status = b
+                if b in (0xF4, 0xF5, 0xF6):  # undefined, and tune request: no data, ignored
+                    self._status = 0
+            elif self._sysex is not None:
+                self._sysex.append(b)
+            elif self._status:
+                self._data.append(b)
+                if len(self._data) == self._need():
+                    message = self._complete(when)
+                    if message is not None:
+                        out.append(message)
+                    self._data = []
+                    if self._status >= 0xF0:  # system common has no running status
+                        self._status = 0
+        return out
+
+    def _need(self) -> int:
+        status = self._status
+        if status >= 0xF0:
+            return {0xF1: 1, 0xF2: 2, 0xF3: 1}.get(status, 99)
+        return _CHANNEL_DATA[status & 0xF0]
+
+    def _complete(self, when: float) -> MidiMessage | None:
+        status, d = self._status, self._data
+        raw = bytes((status, *d))
+        if status == 0xF2:
+            position = d[0] | (d[1] << 7)
+            return MidiMessage(
+                "song_position", raw, when, value=position / 16383, position=position
+            )
+        if status >= 0xF0:
+            return None  # MTC quarter frame, song select
+        kind = _CHANNEL_TYPE[status & 0xF0]
+        channel = (status & 0x0F) + 1
+        if kind == "pitch_bend":
+            bend = (d[0] | (d[1] << 7)) - 8192
+            value = bend / 8192 if bend < 0 else bend / 8191
+            return MidiMessage(kind, raw, when, channel=channel, value=value)
+        if kind == "note_on" and d[1] == 0:
+            kind = "note_off"
+        if kind in ("note_on", "note_off", "poly_aftertouch"):
+            return MidiMessage(kind, raw, when, channel=channel, note=d[0], value=d[1] / 127)
+        if kind == "control_change":
+            return MidiMessage(kind, raw, when, channel=channel, control=d[0], value=d[1] / 127)
+        if kind == "program_change":
+            return MidiMessage(kind, raw, when, channel=channel, program=d[0], value=d[0] / 127)
+        return MidiMessage(kind, raw, when, channel=channel, value=d[0] / 127)  # aftertouch
+
+
+@runtime_checkable
+class _Port(Protocol):
+    def close(self) -> None: ...
+
+
+@runtime_checkable
+class _Backend(Protocol):
+    """What ``kiln.midi`` needs of a MIDI library; python-rtmidi, or a fake in tests."""
+
+    def input_names(self) -> list[str]: ...
+
+    def output_names(self) -> list[str]: ...
+
+    def open_input(self, index: int, callback: Callable[[bytes | list[int]], None]) -> _Port:
+        """Opens input ``index`` of ``input_names()``; calls ``callback(bytes)`` per delivery."""
+        ...
+
+
+class _RtMidiPort:
+    def __init__(self, midi_in) -> None:
+        self._midi_in = midi_in
+
+    def close(self) -> None:
+        midi_in, self._midi_in = self._midi_in, None
+        if midi_in is not None:
+            midi_in.cancel_callback()
+            midi_in.close_port()
+            del midi_in
+
+
+class _RtMidiBackend:
+    def __init__(self) -> None:
+        try:
+            import rtmidi
+        except ImportError as error:
+            raise ImportError(_INSTALL_HINT) from error
+        self._rtmidi: Any = rtmidi
+
+    def input_names(self) -> list[str]:
+        midi_in = self._rtmidi.MidiIn()
+        try:
+            return list(midi_in.get_ports())
+        finally:
+            del midi_in
+
+    def output_names(self) -> list[str]:
+        midi_out = self._rtmidi.MidiOut()
+        try:
+            return list(midi_out.get_ports())
+        finally:
+            del midi_out
+
+    def open_input(self, index: int, callback: Callable[[bytes | list[int]], None]) -> _Port:
+        midi_in = self._rtmidi.MidiIn()
+        midi_in.ignore_types(sysex=False, timing=False, active_sense=True)
+        midi_in.open_port(index)
+        midi_in.set_callback(lambda event, _data: callback(event[0]))
+        return _RtMidiPort(midi_in)
+
+
+# The backend in use; None until the first port is listed or opened. Tests put a fake here.
+_backend: _Backend | None = None
+# The open inputs, closed when an App ends.
+_open: set = set()
+
+
+def _get_backend() -> _Backend:
+    global _backend
+    if _backend is None:
+        _backend = _RtMidiBackend()
+    return _backend
+
+
+def _close_all() -> None:
+    """Closes every open input; runs when an App ends."""
+    for midi_input in tuple(_open):
+        midi_input.close()
+
+
+def inputs() -> list[str]:
+    """Returns the names of the MIDI inputs on this computer.
+
+    Returns:
+        The port names, such as ``["SFC-60", "IAC Driver Bus 1"]``, in the system's order.
+
+    Raises:
+        ImportError: The ``midi`` extra is not installed (``pip install "kiln-gl[midi]"``).
+    """
+    return list(_get_backend().input_names())
+
+
+def outputs() -> list[str]:
+    """Returns the names of the MIDI outputs on this computer.
+
+    Returns:
+        The port names, such as ``["IAC Driver Bus 1"]``, in the system's order.
+
+    Raises:
+        ImportError: The ``midi`` extra is not installed (``pip install "kiln-gl[midi]"``).
+    """
+    return list(_get_backend().output_names())
+
+
+def _resolve(name: str, names: list[str], kind: str) -> int:
+    """Returns the index in ``names`` of the port ``name`` means, or raises ValueError."""
+    listing = ", ".join(repr(n) for n in names) if names else "none found"
+    for match in (
+        [i for i, n in enumerate(names) if n == name],
+        [i for i, n in enumerate(names) if n.lower() == name.lower()],
+        [i for i, n in enumerate(names) if name.lower() in n.lower()],
+    ):
+        if len(match) == 1:
+            return match[0]
+        if len(match) > 1:
+            found = ", ".join(repr(names[i]) for i in match)
+            raise ValueError(
+                f"MIDI {kind} name {name!r} matches more than one port ({found}): "
+                "give more of the name"
+            )
+    raise ValueError(f"no MIDI {kind} matches {name!r}; the {kind}s are: {listing}")
+
+
+class MidiInput:
+    """A MIDI input port: its messages, and its live state.
+
+    Opening starts listening at once. Each message reaches ``App.midi_received`` on the main
+    thread, in the order it arrived and before ``update``, and also updates the live state
+    just before: ``cc``, ``notes`` and ``bend`` (any channel). The input closes when the App
+    ends, or with ``close()``, or at the end of a ``with`` block.
+
+    Messages need a running App (or ``kiln.testing.drain_calls()`` in a test) to be
+    delivered on the main thread.
+
+    Attributes:
+        name: The full name of the port that opened.
+        cc: The latest value of every controller, 0 to 1, indexed by controller number:
+            ``input.cc[74]``. A controller that has not moved reads 0.
+        notes: The notes held now, as ``{note: velocity}`` with velocity 0 to 1.
+        bend: The latest pitch bend, -1 to 1 (0 at rest).
+        closed: Whether the port is closed.
+    """
+
+    def __init__(self, name: str) -> None:
+        """Opens the input called ``name``.
+
+        Args:
+            name: The port's name, or part of it (case does not matter) when only one
+                port has it, as ``"SFC"`` for ``"SFC-60"`` with no other SFC connected.
+
+        Raises:
+            ValueError: No port matches, or more than one does. The message lists the ports.
+            ImportError: The ``midi`` extra is not installed (``pip install "kiln-gl[midi]"``).
+        """
+        backend = _get_backend()
+        names = list(backend.input_names())
+        index = _resolve(name, names, "input")
+        self.name = names[index]
+        self.cc: list[float] = [0.0] * 128
+        self.notes: dict[int, float] = {}
+        self.bend = 0.0
+        self.closed = False
+        self._parser = _Parser()
+        _open.add(self)
+        if _close_all not in _state.reset_hooks:
+            _state.reset_hooks.append(_close_all)
+        try:
+            self._port = backend.open_input(index, self._on_bytes)
+        except BaseException:
+            _open.discard(self)
+            raise
+
+    def _on_bytes(self, data: "bytes | list[int]") -> None:
+        # The backend's thread: parse and queue, nothing else.
+        if self.closed:
+            return
+        when = time.perf_counter() - _state.start_time
+        for message in self._parser.feed(data, when):
+            call_soon(self._deliver, message)
+
+    def _deliver(self, message: MidiMessage) -> None:
+        # The main thread, from the frame's call_soon queue.
+        if self.closed:
+            return
+        kind, value, note, control = message.type, message.value, message.note, message.control
+        if kind == "control_change" and control is not None and value is not None:
+            self.cc[control] = value
+            if control in (120, 123):  # all sound off, all notes off
+                self.notes.clear()
+        elif kind == "note_on" and note is not None and value is not None:
+            self.notes[note] = value
+        elif kind == "note_off" and note is not None:
+            self.notes.pop(note, None)
+        elif kind == "pitch_bend" and value is not None:
+            self.bend = value
+        app = _state.app
+        if app is not None:
+            app.midi_received(message)
+
+    def close(self) -> None:
+        """Stops listening and releases the port; messages not yet delivered are dropped.
+
+        Closing twice does nothing.
+        """
+        if self.closed:
+            return
+        self.closed = True
+        _open.discard(self)
+        self._port.close()
+
+    def __enter__(self) -> "MidiInput":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    def __repr__(self) -> str:
+        return f"MidiInput({self.name!r}{', closed' if self.closed else ''})"

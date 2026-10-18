@@ -283,6 +283,15 @@ if TYPE_CHECKING:
         mic,  # noqa: F401
     )
 
+# MIDI names are not in __all__ either; they resolve through __getattr__, so `import kiln`
+# never loads python-rtmidi (kiln.midi imports it when a port is listed or opened).
+if TYPE_CHECKING:
+    from kiln.midi import (
+        MidiInput,  # noqa: F401
+        MidiMessage,  # noqa: F401
+    )
+
+_MIDI_NAMES = ("MidiInput", "MidiMessage")
 _SOUND_NAMES = (
     "Clap",
     "Cowbell",
@@ -323,8 +332,12 @@ def __getattr__(name: str):
 
         sound = importlib.import_module("kiln.sound")
         return sound if name == "sound" else getattr(sound, name)
+    if name in _MIDI_NAMES:
+        from kiln import midi
+
+        return getattr(midi, name)
     raise AttributeError(f"module 'kiln' has no attribute {name!r}")
 
 
 def __dir__() -> list[str]:
-    return sorted({*globals(), *_SOUND_NAMES, *_EFFECT_NAMES, "sound"})
+    return sorted({*globals(), *_MIDI_NAMES, *_SOUND_NAMES, *_EFFECT_NAMES, "sound"})
