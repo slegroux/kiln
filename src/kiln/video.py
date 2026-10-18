@@ -50,7 +50,9 @@ _PERMISSION = (
 )
 
 _live: weakref.WeakSet = weakref.WeakSet()  # every Video and Webcam, for the hooks
-_logging = threading.Lock()  # one FFmpeg log capture at a time (the log level is global)
+_logging = threading.Lock()  # guards _levels and the (global) log level, not held across opens
+_levels: list[int] = []  # the levels of the captures running, one each
+_level_before = 0  # the log level before the first of them
 
 
 def _av() -> Any:
@@ -106,14 +108,21 @@ def _ffmpeg_log(level: int) -> Any:
 
     @contextmanager
     def capture() -> Any:
+        # The lock covers only the level: a camera open can hang, and a lock held
+        # across it would stall the other captures (``list_devices()``) with it.
+        global _level_before
         with _logging:
-            before = avlog.get_level()
-            avlog.set_level(level)
-            try:
-                with avlog.Capture() as logs:
-                    yield logs
-            finally:
-                avlog.set_level(before)
+            if not _levels:
+                _level_before = avlog.get_level()
+            _levels.append(level)
+            avlog.set_level(max(_levels))
+        try:
+            with avlog.Capture() as logs:
+                yield logs
+        finally:
+            with _logging:
+                _levels.remove(level)
+                avlog.set_level(max(_levels) if _levels else _level_before)
 
     return capture()
 

@@ -415,6 +415,39 @@ def test_the_device_list_leaves_out_screens_and_microphones(monkeypatch):
     assert av.logging.get_level() == before  # put back
 
 
+def test_a_hung_camera_open_does_not_block_the_device_list(monkeypatch):
+    import av
+
+    release = threading.Event()
+    inside = threading.Event()
+
+    def open_(file, format=None, options=None):
+        if options and options.get("list_devices"):
+            raise OSError(5, "Input/output error")
+        inside.set()
+        release.wait(10)  # the camera with the lid closed
+        raise OSError(5, "gave up")
+
+    monkeypatch.setattr(video_module, "_find_camera", lambda device, names: "EMEET PIXY")
+    monkeypatch.setattr(av, "open", open_)
+    before = av.logging.get_level()
+    opener = threading.Thread(
+        target=lambda: pytest.raises(OSError, video_module._open_camera, None, (640, 480), 30),
+        daemon=True,
+    )
+    opener.start()
+    try:
+        assert inside.wait(5)
+        listed = threading.Thread(target=kiln.Webcam.list_devices, daemon=True)
+        listed.start()
+        listed.join(2)
+        assert not listed.is_alive(), "list_devices() waits for the hung open"
+    finally:
+        release.set()
+        opener.join(5)
+    assert av.logging.get_level() == before
+
+
 def test_an_unsupported_mode_error_says_what_the_camera_supports(monkeypatch):
     import av
 
