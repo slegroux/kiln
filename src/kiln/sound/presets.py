@@ -74,34 +74,6 @@ SETTINGS: dict[str, dict] = {
         glide=0.09,
         drift=4.0,
     ),
-    "mono_lead_bright": dict(
-        volume=0.8,
-        polyphony=1,
-        osc1_wave="pulse",
-        pulse_width=0.5,
-        osc2_wave="saw",
-        osc2_octave=1,
-        detune=4.0,
-        osc2_level=0.8,
-        filter_type="ladder",
-        cutoff=2200.0,
-        resonance=0.3,
-        drive=0.85,
-        keytrack=0.7,
-        filter_env_amount=1.6,
-        filter_attack=0.003,
-        filter_decay=0.25,
-        filter_sustain=0.6,
-        filter_release=0.2,
-        lfo_rate=6.0,
-        lfo_to_pitch=0.08,
-        attack=0.003,
-        decay=0.2,
-        sustain=0.95,
-        release=0.15,
-        glide=0.02,
-        drift=3.0,
-    ),
     # --- In the style of the Juno-60: one DCO (saw+pulse, sub), HPF, OTA filter, chorus ------
     "chorus_pad": dict(
         polyphony=6,
@@ -210,34 +182,6 @@ SETTINGS: dict[str, dict] = {
         drift=0.5,
         tolerance=0.15,
     ),
-    "polymod_bell_2": dict(
-        polyphony=6,
-        osc1_wave="triangle",
-        osc2_wave="sine",
-        detune=583.0,
-        osc2_level=0.3,
-        osc2_to_osc1=8.0,
-        osc3_wave="sine",
-        osc3_octave=2,
-        osc3_detune=400.0,
-        osc3_level=0.15,
-        filter_type="lp24",
-        cutoff=700.0,
-        resonance=0.05,
-        keytrack=0.8,
-        drive=0.1,
-        filter_env_amount=4.5,
-        filter_attack=0.0,
-        filter_decay=0.25,
-        filter_sustain=0.0,
-        filter_release=0.5,
-        attack=0.001,
-        decay=8.0,
-        sustain=0.0,
-        release=5.0,
-        drift=0.5,
-        tolerance=0.15,
-    ),
     # --- In the style of the OB-X / OB-Xa: detuned saws into the 12 dB SEM-style filter -----
     "brass_stack": dict(
         volume=0.35,
@@ -304,8 +248,6 @@ PRESETS: dict[str, str] = {
     "(osc3 a pulse an octave down) into the driven ladder, a snappy filter envelope.",
     "mono_lead": "The classic fat mono lead in the style of the Minimoog: three saws, one an "
     "octave up, a resonant keytracked ladder, glide and a gentle LFO vibrato.",
-    "mono_lead_bright": "A brighter, cutting mono lead in the style of the Minimoog: square "
-    "and a saw an octave up, the ladder driven hard, a short glide.",
     "chorus_pad": "A warm chorused pad in the style of the Juno-60: one saw+pulse DCO with "
     "sub, slow PWM, HPF, the OTA low-pass and chorus II.",
     "pwm_strings": "PWM strings in the style of the Juno-60: a pulse swept by a triangle LFO, "
@@ -314,8 +256,6 @@ PRESETS: dict[str, str] = {
     "swept by the filter envelope (Poly-Mod to Freq A).",
     "polymod_bell": "A struck Poly-Mod bell in the style of the Prophet-5: sine osc A "
     "frequency-modulated by osc B at 3.5x, its brightness dying fast under a long decay.",
-    "polymod_bell_2": "A darker tubular Poly-Mod bell in the style of the Prophet-5: triangle "
-    "osc A modulated by osc B at 1.4x, plus a high inharmonic osc3 partial; a long decay.",
     "brass_stack": "Poly brass in the style of the OB-X: detuned saws into the 12 dB "
     "state-variable filter with a slow-attack envelope; unison 2, so 8 notes.",
     "wide_pad": "A huge detuned pad in the style of the OB-Xa: saw and pulse, unison 4 "
