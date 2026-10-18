@@ -109,7 +109,11 @@ cd "$work"
 ci="not gpu and not audio and not slow"
 if (( tests )); then
   for py in 3.13 3.11; do
-    export UV_PYTHON=$py UV_PROJECT_ENVIRONMENT="$work/.venv-$py"
+    # Numba's caches outlive the throwaway worktree, one per Python: a cold cache costs every
+    # gate about 2 minutes of compiling. A cache built from other sources is never used, as
+    # numba keys it on the source file and Kiln on its layout stamp.
+    export UV_PYTHON=$py UV_PROJECT_ENVIRONMENT="$work/.venv-$py" \
+      NUMBA_CACHE_DIR="${KILN_CI_LOGS:-$HOME/.cache/kiln-ci}/numba-$py"
     step "install-$py" uv sync --locked --all-extras  # every extra the commit has
     step "python-$py" uv run --no-sync python -c \
       "import sys; assert f'{sys.version_info[0]}.{sys.version_info[1]}' == '$py', sys.version"
@@ -163,7 +167,8 @@ fi
 # full-suite run a PR needs: with the steps above it covers every test, and the GL-free ones
 # don't run again. Serial: these open windows and measure time.
 if (( full )); then
-  export UV_PYTHON=3.13 UV_PROJECT_ENVIRONMENT="$work/.venv-full"
+  export UV_PYTHON=3.13 UV_PROJECT_ENVIRONMENT="$work/.venv-full" \
+    NUMBA_CACHE_DIR="${KILN_CI_LOGS:-$HOME/.cache/kiln-ci}/numba-3.13"
   step full-install uv sync --locked --all-extras --group docs
   step full-gpu-slow env KILN_BACKGROUND=1 uv run --no-sync pytest -q -m "(gpu or slow) and not audio" --durations=40
   step full-audio env KILN_BACKGROUND=1 uv run --no-sync pytest -q -m audio --durations=15
