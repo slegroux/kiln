@@ -8,7 +8,7 @@ import pytest
 from conftest import DOCS, EXAMPLES, load_example
 
 from kiln import MouseButton
-from kiln.testing import KeyPress, MouseMove, MousePress, MouseRelease, render_frames
+from kiln.testing import KeyPress, MouseMove, MousePress, MouseRelease, pinned_clock, render_frames
 
 REMIXES = sorted(p.stem for p in EXAMPLES.glob("remix_*.py"))
 FRAMES = 40
@@ -42,7 +42,10 @@ def render(stem: str, hide_caption: bool = False) -> tuple[np.ndarray, np.ndarra
     if hide_caption:
         events.insert(1, (2, KeyPress(ord("h"))))
     kept = collections.deque(maxlen=LAG + 1)
-    render_frames(module.Remix(), frames=FRAMES, size=(w, h), events=events, on_frame=kept.append)
+    with pinned_clock(60):  # frame-exact, and no frame sleeps to hold the remix's 60 fps
+        render_frames(
+            module.Remix(), frames=FRAMES, size=(w, h), events=events, on_frame=kept.append
+        )
     return kept[0][..., :3], kept[-1][..., :3]
 
 

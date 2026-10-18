@@ -11,8 +11,6 @@ from kiln.graphics._style import Blend
 from kiln.graphics.renderer import FLOATS_PER_INSTANCE, KIND_CIRCLE, SDF, STROKE_FILL
 from kiln.testing import render_frames
 
-pytestmark = pytest.mark.gpu
-
 BG = (0, 0, 0)
 RED = (255, 0, 0)
 
@@ -20,6 +18,7 @@ RED = (255, 0, 0)
 render = partial(render, sketch=DrawSketch, size=(128, 128), bg=BG)
 
 
+@pytest.mark.gpu
 def test_filled_circle_centre_and_outside():
     def draw():
         kiln.fill(*RED)
@@ -33,6 +32,7 @@ def test_filled_circle_centre_and_outside():
     assert rgb(pixels, 64, 64 - 23) == BG
 
 
+@pytest.mark.gpu
 def test_stroke_only_circle():
     def draw():
         kiln.fill(*RED)
@@ -47,6 +47,7 @@ def test_stroke_only_circle():
     assert rgb(pixels, 64 + 23, 64) == BG
 
 
+@pytest.mark.gpu
 def test_fill_restores_after_no_fill():
     def draw():
         kiln.fill(*RED)
@@ -59,6 +60,7 @@ def test_fill_restores_after_no_fill():
     assert rgb(render(draw), 64, 64) == RED
 
 
+@pytest.mark.gpu
 def test_edge_is_antialiased():
     def draw():
         kiln.fill(255)
@@ -70,6 +72,7 @@ def test_edge_is_antialiased():
     assert red[64, 64] == 255
 
 
+@pytest.mark.gpu
 def test_set_color_forms_and_alpha():
     def draw():
         kiln.fill(255, 128)  # gray + alpha
@@ -85,6 +88,7 @@ def test_set_color_forms_and_alpha():
     assert rgb(pixels, 32, 96) == (200, 200, 200)
 
 
+@pytest.mark.gpu
 def test_later_circles_draw_on_top():
     def draw():
         kiln.fill(*RED)
@@ -97,6 +101,7 @@ def test_later_circles_draw_on_top():
     assert rgb(pixels, 64 + 15, 64) == RED
 
 
+@pytest.mark.gpu
 def test_batch_grows_past_initial_capacity():
     def draw():
         kiln.fill(0, 255, 0)
@@ -110,6 +115,7 @@ def test_batch_grows_past_initial_capacity():
     assert rgb(pixels, 10, 0) == (0, 255, 0)
 
 
+@pytest.mark.gpu
 def test_segments_keep_order_across_blend_modes():
     def draw():
         kiln.fill(*RED)
@@ -134,6 +140,7 @@ def test_segments_keep_order_across_blend_modes():
     assert tuple(int(c) for c in pixels[64, 88]) == (0, 255, 0, 128)  # written, not blended
 
 
+@pytest.mark.gpu
 def test_pixel_ratio_maps_points_to_pixels():
     def draw():
         kiln.fill(*RED)
@@ -146,6 +153,7 @@ def test_pixel_ratio_maps_points_to_pixels():
     assert rgb(pixels, 64 + 2 * 13, 64) == BG
 
 
+@pytest.mark.gpu
 def test_style_persists_across_frames():
     class TwoFrames(kiln.App):
         def setup(self):
@@ -159,6 +167,7 @@ def test_style_persists_across_frames():
     assert rgb(pixels, 64, 64) == RED
 
 
+@pytest.mark.gpu
 def test_background_erases_earlier_draws():
     def draw():
         kiln.fill(*RED)
@@ -168,6 +177,7 @@ def test_background_erases_earlier_draws():
     assert rgb(render(draw), 64, 64) == (0, 0, 80)
 
 
+@pytest.mark.gpu
 def test_circle_record_layout():
     def draw():
         renderer = _state.renderer
@@ -185,6 +195,7 @@ def test_circle_record_layout():
     ]
 
 
+@pytest.mark.gpu
 def test_filled_record_marks_fill_with_negative_stroke():
     def draw():
         kiln.circle(10, 20, 5)
@@ -196,6 +207,7 @@ def test_filled_record_marks_fill_with_negative_stroke():
     assert records[0][-1] == STROKE_FILL
 
 
+@pytest.mark.gpu
 def test_orientation_origin_top_left_y_down():
     def draw():
         kiln.fill(*RED)
@@ -208,6 +220,7 @@ def test_orientation_origin_top_left_y_down():
     assert rgb(pixels, 16, 24) == BG  # not transposed
 
 
+@pytest.mark.gpu
 def test_alpha_blending_keeps_target_opaque():
     def draw():
         kiln.fill(255, 0, 0, 100)

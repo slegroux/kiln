@@ -181,6 +181,7 @@ def test_draw_instanced_aliases_ranges_and_explicit_counts():
     assert lit[calls[4]][:8].sum() == 64 * 8  # the first triangle of each: still every pixel
 
 
+@pytest.mark.kiln_messages
 def test_instance_counts_and_divisors_are_checked_at_the_call():
     def setup(app):
         app.shader = kiln.Shader(vertex=INSTANCE_ONLY_VERT, fragment=V_FRAG)

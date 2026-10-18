@@ -336,10 +336,23 @@ def force(pop):
     return np.column_stack([pop.fx, pop.fy])
 
 
-@pytest.mark.parametrize("mode", MODES)
+# All cores runs one case per steering function. The step is spliced into the loop, the
+# same body in range as in prange, so a function's other cases (a branch, a None, float32,
+# a cone or a mask) differ from it on one core as they would on all cores.
+ALL_CORES = {
+    "seek", "arrive", "flee", "pursue", "evade", "separate, a mask", "align", "cohere",
+    "follow, with wakes", "drift, with wakes", "follow_path, closed", "contain", "avoid",
+}  # fmt: skip
+
+
 @pytest.mark.parametrize(
-    ("kind", "args", "want", "senses"),
-    [pytest.param(*case[1:], id=case[0]) for case in CASES],
+    ("kind", "args", "want", "senses", "mode"),
+    [
+        pytest.param(*case[1:], mode, id=f"{case[0]}-{mode}")
+        for mode in MODES
+        for case in CASES
+        if mode != "all cores" or case[0] in ALL_CORES
+    ],
 )
 def test_steer_in_a_step_gives_the_array_functions_row(monkeypatch, kind, args, want, senses, mode):
     kind = in_mode(kind, mode, monkeypatch)

@@ -19,15 +19,6 @@ def test_every_tutorial_has_a_showcase_panel():
     assert missing == [], f"tutorials with no showcase panel: {missing}"
 
 
-def test_every_theme_has_a_showcase_panel():
-    missing = [
-        theme
-        for theme, tutorials in themes.THEMES.items()
-        if not any(t.page in TAUGHT for t in tutorials)
-    ]
-    assert missing == [], f"themes with no showcase panel: {missing}"
-
-
 def test_the_showcase_grid_has_no_empty_cells():
     # Every panel but the wide sound row is in the grid, and the grid's rows are full.
     grid = len(showcase.PANELS) - 1

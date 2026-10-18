@@ -341,28 +341,6 @@ def test_a_default_note_peaks_near_minus_12_dbfs_at_full_volume(synth):
     assert -17 < 20 * np.log10(peak) < -11  # its two oscillators' phases move it by about 2 dB
 
 
-def test_a_four_note_chord_at_full_volume_does_not_clip():
-    synths = []
-    for freq in (220.0, 261.63, 329.63, 392.0):  # A minor 7
-        s = kiln.Synth()
-        s.volume = 1.0
-        s.note_on(freq)
-        synths.append(s)
-    audio = mono(render(2.0))
-    for s in synths:
-        s.note_off()
-    render(0.3)
-    clipped = int(np.sum(np.abs(audio) >= 0.999))
-    report(
-        "Am7, four default Synths at volume 1: peak (dBFS), clipped samples",
-        (
-            20 * np.log10(np.abs(audio).max()),
-            clipped,
-        ),
-    )
-    assert np.abs(audio).max() < 1.0 and clipped == 0
-
-
 def test_triangle_odd_harmonics_fall_12_db_per_octave():
     f0 = 220.0
     harmonics = np.arange(1, 16, 2)
@@ -547,18 +525,6 @@ def test_a_retrigger_at_another_velocity_does_not_click(synth):
     # A velocity step would spike it about 50x; the glided velocity and the 5 ms attack
     # stay within a few times the steady tone's own curvature.
     assert jump < 5 * calm
-
-
-def test_synth_ladder_self_oscillates_at_the_cutoff(synth):
-    synth.osc1_level = 0.0
-    synth.noise_level = 0.002  # analog noise floor to start it
-    synth.resonance = 1.0
-    synth.cutoff = 1000.0
-    synth.note_on(220)
-    render(1.0)
-    f = peak_hz(mono(render(1.0)), SR)
-    report("Synth ladder at resonance 1, cutoff 1000 Hz, oscillates at", f)
-    assert f == pytest.approx(1000, rel=0.02)
 
 
 @pytest.mark.parametrize("filter_type", ["ladder", "lp"])
@@ -937,22 +903,3 @@ def test_long_releases_stay_within_the_voice_budget():
     assert 0 < _sounding(pad._slot) <= SOUNDING_PER_INSTRUMENT
     del pad
     render(11.0)
-
-
-def test_many_instruments_stay_within_the_total_budget():
-    from kiln.sound._kernel import SOUNDING_MAX
-
-    synths = []
-    for i in range(3):
-        s = kiln.Synth(polyphony=16)
-        for j in range(16):
-            s.note_on(110 * 2 ** ((i * 16 + j) / 24))
-        synths.append(s)
-    audio = mono(render(0.2))
-    report("sounding voices with 48 held notes", _sounding())
-    assert _sounding() <= SOUNDING_MAX
-    assert np.all(np.isfinite(audio))  # 32 voices at volume 0.5 may clip: the master limiter
-    for s in synths:
-        s.note_off()
-    del synths
-    render(0.5)

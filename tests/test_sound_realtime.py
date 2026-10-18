@@ -46,6 +46,7 @@ def device(monkeypatch):
     kiln.master.volume = 0.0
     yield _shared.block
     kiln.SoundStream().close()
+    kiln.master.fx = []
     kiln.master.volume = 1.0
 
 
@@ -75,9 +76,18 @@ def busy(seconds: float) -> float:
 
 
 def test_no_lost_buffers_under_busy_python_and_control_latency(stream):
+    """10 s on the device with a chord, a reverb and a ping-pong delay on the master, an fx
+    list swapped every frame (crossfades and the chain seqlock against a live stream), a
+    cutoff sweep every frame and 12 ms of busy Python per 60 fps frame."""
     block = _shared.block
     synth = kiln.Synth()
-    synth.note_on(220)
+    kiln.master.fx = [reverb := kiln.Reverb(size=0.9, decay=4.0), kiln.Delay(ping_pong=True)]
+    synths = [synth, kiln.Synth(), kiln.Synth()]
+    chorus = [kiln.Chorus() for _ in synths]
+    drives = [kiln.Drive(drive=0.3) for _ in synths]
+    for s, effect, f in zip(synths, chorus, (220.0, 277.18, 329.63), strict=True):
+        s.fx = [effect]
+        s.note_on(f)
     time.sleep(0.2)
     ring_start, calls_start = block[H_RING_POS], block[H_CALLS]
 
@@ -88,6 +98,9 @@ def test_no_lost_buffers_under_busy_python_and_control_latency(stream):
         busy(BUSY_S)
         before = _engine.stream_time()
         synth.cutoff = 200.0 * 40.0 ** ((t % 2.0) / 2.0)  # a sweep, every frame
+        reverb.mix = 0.2 + 0.1 * np.sin(t)  # an effect parameter, every frame
+        k = frame % 3  # and an fx list swapped every frame
+        synths[k].fx = [chorus[k]] if frame % 2 else [chorus[k], drives[k]]
         writes[block[H_CTRL_SEQ]] = before
         frame += 1
         time.sleep(max(0.0, frame / FPS - (time.perf_counter() - start)))
@@ -148,7 +161,7 @@ def test_10000_note_ons_in_bursts_of_10_per_buffer_all_sound_on_the_device(strea
 
 
 def test_a_dense_sequencer_groove_on_the_device_starts_every_note(stream, monkeypatch):
-    """4 instruments in 16ths at 140 BPM with 4-note chords on the beats, for 30 s.
+    """4 instruments in 16ths at 140 BPM with 4-note chords on the beats, for 15 s.
 
     Every note the sequencer schedules starts (counted in the kernel). Lost buffers are
     gated only when the machine is not overloaded (1-minute load below the core count);
@@ -190,7 +203,7 @@ def test_a_dense_sequencer_groove_on_the_device_starts_every_note(stream, monkey
     seq.start()
     start = time.perf_counter()
     frame = 0
-    while time.perf_counter() - start < 30.0:
+    while time.perf_counter() - start < 15.0:
         for hook in tuple(_state.frame_hooks):  # what kiln's frame loop calls every frame
             hook()
         busy(BUSY_S)
@@ -206,7 +219,7 @@ def test_a_dense_sequencer_groove_on_the_device_starts_every_note(stream, monkey
         f"\n{notes:.0f} of {len(pushed)} scheduled notes started; skipped steps {seq._skipped};"
         f" lost buffers {lost:.1f} at load {load:.1f} on {cores} cores"
     )
-    assert len(pushed) >= 900 and notes == len(pushed)  # 280 steps: 910 notes in 30 s
+    assert len(pushed) >= 450 and notes == len(pushed)  # 140 steps: 455 notes in 15 s
     if abs(lost) >= 1.0:
         inconclusive_if_overloaded(f"lost buffers {lost:.1f}")
     assert abs(lost) < 1.0

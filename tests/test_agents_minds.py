@@ -247,6 +247,7 @@ def test_one_answer_out_of_range_does_not_stop_a_run_that_seeks_and_senses(clock
     assert np.isfinite(pop.pos).all()
 
 
+@pytest.mark.kiln_messages
 def test_describe_names_only_intent_fields():
     pop = make()
     with pytest.raises(ValueError, match="not intent fields"):

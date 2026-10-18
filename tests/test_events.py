@@ -19,8 +19,6 @@ from kiln.testing import (
     render_frames,
 )
 
-pytestmark = pytest.mark.gpu
-
 
 class Recorder(kiln.App):
     def __init__(self):
@@ -72,6 +70,7 @@ def press(win, key, mods=0, action=glfw.PRESS):
     win._on_key(win._handle, key, glfw.get_key_scancode(key), action, mods)
 
 
+@pytest.mark.gpu
 def test_mouse_x_updated_before_callback(win):
     win._on_cursor_pos(win._handle, 12.5, 30.0)
     assert win.app.calls == [("mouse_moved", 12.5, 30.0, 12.5, 30.0)]
@@ -81,6 +80,7 @@ def test_mouse_x_updated_before_callback(win):
     assert kiln.mouse.pos == (20.0, 31.0)
 
 
+@pytest.mark.gpu
 def test_drag_vs_move_and_button_mapping(win):
     h = win._handle
     win._on_cursor_pos(h, 1, 2)
@@ -104,6 +104,7 @@ def test_drag_vs_move_and_button_mapping(win):
     assert calls[6] == ("mouse_dragged", 5, 6, MouseButton.LEFT)
 
 
+@pytest.mark.gpu
 def test_mouse_pressed_state(win):
     h = win._handle
     assert not kiln.mouse.pressed
@@ -115,6 +116,7 @@ def test_mouse_pressed_state(win):
     assert not kiln.mouse.pressed
 
 
+@pytest.mark.gpu
 def test_scroll_enter_exit(win):
     h = win._handle
     win._on_cursor_pos(h, 7, 8)
@@ -129,6 +131,7 @@ def test_scroll_enter_exit(win):
     ]
 
 
+@pytest.mark.gpu
 def test_file_drop(win):
     win._on_cursor_pos(win._handle, 9, 10)
     win.app.calls.clear()
@@ -139,6 +142,7 @@ def test_file_drop(win):
     assert info.position == (9, 10)
 
 
+@pytest.mark.gpu
 def test_resize_in_points_under_pixel_ratio_2(win):
     glfw.set_window_size(win._handle, 120, 90)
     glfw.poll_events()
@@ -147,6 +151,7 @@ def test_resize_in_points_under_pixel_ratio_2(win):
     assert win.renderer.pixel_size == (240, 180)
 
 
+@pytest.mark.gpu
 def test_printable_keys_follow_shift_and_caps(win):
     press(win, glfw.KEY_A)
     press(win, glfw.KEY_A, action=glfw.RELEASE)
@@ -162,6 +167,7 @@ def test_printable_keys_follow_shift_and_caps(win):
     assert pressed[0] == 97
 
 
+@pytest.mark.gpu
 def test_release_matches_press_when_shift_changes(win):
     press(win, glfw.KEY_A, glfw.MOD_SHIFT)
     assert ord("A") in kiln.keys
@@ -170,6 +176,7 @@ def test_release_matches_press_when_shift_changes(win):
     assert not kiln.keys.pressed
 
 
+@pytest.mark.gpu
 def test_special_keys_and_state(win):
     press(win, glfw.KEY_LEFT)
     press(win, glfw.KEY_F5)
@@ -187,6 +194,7 @@ def test_special_keys_and_state(win):
     assert win.app.calls[-1] == ("key_released", Key.LEFT)
 
 
+@pytest.mark.gpu
 def test_escape_exits_unless_disabled(win):
     press(win, glfw.KEY_ESCAPE)
     assert win.should_close()
@@ -198,6 +206,7 @@ def test_escape_exits_unless_disabled(win):
     assert win.app.calls[-1] == ("key_pressed", Key.ESCAPE)
 
 
+@pytest.mark.gpu
 def test_event_overloads_default_to_scalar_callbacks(win):
     events = []
 
@@ -228,6 +237,7 @@ class ModifierSpy(Recorder):
         self.events.append(("move", event.modifiers))
 
 
+@pytest.mark.gpu
 def test_modifiers_use_of_bits_and_ignore_caps_lock(win):
     win.app = ModifierSpy()
     press(win, glfw.KEY_A, glfw.MOD_CAPS_LOCK)
@@ -240,6 +250,7 @@ def test_modifiers_use_of_bits_and_ignore_caps_lock(win):
     assert win.app.events[-1][2] == Key.SHIFT | Key.CONTROL | Key.ALT
 
 
+@pytest.mark.gpu
 def test_mouse_events_carry_modifiers(win):
     win.app = ModifierSpy()
     win._on_mouse_button(win._handle, glfw.MOUSE_BUTTON_LEFT, glfw.PRESS, glfw.MOD_SHIFT)
@@ -250,6 +261,7 @@ def test_mouse_events_carry_modifiers(win):
     assert win.app.events[-1] == ("move", Key.ALT)
 
 
+@pytest.mark.gpu
 def test_generic_modifier_held_while_either_side_is_down(win):
     press(win, glfw.KEY_LEFT_SHIFT, glfw.MOD_SHIFT)
     assert Key.SHIFT in kiln.keys and Key.LEFT_SHIFT in kiln.keys
@@ -264,6 +276,7 @@ def test_generic_modifier_held_while_either_side_is_down(win):
     assert win.app.calls[-1] == ("key_pressed", Key.LEFT_SUPER)
 
 
+@pytest.mark.gpu
 def test_simulated_modifiers_follow_held_keys():
     app = ModifierSpy()
     render_frames(
@@ -287,6 +300,7 @@ def test_simulated_modifiers_follow_held_keys():
     ]
 
 
+@pytest.mark.gpu
 def test_simulated_events_through_render_frames():
     class Spy(Recorder):
         def update(self):
@@ -328,6 +342,7 @@ def test_bad_simulated_event_raises():
         MouseMove(1)  # typed events validate arity when constructed
 
 
+@pytest.mark.kiln_messages
 def test_the_old_event_tuples_are_refused():
     # ``(frame, name, *args)`` went in 0.2.0: the typed events are the one form
     olds = ([(0, "mouse_move", 5, 6)], [(0, "mouse_press")], [(1, "key_press", 27)])
@@ -337,6 +352,7 @@ def test_the_old_event_tuples_are_refused():
             render_frames(kiln.App(), frames=2, size=(8, 8), events=events)
 
 
+@pytest.mark.gpu
 def test_typed_events_reach_the_app():
     app = Recorder()
     typed = [

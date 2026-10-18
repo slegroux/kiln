@@ -14,8 +14,6 @@ import kiln
 from kiln import _state
 from kiln.testing import render_frames
 
-pytestmark = pytest.mark.gpu
-
 RED = (255, 0, 0)
 BLACK = (0, 0, 0)
 
@@ -23,6 +21,7 @@ BLACK = (0, 0, 0)
 render = partial(render, sketch=DrawSketch, size=(128, 128))
 
 
+@pytest.mark.gpu
 def test_translate():
     def draw():
         kiln.fill(*RED)
@@ -34,6 +33,7 @@ def test_translate():
     assert px(img, 10, 0) == BLACK
 
 
+@pytest.mark.gpu
 def test_translate_ignores_z():
     def draw():
         kiln.fill(*RED)
@@ -43,6 +43,7 @@ def test_translate_ignores_z():
     assert px(render(draw), 40, 70) == RED
 
 
+@pytest.mark.gpu
 def test_rotate_90_degrees_lands_below_origin():
     def draw():
         kiln.fill(*RED)
@@ -55,6 +56,7 @@ def test_rotate_90_degrees_lands_below_origin():
     assert px(img, 114, 30) == BLACK  # not where it would be unrotated
 
 
+@pytest.mark.gpu
 def test_rotate_takes_radians():
     def draw():
         kiln.fill(*RED)
@@ -65,6 +67,7 @@ def test_rotate_takes_radians():
     assert px(render(draw), 64, 80) == RED
 
 
+@pytest.mark.gpu
 def test_rotate_negative_is_counterclockwise():
     def draw():
         kiln.fill(*RED)
@@ -75,6 +78,7 @@ def test_rotate_negative_is_counterclockwise():
     assert px(render(draw), 64, 40) == RED  # above the origin
 
 
+@pytest.mark.gpu
 def test_scale_uniform_and_non_uniform():
     def draw():
         kiln.fill(*RED)
@@ -93,6 +97,7 @@ def test_scale_uniform_and_non_uniform():
     assert px(img, 60, 94 + 8) == BLACK  # not along y
 
 
+@pytest.mark.gpu
 def test_nested_transforms():
     def draw():
         kiln.fill(*RED)
@@ -110,6 +115,7 @@ def test_nested_transforms():
     assert px(img, 100, 100) == RED
 
 
+@pytest.mark.gpu
 def test_transform_restores_matrix():
     seen = []
 
@@ -124,6 +130,7 @@ def test_transform_restores_matrix():
     assert seen == [(1.0, 0.0, 0.0, 1.0, 0.0, 0.0)]
 
 
+@pytest.mark.gpu
 def test_matrix_resets_each_frame():
     seen = []
 
@@ -138,6 +145,7 @@ def test_matrix_resets_each_frame():
     assert seen == [(1.0, 0.0, 0.0, 1.0, 0.0, 0.0)] * 3
 
 
+@pytest.mark.gpu
 def test_get_load_mult_matrix():
     out = {}
 
@@ -162,6 +170,7 @@ def test_get_load_mult_matrix():
     assert np.allclose(out["multiplied"], m @ m)
 
 
+@pytest.mark.gpu
 def test_mult_matrix_post_multiplies_like_of():
     """apply_matrix(o) gives current @ o, which differs from o @ current."""
     out = {}
@@ -180,6 +189,7 @@ def test_mult_matrix_post_multiplies_like_of():
     assert np.allclose(out["multiplied"], m @ other)
 
 
+@pytest.mark.gpu
 def test_get_current_matrix_is_a_copy():
     def draw():
         kiln.current_matrix()[0, 2] = 99
@@ -188,6 +198,7 @@ def test_get_current_matrix_is_a_copy():
     render(draw)
 
 
+@pytest.mark.gpu
 def test_transform_restores_the_matrix_on_exit_even_on_an_exception():
     seen = []
 
@@ -209,6 +220,7 @@ def test_transform_restores_the_matrix_on_exit_even_on_an_exception():
     assert after == after_raise == (1.0, 0.0, 0.0, 1.0, 5.0, 6.0)
 
 
+@pytest.mark.gpu
 def test_transform_restores_through_a_return_and_draws_like_before():
     def scoped():
         with kiln.transform():
@@ -227,6 +239,7 @@ def test_transform_restores_through_a_return_and_draws_like_before():
     assert px(img, 100, 20) == RED
 
 
+@pytest.mark.gpu
 def test_style_called_alone_applies_and_stays():
     seen = []
 
@@ -241,6 +254,7 @@ def test_style_called_alone_applies_and_stays():
     assert seen == [(None, (255, 0, 0, 255), 3.0)] * 2
 
 
+@pytest.mark.gpu
 def test_style_under_with_restores_on_exit_even_on_an_exception():
     seen = []
 
@@ -263,6 +277,7 @@ def test_style_under_with_restores_on_exit_even_on_an_exception():
     assert after_raise == after
 
 
+@pytest.mark.gpu
 def test_style_rejects_an_unknown_setting():
     def draw():
         with pytest.raises(TypeError, match="unknown setting"):
@@ -271,6 +286,8 @@ def test_style_rejects_an_unknown_setting():
     render(draw)
 
 
+@pytest.mark.gpu
+@pytest.mark.kiln_messages
 def test_style_rejects_a_non_style():
     def draw():
         with raises_bad_type(TypeError, match="Style or None", param="s"):
@@ -279,6 +296,7 @@ def test_style_rejects_a_non_style():
     render(draw)
 
 
+@pytest.mark.gpu
 def test_transform_refuses_reentry_while_active():
     seen = []
 
@@ -297,6 +315,7 @@ def test_transform_refuses_reentry_while_active():
     assert moved != again
 
 
+@pytest.mark.gpu
 def test_style_scope_refuses_a_second_enter_or_exit():
     def draw():
         scope = kiln.style(fill=RED)
@@ -313,6 +332,7 @@ def test_style_scope_refuses_a_second_enter_or_exit():
     render(draw)
 
 
+@pytest.mark.gpu
 def test_a_scope_spanning_methods_uses_exit_stack():
     import contextlib
 
@@ -334,6 +354,7 @@ def test_a_scope_spanning_methods_uses_exit_stack():
     assert seen == [((1.0, 0.0, 0.0, 1.0, 0.0, 0.0), (255, 255, 255, 255))]
 
 
+@pytest.mark.gpu
 def test_balanced_frames_do_not_warn():
     def draw():
         with kiln.transform(), kiln.style():
@@ -344,6 +365,7 @@ def test_balanced_frames_do_not_warn():
         render(draw)
 
 
+@pytest.mark.gpu
 def test_with_style_restores_colour_fill_width_blend():
     seen = []
 
@@ -362,6 +384,7 @@ def test_with_style_restores_colour_fill_width_blend():
     assert seen == [(None, (10, 20, 30, 40), 3.0, kiln.Blend.SCREEN)]
 
 
+@pytest.mark.gpu
 def test_with_style_restores_colour_in_pixels():
     def draw():
         kiln.fill(0, 0, 255)
@@ -375,6 +398,7 @@ def test_with_style_restores_colour_in_pixels():
     assert px(img, 90, 64) == (0, 0, 255)
 
 
+@pytest.mark.gpu
 def test_with_style_breaks_blend_segment():
     """After the with style() block the second circle is alpha-blended, not additive."""
 
@@ -411,6 +435,7 @@ def test_style_copy_copies_every_field():
         assert getattr(copied, name) is value, name
 
 
+@pytest.mark.gpu
 def test_style_coerces_plain_string_modes():
     seen = []
 
@@ -429,6 +454,7 @@ def test_style_coerces_plain_string_modes():
     assert px(img, 56, 56) == RED  # read as CENTER: the rect spans 54..74
 
 
+@pytest.mark.gpu
 def test_style_color_is_0_255_like_set_color():
     seen = []
 
@@ -448,6 +474,7 @@ def test_style_color_is_0_255_like_set_color():
     assert px(img, 90, 64) == (0, 128, 0)
 
 
+@pytest.mark.gpu
 def test_style_clamps_and_coerces_like_the_setters():
     seen = []
 
@@ -470,6 +497,7 @@ def test_style_clamps_and_coerces_like_the_setters():
     assert st.fill == (10, 20, 30, 255)
 
 
+@pytest.mark.gpu
 def test_negative_style_line_width_does_not_fill_an_outline():
     def draw():
         kiln.fill(*RED)
@@ -483,6 +511,7 @@ def test_negative_style_line_width_does_not_fill_an_outline():
     assert px(render(draw), 64, 64) == (0, 0, 0)
 
 
+@pytest.mark.gpu
 def test_rect_mode_compares_by_value():
     def draw():
         kiln.fill(*RED)
@@ -495,6 +524,7 @@ def test_rect_mode_compares_by_value():
     assert px(img, 56, 56) == RED and px(img, 22, 30) == RED and px(img, 92, 30) == RED
 
 
+@pytest.mark.gpu
 def test_style_persists_across_frames_like_of():
     """The style is kept from frame to frame; only the matrix resets."""
     seen = []
@@ -514,6 +544,7 @@ def test_style_persists_across_frames_like_of():
     assert seen == [expected, expected]
 
 
+@pytest.mark.gpu
 def test_style_applies_a_copy():
     seen = []
 
@@ -530,6 +561,7 @@ def test_style_applies_a_copy():
     assert seen[0].fill == (255, 0, 0, 255) and seen[0].blend == kiln.Blend.ADD
 
 
+@pytest.mark.gpu
 def test_style_breaks_blend_segment():
     def draw():
         kiln.fill(100, 0, 0)
@@ -546,6 +578,7 @@ def test_style_breaks_blend_segment():
     assert px(img, 64, 64) == (100, 0, 0)
 
 
+@pytest.mark.gpu
 def test_stroke_width_is_constant_under_scale():
     """scale(4) with a 2 point outline gives a ~2 px ring, not ~8 px."""
 
@@ -564,6 +597,7 @@ def test_stroke_width_is_constant_under_scale():
     assert row[64 + 32] >= 0.98 and row[64 + 32 - 3] == 0 and row[64 + 32 + 3] == 0
 
 
+@pytest.mark.gpu
 def test_orbit_positions_with_transform():
     def draw():
         kiln.fill(*RED)
@@ -617,6 +651,7 @@ def _rect_outline(transform, width, pixel_ratio=1.0, bulk=False):
     return cov, screen
 
 
+@pytest.mark.gpu
 @pytest.mark.parametrize(
     "name,transform",
     [
@@ -634,6 +669,7 @@ def test_stroke_width_is_constant_under_any_transform(name, transform):
         assert thickness == pytest.approx(4.0, abs=0.5), (name, i)
 
 
+@pytest.mark.gpu
 @pytest.mark.parametrize("width_pt", [2.0, 4.0])
 def test_stroke_width_under_non_uniform_scale_is_in_points_on_retina(width_pt):
     """width_px = width_pt * pixel_ratio on every edge, as for mesh strokes."""
@@ -645,6 +681,7 @@ def test_stroke_width_under_non_uniform_scale_is_in_points_on_retina(width_pt):
         )
 
 
+@pytest.mark.gpu
 def test_bulk_rectangles_keep_constant_stroke_under_non_uniform_scale():
     cov, screen = _rect_outline(lambda: kiln.scale(3, 1), 4, bulk=True)
     immediate, _ = _rect_outline(lambda: kiln.scale(3, 1), 4)
@@ -655,6 +692,7 @@ def test_bulk_rectangles_keep_constant_stroke_under_non_uniform_scale():
         )
 
 
+@pytest.mark.gpu
 @pytest.mark.parametrize("transform", [lambda: kiln.scale(3, 1), lambda: kiln.scale(0.5, 2)])
 def test_ellipse_and_circle_strokes_are_even_under_non_uniform_scale(transform):
     """A circle under scale(3, 1) is a screen ellipse whose outline stays 4 px at both ends."""
@@ -678,6 +716,7 @@ def test_ellipse_and_circle_strokes_are_even_under_non_uniform_scale(transform):
     assert across_y == pytest.approx(4.0, abs=0.5)
 
 
+@pytest.mark.gpu
 def test_line_width_is_constant_under_shear():
     """A line under scale-then-rotate keeps its width perpendicular to it on screen."""
     seen = {}

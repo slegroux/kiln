@@ -13,8 +13,6 @@ import kiln
 from kiln import _state
 from kiln.testing import render_frames
 
-pytestmark = pytest.mark.gpu
-
 JAR = Path(__file__).parent.parent / "docs" / "assets" / "images" / "ming-jar-dragon.jpg"
 
 
@@ -32,6 +30,7 @@ def rgba_pixels(rng, h=5, w=7):
 # --- numpy -> texture -> readback --------------------------------------------
 
 
+@pytest.mark.gpu
 @pytest.mark.parametrize("channels", [1, 2, 3, 4])
 def test_uint8_pixels_read_back_as_rgba(channels):
     rng = np.random.default_rng(channels)
@@ -50,6 +49,7 @@ def test_uint8_pixels_read_back_as_rgba(channels):
     assert np.array_equal(app.read, expected)
 
 
+@pytest.mark.gpu
 @pytest.mark.parametrize("fmt", [kiln.TextureFormat.RGBA16F, kiln.TextureFormat.RGBA32F])
 @pytest.mark.parametrize("channels", [1, 3, 4])
 def test_float_pixels_read_back_exactly_even_beyond_one(fmt, channels):
@@ -70,6 +70,7 @@ def test_float_pixels_read_back_exactly_even_beyond_one(fmt, channels):
         assert np.all(app.read[..., 3] == 1.0)
 
 
+@pytest.mark.gpu
 def test_float_pixels_in_a_uint8_texture_are_scaled_and_clipped():
     def setup(app):
         app.texture = kiln.Texture()
@@ -80,6 +81,7 @@ def test_float_pixels_in_a_uint8_texture_are_scaled_and_clipped():
     assert app.read[0, 0].tolist() == [0, 128, 255, 255]
 
 
+@pytest.mark.gpu
 def test_read_to_pixels_returns_only_the_textures_corner_of_a_pooled_image():
     data = rgba_pixels(np.random.default_rng(3), 5, 7)
 
@@ -97,6 +99,7 @@ def test_read_to_pixels_returns_only_the_textures_corner_of_a_pooled_image():
     assert app.read.shape == (5, 7, 4) and np.array_equal(app.read, data)
 
 
+@pytest.mark.gpu
 def test_read_to_pixels_of_an_unallocated_texture_warns_and_is_empty():
     def setup(app):
         with pytest.warns(RuntimeWarning, match="not allocated"):
@@ -109,6 +112,7 @@ def test_read_to_pixels_of_an_unallocated_texture_warns_and_is_empty():
 # --- Image pixels --------------------------------------------------------------
 
 
+@pytest.mark.gpu
 def test_image_pixels_round_trip_and_edit_in_place():
     data = rgba_pixels(np.random.default_rng(4), 6, 6)
 
@@ -124,6 +128,7 @@ def test_image_pixels_round_trip_and_edit_in_place():
     assert np.all(pixels[:6, :6] == 255)
 
 
+@pytest.mark.gpu
 def test_set_from_pixels_then_update_then_draw_shows_the_new_pixels_in_the_same_frame():
     def setup(app):
         app.image = kiln.Image.from_pixels(np.full((8, 8, 4), (255, 0, 0, 255), np.uint8))
@@ -142,6 +147,7 @@ def test_set_from_pixels_then_update_then_draw_shows_the_new_pixels_in_the_same_
     assert pixels[4, 36, :3].tolist() == [0, 0, 255]
 
 
+@pytest.mark.gpu
 def test_float_images_draw_and_can_exceed_one_in_the_texture():
     def draw(app):
         image = kiln.Image.from_pixels(np.full((4, 4, 3), 0.5, np.float32))
@@ -200,6 +206,7 @@ def upscaled(filter_, pixel_ratio=1):
     return pixels[:32, :32, 0].astype(int), app
 
 
+@pytest.mark.gpu
 def test_nearest_magnifies_a_checker_into_hard_blocks_and_linear_blurs_it():
     nearest, _ = upscaled(kiln.TextureFilter.NEAREST)
     linear, _ = upscaled(kiln.TextureFilter.LINEAR)
@@ -210,6 +217,8 @@ def test_nearest_magnifies_a_checker_into_hard_blocks_and_linear_blurs_it():
     assert np.abs(nearest - linear).max() > 100
 
 
+@pytest.mark.gpu
+@pytest.mark.kiln_messages
 def test_filters_take_enum_members_or_names_and_reject_unknown_ones():
     def setup(app):
         texture = kiln.Texture(4, 4)
@@ -240,6 +249,7 @@ def test_filter_and_wrap_values_are_their_lower_case_names():
     assert kiln.TextureWrap.MIRRORED_REPEAT == "mirrored_repeat"
 
 
+@pytest.mark.gpu
 def test_changing_the_filter_keeps_the_pixels_and_goes_through_the_pool():
     data = rgba_pixels(np.random.default_rng(6), 5, 7)
 
@@ -260,6 +270,7 @@ def test_changing_the_filter_keeps_the_pixels_and_goes_through_the_pool():
     assert np.array_equal(app.read, data)
 
 
+@pytest.mark.gpu
 def test_a_filter_change_mid_frame_keeps_earlier_draws():
     def setup(app):
         app.texture = kiln.Texture()
@@ -276,6 +287,7 @@ def test_a_filter_change_mid_frame_keeps_earlier_draws():
     assert set(np.unique(pixels[:32, 32:, 0])) == {0, 255}
 
 
+@pytest.mark.gpu
 def test_sampler_changes_on_an_unallocated_texture_apply_at_allocation():
     def setup(app):
         app.texture = kiln.Texture()
@@ -289,6 +301,7 @@ def test_sampler_changes_on_an_unallocated_texture_apply_at_allocation():
 # --- Wrap ----------------------------------------------------------------------------
 
 
+@pytest.mark.gpu
 def test_repeat_tiles_the_texture():
     tile = np.zeros((4, 4, 4), np.uint8)
     tile[..., 3] = 255
@@ -310,6 +323,7 @@ def test_repeat_tiles_the_texture():
     assert np.array_equal(pixels[..., 0], expected)
 
 
+@pytest.mark.gpu
 def test_mirrored_repeat_flips_every_other_copy():
     tile = np.zeros((2, 2, 4), np.uint8)
     tile[..., 3] = 255
@@ -329,6 +343,7 @@ def test_mirrored_repeat_flips_every_other_copy():
     assert row[0, 3] == 0 and row[0, 4] == 0
 
 
+@pytest.mark.gpu
 def test_clamped_textures_repeat_their_edge_instead_of_tiling():
     def setup(app):
         app.texture = kiln.Texture()
@@ -342,6 +357,7 @@ def test_clamped_textures_repeat_their_edge_instead_of_tiling():
     assert pixels[0, 0, 0] == 0 and pixels[0, 20, 0] == 255 and pixels[0, 60, 0] == 255
 
 
+@pytest.mark.gpu
 def test_draw_subsection_draws_the_requested_part_of_a_pooled_texture():
     data = rgba_pixels(np.random.default_rng(7), 6, 8)
     data[..., 3] = 255
@@ -358,6 +374,7 @@ def test_draw_subsection_draws_the_requested_part_of_a_pooled_texture():
 # --- Mipmaps ---------------------------------------------------------------------------
 
 
+@pytest.mark.gpu
 def test_mipmaps_shrink_the_jar_closer_to_a_box_filter_than_plain_linear():
     jar = np.asarray(PILImage.open(JAR).convert("RGB"))[:, :388]  # 388 x 560
     reference = jar.reshape(140, 4, 97, 4, 3).mean(axis=(1, 3))
@@ -382,6 +399,7 @@ def test_mipmaps_shrink_the_jar_closer_to_a_box_filter_than_plain_linear():
     assert mipped.var() <= plain.var()
 
 
+@pytest.mark.gpu
 def test_mipmaps_are_rebuilt_on_every_load_data_and_levels_are_filled():
     def setup(app):
         t = app.texture = kiln.Texture()
@@ -393,6 +411,7 @@ def test_mipmaps_are_rebuilt_on_every_load_data_and_levels_are_filled():
     assert pixels[..., :3].reshape(-1, 3).tolist() == [[0, 0, 255]] * 4  # from level 2
 
 
+@pytest.mark.gpu
 def test_enable_generate_and_disable_mipmaps_keep_the_pixels():
     data = rgba_pixels(np.random.default_rng(8), 9, 6)
 
@@ -430,6 +449,7 @@ def scene():
     kiln.circle(40, 40, 12)
 
 
+@pytest.mark.gpu
 @pytest.mark.parametrize("ratio", [1.0, 2.0])
 def test_grab_screen_equals_the_render_frames_crop(ratio):
     def draw(app):
@@ -445,6 +465,7 @@ def test_grab_screen_equals_the_render_frames_crop(ratio):
     assert np.array_equal(grabbed, pixels[12 * k : 42 * k, 10 * k : 50 * k])
 
 
+@pytest.mark.gpu
 def test_grab_screen_includes_draws_made_so_far_but_not_later_ones():
     def draw(app):
         kiln.fill(255, 0, 0)
@@ -459,6 +480,7 @@ def test_grab_screen_includes_draws_made_so_far_but_not_later_ones():
     assert pixels[10, 10, :3].tolist() == [0, 255, 0]
 
 
+@pytest.mark.gpu
 def test_grab_screen_clips_to_the_window_and_rejects_empty_rectangles():
     def draw(app):
         scene()
@@ -473,6 +495,7 @@ def test_grab_screen_clips_to_the_window_and_rejects_empty_rectangles():
     assert app.shape == (10, 20, 4)
 
 
+@pytest.mark.gpu
 def test_a_grab_drawn_back_covers_what_was_grabbed_at_any_pixel_ratio():
     def draw(app):
         scene()
@@ -488,6 +511,7 @@ def test_a_grab_drawn_back_covers_what_was_grabbed_at_any_pixel_ratio():
     assert np.abs(pixels[:64, :64].astype(int) - fresh[:64, :64]).max() <= 2
 
 
+@pytest.mark.gpu
 def test_save_screen_writes_a_png_equal_to_read_pixels(tmp_path):
     path = tmp_path / "shot.png"
 
@@ -500,6 +524,7 @@ def test_save_screen_writes_a_png_equal_to_read_pixels(tmp_path):
     assert np.array_equal(np.asarray(PILImage.open(path)), pixels)
 
 
+@pytest.mark.gpu
 def test_save_screen_is_in_pixels_at_a_pixel_ratio_of_2(tmp_path):
     path = tmp_path / "shot2.png"
     pixels, _ = render(lambda app: (scene(), kiln.save_screen(path)), pixel_ratio=2.0)
@@ -514,6 +539,7 @@ def test_screen_calls_need_a_running_app():
         kiln.Image().grab_screen(0, 0, 4, 4)
 
 
+@pytest.mark.gpu
 def test_alternating_filters_every_frame_builds_no_new_pipelines():
     def setup(app):
         app.texture = kiln.Texture()

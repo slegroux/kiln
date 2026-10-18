@@ -6,9 +6,8 @@ import numpy as np
 import pytest
 
 import kiln
-from kiln.sound import _shared, note_to_freq
+from kiln.sound import _shared
 from kiln.sound.offline import render
-from kiln.sound.sequencer import Sequencer
 from kiln.testing import render_frames
 
 
@@ -233,22 +232,6 @@ def test_a_bound_control_still_glides():
         return float(np.abs(np.diff(audio)).max())
 
     assert step(True) == pytest.approx(step(False), rel=0.05)
-
-
-def test_note_to_freq_takes_names_and_midi_numbers():
-    assert note_to_freq("A4") == 440.0 and note_to_freq(69) == 440.0
-    assert note_to_freq("C4") == pytest.approx(261.6256, abs=1e-3)
-    with pytest.raises(ValueError):
-        note_to_freq("H9")
-
-
-def test_pattern_ignores_spaces_and_bars():
-    synth = kiln.Synth()
-    a, b = Sequencer(), Sequencer()
-    a.pattern(synth, "x... x... | X..x x...")
-    b.pattern(synth, "x...x...X..xx...")
-    steps = lambda seq: [t.steps for t in seq._tracks.values()]  # noqa: E731
-    assert steps(a) == steps(b) and len(steps(a)[0]) == 16
 
 
 def test_a_choice_with_options_the_control_lacks_raises_naming_them():

@@ -110,6 +110,7 @@ def test_ellipse_with_equal_radii_is_a_circle():
     assert np.abs(render(draw).astype(int) - render(circle).astype(int)).max() <= 1
 
 
+@pytest.mark.kiln_messages
 @pytest.mark.gpu
 def test_rect_radius_rejects_other_than_one_or_four_radii():
     def draw(app):
@@ -122,6 +123,7 @@ def test_rect_radius_rejects_other_than_one_or_four_radii():
     assert app.ok
 
 
+@pytest.mark.kiln_messages
 @pytest.mark.gpu
 def test_rect_radius_rejects_corners_that_are_not_numbers():
     def draw(app):
@@ -180,6 +182,7 @@ def test_mesh_edits_in_place_are_drawn_at_the_next_draw():
     assert np.array_equal(second[20, 120, :3], [0, 0, 255])
 
 
+@pytest.mark.kiln_messages
 @pytest.mark.gpu
 def test_texture_filter_and_wrap_name_the_property_for_a_bad_sequence():
     def setup(app):

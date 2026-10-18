@@ -89,6 +89,7 @@ def test_bad_arrays_are_rejected_before_any_gpu_work():
         kiln.Vbo(indices=[0.5, 1.5])
 
 
+@pytest.mark.kiln_messages
 @pytest.mark.parametrize("bad", [99, -1, 3.5, "x"])
 def test_an_invalid_mode_raises_at_the_call_and_never_reaches_the_renderer(bad):
     with raises_bad_type(ValueError, match="is not a PrimitiveMode", param="mode"):
@@ -101,6 +102,7 @@ def test_an_invalid_mode_raises_at_the_call_and_never_reaches_the_renderer(bad):
     assert vbo.mode is kiln.PrimitiveMode.LINES
 
 
+@pytest.mark.kiln_messages
 @gpu
 def test_draw_with_an_invalid_mode_raises_at_the_call_not_at_end_of_frame():
     def setup(app):
@@ -118,6 +120,7 @@ def test_draw_with_an_invalid_mode_raises_at_the_call_not_at_end_of_frame():
     render(draw, setup)
 
 
+@pytest.mark.kiln_messages
 @gpu
 def test_non_integer_ranges_raise_a_clear_type_error():
     def setup(app):

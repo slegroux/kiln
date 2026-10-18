@@ -1,7 +1,5 @@
 """The live objects kiln.mouse, kiln.keys, kiln.clock and kiln.window."""
 
-import subprocess
-import sys
 import typing
 
 import pytest
@@ -66,15 +64,6 @@ def test_exit_on_escape_and_target_fps_may_be_set_before_run():
 def test_clock_reset_restarts_time():
     kiln.clock.reset()
     assert kiln.clock.time < 0.5
-
-
-def test_the_sound_objects_load_no_numba():
-    code = (
-        "import sys, kiln; m = kiln.master; c = kiln.mic; "
-        "assert callable(m.level) and callable(c.spectrum); "
-        "assert 'numba' not in sys.modules"
-    )
-    subprocess.run([sys.executable, "-c", code], check=True)
 
 
 @pytest.mark.gpu

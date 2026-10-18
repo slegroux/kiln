@@ -444,7 +444,7 @@ def test_an_sfx_costs_no_more_than_its_budget_weight():
 
 @pytest.mark.gpu
 @pytest.mark.slow
-def test_the_sfx_example_plucks_its_bouncing_balls_and_plays_its_sounds():
+def test_the_sfx_example_plucks_its_bouncing_balls_and_plays_its_sounds(pinned_clock):
     from conftest import load_example
 
     from kiln.testing import KeyPress, MouseMove, MousePress, MouseRelease, render_frames

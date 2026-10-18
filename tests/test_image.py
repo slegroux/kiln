@@ -20,8 +20,6 @@ from kiln.graphics.image import _pixels_from_pil
 from kiln.graphics.renderer import MESH, SDF, TEX, _size_class
 from kiln.testing import render_frames
 
-pytestmark = pytest.mark.gpu
-
 # A 4x4 checker of four distinct colours (RGBA), top row first.
 CHECKER = np.array(
     [
@@ -46,6 +44,7 @@ def solid(color, size=(8, 8)):
 # --- Loading and drawing -------------------------------------------------------
 
 
+@pytest.mark.gpu
 def test_a_checker_png_round_trips_pixel_exact_at_its_own_size(tmp_path):
     path = save_png(tmp_path, CHECKER)
 
@@ -59,6 +58,7 @@ def test_a_checker_png_round_trips_pixel_exact_at_its_own_size(tmp_path):
     assert pixels[20:24, 9, :3].max() == 0 and pixels[20:24, 14, :3].max() == 0
 
 
+@pytest.mark.gpu
 def test_an_image_loaded_before_the_window_uploads_on_its_first_draw_in_each_window(tmp_path):
     image = kiln.Image(save_png(tmp_path, CHECKER))
     assert image.allocated and image.width == 4
@@ -67,6 +67,7 @@ def test_an_image_loaded_before_the_window_uploads_on_its_first_draw_in_each_win
         assert np.array_equal(pixels[:4, :4], CHECKER)
 
 
+@pytest.mark.gpu
 def test_drawing_with_a_size_scales_the_image(tmp_path):
     path = save_png(tmp_path, CHECKER)
 
@@ -88,6 +89,7 @@ def test_drawing_with_a_size_scales_the_image(tmp_path):
                     assert np.abs(got - CHECKER[ty, tx]).max() <= 61
 
 
+@pytest.mark.gpu
 def test_the_current_transform_applies(tmp_path):
     path = save_png(tmp_path, CHECKER)
 
@@ -105,6 +107,7 @@ def test_the_current_transform_applies(tmp_path):
     assert pixels[18, 38, :3].max() == 0
 
 
+@pytest.mark.gpu
 def test_a_quarter_turn_moves_every_texel_where_the_matrix_says(tmp_path):
     path = save_png(tmp_path, CHECKER)
 
@@ -122,6 +125,7 @@ def test_a_quarter_turn_moves_every_texel_where_the_matrix_says(tmp_path):
             assert tuple(pixels[4 + tx, 19 - ty]) == tuple(CHECKER[ty, tx])
 
 
+@pytest.mark.gpu
 def test_a_rotated_and_stretched_texture_covers_what_the_same_rectangle_does():
     def setup(app):
         app.white = kiln.Texture()
@@ -148,6 +152,7 @@ def test_a_rotated_and_stretched_texture_covers_what_the_same_rectangle_does():
     assert ((a > 0) & (a < 255)).sum() > 40
 
 
+@pytest.mark.gpu
 def test_rotated_texture_edges_are_anti_aliased_but_whole_pixel_draws_are_exact():
     def setup(app):
         app.white = kiln.Texture()
@@ -167,6 +172,7 @@ def test_rotated_texture_edges_are_anti_aliased_but_whole_pixel_draws_are_exact(
     assert ((turned > 0) & (turned < 255)).sum() > 40
 
 
+@pytest.mark.gpu
 def test_disabled_blending_writes_whole_pixels_on_rotated_edges():
     def setup(app):
         app.white = kiln.Texture()
@@ -187,6 +193,7 @@ def test_disabled_blending_writes_whole_pixels_on_rotated_edges():
     assert lit_shape > 300 and abs(int(lit_texture) - int(lit_shape)) <= 4
 
 
+@pytest.mark.gpu
 def test_at_pixel_ratio_2_a_point_sized_draw_is_magnified_and_a_half_size_draw_is_exact():
     # One texel per point is 2x2 pixels on a 2x display: linear filtering blends
     # neighbouring texels, so it is not a nearest-neighbour 2x upscale.
@@ -208,6 +215,7 @@ def test_at_pixel_ratio_2_a_point_sized_draw_is_magnified_and_a_half_size_draw_i
     assert np.array_equal(pixels[8:12, 40:44], CHECKER)
 
 
+@pytest.mark.gpu
 def test_rect_mode_center_and_the_anchor_move_the_drawn_quad(tmp_path):
     path = save_png(tmp_path, solid((255, 255, 255, 255)))
 
@@ -231,6 +239,7 @@ def test_rect_mode_center_and_the_anchor_move_the_drawn_quad(tmp_path):
     assert lit[47:55, 8:16].all() and not lit[46, 8:16].any() and not lit[47:55, 16].any()
 
 
+@pytest.mark.gpu
 @pytest.mark.parametrize(
     ("mode", "pixels", "expected"),
     [
@@ -246,6 +255,7 @@ def test_gray_rgb_and_gray_alpha_files_load(tmp_path, mode, pixels, expected):
     assert tuple(out[1, 1, :3]) == expected
 
 
+@pytest.mark.gpu
 def test_a_palette_png_with_transparency_loads_as_rgba(tmp_path):
     picture = PILImage.new("P", (4, 4), 0)
     picture.putpalette([255, 0, 0, 0, 255, 0] + [0] * 762)
@@ -265,6 +275,7 @@ def test_loading_a_missing_file_warns_and_returns_false(tmp_path):
     assert not image.allocated and image.width == 0
 
 
+@pytest.mark.gpu
 def test_drawing_an_image_that_is_not_loaded_warns_and_draws_nothing():
     image = kiln.Image()
     with pytest.warns(RuntimeWarning, match="not loaded"):
@@ -272,6 +283,7 @@ def test_drawing_an_image_that_is_not_loaded_warns_and_draws_nothing():
     assert pixels[..., :3].max() == 0
 
 
+@pytest.mark.gpu
 def test_binding_an_image_that_is_not_loaded_warns_naming_the_image():
     image = kiln.Image()
 
@@ -282,6 +294,7 @@ def test_binding_an_image_that_is_not_loaded_warns_naming_the_image():
     render(draw)
 
 
+@pytest.mark.gpu
 def test_release_empties_an_image_keeps_earlier_draws_and_it_loads_again():
     def setup(app):
         app.image = kiln.Image.from_pixels(solid((255, 0, 0, 255), (8, 8)))
@@ -305,6 +318,7 @@ def test_release_empties_an_image_keeps_earlier_draws_and_it_loads_again():
     assert tuple(pixels[4, 20, :3]) == (0, 255, 0)
 
 
+@pytest.mark.gpu
 def test_drawing_an_unallocated_texture_warns_and_draws_nothing():
     texture = kiln.Texture()
     with pytest.warns(RuntimeWarning, match="not allocated"):
@@ -312,6 +326,7 @@ def test_drawing_an_unallocated_texture_warns_and_draws_nothing():
     assert pixels[..., :3].max() == 0
 
 
+@pytest.mark.gpu
 def test_a_texture_from_a_closed_window_raises_when_drawn():
     def setup(app):
         app.texture = kiln.Texture(4, 4)
@@ -329,6 +344,7 @@ def test_texture_needs_a_running_app():
 # --- Tint, alpha and blending --------------------------------------------------
 
 
+@pytest.mark.gpu
 def test_the_current_colour_tints_the_image(tmp_path):
     path = save_png(tmp_path, solid((255, 255, 255, 255)))
 
@@ -349,6 +365,7 @@ def test_the_current_colour_tints_the_image(tmp_path):
     assert tuple(pixels[4, 24, :3]) == (255, 255, 255)
 
 
+@pytest.mark.gpu
 def test_alpha_pngs_blend_over_what_is_drawn(tmp_path):
     rgba = solid((255, 0, 0, 128))
     rgba[:, 4:, 3] = 0  # the right half is fully transparent
@@ -371,6 +388,7 @@ def test_alpha_pngs_blend_over_what_is_drawn(tmp_path):
     assert abs(r - 64) <= 1 and abs(b - 191) <= 1
 
 
+@pytest.mark.gpu
 def test_blend_mode_disabled_writes_the_tinted_texel_as_is(tmp_path):
     path = save_png(tmp_path, solid((200, 100, 50, 100)))
 
@@ -386,6 +404,7 @@ def test_blend_mode_disabled_writes_the_tinted_texel_as_is(tmp_path):
     assert tuple(pixels[2, 2]) == (200, 100, 50, 100)
 
 
+@pytest.mark.gpu
 def test_add_blending_adds_the_image(tmp_path):
     path = save_png(tmp_path, solid((100, 0, 0, 255)))
 
@@ -404,6 +423,7 @@ def test_add_blending_adds_the_image(tmp_path):
 # --- Texture -------------------------------------------------------------------
 
 
+@pytest.mark.gpu
 def test_texture_load_data_takes_gray_rgb_rgba_and_float_pixels():
     out = {}
 
@@ -429,6 +449,7 @@ def test_texture_load_data_takes_gray_rgb_rgba_and_float_pixels():
     assert out[0] == (4, 4, kiln.TextureFormat.RGBA8)
 
 
+@pytest.mark.gpu
 def test_texture_load_data_rejects_bad_shapes_and_dtypes():
     errors = []
 
@@ -450,6 +471,7 @@ def test_texture_load_data_rejects_bad_shapes_and_dtypes():
     assert len(errors) == 4
 
 
+@pytest.mark.gpu
 def test_rejected_pixels_leave_the_texture_as_it_was():
     def draw(app):
         with pytest.raises(ValueError):
@@ -468,6 +490,7 @@ def test_drawing_an_unallocated_texture_outside_an_app_raises():
         texture.draw(0, 0)
 
 
+@pytest.mark.gpu
 def test_loading_new_pixels_mid_frame_keeps_the_earlier_draws():
     def draw(app):
         app.red.draw(0, 0, 4, 4)
@@ -485,6 +508,7 @@ def test_texture_format_values_are_their_lower_case_names():
     assert kiln.TextureFormat.RGBA32F == "rgba32f"
 
 
+@pytest.mark.gpu
 @pytest.mark.parametrize("fmt", [kiln.TextureFormat.RGBA16F, kiln.TextureFormat.RGBA32F])
 def test_float_textures_draw_uniformly_and_read_back_their_values(fmt):
     # zengl 2.7.3's rgba16float moves 16 bytes per pixel for 8 declared, so its
@@ -507,6 +531,7 @@ def test_float_textures_draw_uniformly_and_read_back_their_values(fmt):
     assert values.tolist() == [[128, 0, 0, 255]]
 
 
+@pytest.mark.gpu
 def test_16_bit_and_float_gray_files_are_scaled_not_clipped(tmp_path):
     ramp16 = np.array([[0, 20000], [40000, 60000]], np.uint16)
     path16 = tmp_path / "depth.png"
@@ -543,6 +568,7 @@ def two_textures(app):
     app.blue.upload(solid((0, 0, 255, 255), (2, 2)))
 
 
+@pytest.mark.gpu
 def test_a_thousand_draws_of_one_texture_make_one_draw_call(tmp_path):
     path = save_png(tmp_path, CHECKER)
 
@@ -560,6 +586,7 @@ def test_a_thousand_draws_of_one_texture_make_one_draw_call(tmp_path):
     assert np.array_equal(pixels[48:52, 39:43], CHECKER)  # the last draw, i = 999
 
 
+@pytest.mark.gpu
 def test_alternating_two_textures_takes_one_draw_call_per_switch():
     def draw(app):
         for i in range(20):
@@ -573,6 +600,7 @@ def test_alternating_two_textures_takes_one_draw_call_per_switch():
     assert len([k for k in app.renderer.pipelines.keys() if k[0] == TEX]) == 2
 
 
+@pytest.mark.gpu
 def test_many_sprites_beyond_one_records_row_still_draw_in_one_call(tmp_path):
     path = save_png(tmp_path, CHECKER)
 
@@ -591,6 +619,7 @@ def test_many_sprites_beyond_one_records_row_still_draw_in_one_call(tmp_path):
     assert pixels[60, 60, 0] > 250 and pixels[5, 5, 0] > 250
 
 
+@pytest.mark.gpu
 def test_images_circles_and_meshes_keep_their_draw_order():
     def draw(app):
         kiln.tint(255)
@@ -617,6 +646,7 @@ def test_images_circles_and_meshes_keep_their_draw_order():
     assert tuple(pixels[12, 28, :3]) == (255, 0, 0)  # the last image
 
 
+@pytest.mark.gpu
 def test_blend_changes_split_texture_segments_and_toggling_back_merges():
     def draw(app):
         app.red.draw(0, 0)
@@ -632,6 +662,7 @@ def test_blend_changes_split_texture_segments_and_toggling_back_merges():
     assert app.renderer.draw_calls == 2
 
 
+@pytest.mark.gpu
 def test_clear_alpha_flushes_texture_draws_and_counts_its_draw():
     def draw(app):
         app.red.draw(0, 0, 8, 8)
@@ -643,6 +674,7 @@ def test_clear_alpha_flushes_texture_draws_and_counts_its_draw():
     assert tuple(pixels[1, 1, :3]) == (255, 0, 0) and tuple(pixels[6, 6, :3]) == (0, 0, 255)
 
 
+@pytest.mark.gpu
 def test_flush_if_used_only_flushes_for_textures_drawn_this_frame():
     def draw(app):
         r = _state.renderer
@@ -656,6 +688,7 @@ def test_flush_if_used_only_flushes_for_textures_drawn_this_frame():
     assert (app.before, app.after) == (0, 1)
 
 
+@pytest.mark.gpu
 def test_mid_frame_flushes_append_records_and_vertices_at_the_watermark():
     def triangle(x):
         with kiln.shape(close=True):
@@ -705,6 +738,7 @@ def test_mid_frame_flushes_append_records_and_vertices_at_the_watermark():
     assert all(pixels[42, 3 * i + 3, 0] > 200 for i in range(20))
 
 
+@pytest.mark.gpu
 def test_records_that_outgrow_the_records_image_mid_frame_still_draw():
     def draw(app):
         for k in range(3):
@@ -722,6 +756,7 @@ def test_records_that_outgrow_the_records_image_mid_frame_still_draw():
 # --- GPU resource lifetime -----------------------------------------------------
 
 
+@pytest.mark.gpu
 def test_pipelines_and_zengl_objects_stay_flat_over_300_frames(tmp_path):
     path = save_png(tmp_path, CHECKER)
     counts = []
@@ -756,6 +791,7 @@ def _gpu_counts():
     )
 
 
+@pytest.mark.gpu
 def test_textures_created_and_released_every_frame_reuse_one_image_and_pipeline():
     counts = []
 
@@ -777,6 +813,7 @@ def test_textures_created_and_released_every_frame_reuse_one_image_and_pipeline(
     assert tuple(pixels[1, 1, :3]) == (255, 0, 0)
 
 
+@pytest.mark.gpu
 @pytest.mark.slow
 def test_textures_dropped_without_release_are_reused_once_collected():
     counts = []
@@ -796,6 +833,7 @@ def test_textures_dropped_without_release_are_reused_once_collected():
     assert tuple(pixels[1, 1, :3]) == (0, 255, 0)
 
 
+@pytest.mark.gpu
 def test_a_persistent_texture_updated_every_frame_builds_one_pipeline():
     counts = []
 
@@ -814,6 +852,7 @@ def test_a_persistent_texture_updated_every_frame_builds_one_pipeline():
     assert pixels[1, 1, 0] == 199
 
 
+@pytest.mark.gpu
 def test_texture_sizes_within_a_size_class_share_one_image():
     sizes = [(10, 10), (12, 9), (16, 16), (11, 14)]
     counts = []
@@ -835,6 +874,7 @@ def test_texture_sizes_within_a_size_class_share_one_image():
     assert lit[:h, :w].all() and not lit[h, :w].any() and not lit[:h, w].any()
 
 
+@pytest.mark.gpu
 def test_a_reused_image_clamps_sampling_to_the_textures_own_pixels():
     # A white 16x16 texture is released, so its pooled image still holds white
     # outside the 5x3 red texture that reuses it. Magnified 8x, the red
@@ -853,6 +893,7 @@ def test_a_reused_image_clamps_sampling_to_the_textures_own_pixels():
     assert block[..., 0].min() == 255 and block[..., 1:3].max() == 0
 
 
+@pytest.mark.gpu
 def test_allocate_on_a_reused_image_starts_transparent():
     def setup(app):
         white = kiln.Texture()
@@ -864,6 +905,7 @@ def test_allocate_on_a_reused_image_starts_transparent():
     assert pixels[:8, :8, :3].max() == 0
 
 
+@pytest.mark.gpu
 def test_the_pool_drops_its_oldest_images_beyond_its_budget_and_warns_once(monkeypatch):
     # 16x16 RGBA8 images are 1 KB; a 2.5 KB budget keeps two free ones.
     monkeypatch.setattr(renderer_module, "_POOL_BYTES", 2560)
@@ -893,6 +935,7 @@ def _images(r):
     return sum(type(o).__name__ == "Image" for o in r.ctx.gc())
 
 
+@pytest.mark.gpu
 def test_the_pool_keeps_a_few_free_exact_size_images_oldest_dropped_first(monkeypatch):
     monkeypatch.setattr(renderer_module, "_POOL_EXACT_FREE", 4)
 
@@ -924,6 +967,7 @@ def test_the_pool_keeps_a_few_free_exact_size_images_oldest_dropped_first(monkey
     assert app.freed == 6
 
 
+@pytest.mark.gpu
 def test_fbos_of_a_new_size_every_frame_warn_once_early_and_fixed_sizes_dont():
     def churn(app):
         rng = app.rng
@@ -956,6 +1000,7 @@ def test_fbos_of_a_new_size_every_frame_warn_once_early_and_fixed_sizes_dont():
     assert not [w for w in caught if "a fixed size" in str(w.message)]
 
 
+@pytest.mark.gpu
 @pytest.mark.slow
 def test_3000_frames_of_random_size_fbos_and_repeating_textures_stay_bounded():
     # No gc.collect(): each frame's Fbo and Texture go back to the pool by refcount.
@@ -1022,6 +1067,7 @@ def test_size_classes_stop_at_the_largest_texture_side():
     assert [_size_class(n) for n in (15000, 16384, 16385, 20000)] == [16384, 16384, 16385, 20000]
 
 
+@pytest.mark.gpu
 @pytest.mark.parametrize("mode", ["release", "drop"])
 @pytest.mark.slow
 def test_texture_churn_memory_stays_bounded_over_1000_frames(mode):
@@ -1055,6 +1101,7 @@ def test_texture_churn_memory_stays_bounded_over_1000_frames(mode):
     assert (rss1 - rss0) * rss_unit < 16 * 1024 * 1024
 
 
+@pytest.mark.gpu
 def test_window_growth_rebuilds_texture_pipelines_lazily(tmp_path):
     path = save_png(tmp_path, CHECKER)
     sizes = []
@@ -1077,6 +1124,7 @@ def test_window_growth_rebuilds_texture_pipelines_lazily(tmp_path):
     assert np.array_equal(pixels[:4, :4], CHECKER)
 
 
+@pytest.mark.gpu
 def test_no_warning_when_drawing_a_loaded_image(tmp_path):
     path = save_png(tmp_path, CHECKER)
 

@@ -19,8 +19,6 @@ from kiln.graphics.renderer import MESH, SDF
 from kiln.graphics.tessellate import MITER_LIMIT
 from kiln.testing import render_frames
 
-pytestmark = pytest.mark.gpu
-
 RED = (255, 0, 0)
 BLUE = (0, 0, 255)
 
@@ -48,6 +46,7 @@ def star_points(cx, cy, r, step=2):
     ]
 
 
+@pytest.mark.gpu
 def test_concave_l_shape_probes_inside_and_outside():
     def draw():
         kiln.fill(*RED)
@@ -61,6 +60,7 @@ def test_concave_l_shape_probes_inside_and_outside():
         assert rgb(pixels, x, y) == (0, 0, 0), (x, y)
 
 
+@pytest.mark.gpu
 @pytest.mark.parametrize("hole_reversed", [False, True])
 def test_hole_contour_stays_empty(hole_reversed):
     hole = [(44, 44), (84, 44), (84, 84), (44, 84)]
@@ -81,6 +81,7 @@ def test_hole_contour_stays_empty(hole_reversed):
         assert pixels[y, x, 0] >= 250, (x, y)
 
 
+@pytest.mark.gpu
 def test_shapes_do_not_nest():
     seen = []
 
@@ -97,6 +98,7 @@ def test_shapes_do_not_nest():
     assert seen == [True]
 
 
+@pytest.mark.gpu
 def test_circle_drawn_after_the_shape_covers_it():
     seen = []
 
@@ -124,6 +126,7 @@ def bezier_point(t, p0, p1, p2, p3):
     )
 
 
+@pytest.mark.gpu
 def test_bezier_passes_through_its_end_points_and_follows_the_curve():
     p = [(10, 110), (30, 10), (100, 10), (118, 110)]
 
@@ -141,6 +144,7 @@ def test_bezier_passes_through_its_end_points_and_follows_the_curve():
     assert rgb(pixels, 100, 12) == (0, 0, 0)
 
 
+@pytest.mark.gpu
 def test_curve_passes_through_its_inner_points_only():
     def draw():
         kiln.fill(None)
@@ -155,6 +159,7 @@ def test_curve_passes_through_its_inner_points_only():
     assert rgb(pixels, 122, 7) == (0, 0, 0)
 
 
+@pytest.mark.gpu
 def test_curve_vertices_pass_through_all_but_the_first_and_last():
     pts = [(10, 10), (20, 100), (60, 30), (100, 100), (118, 10)]
 
@@ -177,6 +182,7 @@ def test_curve_vertices_pass_through_all_but_the_first_and_last():
         assert nearest(x, y) > 10, (x, y)
 
 
+@pytest.mark.gpu
 def test_curve_resolution_changes_the_vertex_count():
     counts = []
 
@@ -193,6 +199,7 @@ def test_curve_resolution_changes_the_vertex_count():
     assert counts[1] > 5 * counts[0] > 0
 
 
+@pytest.mark.gpu
 def test_curve_resolution_is_part_of_the_style():
     def draw():
         assert kiln.current_style().curve_resolution == 20  # the default
@@ -212,6 +219,7 @@ def column_widths(pixels, x):
     return list(np.diff(edges)[::2]) if lit[0] == 0 else []
 
 
+@pytest.mark.gpu
 @pytest.mark.parametrize("factor", [1, 3])
 def test_stroke_width_is_constant_under_scale(factor):
     def draw():
@@ -229,6 +237,7 @@ def test_stroke_width_is_constant_under_scale(factor):
     assert pixels[27, 64, 0] == 0 and pixels[32, 64, 0] == 0
 
 
+@pytest.mark.gpu
 def test_open_and_closed_outlines():
     square = [(20, 20), (108, 20), (108, 108), (20, 108)]
 
@@ -270,6 +279,7 @@ INSIDE_EDGES = [(70, 58), (58, 70), (45, 58), (58, 45)]
 UNION_EDGES = [(20, 40), (40, 20), (100, 80), (80, 100)]
 
 
+@pytest.mark.gpu
 def test_nonzero_outline_of_overlapping_squares_is_their_union():
     pixels = two_squares(Winding.NONZERO)
     for x, y in UNION_EDGES:
@@ -284,6 +294,7 @@ def test_nonzero_outline_of_overlapping_squares_is_their_union():
     assert len(paths) == 1 and paths[0][1] and len(paths[0][0]) == 8
 
 
+@pytest.mark.gpu
 def test_abs_geq_two_outline_is_the_intersection():
     pixels = two_squares(Winding.ABS_GEQ_TWO)
     for x, y in INSIDE_EDGES:
@@ -292,12 +303,14 @@ def test_abs_geq_two_outline_is_the_intersection():
         assert rgb(pixels, x, y) == (0, 0, 0), (x, y)
 
 
+@pytest.mark.gpu
 def test_odd_outline_strokes_every_contour_as_drawn():
     pixels = two_squares(Winding.ODD)
     for x, y in INSIDE_EDGES + UNION_EDGES:
         assert rgb(pixels, x, y)[0] >= 250, (x, y)
 
 
+@pytest.mark.gpu
 def test_outlines_that_bound_the_fill_whole_keep_their_open_ends():
     def draw(mode):
         def fn():
@@ -318,6 +331,7 @@ def test_outlines_that_bound_the_fill_whole_keep_their_open_ends():
         assert render(draw(mode))[..., :3].max() == 0
 
 
+@pytest.mark.gpu
 def test_winding_outline_of_a_long_self_crossing_contour():
     # More than SMALL points, crossing itself: the NONZERO outline drops the
     # pentagram's inner pentagon, which the ODD outline keeps.
@@ -346,6 +360,7 @@ def test_winding_outline_of_a_long_self_crossing_contour():
     assert nonzero[column, 64, 0].max() == 0
 
 
+@pytest.mark.gpu
 def test_sharp_corner_bevels_instead_of_spiking():
     # A 10-degree V: its miter would reach 5 / sin(5 deg) = 57 points past the corner.
     half = math.radians(5)
@@ -367,6 +382,7 @@ def test_sharp_corner_bevels_instead_of_spiking():
     assert tip[1] - top < MITER_LIMIT * 5
 
 
+@pytest.mark.gpu
 def test_right_angle_corner_is_mitred():
     def draw():
         kiln.fill(None)
@@ -379,6 +395,7 @@ def test_right_angle_corner_is_mitred():
     assert pixels[24, 24, 0] == 0
 
 
+@pytest.mark.gpu
 def test_random_strokes_cover_their_band_and_never_spike():
     """Random open and closed polylines, 6 points wide.
 
@@ -421,6 +438,7 @@ def test_random_strokes_cover_their_band_and_never_spike():
         assert (red[core] >= 250).all()
 
 
+@pytest.mark.gpu
 def test_fringe_aa_gives_intermediate_edge_values_like_the_sdf_triangle():
     tri = [(10, 118), (118, 100), (40, 8)]
 
@@ -442,6 +460,7 @@ def test_fringe_aa_gives_intermediate_edge_values_like_the_sdf_triangle():
     assert np.percentile(diff, 99.9) < 40
 
 
+@pytest.mark.gpu
 def test_polygon_matches_draw_rectangle_on_a_retina_target():
     def mesh():
         kiln.fill(255, 255, 255)
@@ -463,6 +482,7 @@ def test_polygon_matches_draw_rectangle_on_a_retina_target():
     assert (m[:, 40] == 128).sum() > 100  # the left edge, x = 20.25 pt = 40.5 px, is half covered
 
 
+@pytest.mark.gpu
 def test_odd_and_nonzero_on_a_self_crossing_star():
     def draw(mode):
         def fn():
@@ -487,6 +507,7 @@ A = [(10, 30), (80, 30), (80, 100), (10, 100)]  # two overlapping squares
 B = [(48, 10), (118, 10), (118, 80), (48, 80)]
 
 
+@pytest.mark.gpu
 @pytest.mark.parametrize(
     ("mode", "b_reversed", "only_a", "overlap"),
     [
@@ -548,6 +569,7 @@ RULES = {
 }
 
 
+@pytest.mark.gpu
 @pytest.mark.slow
 def test_random_self_crossing_fills_match_the_winding_rule():
     """Random scribbles (1-3 contours, 4-30 points) under every rule, checked per pixel.
@@ -718,6 +740,7 @@ TOUCHING_CASES = [
 ]
 
 
+@pytest.mark.gpu
 @pytest.mark.parametrize(
     ("name", "mode"), TOUCHING_CASES, ids=[f"{n}-{m.name}" for n, m in TOUCHING_CASES]
 )
@@ -728,6 +751,7 @@ def test_touching_contours_match_the_winding_rule(name, mode):
     assert wrong == 0, f"{wrong} wrong of {lit} lit"
 
 
+@pytest.mark.gpu
 @pytest.mark.slow
 def test_random_lattice_fills_match_an_exact_winding_reference():
     """Random contours on a 15-point lattice, under every rule, against exact ray casting.
@@ -750,6 +774,7 @@ def test_random_lattice_fills_match_an_exact_winding_reference():
         assert wrong == 0, (mode, [c.tolist() for c in contours], wrong, lit)
 
 
+@pytest.mark.gpu
 def test_squares_sharing_an_edge_leave_no_seam():
     def draw(angle):
         def fn():
@@ -770,6 +795,7 @@ def test_squares_sharing_an_edge_leave_no_seam():
     assert rotated[54:75, 54:75, 0].min() >= 250
 
 
+@pytest.mark.gpu
 def test_a_duplicated_contour_fills_once_under_nonzero():
     def draw(copies):
         def fn():
@@ -789,6 +815,7 @@ def test_a_duplicated_contour_fills_once_under_nonzero():
     assert tuple(twice) == tuple(once)
 
 
+@pytest.mark.gpu
 def test_sub_pixel_sliver_keeps_its_brightness_as_it_moves():
     """A 0.3-point sliver at 10 sub-pixel offsets: each column sums to ~0.3 * 255."""
     offsets = np.arange(10) / 10
@@ -810,6 +837,7 @@ def test_sub_pixel_sliver_keeps_its_brightness_as_it_moves():
         assert abs(int(pixels[55:75, 60, 0].astype(int).sum()) - ideal) <= 0.15 * ideal
 
 
+@pytest.mark.gpu
 def test_thin_mesh_stroke_keeps_its_brightness_as_it_moves():
     """A 0.4-point line at 10 sub-pixel offsets: each column sums to ~0.4 * 255."""
     offsets = np.arange(10) / 10
@@ -834,6 +862,7 @@ def test_thin_mesh_stroke_keeps_its_brightness_as_it_moves():
         assert abs(int(pixels[55:75, 60, 0].astype(int).sum()) - ideal) <= 0.15 * ideal
 
 
+@pytest.mark.gpu
 def test_zero_area_fills_draw_nothing():
     def draw():
         kiln.fill(255, 255, 255)
@@ -850,6 +879,7 @@ def test_zero_area_fills_draw_nothing():
     assert seen == [0]  # not even invisible triangles
 
 
+@pytest.mark.gpu
 def test_thin_mesh_stroke_draws_with_blending_disabled():
     def draw():
         kiln.blend(Blend.REPLACE)
@@ -863,6 +893,7 @@ def test_thin_mesh_stroke_draws_with_blending_disabled():
     assert set(np.unique(pixels[..., 0])) == {0, 255}
 
 
+@pytest.mark.gpu
 def test_push_mesh_converts_and_validates_blocks():
     seen = []
 
@@ -885,6 +916,7 @@ def test_push_mesh_converts_and_validates_blocks():
     assert pixels[20, 20, 0] >= 250
 
 
+@pytest.mark.gpu
 @pytest.mark.parametrize("points", [5, 30])
 def test_non_finite_vertices_are_dropped_without_warnings(points):
     ring = [
@@ -954,6 +986,7 @@ def test_small_stroke_fast_path_matches_the_general_path():
             assert np.allclose(fast, general, atol=1e-4)
 
 
+@pytest.mark.gpu
 def test_disabled_blending_writes_crisp_shapes():
     def draw():
         kiln.blend(Blend.REPLACE)
@@ -966,6 +999,7 @@ def test_disabled_blending_writes_crisp_shapes():
     assert tuple(pixels[80, 60]) == (0, 255, 0, 128)
 
 
+@pytest.mark.gpu
 def test_vertices_takes_arrays_and_iterables():
     pts = [(20, 20), (108, 40), (60, 108)]
 
@@ -984,6 +1018,7 @@ def test_vertices_takes_arrays_and_iterables():
         render(draw(np.zeros((3, 4))))
 
 
+@pytest.mark.gpu
 def test_shape_uses_the_transform_current_at_the_block_end():
     def draw():
         with kiln.shape():
@@ -995,6 +1030,7 @@ def test_shape_uses_the_transform_current_at_the_block_end():
     assert pixels[10, 10, 0] == 0
 
 
+@pytest.mark.gpu
 def test_bezier_vertex_needs_a_previous_point():
     def draw():
         with kiln.shape():
@@ -1007,6 +1043,7 @@ def test_bezier_vertex_needs_a_previous_point():
     assert pixels[10, 10, 0] == 0
 
 
+@pytest.mark.gpu
 def test_degenerate_shapes_draw_nothing():
     def draw():
         with kiln.shape():
@@ -1027,6 +1064,7 @@ def test_degenerate_shapes_draw_nothing():
     assert not pixels[..., 0].any()
 
 
+@pytest.mark.gpu
 def test_many_mesh_segments_flush_within_budget():
     """500 segments alternating SDF circles and custom shapes flush and render in < 8 ms.
 
@@ -1070,6 +1108,7 @@ BASELINE = Path(__file__).parent / "data" / "shape_close_baseline.npz"
 POLY = [(12, 10), (80, 18), (70, 84), (40, 50), (14, 76)]
 
 
+@pytest.mark.gpu
 def test_with_shape_close_draws_the_closed_outline():
     # The baseline was rendered with begin_shape() ... end_shape(close=True) before 2b-3.
     def draw():
@@ -1090,6 +1129,7 @@ def test_with_shape_close_draws_the_closed_outline():
     assert np.array_equal(pixels, np.load(BASELINE)["pixels"])
 
 
+@pytest.mark.gpu
 def test_a_shape_block_that_raises_draws_nothing_and_the_next_shape_starts_empty():
     def draw():
         kiln.fill(*RED)
