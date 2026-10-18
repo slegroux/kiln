@@ -287,12 +287,13 @@ if TYPE_CHECKING:
 # never loads python-rtmidi (kiln.midi imports it when a port is listed or opened).
 if TYPE_CHECKING:
     from kiln.midi import (
+        MidiClock,  # noqa: F401
         MidiInput,  # noqa: F401
         MidiMessage,  # noqa: F401
         MidiOutput,  # noqa: F401
     )
 
-_MIDI_NAMES = ("MidiInput", "MidiMessage", "MidiOutput")
+_MIDI_NAMES = ("MidiClock", "MidiInput", "MidiMessage", "MidiOutput")
 _SOUND_NAMES = (
     "Clap",
     "Cowbell",

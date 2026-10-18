@@ -6,6 +6,7 @@ real virtual ports (macOS, the midi extra) and is skipped unless asked for.
 """
 
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -779,3 +780,142 @@ def test_output_virtual_port_loopback_round_trips_1000_in_order(monkeypatch):
         f"p99 {np.percentile(latency, 99):.3f} ms, max {latency.max():.3f} ms"
     )
     assert np.percentile(latency, 99) < 5.0
+
+
+# --- clock
+
+
+def _pulses(clock, times):
+    for t in times:
+        clock._follow(MidiMessage("clock", b"\xf8", t))
+
+
+def test_following_a_jittered_122_bpm_clock_reads_122(fake):
+    rng = np.random.default_rng(7)
+    period = 60.0 / (122 * 24)
+    times = np.arange(24 * 20) * period + rng.normal(0.0, 0.001, 24 * 20)  # 1 ms jitter
+    with MidiInput("SFC-60") as keys:
+        clock = kiln.MidiClock(keys)
+        assert not clock.leading and clock.bpm == 0.0
+        readings = []
+        for t in times:
+            _pulses(clock, [t])
+            readings.append(clock.bpm)
+    assert all(abs(b - 122) < 0.5 for b in readings[48:]), max(abs(np.array(readings[48:]) - 122))
+    with pytest.raises(AttributeError):
+        clock.bpm = 100
+
+
+def test_following_clock_counts_beats_with_the_transport(fake):
+    period = 60.0 / (120 * 24)
+    with MidiInput("SFC-60") as keys:
+        clock = kiln.MidiClock(keys)
+        fake.inject([0xF8] * 10)  # pulses before a start: no beats
+        assert clock.beat == 0.0 and not clock.playing
+        clock._follow(MidiMessage("start", b"\xfa", 0.0))
+        assert clock.playing and clock.beat == 0.0
+        _pulses(clock, [i * period for i in range(49)])  # beat 0's pulse, then 2 beats more
+        assert clock.bpm == pytest.approx(120.0)
+        assert 2.0 <= clock.beat <= 2.0 + 1 / 24
+        clock._follow(MidiMessage("stop", b"\xfc", 1.0))
+        held = clock.beat
+        assert held == 2.0 and not clock.playing and clock.phase == 0.0
+        _pulses(clock, [1.0 + i * period for i in range(1, 30)])  # stopped: still pulsing
+        assert clock.beat == held
+        clock._follow(MidiMessage("song_position", b"\xf2\x10\x00", 2.0, position=16))
+        clock._follow(MidiMessage("continue", b"\xfb", 2.0))
+        _pulses(clock, [2.0 + period])  # the first pulse after it lands on sixteenth 16
+        assert clock.beat == pytest.approx(4.0, abs=1 / 24)
+        for data in ([0xFC], [0xFA], [0xF8]):  # the same, through the input's thread
+            fake.inject(data)
+        assert clock.playing and 0.0 <= clock.beat <= 1 / 24
+        with pytest.raises(RuntimeError, match="following"):
+            clock.start()
+        clock.close()
+        fake.inject([0xF8])
+        assert clock.closed and clock.beat <= 1 / 24
+
+
+def test_leading_clock_sends_pulses_and_transport(fake):
+    with kiln.MidiOutput("IAC") as out:
+        clock = kiln.MidiClock(out, bpm=600)  # a pulse every 4.2 ms
+        assert clock.leading and "leading" in repr(clock)
+        time.sleep(0.1)
+        clock.start()
+        time.sleep(0.25)
+        clock.stop()
+        time.sleep(0.05)
+        beat = clock.beat
+        clock.seek(8)
+        clock.resume()
+        time.sleep(0.05)
+        clock.bpm = 300
+        time.sleep(0.1)
+        clock.close()
+        sent = list(fake.out_ports[0].sent)
+        time.sleep(0.02)
+        assert fake.out_ports[0].sent == sent  # closed: no more pulses
+    kinds = [data[0] for data in sent]
+    assert kinds.count(0xFA) == 1 and kinds.count(0xFC) == 1 and kinds.count(0xFB) == 1
+    assert sent[kinds.index(0xFB) - 1] == bytes([0xF2, 32, 0])  # 8 beats: sixteenth 32
+    assert set(kinds) == {0xF8, 0xFA, 0xFC, 0xF2, 0xFB}
+    pulses_playing = kinds[kinds.index(0xFA) : kinds.index(0xFC)].count(0xF8)
+    assert 0.25 / (60 / 600 / 24) * 0.8 < pulses_playing < 0.25 / (60 / 600 / 24) * 1.2
+    assert beat == pytest.approx((pulses_playing - 1) / 24, abs=2 / 24)
+    with pytest.raises(ValueError):
+        kiln.MidiClock(kiln.MidiOutput.virtual("x"), bpm=10)
+
+
+def test_app_end_stops_a_leading_clock(fake):
+    clock = kiln.MidiClock(kiln.MidiOutput("IAC"), bpm=300)
+    time.sleep(0.02)
+    _state.run_reset_hooks()
+    assert clock.closed and not clock._thread.is_alive()
+
+
+@pytest.mark.midi
+def test_leading_clock_on_the_loopback_is_steady(monkeypatch):
+    pytest.importorskip("rtmidi")
+    monkeypatch.setattr(midi, "_backend", None)  # the real backend
+    arrived = []
+    with kiln.MidiOutput.virtual("KilnClockTest") as out, MidiInput("KilnClockTest") as keys:
+        keys._listen("test", lambda m: arrived.append((time.perf_counter(), m.type)), thread=True)
+        follower = kiln.MidiClock(keys)
+        sent = []
+        send = out._send
+
+        def timed_send(data):  # when the clock's thread sent each pulse
+            send(data)
+            if data == b"\xf8":
+                sent.append(time.perf_counter())
+
+        monkeypatch.setattr(out, "_send", timed_send)
+        clock = kiln.MidiClock(out, bpm=122)
+        time.sleep(0.5)
+        clock.start()
+        time.sleep(10.0)
+        clock.stop()
+        time.sleep(0.1)
+        followed = follower.bpm
+        clock.close()
+    pulses = [t for t, kind in arrived if kind == "clock"]
+    start = next(t for t, kind in arrived if kind == "start")
+    during = np.array([t for t in pulses if start < t <= start + 10.0])
+    period = 60.0 / (122 * 24)
+    intervals = np.diff(np.array(pulses)) * 1000
+    error = np.abs(intervals - period * 1000)  # as received: the clock and the delivery
+    sent_error = np.abs(np.diff(np.array(sent)) * 1000 - period * 1000)  # the clock alone
+    load = os.getloadavg()[0]
+    print(
+        f"\nleading 122 BPM for 10 s: {len(during)} pulses (24 ppqn: {10 / period:.1f}), "
+        f"interval {np.mean(intervals):.4f} ms (ideal {period * 1000:.4f}); jitter sent: "
+        f"p99 {np.percentile(sent_error, 99):.3f} ms, max {sent_error.max():.3f} ms; "
+        f"received: median {np.median(error):.3f} ms, p99 {np.percentile(error, 99):.3f} ms, "
+        f"max {error.max():.3f} ms; followed {followed:.3f} BPM; load {load:.1f}"
+    )
+    assert abs(len(during) - 10 / period) <= 1
+    assert sent_error.max() <= 1.0
+    # Received, CoreMIDI's delivery to Python adds its own rare spikes (about 1 ms, the
+    # spike's loopback max 1.3 ms): the bound holds for 99% of the pulses.
+    assert np.percentile(error, 99) <= 1.0
+    assert followed == pytest.approx(122, abs=0.1)
