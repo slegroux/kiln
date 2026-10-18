@@ -63,8 +63,8 @@ A virtual-analog subtractive voice, built from ``kiln.sound.dsp``::
 
 ``[8x:4x]`` and the others are half-band decimators (``flt.halfband_down``).
 
-- Oscillators: PolyBLEP saw, reverse saw and pulse (PWM), PolyBLAMP triangle, the
-  tri-saw (both corrections), sine, or a mix of them (``osc.mixed``: equal power); osc2
+- Oscillators: PolyBLEP saw, reverse_saw and pulse (PWM), PolyBLAMP triangle, the
+  tri_saw (both corrections), sine, or a mix of them (``osc.mixed``: equal power); osc2
   ``detune`` cents above osc1; osc3 ``A_OSC3_DETUNE`` cents above osc1, or, not
   tracking the note, around ``OSC3_FREE_HZ``; each up to two octaves up or down
   (``A_OSC*_OCTAVE``); a square sub-oscillator an octave below osc1 (its octave

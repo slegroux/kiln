@@ -98,7 +98,7 @@ _QUEUE_WAIT_S = 1.0  # how long a push waits for the audio thread to drain a ful
 MAX_AHEAD_S = 10.0  # how far ahead of the stream clock an event may be scheduled
 
 # Synth's named options, in the kernel's numbering (dsp.osc, dsp.filter, dsp.lfo).
-WAVES = ("sine", "triangle", "saw", "pulse", "tri-saw", "reverse saw")
+WAVES = ("sine", "triangle", "saw", "pulse", "tri_saw", "reverse_saw")
 WAVE_MIX = 64  # dsp.osc.MIX: a mixed wave is stored as WAVE_MIX + a bitmask of its shapes
 FILTERS = ("lp", "bp", "hp", "ladder")
 LFO_SHAPES = ("sine", "triangle", "saw", "square", "sample_hold")
@@ -188,8 +188,8 @@ class _Wave(_Choice):
         if unknown:
             got = ", ".join(map(repr, unknown))
             raise ValueError(f"{self.name} mixes {', '.join(WAVES)} with '+'; got {got}")
-        if {"saw", "reverse saw"} <= names:
-            raise ValueError(f"{self.name}: 'saw' and 'reverse saw' cancel each other out")
+        if {"saw", "reverse_saw"} <= names:
+            raise ValueError(f"{self.name}: 'saw' and 'reverse_saw' cancel each other out")
         if len(names) == 1:
             return float(WAVES.index(names.pop()))
         return float(WAVE_MIX + sum(1 << WAVES.index(name) for name in names))
@@ -545,7 +545,7 @@ class Synth(Instrument):
         osc1, osc2, osc3, sub, noise -> mixer -> drive -> filter -> amp
 
     Band-limited oscillators (``osc1_wave``, ``osc2_wave``, ``osc3_wave``: ``"sine"``,
-    ``"triangle"``, ``"saw"``, ``"pulse"``, ``"tri-saw"``, ``"reverse saw"``, or a mix
+    ``"triangle"``, ``"saw"``, ``"pulse"``, ``"tri_saw"``, ``"reverse_saw"``, or a mix
     such as ``"saw+pulse"``), osc2 ``detune`` cents above osc1, osc3 (off until
     ``osc3_level`` is above 0), each shifted by whole octaves (``osc1_octave``...), a
     square sub-oscillator an octave below osc1 and noise are mixed and driven into a
@@ -567,15 +567,15 @@ class Synth(Instrument):
 
     Attributes:
         osc1_wave: Oscillator 1 waveform (default "saw"): "sine", "triangle", "saw" (a
-            ramp up, then a drop), "pulse", "tri-saw" (the Minimoog's triangle-sawtooth:
-            the triangle and the saw summed and halved, a "shark fin") or "reverse saw"
+            ramp up, then a drop), "pulse", "tri_saw" (the Minimoog's triangle-sawtooth:
+            the triangle and the saw summed and halved, a "shark fin") or "reverse_saw"
             (a ramp down, then a jump: the saw upside down, the same harmonics). Or a mix
             of them joined by "+", such as "saw+pulse" (a Juno-60's or a Prophet-5's
             mixed waves): each shape at full level, the sum divided by the square root
             of their count (equal power), so a mix is about as loud as one shape (within
             3 dB). In a mix the pulse is high at the top of the saw's ramp, as an analog
             core makes it, so "saw+pulse" adds up rather than cancelling. Mixes read back
-            in the order above; "saw+reverse saw" raises ValueError (they cancel).
+            in the order above; "saw+reverse_saw" raises ValueError (they cancel).
         osc2_wave: Oscillator 2 waveform, the same choices (default "saw").
         osc3_wave: Oscillator 3 waveform, the same choices (default "saw").
         detune: Oscillator 2's pitch above oscillator 1, cents, -1200 to 1200

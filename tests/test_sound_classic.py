@@ -1,7 +1,7 @@
 """The classic-synth features of kiln.Synth, rendered offline (no audio device).
 
-Oscillators: osc3, the octave (footage) switches, mixed waves, and the tri-saw and
-reverse-saw shapes, measured against their Fourier series; and goldens proving that a
+Oscillators: osc3, the octave (footage) switches, mixed waves, and the tri_saw and
+reverse_saw shapes, measured against their Fourier series; and goldens proving that a
 patch which uses none of them sounds exactly as before.
 
 Goldens: ``tests/data/classic_goldens/<patch>.npy`` hold six representative patches as
@@ -184,18 +184,18 @@ def _coefficients(shape: str, k: np.ndarray, width: float) -> np.ndarray:
     """The complex Fourier coefficients ``c_k`` of a shape (phase 0 as dsp.osc starts it).
 
     The waveform is ``sum over k of 2 |c_k| cos(2 pi k f t + arg c_k)``: amplitude ``2 |c_k|``.
-    Saw ``2t - 1``: ``i / (pi k)`` (amplitudes ``2 / (pi k)``); reverse saw its negative;
+    Saw ``2t - 1``: ``i / (pi k)`` (amplitudes ``2 / (pi k)``); reverse_saw its negative;
     triangle (-1 at phase 0): ``-4 / (pi k)**2`` on odd ``k``; pulse (+1 for ``width`` of
     the cycle, DC removed): ``(1 - exp(-2 pi i k width)) / (i pi k)``, and in a mix delayed
     by ``1 - width`` cycles (high at the top of the saw's ramp); sine ``-i / 2`` at ``k = 1``;
-    tri-saw half the triangle's plus half the saw's.
+    tri_saw half the triangle's plus half the saw's.
     """
     k = k.astype(float)
     if shape == "sine":
         return np.where(k == 1, -0.5j, 0.0)
     if shape == "saw":
         return 1j / (np.pi * k)
-    if shape == "reverse saw":
+    if shape == "reverse_saw":
         return -1j / (np.pi * k)
     if shape == "triangle":
         return np.where(k % 2 == 1, -4.0 / (np.pi * k) ** 2, 0.0).astype(complex)
@@ -203,7 +203,7 @@ def _coefficients(shape: str, k: np.ndarray, width: float) -> np.ndarray:
         return (1.0 - np.exp(-2j * np.pi * k * width)) / (1j * np.pi * k)
     if shape == "late pulse":  # a mix's pulse: high over the cycle's last ``width``
         return _coefficients("pulse", k, width) * np.exp(-2j * np.pi * k * (1.0 - width))
-    assert shape == "tri-saw"
+    assert shape == "tri_saw"
     return 0.5 * (_coefficients("triangle", k, width) + _coefficients("saw", k, width))
 
 
@@ -231,7 +231,7 @@ def _measured_amplitudes(x: np.ndarray, f0: float, k: np.ndarray) -> np.ndarray:
 SPECTRUM_F0 = 375.0  # 375 whole cycles a second: every harmonic falls on a bin
 HARMONICS = np.arange(1, 13)  # to 4.5 kHz
 SPECTRUM_DB = 0.1  # each harmonic within this of its Fourier series (above -60 dB)
-SHAPES = list(WAVES) + ["saw+pulse", "saw+triangle+pulse", "sine+tri-saw", "triangle+reverse saw"]
+SHAPES = list(WAVES) + ["saw+pulse", "saw+triangle+pulse", "sine+tri_saw", "triangle+reverse_saw"]
 
 
 @pytest.mark.parametrize("wave", SHAPES)
@@ -380,7 +380,7 @@ def test_osc3_settings_at_level_0_leave_the_sound_bit_exact():
     expected = np.load(GOLDENS / "plain_saws_ladder.npy")
     _reset(collect=True)
     synth = kiln.Synth()
-    synth.osc3_wave, synth.osc3_detune, synth.osc3_octave = "pulse+tri-saw", 500.0, 1
+    synth.osc3_wave, synth.osc3_detune, synth.osc3_octave = "pulse+tri_saw", 500.0, 1
     synth.osc3_track = False
     synth.cutoff, synth.resonance = 1500.0, 0.3
     synth.note_on(110.0)
@@ -397,19 +397,19 @@ def test_wave_names_mixes_and_their_errors():
     synth = kiln.Synth()
     synth.osc1_wave = "pulse+saw"
     assert synth.osc1_wave == "saw+pulse"  # read back in WAVES order
-    synth.osc2_wave = "reverse saw + tri-saw"  # spaces around '+' are fine
-    assert synth.osc2_wave == "tri-saw+reverse saw"
+    synth.osc2_wave = "reverse_saw + tri_saw"  # spaces around '+' are fine
+    assert synth.osc2_wave == "tri_saw+reverse_saw"
     synth.osc3_wave = "saw+saw"
     assert synth.osc3_wave == "saw"
-    synth.control_change("osc1_wave", "sine+triangle+saw+pulse+tri-saw")
-    assert synth.osc1_wave == "sine+triangle+saw+pulse+tri-saw"
+    synth.control_change("osc1_wave", "sine+triangle+saw+pulse+tri_saw")
+    assert synth.osc1_wave == "sine+triangle+saw+pulse+tri_saw"
     with pytest.raises(ValueError, match="cancel"):
-        synth.osc1_wave = "saw+reverse saw"
+        synth.osc1_wave = "saw+reverse_saw"
     with pytest.raises(ValueError, match="'square'"):
         synth.osc1_wave = "saw+square"
     with pytest.raises(ValueError, match="osc3_wave"):
         synth.osc3_wave = 2
-    assert synth.osc1_wave == "sine+triangle+saw+pulse+tri-saw"  # unchanged by the errors
+    assert synth.osc1_wave == "sine+triangle+saw+pulse+tri_saw"  # unchanged by the errors
 
 
 def test_octave_and_track_validation():
