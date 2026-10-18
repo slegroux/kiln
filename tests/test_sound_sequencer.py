@@ -901,9 +901,10 @@ def test_heard_applies_swing_to_the_off_steps():
     seq.stop()
     step = 0.125
     assert len(got) >= 15
-    for _, hit in got:
+    for frame_time, hit in got:
         late = 0.12 * step if hit.step % 2 else 0.0
         assert abs(hit.time - (origin + hit.step * step + late)) <= 1 / SR
+        assert hit.time <= frame_time < hit.time + FRAME + 1e-9  # heard in the frame it falls in
     render(0.1)
 
 
@@ -941,18 +942,6 @@ def test_heard_names_each_note_of_a_line_and_a_chord_and_skips_ties_and_rests():
     chord = [(hit.step, hit.note) for _, hit in got if hit.instrument is pad][:4]
     assert chord == [(0, 57.0), (0, 60.0), (4, 57.0), (4, 60.0)]
     assert not any(hit.accent for _, hit in got)
-    render(0.1)
-
-
-def test_heard_swung_hits_are_reported_in_the_frame_they_are_heard():
-    seq = Sequencer(bpm=120, swing=0.12)
-    seq.pattern(Recorder(one_shot=True), "x")
-    seq.start()
-    got = heard_frames(seq, 3.0)
-    seq.stop()
-    assert len(got) >= 20
-    for frame_time, hit in got:
-        assert hit.time <= frame_time < hit.time + FRAME + 1e-9
     render(0.1)
 
 

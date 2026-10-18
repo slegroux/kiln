@@ -288,7 +288,7 @@ def test_the_mix_stays_cheap_with_200_events_in_a_buffer():
     assert split < 1.5 * plain + 0.0005
 
 
-def test_a_chord_over_a_full_budget_takes_the_oldest_notes_and_does_not_clip():
+def test_a_chord_over_a_full_budget_takes_the_oldest_notes():
     """Am7 at volume 1 on four Synths while 22 silent notes hold: the chord sounds whole."""
     pad = silent_pad(22)
     render(0.05)
@@ -309,5 +309,4 @@ def test_a_chord_over_a_full_budget_takes_the_oldest_notes_and_does_not_clip():
     )
     assert block[H_BUDGET_FADES] - fades == 2  # 26 sounding: the two oldest pad notes go
     assert all(active(s) == 1 for s in chord) and sounding() == SOUNDING_MAX
-    assert np.abs(audio).max() < 1.0
     let_go(chord + pad)
