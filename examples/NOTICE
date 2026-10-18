@@ -26,7 +26,8 @@ Robert E. Tod, 1937, accession 37.191.1. It is in the public domain (CC0), via
 the Met's Open Access program (https://www.metmuseum.org/art/collection/search/39666),
 centre-cropped and resized from the Met's photograph DP-32251-001.jpg.
 
-The picture used by 33_sprites.py and the drawn-bodies tutorial is docs/assets/images/kiln-shelf.jpg is composited, by a script that is not in the repository, from ten
+The picture used by 33_sprites.py and the fired-bodies tutorial is
+docs/assets/images/kiln-shelf.jpg. It is composited, by a script that is not in the repository, from ten
 museum photographs, all in the public domain and released as CC0 by their museums. Each object was cut
 from its own photograph (the backdrops of some were first flattened to an even ground, and soft contact
 shadows were trimmed) and set on one even light-grey ground with clear gaps, so that a single

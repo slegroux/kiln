@@ -334,8 +334,12 @@ def reset_sound(*_) -> None:
     _reset()
 
 
-def sound_page(slug: str) -> None:
+def sound_page(slug: str, count: int = 0) -> None:
     """Names this page's sound files ``media/<slug>-<n>.mp3``, counting from 1.
+
+    ``count`` is how many files this slug has named already: a page that gives some of its
+    clips a slug of their own and then goes back to this one passes how many it had made,
+    so the next is ``<slug>-<count + 1>``, not a second ``<slug>-1``.
 
     Also resets the offline engine before every later code cell, so a cell renders the
     same whatever the cells before it played (the sample clock seeds the notes' phases,
@@ -346,7 +350,7 @@ def sound_page(slug: str) -> None:
     cell; it can only fail while a live stream runs, which never happens in the docs.
     """
     _sound["page"] = slug
-    _sound["count"] = 0
+    _sound["count"] = count
     from IPython import get_ipython
 
     shell = get_ipython()
