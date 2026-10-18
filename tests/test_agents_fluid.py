@@ -342,6 +342,7 @@ def test_wrap_confinement_sharpens_a_vortex_where_none_lets_it_blur(edge):
     assert peaks[0.28] > 1.4  # with it, put back: the sign of the force matters
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("edge", ["wrap", "closed"])
 def test_wrap_confinement_adds_energy_that_viscosity_takes_away(edge):
     energies = {}
