@@ -79,9 +79,10 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   moved: `mask`, a small float numpy array (144 x 90 by default, 0 to 1), and `texture`, the
   same in a float texture for a shader. The picture is mirrored like a selfie and cropped to the
   mask's shape; the brightness change is smoothed over time (`smoothing`, 0.1 s), thresholded and
-  blurred; a lamp switching on is ignored, and `blind` says when the source has sent only black
-  for its first second (a denied permission, a closed shutter). It takes under a millisecond from
-  a 1280 x 720 camera. Example 33, the ripple pool, is made with it.
+  blurred; a lamp switching on is ignored. It takes under a millisecond from a 1280 x 720
+  camera. Example 33, the ripple pool, is made with it.
+- `Webcam.blind` is True when the camera's first 60 frames were all black (a denied permission,
+  a closed shutter): the check behind the warning, for a sketch to fall back on.
 
 ### Changed
 

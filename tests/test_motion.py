@@ -13,6 +13,7 @@ import pytest
 
 import kiln
 from kiln import _state
+from kiln import video as video_module
 from kiln.testing import pinned_clock, render_frames
 
 gpu = pytest.mark.gpu
@@ -37,9 +38,15 @@ class FakePictures:
         self.rng = np.random.default_rng(3)
         w, h = size
         self.yy, self.xx = np.mgrid[0:h, 0:w]
+        # What a Webcam keeps, so its own pixels, new_frame, texture, draw, width, device,
+        # blind and release run on the stand-in too; only _sync is the stand-in's.
+        video_module._Frames.__init__(self)
+        self._device, self._size = None, size
+        self._capture = SimpleNamespace(
+            name="Fake Camera", black=False, thread=None, stop=lambda wait=True: None
+        )
         self.frame = -1
-        self.fresh = -1
-        self.rgba = np.zeros((h, w, 4), np.uint8)
+        self.pictures = self.dark = 0
 
     def _picture(self, t):
         w, h = self.size
@@ -57,19 +64,13 @@ class FakePictures:
     def _sync(self):
         n = _state.frame_num
         if n != self.frame and n % 2 == 0 and n / 60 < self.until:
-            self.rgba = self._picture(n / 60)
-            self.fresh = n
+            rgba = self._picture(n / 60)
+            self._show(rgba)
+            self.pictures += 1
+            if self.pictures <= video_module._BLACK_FRAMES:  # Webcam's own black-frame check
+                self.dark += int(rgba[..., :3].max()) <= video_module._BLACK
+                self._capture.black = self.pictures == self.dark == video_module._BLACK_FRAMES
         self.frame = n
-
-    @property
-    def new_frame(self):
-        self._sync()
-        return self.fresh == self.frame
-
-    @property
-    def pixels(self):
-        self._sync()
-        return self.rgba
 
 
 class FakeCamera(FakePictures, kiln.Webcam):
@@ -206,22 +207,9 @@ def test_motion_the_mask_is_read_only_and_new_frame_says_when_it_changed(tick):
         motion.mask[0, 0] = 1.0
 
 
-def test_motion_blind_when_a_source_sends_only_black_for_a_second(tick):
-    black = kiln.Motion(FakeCamera(lamp=lambda t: -90.0))  # a wall as black as a shutter
-    states = []
-    play(black, tick, 100, lambda n, mask: states.append(black.blind))
-    assert not any(states[:55]) and all(states[62:])  # a second after its first picture (frame 0)
-    for path in (lambda t: None, sweep):  # any light at all, and it is never blind
-        seeing = kiln.Motion(FakeCamera(path))
-        play(seeing, tick, 100, lambda n, mask, m=seeing: states.append(m.blind))
-        assert not any(states[100:])
-        del states[100:]
-
-
 def test_motion_a_source_that_fails_raises_its_error_each_time(tick):
     class Failing(FakeCamera):
-        @property
-        def new_frame(self):
+        def _sync(self):
             raise RuntimeError("camera stopped sending frames")
 
     motion = kiln.Motion(Failing())
@@ -231,6 +219,52 @@ def test_motion_a_source_that_fails_raises_its_error_each_time(tick):
             _ = motion.mask
 
 
+def test_motion_after_a_gap_in_reads_the_first_mask_is_not_the_whole_gaps_change(tick):
+    reads = []
+    motion = kiln.Motion(
+        FakeCamera(lambda t: (0.3 + 0.02 * t, 0.5))
+    )  # drifts 2% of the width a second
+    for n in range(240):
+        tick(n)
+        if n < 60 or n >= 180:  # nobody reads the mask for two seconds
+            reads.append(motion.mask.max())
+    assert max(reads[:60]) < 0.2
+    assert reads[60] < 0.2  # not 1.0: the picture before the gap is not diffed with this one
+    assert max(reads) < 0.2
+
+
+def test_motion_two_readers_of_one_source_do_not_cost_it_pictures(tick):
+    alone = kiln.Motion(FakeCamera(sweep))
+    shared_camera = FakeCamera(sweep)
+    shared = kiln.Motion(shared_camera)
+    for n in range(90):
+        tick(n)
+        _ = shared_camera.pixels  # another reader (a draw) takes the picture first
+        assert np.array_equal(shared.mask, alone.mask), n
+
+
+def test_motion_size_and_mirror_are_read_only_and_smoothing_is_checked(tick):
+    motion = kiln.Motion(FakeCamera(sweep))
+    for name, value in (("size", (64, 40)), ("mirror", False)):
+        with pytest.raises(AttributeError):
+            setattr(motion, name, value)
+    for bad in (0, -1.0, float("inf"), float("nan")):
+        with pytest.raises(ValueError, match="smoothing"):
+            motion.smoothing = bad
+    assert motion.smoothing == 0.1
+    motion.smoothing = 0.3
+    assert motion.smoothing == 0.3
+
+
+def test_the_stand_in_camera_is_a_whole_webcam(tick):
+    camera = FakeCamera(sweep)
+    tick(0)
+    assert camera.new_frame and camera.pixels.shape == (360, 640, 4)
+    assert (camera.width, camera.height, camera.device) == (640, 360, "Fake Camera")
+    assert "Fake Camera" in repr(camera) and not camera.blind
+    camera.release()
+
+
 @pytest.mark.perf
 def test_motion_a_1280_by_720_frame_takes_under_a_millisecond(tick):
     pictures = [
@@ -238,10 +272,6 @@ def test_motion_a_1280_by_720_frame_takes_under_a_millisecond(tick):
     ]
 
     class Noise(FakeCamera):
-        @property
-        def new_frame(self):
-            return True
-
         @property
         def pixels(self):
             return pictures[_state.frame_num % 2]
@@ -261,6 +291,28 @@ def test_motion_a_1280_by_720_frame_takes_under_a_millisecond(tick):
 def test_import_kiln_and_motion_without_the_video_extra():
     code = "import sys; sys.modules['av'] = None\nimport kiln\nassert kiln.Motion and kiln.Webcam\n"
     assert subprocess.run([sys.executable, "-c", code], capture_output=True).returncode == 0
+
+
+@gpu
+def test_motion_kept_across_two_runs_uploads_its_texture_again(tick):
+    camera = FakeCamera(sweep, until=0.1)
+    motion = kiln.Motion(camera)
+
+    class Reader(kiln.App):
+        def draw(self):
+            self.texture = motion.texture
+            self.red = self.texture.read()[..., 0]
+
+    first = Reader()
+    with pinned_clock(60):
+        render_frames(first, frames=8, size=(64, 64))
+    camera.until = -1.0  # in the second run no new picture comes
+    second = Reader()
+    with pinned_clock(60):
+        render_frames(
+            second, frames=3, size=(64, 64)
+        )  # the first read must not use a closed window
+    assert second.red.shape == (90, 144)
 
 
 @gpu

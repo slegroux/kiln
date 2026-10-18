@@ -268,10 +268,12 @@ class BlobCamera(kiln.Webcam):
     """
 
     def __init__(self, path, lamp=lambda t: 0, size=(320, 180)):  # not Webcam's: no device
+        kiln.video._Frames.__init__(self)  # the real pixels, new_frame, texture and draw
         self.path, self.lamp, self.size = path, lamp, size
+        self._device, self._size, self._capture = None, size, None
         self.rng = np.random.default_rng(3)
         self.yy, self.xx = np.mgrid[0 : size[1], 0 : size[0]]
-        self.rgba = self.picture(0.0)
+        self._rgba = self.picture(0.0)
         self.frame = -1
 
     def picture(self, t: float) -> np.ndarray:
@@ -287,16 +289,10 @@ class BlobCamera(kiln.Webcam):
         rgba.flags.writeable = False
         return rgba
 
-    @property
-    def new_frame(self) -> bool:
+    def _sync(self) -> None:
         if kiln.clock.frame != self.frame:
-            self.frame, self.rgba = kiln.clock.frame, self.picture(kiln.clock.time)
-            return True
-        return False
-
-    @property
-    def pixels(self) -> np.ndarray:
-        return self.rgba
+            self.frame = kiln.clock.frame
+            self._show(self.picture(kiln.clock.time))
 
 
 # --- Sound -------------------------------------------------------------------------

@@ -36,7 +36,7 @@ DAMPING = 0.002  # the share of a cell's velocity lost each step: ripples last a
 K_MAX = 0.7  # the largest c*dt/dx that is stable, just under 1/sqrt(2) for a 5-point Laplacian
 SPLASH = (1.0, 4.0)  # a click's height and radius, in cells
 STIR = (0.03, 3.0)  # a stroke of the mouse, once per frame: the same, but it adds to the speed
-DEPTH = 120.0  # how deep the floor is, in cells: both the refraction and the caustics follow it
+DEPTH = 120.0  # the bend strength, in cells (it reads as a depth): refraction and light follow it
 STRENGTH = 0.8  # acceleration where the mask is 1: speed added per second, in height per second
 
 
@@ -76,7 +76,7 @@ vec4 shade(Material m) {
 SHADE = """
 uniform sampler2D state;      // the water: height in red
 uniform sampler2D floor_pic;  // the pool's floor, a photograph
-uniform float depth;          // the floor's depth below the water, in cells
+uniform float depth;          // the bend strength, in cells: how far the floor seems to lie below
 float height(vec2 uv) {
     return texture(state, uv).r;
 }
@@ -191,7 +191,7 @@ class RipplePool(kiln.App):
         """Turns the camera's newest frame into force on the water."""
         try:
             mask = self.motion.mask
-            if self.motion.blind:
+            if self.camera.blind:
                 raise RuntimeError("it sends only black: is its permission allowed?")
             self.sim.force, self.sim.force_mean = self.motion.texture, float(mask.mean())
         except (RuntimeError, TimeoutError, ValueError) as error:

@@ -5,7 +5,7 @@ import time
 
 import numpy as np
 import pytest
-from conftest import load_example
+from conftest import LIVE_CAMERA, load_example
 from test_motion import FakeCamera, sweep
 
 import kiln
@@ -156,7 +156,6 @@ runpy.run_path(sys.argv[0], run_name="__main__")
 
 @gpu
 def test_the_example_runs_headless_without_a_camera():
-    import os
     import subprocess
     import sys
 
@@ -308,7 +307,7 @@ def test_camera_a_brightness_jump_is_ignored():
 
 @gpu
 def test_camera_without_one_the_mouse_stirs_the_water(capsys):
-    app = pool.RipplePool()  # no_real_camera: the system lists none
+    app = pool.RipplePool()  # KILN_CAMERA=none (conftest): the system lists none
     tallest = []
     with kiln.testing.pinned_clock(60):
         render_frames(
@@ -339,11 +338,9 @@ def test_camera_without_the_video_extra_the_mouse_stirs_the_water(monkeypatch, c
 @gpu
 def test_camera_when_it_fails_mid_run_the_mouse_takes_over(capsys):
     class Failing(FakeCamera):
-        @property
-        def new_frame(self):
+        def _sync(self):
             if kiln._state.frame_num > 5:
                 raise RuntimeError("camera 'Fake' stopped sending frames (unplugged?)")
-            return False
 
     app = pool.RipplePool(Failing())
     render_frames(app, frames=10, size=(640, 400))
@@ -384,7 +381,6 @@ def test_camera_through_kiln_webcam_a_fake_device_stirs_the_water(monkeypatch):
 @gpu
 def test_the_pool_under_the_tests_never_looks_for_a_real_camera(monkeypatch):
     """conftest sets KILN_CAMERA=none: the system's device lookup is never reached."""
-    import os
 
     assert os.environ.get("KILN_CAMERA") == "none"
 
@@ -425,14 +421,17 @@ def test_camera_the_mean_removed_force_adds_no_water():
 
 
 @gpu
-def test_camera_that_sends_only_black_for_a_second_gives_way_to_the_mouse(capsys):
-    black = FakeCamera(lamp=lambda t: -90.0)  # the wall as black as a closed shutter
-    app = pool.RipplePool(black)
+def test_camera_that_sends_only_black_gives_way_to_the_mouse(capsys):
+    def black():  # the wall as black as a closed shutter
+        return FakeCamera(lamp=lambda t: -90.0)
+
+    early = black()
+    app = pool.RipplePool(early)
     with kiln.testing.pinned_clock(60):
-        render_frames(app, frames=45, size=(640, 400))
-        assert app.camera is black  # half a second in: it may still be warming up
-        app = pool.RipplePool(black)
-        render_frames(app, frames=100, size=(640, 400), events=[(90, MousePress(x=300, y=200))])
+        render_frames(app, frames=100, size=(640, 400))  # 50 pictures: Webcam.blind needs 60
+        assert app.camera is early
+        app = pool.RipplePool(black())
+        render_frames(app, frames=140, size=(640, 400), events=[(130, MousePress(x=300, y=200))])
     assert app.camera is None
     said = capsys.readouterr().err
     assert said.count("the mouse stirs the water") == 1
@@ -443,9 +442,7 @@ def test_camera_that_sends_only_black_for_a_second_gives_way_to_the_mouse(capsys
 
 LIVE_SECONDS = 12.0  # how long the scene runs once the camera's first frame is in
 LIVE_WARMUP = 15  # frames left out of the numbers: shaders, textures and the camera warming up
-LIVE_DEVICE = os.environ.get("KILN_CAMERA", "none")  # a name; "none" is the tests' switch
-if LIVE_DEVICE == "none":
-    LIVE_DEVICE = "EMEET PIXY"
+LIVE_DEVICE = LIVE_CAMERA  # env KILN_CAMERA_DEVICE, default "EMEET PIXY"
 
 
 @pytest.mark.camera
@@ -453,7 +450,7 @@ if LIVE_DEVICE == "none":
 def test_the_pool_on_the_real_camera_keeps_up_and_answers_within_a_few_frames(monkeypatch):
     """The real scene on the real camera for ten-odd seconds; nobody has to move.
 
-    Needs the device (env KILN_CAMERA names it, default "EMEET PIXY"), macOS camera
+    Needs the device (env KILN_CAMERA_DEVICE names it, default "EMEET PIXY"), macOS camera
     permission and ``KILN_BACKGROUND=1`` (the suite sets it). Run it with ``-s`` to see the
     numbers it prints; they go into the plan's log:
     ``uv run pytest tests/test_ripple_pool.py -q -s -m camera``.

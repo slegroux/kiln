@@ -349,6 +349,11 @@ KILN_BACKGROUND=1 uv run python examples/01_graphics.py --frames 120
 KILN_BACKGROUND=1 uv run python bench/bench_2d.py --check
 ```
 
+The tests, the docs render and scripted runs of the camera examples (29, 32, 33) set
+`KILN_CAMERA=none`, which makes `kiln.Webcam` see no camera, so nothing opens a real one (a
+developer setting, like `KILN_AUDIO=offline`). The tests marked `camera` unset it and use the
+camera named by `KILN_CAMERA_DEVICE` (default "EMEET PIXY").
+
 The pixel tests open a hidden OpenGL window, so they need a macOS GUI session.
 
 ### Before a merge: local CI

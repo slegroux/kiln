@@ -245,8 +245,8 @@ motion = kiln.Motion(camera)      # in setup
 moved = motion.mask               # in update: (90, 144) floats, 0 to 1
 ```
 
-It does that in a few steps, on the CPU, in under a millisecond, from a camera frame that is
-already small:
+It does that in a few steps, on the CPU, in under a millisecond: it first shrinks the camera's
+1280 x 720 frame, and works on that.
 
 1. **Crop, shrink and mirror.** The frame is cropped from the middle to the mask's 8:5 shape,
    shrunk to $144 \times 90$ cells (a gather of 2 by 2 samples each, in grey), and mirrored,
@@ -337,8 +337,8 @@ show_video(pool.RipplePool(BlobCamera(sweep)), frames=60, size=(640, 400), width
 
 The pool has one source of movement, the camera, and one fallback, the mouse. The example
 checks for a camera at the start, and falls back if there is none, if the `video` extra is not
-installed, if the camera sends only black for its first second (what a denied permission or a
-closed shutter gives), or if it fails later. It says why, once, on stderr, and the mouse stirs the
+installed, if the camera sends only black (`camera.blind`: its first 60 frames, about two seconds, were
+all black, what a denied permission or a closed shutter gives), or if it fails later. It says why, once, on stderr, and the mouse stirs the
 water from then on. Here are the two functions that do it:
 
 ```{python}

@@ -1229,6 +1229,23 @@ class Webcam(_Frames):
         return None if capture is None else capture.name
 
     @property
+    def blind(self) -> bool:
+        """Whether the camera's first 60 frames (about two seconds) were all black.
+
+        What a denied permission, a closed privacy shutter or a covered lens gives: the
+        same check as the warning. False until 60 frames have arrived, and for a camera
+        that showed any light in them; once True it stays True until the camera opens
+        again, even if the shutter opens later. A sketch can fall back to something else
+        (the mouse) when it is True.
+
+        Raises:
+            RuntimeError, TimeoutError: As reading ``pixels`` does, when the camera fails.
+        """
+        self._sync()
+        capture = self._capture
+        return capture is not None and capture.black
+
+    @property
     def width(self) -> int:
         """Width in pixels of the newest frame; the size asked for until one arrives."""
         rgba = self._rgba
