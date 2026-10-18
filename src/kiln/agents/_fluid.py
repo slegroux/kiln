@@ -25,15 +25,14 @@ def _read(a, x, y):
     """``a`` at grid coordinates ``(x, y)`` wrapped, bilinear, and the least and greatest
     of the four values it blends."""
     nx, ny = a.shape
-    x -= nx * math.floor(x / nx)
-    y -= ny * math.floor(y / ny)
-    i0, j0 = min(int(x), nx - 1), min(int(y), ny - 1)
+    fu, fv = math.floor(x), math.floor(y)
+    fx, fy = x - fu, y - fv
+    i0, j0 = int(fu % nx), int(fv % ny)  # in range before it is an index, however far
     i1, j1 = i0 + 1, j0 + 1
     if i1 == nx:
         i1 = 0
     if j1 == ny:
         j1 = 0
-    fx, fy = x - i0, y - j0
     a00, a10, a01, a11 = a[i0, j0], a[i1, j0], a[i0, j1], a[i1, j1]
     value = (a00 * (1 - fx) + a10 * fx) * (1 - fy) + (a01 * (1 - fx) + a11 * fx) * fy
     return value, min(min(a00, a10), min(a01, a11)), max(max(a00, a10), max(a01, a11))

@@ -6,7 +6,7 @@ and ``drag`` into it is carried by the flow itself, kept from piling up (the flo
 divergence-free), spread by viscosity and curled into vortices that outlast the swimmer
 that shed them::
 
-    water = agents.Fluid((128, 80), (1280, 800), viscosity=2.0, vorticity=0.3)
+    water = agents.Fluid((128, 80), (1280, 800))
     water.current()
     ink = agents.Field((256, 160), (1280, 800), channels=3, decay=0.17)
     for dt in kiln.clock.fixed_steps(60):
@@ -83,7 +83,10 @@ class Fluid(FlowField):
         vorticity: How strongly the swirl that advection smooths out is put back
             (vorticity confinement), 0 or more, in 1 / s: each step adds ``vorticity *
             cell * w * dt`` of velocity, along the lines of the vortices, where ``w`` is the
-            curl. 0 for none. The default, ``0.28``, is og's aquatic look.
+            curl. 0 for none. The default, ``0.28``, is og's aquatic look. Confinement adds
+            energy, which viscosity and friction must balance: with the default viscosity
+            a vortex still fades (to a fifth in a minute with no friction), but with
+            ``viscosity=0`` and ``wake_decay=0`` it grows without bound.
         wake_decay: The friction on the solved part, per second; 0 for none.
 
     Attributes:
@@ -106,10 +109,11 @@ class Fluid(FlowField):
         vorticity: float = 0.28,
         wake_decay: float = 0.08,
     ):
-        super().__init__(shape, extent, edge=edge, wake_diffusion=viscosity, wake_decay=wake_decay)
+        super().__init__(shape, extent, edge=edge, wake_decay=wake_decay)
         nx, ny = self.shape
         if min(nx, ny) < 2:
             raise ValueError(f"a fluid needs 2 or more cells each way, got {self.shape}")
+        self.viscosity = viscosity
         self.vorticity = vorticity
         self._wakes = np.zeros_like(self._vectors)  # the solved part, at the cell centres
         self._synced = np.zeros_like(self._vectors)  # what the solver last wrote there
@@ -155,7 +159,8 @@ class Fluid(FlowField):
 
     @viscosity.setter
     def viscosity(self, rate: float | None) -> None:
-        self.wake_diffusion = rate
+        default = 0.75 * float(self._cell[0] * self._cell[1])
+        self._wake_diffusion = Field._rate("viscosity", default if rate is None else rate)
 
     @property
     def vorticity(self) -> float:
@@ -174,7 +179,8 @@ class Fluid(FlowField):
         points down). It is found at the cell centres by central differences, and
         interpolated bilinearly between them, so a rigid rotation reads exactly: ``2 *
         omega`` anywhere away from the edges. It is the value to bend light by (caustics),
-        or to colour a swirl.
+        or to colour a swirl. Each call finds the curl on the whole grid, so pass all the
+        positions at once, not one call per agent.
 
         Args:
             pos: (n, 2) positions in world units.
@@ -201,7 +207,7 @@ class Fluid(FlowField):
         ``step`` does. Then the solved part takes in the wakes added by ``stir`` and
         ``drag``, is carried by the flow, spread by the viscosity, faded by ``wake_decay``
         and projected to be divergence-free (see the class). The first call compiles the
-        kernels (about 15 s) unless numba has them cached.
+        kernels, which takes a second or two (0.2 s with numba's cache).
 
         Args:
             dt: The step length in seconds, 0 or more, and finite.
@@ -209,25 +215,23 @@ class Fluid(FlowField):
                 clock.
 
         Raises:
-            ValueError: If ``dt`` is negative or not finite, ``t`` is not finite, or the
-                flow is not finite everywhere.
+            ValueError: If ``dt`` is negative or not finite, ``t`` is not finite, the flow
+                is not finite everywhere, or it is so fast that a step carries it past
+                what a float can hold. Nothing is changed then.
         """
         _check_dt(dt)
-        if not math.isfinite(dt):
-            raise ValueError(f"dt must be finite to step a fluid, got {dt!r}")
-        if t is None:
-            self._t += dt
-        elif math.isfinite(t):
-            self._t = float(t)
-        else:
+        if t is not None and not math.isfinite(t):
             raise ValueError(f"t must be finite, got {t!r}")
+        flow = self._wakes if self._current is not None else self._total()  # else rewritten
+        if not np.isfinite(flow).all():
+            raise ValueError("a flow must be finite everywhere to step a fluid")
+        if not math.isfinite(dt * float(np.abs(flow).max(initial=0.0)) / min(self.cell)):
+            raise ValueError(f"dt must be finite and the flow slow enough to carry, got {dt!r}")
+        self._t = self._t + dt if t is None else float(t)
         if self._current is not None:
             self._flow_now()
-        if dt == 0:
-            return
-        if not np.isfinite(self._vectors).all():
-            raise ValueError("a flow must be finite everywhere to step a fluid")
-        self._solve(float(dt))
+        if dt > 0:
+            self._solve(float(dt))
 
     def _solve(self, dt: float) -> None:
         from kiln.agents import _fluid  # numba loads here, not when kiln.agents does

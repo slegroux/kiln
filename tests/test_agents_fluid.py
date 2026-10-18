@@ -70,7 +70,7 @@ def test_wrap_closed_edges_are_not_supported_yet():
     [
         (((1, 8), WORLD), {}, "2 or more cells"),
         (((8, 8), WORLD), {"edge": "torus"}, "torus"),
-        (((8, 8), WORLD), {"viscosity": -1.0}, "wake_diffusion"),
+        (((8, 8), WORLD), {"viscosity": -1.0}, "viscosity"),
         (((8, 8), WORLD), {"vorticity": -0.1}, "vorticity"),
         (((8, 8), WORLD), {"vorticity": math.inf}, "vorticity"),
         (((8, 8), WORLD), {"wake_decay": -1.0}, "wake_decay"),
@@ -138,7 +138,6 @@ def test_wrap_a_step_keeps_the_flow_divergence_free_with_a_current():
     assert np.abs(water._divergence()).max() < 1e-9
 
 
-@pytest.mark.slow
 def test_wrap_taylor_green_keeps_its_energy_for_two_seconds():
     water = taylor_green(vorticity=0.0, wake_decay=0.0)
     start = energy(water)
@@ -148,7 +147,6 @@ def test_wrap_taylor_green_keeps_its_energy_for_two_seconds():
     assert np.abs(water._divergence()).max() < 1e-9
 
 
-@pytest.mark.slow
 def test_wrap_the_confinement_does_not_blow_a_vortex_up():
     water = taylor_green(vorticity=0.28, wake_decay=0.0)
     start = energy(water)
@@ -306,3 +304,121 @@ def test_wrap_the_same_inputs_give_the_same_water():
     a, b = run(), run()
     np.testing.assert_array_equal(a[0], b[0])
     np.testing.assert_array_equal(a[1], b[1])
+
+
+# Direction, limits and shapes.
+
+
+def gaussian_vortex(**kwargs):
+    water = agents.Fluid((64, 64), (640.0, 640.0), viscosity=0.0, wake_decay=0.0, **kwargs)
+    pos = centres(water)
+    r = pos - [320.0, 320.0]
+    swirl = np.exp(-((r**2).sum(axis=1)) / 60.0**2)
+    water.stir(pos, np.stack([-r[:, 1] * swirl, r[:, 0] * swirl], axis=1) * 0.5)
+    return water, pos
+
+
+def test_wrap_confinement_sharpens_a_vortex_where_none_lets_it_blur():
+    peaks = {}
+    for vorticity in (0.0, 0.28):
+        water, pos = gaussian_vortex(vorticity=vorticity)
+        water.step(1 / 60)
+        first = np.abs(water.curl(pos)).max()
+        for _ in range(120):
+            water.step(1 / 60)
+        peaks[vorticity] = np.abs(water.curl(pos)).max() / first
+    assert peaks[0.0] < 1.1  # without it the swirl is only smoothed away
+    assert peaks[0.28] > 1.4  # with it, put back: the sign of the force matters
+
+
+def test_wrap_confinement_adds_energy_that_viscosity_takes_away():
+    energies = {}
+    for vorticity in (0.0, 0.28):
+        water, _ = gaussian_vortex(vorticity=vorticity)
+        water.step(1 / 60)
+        start = energy(water)
+        for _ in range(120):
+            water.step(1 / 60)
+        energies[vorticity] = energy(water) / start
+    assert energies[0.28] > energies[0.0]
+    calm = agents.Fluid((64, 64), (640.0, 640.0), wake_decay=0.0)  # the defaults
+    pos = centres(calm)
+    r = pos - [320.0, 320.0]
+    swirl = np.exp(-((r**2).sum(axis=1)) / 60.0**2)
+    calm.stir(pos, np.stack([-r[:, 1] * swirl, r[:, 0] * swirl], axis=1) * 0.5)
+    calm.step(1 / 60)
+    start = energy(calm)
+    for _ in range(600):
+        calm.step(1 / 60)
+    assert energy(calm) < start  # the defaults do not run away, even with no friction
+
+
+def test_wrap_a_flow_that_is_not_finite_or_too_fast_is_refused_and_nothing_changes():
+    water = agents.Fluid((8, 8), WORLD)
+    water.current()
+    with np.errstate(over="ignore"):
+        water.stir(np.array([[80.0, 50.0]]), (1e308, 0.0))
+        water.stir(np.array([[80.0, 50.0]]), (1e308, 0.0))  # on a centre: the sum overflows
+    clock, vectors = water._t, water.vectors.copy()
+    with pytest.raises(ValueError, match="finite everywhere"):
+        water.step(0.1)
+    assert water._t == clock
+    np.testing.assert_array_equal(water.vectors, vectors)
+
+    fast = agents.Fluid((8, 8), WORLD)
+    fast.vectors[:] = (-1e24, 0.0)  # finite, but a step carries it far past a float's range
+    fast.step(0.1)  # a float can hold the way back: wrapped exactly, not indexed out of range
+    assert np.isfinite(fast.sample(np.array([[10.0, 10.0]]))).all()
+    huge = agents.Fluid((8, 8), WORLD)
+    huge.vectors[:] = (1e308, 0.0)
+    with pytest.raises(ValueError, match="slow enough"):
+        huge.step(1e10)
+    with pytest.raises(ValueError, match="dt"):
+        agents.Fluid((8, 8), WORLD).step(-1.0)
+
+
+def test_wrap_a_bad_step_leaves_the_clock_and_current_alone():
+    water = agents.Fluid((8, 8), WORLD)
+    water.current()
+    before = water.vectors.copy()
+    for bad in ({"dt": math.inf}, {"dt": 0.1, "t": math.nan}):
+        with raises_bad_type(ValueError):
+            water.step(**bad)
+    assert water._t == 0.0
+    np.testing.assert_array_equal(water.vectors, before)
+
+
+@pytest.mark.parametrize("shape, extent", [((33, 17), WORLD), ((128, 80), (1280.0, 300.0))])
+def test_wrap_odd_sizes_and_non_square_cells_project_exactly(shape, extent):
+    rng = np.random.default_rng(6)
+    water = agents.Fluid(shape, extent, vorticity=0.28)
+    water.stir(rng.uniform(0, extent, (200, 2)), rng.normal(0, 60, (200, 2)))
+    for _ in range(5):
+        water.step(1 / 60)
+    assert np.abs(water._divergence()).max() < 1e-9
+
+
+def test_wrap_viscosity_damps_a_wave_along_x_on_non_square_cells_at_its_exact_rate():
+    water = agents.Fluid((15, 32), (150.0, 320.0), viscosity=40.0, vorticity=0.0, wake_decay=0.0)
+    pos = centres(water)
+    kx = 2 * math.pi * 3 / 150.0
+    water.stir(pos, np.stack([np.zeros(len(pos)), np.sin(kx * pos[:, 0])], axis=1))
+    rate = (2 * math.cos(2 * math.pi * 3 / 15) - 2) / 10.0**2
+    for dt in (0.1, 5.0, 0.37):
+        before = np.abs(water._wakes[..., 1]).max()
+        water.step(dt)
+        assert np.abs(water._wakes[..., 1]).max() == pytest.approx(
+            before * math.exp(40.0 * rate * dt), rel=1e-9
+        )
+
+
+@pytest.mark.parametrize("sx", [0.3, 2.5, 17.0])
+def test_wrap_advection_makes_no_new_extrema(sx):
+    from kiln.agents import _fluid
+
+    rng = np.random.default_rng(9)
+    src = (rng.uniform(size=(24, 16)) > 0.5).astype(float)  # a hard 0 / 1 pattern
+    u, v = rng.normal(0, 1, (24, 16)), rng.normal(0, 1, (24, 16))
+    out, fwd = np.empty_like(src), np.empty_like(src)
+    _fluid.advect(src, fwd, out, u, v, 0.0, 0.5, sx, sx)
+    assert out.min() >= 0.0 and out.max() <= 1.0
