@@ -262,8 +262,14 @@ class Fluid(FlowField):
         flow = self._wakes if self._current is not None else self._total()  # else rewritten
         if not np.isfinite(flow).all():
             raise ValueError("a flow must be finite everywhere to step a fluid")
-        if not dt * float(np.abs(flow).max(initial=0.0)) / min(self.cell) < 2.0**52:
-            raise ValueError(f"dt must be finite and the flow slow enough to carry, got {dt!r}")
+        if not math.isfinite(dt):
+            raise ValueError(f"dt must be finite, got {dt!r}")
+        fastest = float(np.abs(flow).max(initial=0.0))
+        if not dt * fastest / min(self.cell) < 2.0**52:
+            raise ValueError(
+                f"the flow must be slow enough to carry: {fastest:g} world units a second "
+                f"for dt={dt!r} moves it over 2**52 cells in a step"
+            )
         self._t = self._t + dt if t is None else float(t)
         if self._current is not None:
             self._flow_now()

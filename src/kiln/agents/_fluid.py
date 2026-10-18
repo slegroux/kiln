@@ -209,15 +209,6 @@ def diffuse(a, rx, ry, wall_x):
 
 
 @numba.njit(cache=True)
-def divergence(u, v, out, icw, ich):
-    """Writes into ``out`` (nx, ny) the divergence of the closed-wall faces ``u``, ``v``."""
-    nx, ny = out.shape
-    for i in range(nx):
-        for j in range(ny):
-            out[i, j] = (u[i + 1, j] - u[i, j]) * icw + (v[i, j + 1] - v[i, j]) * ich
-
-
-@numba.njit(cache=True)
 def subtract_gradient(u, v, p, icw, ich):
     """Subtracts the gradient of the pressure ``p`` from the faces; a wall's faces stay 0."""
     nx, ny = p.shape
