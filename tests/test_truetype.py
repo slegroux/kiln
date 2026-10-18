@@ -7,7 +7,7 @@ from functools import partial
 import numpy as np
 import pytest
 from _sketch import render_app
-from PIL import ImageFont
+from PIL import ImageFont, features
 
 import kiln
 from kiln import _state
@@ -66,6 +66,12 @@ def test_string_width_equals_pillow_getlength(name, size):
         assert font.text_width(text) == pytest.approx(width, abs=1.0)
 
 
+needs_raqm = pytest.mark.skipif(
+    not features.check_feature("raqm"), reason="this Pillow has no libraqm: no kerning to measure"
+)
+
+
+@needs_raqm
 def test_kerning_is_measured_without_ligatures():
     """A ligature (fi as one glyph) isn't kerning: draw_string draws f and i apart."""
     font = kiln.Font("Inter", 14)
@@ -83,6 +89,7 @@ def test_kerning_is_measured_without_ligatures():
     assert kerned == pytest.approx(real.getlength("fi"), abs=1e-6)
 
 
+@needs_raqm
 def test_kerning_pulls_pairs_together(font):
     pillow = ImageFont.truetype(str(font.path), 14)
     av = font.text_width("AV")
@@ -90,6 +97,7 @@ def test_kerning_pulls_pairs_together(font):
     assert av == pytest.approx(pillow.getlength("AV"), abs=1e-6)
 
 
+@needs_raqm
 def test_metrics_need_no_window_and_scale_with_size(font):
     big = kiln.Font("Inter", 28)
     assert big.text_width("Kiln") == pytest.approx(2 * font.text_width("Kiln"), abs=0.5)
