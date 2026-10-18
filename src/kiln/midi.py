@@ -19,8 +19,11 @@ MIDI needs the ``midi`` extra, ``pip install "kiln-gl[midi]"``. ``import kiln`` 
 load it: it loads when a port is listed or opened.
 
 Values are 0 to 1 (a pitch bend is -1 to 1) and channels are 1 to 16. The backend's
-callback thread only parses the bytes and queues the message with ``kiln.call_soon``; no
-other Kiln state is touched off the main thread. An open input is closed when the App ends.
+callback thread parses the bytes and queues each message for the main thread. Off the main
+thread it also pushes the notes of a ``Synth`` it plays (``Synth.play``: the engine's event
+queue, whose pushes keep the GIL) and writes that synth's pitch bend, and it keeps a following
+``MidiClock``'s count; nothing else in Kiln is touched there. A leading ``MidiClock`` sends
+from a thread of its own. Inputs, outputs and clocks close when the App ends.
 """
 
 import threading
@@ -304,6 +307,11 @@ def _close_all() -> None:
     _pending = False  # the App's end drops the queued drain with the other calls
 
 
+# Before the instruments release their notes (instrument._release_all, order 0): a note an
+# input played in between would otherwise never be released.
+_close_all._reset_order = -1  # type: ignore[attr-defined]
+
+
 def _post(midi_input: "MidiInput", message: MidiMessage) -> None:
     """Queues ``message`` for the main thread (the backend's thread)."""
     global _pending, dropped
@@ -323,12 +331,17 @@ def _drain() -> None:
     """Delivers the waiting messages, in order (the main thread, from call_soon)."""
     global _pending
     _pending = False  # first: a message posted from here on queues another drain
-    for _ in range(len(_mailbox)):
-        try:
-            midi_input, message = _mailbox.popleft()
-        except IndexError:  # the backend's thread dropped the oldest meanwhile
-            break
-        midi_input._deliver(message)
+    try:
+        for _ in range(len(_mailbox)):
+            try:
+                midi_input, message = _mailbox.popleft()
+            except IndexError:  # the backend's thread dropped the oldest meanwhile
+                break
+            midi_input._deliver(message)
+    finally:  # a midi_received that raised leaves the rest for the next frame
+        if _mailbox and not _pending:
+            _pending = True
+            call_soon(_drain)
 
 
 def _raise(error: BaseException) -> None:
@@ -425,6 +438,7 @@ class MidiInput:
         # is replaced, never changed, so the backend's thread can read one without a lock.
         self._on_thread: dict = {}
         self._on_main: dict = {}
+        self._on_close: dict = {}  # by owner: called on the main thread once the port closed
         _open.add(self)
         if _close_all not in _state.reset_hooks:
             _state.reset_hooks.append(_close_all)
@@ -434,8 +448,17 @@ class MidiInput:
             _open.discard(self)
             raise
 
-    def _listen(self, key: object, listener: Callable[[MidiMessage], None], thread: bool) -> None:
+    def _listen(
+        self,
+        key: object,
+        listener: Callable[[MidiMessage], None],
+        thread: bool,
+        on_close: Callable[[], None] | None = None,
+    ) -> None:
         """Calls ``listener(message)`` for every message, replacing ``key``'s earlier one.
+
+        ``on_close()``, if given, runs on the main thread when the input closes (after the
+        port, so no listener runs any more): an owner lets go there (releases its notes).
 
         With ``thread`` it runs on the backend's thread, as each message is parsed: it must be
         quick and touch nothing but the engine's event queue (whose pushes keep the GIL) and
@@ -448,6 +471,8 @@ class MidiInput:
             self._on_thread = hooks
         else:
             self._on_main = hooks
+        if on_close is not None:
+            self._on_close = {**self._on_close, key: on_close}
 
     def _on_bytes(self, data: "bytes | list[int]") -> None:
         # The backend's thread: parse, run the thread's listeners, queue; nothing else.
@@ -494,6 +519,9 @@ class MidiInput:
         _open.discard(self)
         self._on_thread, self._on_main = {}, {}  # lets go of the synths it played and mapped
         self._port.close()
+        on_close, self._on_close = self._on_close, {}
+        for detach in on_close.values():
+            detach()
 
     def __enter__(self) -> "MidiInput":
         return self
@@ -693,6 +721,7 @@ class MidiOutput:
 TICKS_PER_BEAT = 24  # MIDI clock: 24 pulses per quarter note
 _WINDOW = 48  # ticks a following clock fits its tempo to: two beats
 _SPIN_S = 0.002  # a leading clock yields in a loop, not sleeping, for the last 2 ms to a pulse
+# (or the last fifth of a pulse, at a fast tempo)
 
 
 class MidiClock:
@@ -740,9 +769,10 @@ class MidiClock:
             ValueError: ``bpm`` is out of range.
         """
         self.closed = False
-        # (ticks since start, the time of that tick, seconds per tick, playing): replaced
-        # whole by the thread that keeps the clock, read whole by the main thread.
-        self._snap: tuple[int, float, float, bool] = (-1, 0.0, 0.0, False)
+        # (ticks since start, the time of that tick, seconds per tick, playing, how far into
+        # the next pulse the beat held when it stopped): replaced whole by the thread that
+        # keeps the clock, read whole by the main thread.
+        self._snap: tuple[int, float, float, bool, float] = (-1, 0.0, 0.0, False, 0.0)
         self._port = port
         if isinstance(port, MidiOutput):
             self.leading = True
@@ -789,13 +819,11 @@ class MidiClock:
         Between pulses it moves on smoothly, at the tempo; it never runs more than a pulse
         ahead of the last one.
         """
-        ticks, at, period, playing = self._snap
+        ticks, at, period, playing, fraction = self._snap
         if ticks < 0:
             return 0.0
-        fraction = 0.0
-        if playing and period > 0.0:
-            now = time.perf_counter() - _state.start_time
-            fraction = min(max((now - at) / period, 0.0), 1.0)
+        if playing:
+            fraction = _fraction(time.perf_counter() - _state.start_time, at, period)
         return (ticks + fraction) / TICKS_PER_BEAT
 
     @property
@@ -840,9 +868,10 @@ class MidiClock:
             RuntimeError: A following clock (its transport comes from its input).
             ValueError: ``beat`` is out of range.
         """
-        sixteenths = round(float(beat) * 4)
-        if not 0 <= sixteenths <= 16383:
+        beat = float(beat)
+        if not 0.0 <= beat <= 4095.75:
             raise ValueError(f"beat must be from 0 to 4095.75, got {beat}")
+        sixteenths = round(beat * 4)
         self._command(bytes((0xF2, sixteenths & 0x7F, sixteenths >> 7)))
 
     def _command(self, data: bytes) -> None:
@@ -852,21 +881,34 @@ class MidiClock:
             raise RuntimeError("the MidiClock is closed")
         self._commands.append(data)
 
-    def _transport(self, kind: str, ticks: int, at: float, period: float, playing: bool, data):
-        """The clock's state after a transport message (either thread's own)."""
+    def _transport(self, kind: str, now: float, data: bytes) -> None:
+        """Moves the clock's state for a transport message at ``now`` (either thread's own)."""
+        ticks, at, period, playing, fraction = self._snap
         if kind == "start":
-            return -1, at, period, True
-        if kind == "stop":
-            return ticks, at, period, False
-        if kind == "continue":
-            return ticks, at, period, True
-        position = data[1] | (data[2] << 7)  # song position, sixteenths
-        return position * TICKS_PER_BEAT // 4 - 1, at, period, playing
+            self._snap = (-1, at, period, True, 0.0)
+        elif kind == "stop":
+            if playing:  # the beat holds where it was, not at the last pulse
+                fraction = _fraction(now, at, period)
+            self._snap = (ticks, at, period, False, fraction)
+        elif kind == "continue":  # on from where it held
+            self._snap = (ticks, now - fraction * period, period, True, fraction)
+        else:  # a song position, in sixteenths: the next pulse lands on it
+            position = data[1] | (data[2] << 7)
+            self._snap = (position * TICKS_PER_BEAT // 4 - 1, at, period, playing, 1.0)
 
     def _lead(self) -> None:
         # The clock's own thread: a pulse at anchor + n * period, never drifting.
         out = self._port
         assert isinstance(out, MidiOutput)
+        try:
+            self._pulse(out)
+        except Exception as error:
+            self.closed = True
+            _open.discard(self)
+            if not out.closed:  # an output closed under it (the App ended) is a quiet end
+                call_soon(_raise, error)
+
+    def _pulse(self, out: "MidiOutput") -> None:
         clock = time.perf_counter
         period = 60.0 / (self._bpm * TICKS_PER_BEAT)
         anchor = clock()
@@ -876,7 +918,8 @@ class MidiClock:
             due = anchor + n * period
             # macOS lets a sleep overshoot by about a fifth of its length, so sleep half
             # the time left, again and again, then yield in a loop for the last 2 ms.
-            while (left := due - clock()) > _SPIN_S:
+            spin = min(_SPIN_S, 0.2 * period)
+            while (left := due - clock()) > spin:
                 if self._closing.is_set():
                     return
                 time.sleep(left * 0.5)
@@ -884,23 +927,19 @@ class MidiClock:
                 time.sleep(0.0)  # lets other threads (and the GIL) go meanwhile
             if self._closing.is_set():
                 return
-            try:
-                ticks, at, _, playing = self._snap
-                while self._commands:
-                    data = self._commands.popleft()
-                    out._send(data)
-                    ticks, at, _, playing = self._transport(
-                        kinds[data[0]], ticks, at, period, playing, data
-                    )
-                out._send(b"\xf8")
-            except RuntimeError:  # the output closed (the App ended): the clock ends too
-                return
+            while self._commands:
+                data = self._commands.popleft()
+                out._send(data)
+                self._transport(kinds[data[0]], clock() - _state.start_time, data)
+            out._send(b"\xf8")
             sent = clock()
+            ticks, _, _, playing, fraction = self._snap
             self._snap = (
                 ticks + 1 if playing else ticks,
                 sent - _state.start_time,
                 period,
                 playing,
+                fraction,
             )
             n += 1
             wanted = 60.0 / (self._bpm * TICKS_PER_BEAT)
@@ -910,8 +949,8 @@ class MidiClock:
     def _follow(self, message: MidiMessage) -> None:
         # The input's thread: pulses fit the tempo; transport moves the count.
         kind = message.type
-        ticks, at, period, playing = self._snap
         if kind == "clock":
+            ticks, at, period, playing, fraction = self._snap
             times = self._times
             if times and message.time - times[-1] > max(4.0 * period, 1.0):
                 times.clear()  # the pulses stopped a while: a new run
@@ -923,11 +962,12 @@ class MidiClock:
                 num = sum((i - mean_i) * (t - mean_t) for i, t in enumerate(times))
                 period = num / (n * (n * n - 1) / 12)
                 self._bpm = 60.0 / (period * TICKS_PER_BEAT) if period > 0.0 else 0.0
-            self._snap = (ticks + 1 if playing else ticks, message.time, period, playing)
+            if playing:
+                self._snap = (ticks + 1, message.time, period, playing, fraction)
+            else:
+                self._snap = (ticks, at, period, playing, fraction)
         elif kind in ("start", "stop", "continue", "song_position"):
-            if kind == "continue":
-                at = message.time
-            self._snap = self._transport(kind, ticks, at, period, playing, message.raw)
+            self._transport(kind, message.time, message.raw)
 
     def close(self) -> None:
         """Stops the clock for good: a leading clock's thread ends (no stop is sent).
@@ -941,7 +981,7 @@ class MidiClock:
         if self.leading:
             self._closing.set()
             if threading.current_thread() is not self._thread:
-                self._thread.join()
+                self._thread.join(timeout=1.0)
         else:
             port = self._port
             assert isinstance(port, MidiInput)
@@ -950,3 +990,8 @@ class MidiClock:
     def __repr__(self) -> str:
         role = "leading" if self.leading else "following"
         return f"MidiClock({role} {self._port.name!r}, bpm={self._bpm:.1f})"
+
+
+def _fraction(now: float, at: float, period: float) -> float:
+    """How far from the pulse at ``at`` toward the next one ``now`` is, 0 to 1."""
+    return min(max((now - at) / period, 0.0), 1.0) if period > 0.0 else 0.0

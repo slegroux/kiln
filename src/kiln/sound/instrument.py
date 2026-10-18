@@ -166,6 +166,8 @@ def _release_all() -> None:
     for instrument in list(_live):
         event = float(instrument._slot + MAX_INSTR * instrument._gen)
         instrument._push_event(block, event, float(EV_NOTE_OFF), 0.0, 0.0, 0.0)
+        if isinstance(instrument, Synth):  # a pitch bend left by Synth.play
+            block[_shared.param(instrument._slot, P_CTRL + A_BEND)] = 0.0
     _shared.publish()
 
 
@@ -403,8 +405,8 @@ class Instrument(Bindable):
         for index, number in control.writes(value):
             _shared.block[_shared.param(self._slot, index)] = number
         _shared.publish()
-        if self._learning is not None:
-            self._learning[1] = name
+        if self._learning is not None and self._learning[1] is None:
+            self._learning[1] = name  # the first setting written; map(input, name) fixed it
             self._learn()
 
     def _learn(self) -> None:
@@ -620,6 +622,9 @@ class Synth(Instrument):
             elif kind == "control_change" and message.control in (120, 123):
                 held.clear()
                 self._note_off_at(0.0, None)
+            elif kind == "control_change" and message.control == 121:  # reset controllers
+                block[bend] = 0.0
+                _shared.publish()
 
         midi_input._listen((id(self), "play"), on_message, thread=True)
 
@@ -627,8 +632,10 @@ class Synth(Instrument):
         """Lets a MIDI controller's knobs and faders turn this synth's settings.
 
         A controller's value, 0 to 1, is spread over the setting's range: evenly, or evenly
-        in octaves for a setting that spans a thousandfold (``cutoff``, ``lfo_rate``); a
-        setting with options (``filter_type``) takes them in steps. Each move is written as
+        in octaves for a setting that spans a thousandfold (``cutoff``, ``lfo_rate``), or on
+        a cubic taper for the times and ``detune`` (``high * value ** 3``, and ``detune`` cubic
+        about 0), so the short times and small detunes get most of the knob; a setting with
+        options (``filter_type``) takes them in steps. Each move is written as
         ``synth.cutoff = ...`` is, on the main thread just before ``App.midi_received``, so
         it glides over about 5 ms. Mapping adds to what is mapped already, on any channel.
 
@@ -637,9 +644,11 @@ class Synth(Instrument):
             synth.map(sfc)               # learn: the next setting changed and the next
                                          # controller moved, in either order, pair up
 
-        Learning without a setting pairs the next setting written, from code or from a
+        Learning without a setting pairs the first setting written, from code or from a
         bound ``kiln.Gui`` control, with the next controller moved on ``midi_input``: touch
-        a knob on screen, then turn one on the controller. ``map`` again stops the learning.
+        a knob on screen, then turn one on the controller. When the controller's move
+        completes the pairing, that move also writes the setting; when the setting comes
+        second, the controller's next move does. ``map`` again stops the learning.
 
         Args:
             midi_input: A ``kiln.MidiInput``.
@@ -695,11 +704,28 @@ class Synth(Instrument):
         _shared.publish()
 
 
+# Synth.map spreads these on a cubic taper: the short times and small detunes are the useful ones.
+_TAPERED = frozenset(
+    (
+        "attack",
+        "decay",
+        "release",
+        "filter_attack",
+        "filter_decay",
+        "filter_release",
+        "glide",
+        "detune",
+    )
+)
+
+
 def _from_controller(control: _Control, value: float):
     """A controller's ``value``, 0 to 1, spread over ``control``'s range (its options, in steps)."""
     if isinstance(control, _Choice):
         return control.choices[min(int(value * len(control.choices)), len(control.choices) - 1)]
     low, high = control.low, control.high
+    if control.name in _TAPERED:  # times from 0, detune about 0: a cubic taper
+        return high * (value**3 if low == 0.0 else (2.0 * value - 1.0) ** 3)
     if low > 0.0 and high >= 1000.0 * low:  # cutoff, lfo_rate: even in octaves
         return low * (high / low) ** value
     return low + value * (high - low)
