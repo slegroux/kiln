@@ -438,6 +438,11 @@ def images(
         # A Rhythm is the agents module's: found through sys.modules, so that drawing without
         # one never imports kiln.agents (and a Rhythm can only exist once it has been).
         rhythm_class = getattr(sys.modules.get("kiln.agents.rhythm"), "Rhythm", ())
+        if type(phase).__name__ == "Rhythm" and not isinstance(phase, rhythm_class):
+            raise TypeError(
+                "images(): phase is a Rhythm of another kiln.agents.rhythm module (reloaded?); "
+                "make the Rhythm again"
+            )
         if isinstance(phase, rhythm_class):
             rhythm: Any = phase
             if len(rhythm.pop) != n:

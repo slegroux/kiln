@@ -1,23 +1,25 @@
-"""Sprites: schools wear figures cut from old plates, and beat their tails in time with their sound.
+"""Sprites: a mixed flock wears figures cut from old plates, and beats in time with its sound.
 
 ``kiln.cutout`` cuts the figures off two scanned plates, both in the public domain (see NOTICE):
 the fishes of Louis Renard's *Poissons, ecrevisses et crabes* (Amsterdam, 1719) and the
 medusae of Ernst Haeckel's *Kunstformen der Natur* (plate 16, 1904). Each figure comes back
-as an ``Image`` with the paper transparent and its long axis along +X. Each figure is worn by
-a school of agents, and ``kiln.images`` draws the whole school in one call: each at its
-agent's position, turned to its heading, at its own size and tinted by how crowded it is.
+as an ``Image`` with the paper transparent and its long axis along +X. Every agent of one
+flock wears one of them (its ``wears`` field), fish and medusae together, so they flock with
+and flee from one another; ``kiln.images`` draws the agents that wear a figure in one call,
+each at its position, turned to its heading, at its own size and tinted by how crowded it is.
 The engraver drew the fish facing left, so they are drawn with a negative width, which
 mirrors them to lead with their heads; a medusa's bell leads its tentacles.
 
 The figures move: ``bend="wave"`` sends a wave down the fish from head to tail, and
 ``bend="pulse"`` makes the round medusae breathe. What moves them is a rhythm,
-``agents.Rhythm``, whose rate follows each agent's speed (``beat_rate = BEAT * speed``): a
-swimmer at rest holds its phase and a darting one beats fast, and how far it bends (``amp``)
-is its speed too. The same rhythm is heard: ``agents.Voices`` plays it per sample as the
-loudness and brightness of the voice of the fastest swimmer of each school, so a tail is
-heard to beat when it is seen to.
+``agents.Rhythm``, one for the whole flock, whose rate follows each agent's speed
+(``beat_rate = BEAT * speed``): a swimmer at rest holds its phase and a darting one beats
+fast, and how far it bends (``amp``) is its speed too. A figure's agents are a subset of the
+flock, so each call is given their phases: ``math.tau * beat.phase()[mask]``. The same
+rhythm is heard: ``agents.Voices`` plays it per sample as the loudness and brightness of the
+voices of the ten fastest swimmers, so a tail is heard to beat when it is seen to.
 
-Each agent follows the three rules of Craig Reynolds' boids (1987), with its own school.
+Each agent follows the three rules of Craig Reynolds' boids (1987).
 
 Keys    space pause   h caption   esc quit
 Mouse   move it near the swimmers to scatter them
@@ -37,7 +39,8 @@ import kiln
 from kiln import agents
 
 W, H = 1280, 800
-SCHOOL = 30  # agents in a school, one school to a figure
+N = 300  # swimmers in the flock
+VOICED = 10  # how many are heard at once, the fastest
 IMAGES = Path(__file__).resolve().parent.parent / "docs/assets/images"
 FISH_PLATE = IMAGES / "renard-1719-fish-23.jpg"
 MEDUSA_PLATE = IMAGES / "haeckel-narcomedusae-16.jpg"
@@ -49,7 +52,7 @@ CRUISE = 110.0  # points per second
 MAX_SPEED = 190.0
 BEAT = 0.03  # body cycles a second for each point a second of speed: 3 at cruise
 CROWD = 10  # neighbours at which a swimmer is its brightest
-# A minor pentatonic over two octaves from A2: the notes the schools' voices take, in Hz.
+# A minor pentatonic over two octaves from A2: the notes the voices take, in Hz.
 SCALE = 110.0 * 2.0 ** (np.array([0, 3, 5, 7, 10, 12, 15, 17, 19, 22]) / 12)
 
 
@@ -66,6 +69,7 @@ def voice():
 
 
 class Swimmer(agents.Agent):
+    wears: int = 0  # which figure it wears
     crowd: float = 0.0  # how crowded the swimmer is, 0 to 1, eased
     beat_rate: float = 0.0  # body cycles a second, which the school's Rhythm reads
     pitch: float = 220.0  # its voice's note, Hz
@@ -121,25 +125,21 @@ class Sprites(kiln.App):
         self.figures += [(medusae[i], "pulse", 1, 48.0) for i in (0, 2, 7)]
         self.figures += [(medusae[4], "wave", -1, 56.0)]
         rng = self.rng = np.random.default_rng(1987)
-        self.schools, self.beats, self.voices, self.lengths = [], [], [], []
-        for figure, _, _, length in self.figures:
-            heading = rng.uniform(0, 2 * np.pi, SCHOOL)
-            school = Swimmer.population(
-                SCHOOL,
-                pos=rng.uniform((0, 0), (W, H), (SCHOOL, 2)),
-                vel=np.column_stack([np.cos(heading), np.sin(heading)]) * CRUISE,
-                pitch=rng.choice(SCALE, SCHOOL),
-            )
-            beat = agents.Rhythm(school, rate="beat_rate", rng=rng)  # seen and heard
-            voices = agents.Voices(school, voice=voice, foreground=1, bank=0, crowd=False)
-            voices.bind(amp=beat, cutoff=(beat, 400.0, 3000.0), pitch="pitch", pan="pan")
-            self.schools.append(school)
-            self.beats.append(beat)
-            self.voices.append(voices)
-            # Each swimmer's length, in proportion to its figure's size on the plate, softened.
-            self.lengths.append(
-                length * np.sqrt(figure.width / 600) * rng.uniform(0.8, 1.4, SCHOOL)
-            )
+        wears = rng.integers(0, len(self.figures), N)  # the figure each swimmer wears
+        heading = rng.uniform(0, 2 * np.pi, N)
+        self.pop = Swimmer.population(
+            N,
+            pos=rng.uniform((0, 0), (W, H), (N, 2)),
+            vel=np.column_stack([np.cos(heading), np.sin(heading)]) * CRUISE,
+            wears=wears,
+            pitch=rng.choice(SCALE, N),
+        )
+        self.beat = agents.Rhythm(self.pop, rate="beat_rate", rng=rng)  # seen and heard
+        self.voices = agents.Voices(self.pop, voice=voice, foreground=VOICED, bank=0, crowd=False)
+        self.voices.bind(amp=self.beat, cutoff=(self.beat, 400.0, 3000.0), pitch="pitch", pan="pan")
+        # Each swimmer's length, in proportion to its figure's size on the plate, softened.
+        lengths = np.array([length * math.sqrt(f.width / 600) for f, _, _, length in self.figures])
+        self.length = lengths[wears] * rng.uniform(0.8, 1.4, N)
         self.mouse = (math.nan, math.nan)
         self.paused = False
         self.caption = True
@@ -147,34 +147,39 @@ class Sprites(kiln.App):
     def update(self):
         for dt in kiln.clock.fixed_steps(60):
             if not self.paused:
-                for school in self.schools:
-                    school.sense(SIGHT)
-                    Swimmer.run(school, dt, *self.mouse, rng=self.rng)
-        for school, voices in zip(self.schools, self.voices, strict=True):
-            school.pan[:] = np.clip(2 * school.pos[:, 0] / W - 1, -1, 1) * 0.8  # heard where it is
-            voices.update(salience=np.hypot(*school.vel.T))  # the fastest swimmer sounds
+                self.pop.sense(SIGHT)
+                Swimmer.run(self.pop, dt, *self.mouse, rng=self.rng)
+        pop = self.pop
+        pop.pan[:] = np.clip(2 * pop.pos[:, 0] / W - 1, -1, 1) * 0.8  # heard where it is
+        self.voices.update(salience=np.hypot(*pop.vel.T))  # the fastest swimmers sound
 
     def draw(self):
+        pop = self.pop
+        heading = np.arctan2(pop.vel[:, 1], pop.vel[:, 0])
+        tint = 255 - pop.crowd[:, None] * np.array([0, 50, 110])  # a crowded one warms
+        amp = np.clip(np.hypot(*pop.vel.T) / MAX_SPEED, 0.15, 1.0)  # faster, bigger strokes
+        phase = math.tau * self.beat.phase()  # in cycles: the clock the voices play by
         for i, (figure, bend, side, _) in enumerate(self.figures):
-            school = self.schools[i]
-            heading = np.arctan2(school.vel[:, 1], school.vel[:, 0])
-            tint = 255 - school.crowd[:, None] * np.array([0, 50, 110])  # a crowded one warms
-            amp = np.clip(np.hypot(*school.vel.T) / MAX_SPEED, 0.15, 1.0)  # faster, bigger strokes
+            mine = pop.wears == i  # one call for every swimmer wearing this figure
             kiln.images(
                 figure,
-                school.pos,
-                side * self.lengths[i],
-                heading,
-                tint,
+                pop.pos[mine],
+                side * self.length[mine],
+                heading[mine],
+                tint[mine],
                 bend=bend,
-                phase=self.beats[i],  # the rhythm the voices play: seen as it is heard
-                amp=amp,
+                phase=phase[mine],
+                amp=amp[mine],
             )
         if self.caption:
+            with kiln.style():  # a backing, so the credit reads over a dense flock
+                kiln.blend(kiln.Blend.ALPHA)
+                kiln.fill(*CLAY, 215)
+                kiln.rect(12, H - 62, 760, 56)
             caption(
                 "Sprites",
-                f"{SCHOOL * len(self.figures)} agents in {len(self.figures)} schools of cut-out"
-                " figures, tails beating as heard",
+                f"{N} agents in {len(self.figures)} cut-out figures, one flock, tails beating as"
+                " heard",
                 "Renard, Poissons, 1719, and Haeckel, Kunstformen der Natur, 1904: public domain",
             )
 

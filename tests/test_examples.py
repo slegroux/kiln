@@ -767,8 +767,8 @@ def test_neuroevolution_steps_fast_forwards_pauses_and_draws(pinned_clock, monke
 
 @pytest.mark.gpu
 def test_sprites_draw_and_sound_the_same_rhythm(pinned_clock):
-    """Example 33: each school's tails beat by a Rhythm on the heard clock, the one its
-    Voices plays, and the fastest swimmer of every school is heard."""
+    """Example 33: one flock's tails beat by one Rhythm on the heard clock, the one its Voices
+    plays, and the ten fastest swimmers are heard; fish and medusae flock together."""
     from kiln.sound import offline
 
     module = load_example("33_sprites.py")
@@ -777,18 +777,18 @@ def test_sprites_draw_and_sound_the_same_rhythm(pinned_clock):
 
     def on_frame(_pixels):
         offline.render(1 / 60)
-        clocks.append({beat._clock for beat in app.beats})
-        heard.append([int((v.ids >= 0).sum()) for v in app.voices])
+        clocks.append(app.beat._clock)
+        heard.append(int((app.voices.ids >= 0).sum()))
 
     with offline.rendering():
         pixels = render_frames(app, frames=90, size=(module.W, module.H), on_frame=on_frame)
-        for voices in app.voices:
-            for synth in voices.instruments:
-                synth.note_off()
+        for synth in app.voices.instruments:
+            synth.note_off()
     assert not_blank(pixels)
-    assert clocks[1:] == [{"sound"}] * 89
-    assert heard[-1] == [1] * len(app.figures)
-    assert len(app.figures) == 10 and sum(len(s) for s in app.schools) == 300
+    assert clocks[1:] == ["sound"] * 89
+    assert heard[-1] == module.VOICED
+    assert len(app.pop) == module.N == 300 and len(app.figures) == 10
+    assert len(np.unique(app.pop.wears)) == 10  # every figure is worn, all in one flock
 
 
 @pytest.mark.gpu
