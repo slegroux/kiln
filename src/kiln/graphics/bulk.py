@@ -284,7 +284,7 @@ def lines(p1: ArrayLike, p2: ArrayLike, color: ArrayLike | None = None) -> None:
 
 
 def images(
-    image: Image | Texture,
+    image: object,  # an Image, Texture or Fbo: Fbo can't be imported here (a cycle)
     xy: ArrayLike,
     size: ArrayLike | None = None,
     angle: ArrayLike | None = None,
@@ -295,18 +295,21 @@ def images(
     Identical to ``with transform(): translate(x, y); rotate(a); tint(c);
     image.draw(-w / 2, -h / 2, w, h)`` for each row, in order, under the current
     matrix and blend mode, but built with numpy into one draw segment (and leaving the
-    current ``tint`` as it was). As in that loop,
-    ``rect_mode`` and the texture's ``anchor`` play no part: ``xy`` is always the centre.
+    current ``tint`` as it was). Unlike that loop, ``rect_mode`` and the texture's
+    ``anchor`` play no part: ``xy`` is always the centre (``rects`` honours ``rect_mode``;
+    ``images`` always centres).
 
     Args:
-        image: A loaded ``kiln.Image`` (or an allocated ``kiln.Texture``).
+        image: A loaded ``kiln.Image``, an allocated ``kiln.Texture`` or a ``kiln.Fbo``
+            (its texture).
         xy: Centres, an array of shape (n, 2). Each image turns about its centre.
         size: None for the image's own size. One width, or an array of shape (n,)
-            or (n, 1) with one width per image: the height follows the image's
-            aspect. An array of shape (n, 2) gives (width, height) per image, or
-            ``[[w, h]]`` (shape (1, 2)) one (w, h) for every image. A bare pair
-            raises ValueError, because with two images it could also mean one
-            width each. A negative size mirrors the image, as for ``Image.draw``.
+            or (n, 1) with one width per image (always widths, also when n is 2): the
+            height follows the image's aspect. An array of shape (n, 2) gives
+            (width, height) per image, or ``[[w, h]]`` (shape (1, 2)) one (w, h) for
+            every image; a 1-D array of another length raises ValueError. A negative
+            width mirrors the image left to right, as for ``Image.draw``, and a derived
+            height stays positive (``-w`` is ``(-w, +h)``).
         angle: None for upright, one angle, or an array of shape (n,) or (n, 1),
             in radians, clockwise on screen (y points down), like ``rotate``.
         color: None for the current ``tint``, one colour, or an array of shape
@@ -314,9 +317,16 @@ def images(
 
     Raises:
         ValueError: If an argument has the wrong shape or is None where a value is needed.
+        TypeError: If ``image`` is not an Image, Texture or Fbo.
         RuntimeError: No App is running, or the image was made in a window that has closed.
     """
+    from kiln.graphics.fbo import Fbo  # here: fbo imports the graphics package this one loads
+
     r = _state.renderer
+    if isinstance(image, Fbo):
+        image = image.texture
+    if not isinstance(image, Image | Texture):
+        raise TypeError(f"images() draws a kiln.Image, Texture or Fbo, got {type(image).__name__}")
     if isinstance(image, Image):
         texture = image._texture
         if texture._renderer is not r:  # the first draw in this window
@@ -331,16 +341,32 @@ def images(
     else:
         texture = image
         if texture._renderer is not r:
-            texture._unusable("draw", r)
+            if texture._slot is None and r is not _state.NOT_RUNNING:
+                warnings.warn(
+                    f"images(): the {texture._noun} is not allocated; call "
+                    f"{texture._allocate} first",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+            else:
+                texture._unusable("draw", r)
             return
     xy = _points("xy", xy)
     n = len(xy)
     if size is None:
         wh = np.broadcast_to(np.array([[texture.width, texture.height]], dtype=np.float64), (n, 2))
     else:
+        widths = np.asarray(size, dtype=np.float64)
+        if widths.ndim == 1:  # always one width per image, even for two images
+            if widths.shape[0] != n:
+                raise ValueError(
+                    f"size of shape {widths.shape} must have one width per image (n={n}); "
+                    "pass [[w, h]] (shape (1, 2)) for one (w, h) for every image"
+                )
+            size = widths[:, None]
         wh = _per_shape("size", size, n, allow_pairs=True)
-        if wh.shape[1] == 1:  # a width: the height keeps the image's aspect
-            wh = np.concatenate([wh, wh * (texture.height / texture.width)], axis=1)
+        if wh.shape[1] == 1:  # a width: the height keeps the image's aspect, upright
+            wh = np.concatenate([wh, np.abs(wh) * (texture.height / texture.width)], axis=1)
     if angle is None:
         c, s = 1.0, 0.0
     else:

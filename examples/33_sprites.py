@@ -7,8 +7,9 @@ its edge to transparent in an oval.
 
 Each dragon is an agent that follows the three rules of Craig Reynolds' boids (1987), and
 one call, ``kiln.images``, draws all three hundred: each at its agent's position, turned
-to its heading, sized by its own scale and tinted gold the more crowded it is. The drawing faces
-left, so a negative width mirrors it to face the way the dragon flies.
+to its heading, sized by its own scale and tinted gold the more crowded it is. The drawing
+faces left, so a dragon flying right is mirrored (a negative width) and one flying left is
+turned a half turn: either way it flies right side up.
 
 Keys    space pause   h caption   esc quit
 Mouse   move it near the dragons to scatter them
@@ -106,13 +107,11 @@ class Sprites(kiln.App):
     def draw(self):
         pop = self.pop
         heading = np.arctan2(pop.vel[:, 1], pop.vel[:, 0])
-        tint = 255 - pop.crowd[:, None] * (
-            0,
-            90,
-            190,
-        )  # a crowded dragon is gilded, a lone one white
-        # The drawing faces left: a negative width mirrors it to face along the heading.
-        kiln.images(self.drawing, pop.pos, -self.scale, heading, tint)
+        gild = np.array([0, 90, 190])  # a crowded dragon is gilded, a lone one white
+        tint = 255 - pop.crowd[:, None] * gild
+        left = np.cos(heading) < 0
+        angle = np.where(left, heading + np.pi, heading)
+        kiln.images(self.drawing, pop.pos, np.where(left, self.scale, -self.scale), angle, tint)
         if self.caption:
             caption(
                 "Sprites",

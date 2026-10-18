@@ -314,6 +314,24 @@ def sprites_bulk(n):
     return prepare
 
 
+def sprites_bulk_same(n):
+    """The ``sprites`` workload in one ``kiln.images`` call: 8x8, upright, one tint."""
+
+    def prepare():
+        pts = np.random.default_rng(6).uniform(0, SIZE, (n, 2))
+        state = {}
+
+        def draw():
+            if not state:
+                state["image"] = kiln.Image.from_pixels(soft_dot())
+            kiln.tint(255, 200, 120)
+            kiln.images(state["image"], pts, 8)
+
+        return draw
+
+    return prepare
+
+
 def fbo_pass(n):
     """One Fbo pass: n circles drawn into an Fbo, which is then drawn full-window."""
 
@@ -484,6 +502,7 @@ SCENARIOS = [
     Scenario("500 alternating SDF/mesh segments", segments(500)),
     Scenario("10k same-texture sprites", sprites(10_000, 1), gate=True),
     Scenario("10k sprites, one images() call", sprites_bulk(10_000), gate=True),
+    Scenario("10k sprites, images() as the loop draws", sprites_bulk_same(10_000)),
     Scenario("1k sprites alternating 2 textures", sprites(1_000, 2)),
     Scenario("1 Fbo pass (10k circles in, 1 draw out)", fbo_pass(10_000)),
     Scenario("full-screen material (3-octave loop)", full_screen_material()),

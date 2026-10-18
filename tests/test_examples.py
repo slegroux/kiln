@@ -1140,6 +1140,7 @@ def test_showcase_names_every_public_api():
         "Webcam": "the camera: the video tutorial and examples/32_webcam.py",
         # Motion reads a Video or a Webcam, so it needs the extra as they do; the pool shows it.
         "Motion": "the camera's movement: the ripple-pool tutorial and examples/33_ripple_pool.py",
+        "images": "one image drawn many times: examples/33_sprites.py",
     }
     missing = [name for name in names if name != "run" and name not in used | sound | {*elsewhere}]
     assert missing == []

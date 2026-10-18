@@ -514,7 +514,7 @@ def test_images_of_nothing_draw_nothing():
         lambda im: kiln.images(im, np.zeros(4)),
         lambda im: kiln.images(im, np.zeros((3, 3))),
         lambda im: kiln.images(im, np.zeros((3, 2)), np.ones(2)),
-        lambda im: kiln.images(im, np.zeros((2, 2)), (10, 20)),  # ambiguous pair
+        lambda im: kiln.images(im, np.zeros((3, 2)), (10, 20)),  # a pair is not widths for 3
         lambda im: kiln.images(im, np.zeros((3, 2)), np.ones((3, 3))),
         lambda im: kiln.images(im, np.zeros((3, 2)), 10, np.zeros(2)),
         lambda im: kiln.images(im, np.zeros((3, 2)), 10, None, np.zeros((2, 4))),
@@ -560,3 +560,127 @@ def test_images_accept_a_texture():
     a = render(lambda: kiln.images(holder["t"], xy, 24), setup=setup)
     b = image_sketch(lambda im: kiln.images(im, xy, 24))
     assert np.array_equal(a, b)
+
+
+def test_a_negative_width_mirrors_like_image_draw():
+    xy, w, angle, _ = image_rows(20, 4)
+    h = w * 8 / 12
+    images_same(
+        lambda im: per_row(im, xy, -w, h, angle),
+        lambda im: kiln.images(im, xy, -w, angle),
+    )
+    images_same(
+        lambda im: per_row(im, xy, np.full(20, -30.0), np.full(20, 20.0)),
+        lambda im: kiln.images(im, xy, -30),
+    )
+    images_same(
+        lambda im: per_row(im, xy, -w, h, angle),
+        lambda im: kiln.images(im, xy, np.stack([-w, h], axis=1), angle),
+    )
+
+
+def test_per_image_widths_are_widths_for_two_images_too():
+    xy = np.array([[60.0, 60.0], [140.0, 90.0]])
+    widths = np.array([30.0, 44.0])
+    images_same(
+        lambda im: per_row(im, xy, widths, widths * 8 / 12),
+        lambda im: kiln.images(im, xy, widths),
+    )
+    with pytest.raises(ValueError, match=r"\[\[w, h\]\]"):
+        image_sketch(lambda im: kiln.images(im, np.zeros((3, 2)), np.array([10.0, 20.0])))
+
+
+def test_images_ignore_rect_mode_and_anchor():
+    xy = np.array([[60.0, 60.0], [140.0, 90.0]])
+    plain = image_sketch(lambda im: kiln.images(im, xy, 30))
+
+    def odd(im):
+        kiln.rect_mode(kiln.RectMode.CENTER)
+        im.texture.anchor = (0.5, 0.5)
+        kiln.images(im, xy, 30)
+
+    assert np.array_equal(plain, image_sketch(odd))
+
+
+def test_images_accept_an_fbo():
+    holder = {}
+
+    def setup(app):
+        holder["fbo"] = kiln.Fbo(24, 16)
+
+    def draw():
+        fbo = holder["fbo"]
+        with fbo:
+            kiln.background(0)
+            kiln.fill(255, 0, 0)
+            kiln.rect(0, 0, 12, 16)
+            kiln.fill(0, 255, 0)
+            kiln.rect(12, 0, 12, 4)
+        kiln.images(fbo, [(50.0, 50.0), (120.0, 90.0)], 40, [0.4, -0.7])
+
+    def loop():
+        fbo = holder["fbo"]
+        with fbo:
+            kiln.background(0)
+            kiln.fill(255, 0, 0)
+            kiln.rect(0, 0, 12, 16)
+            kiln.fill(0, 255, 0)
+            kiln.rect(12, 0, 12, 4)
+        for (x, y), a in zip([(50.0, 50.0), (120.0, 90.0)], [0.4, -0.7], strict=True):
+            with kiln.transform():
+                kiln.translate(x, y)
+                kiln.rotate(a)
+                fbo.draw(-20, -13.333333333333334, 40, 26.666666666666668)
+
+    a, b = render(draw, setup=setup), render(loop, setup=setup)
+    assert np.abs(a.astype(int) - b.astype(int)).max() <= 1
+
+
+def test_images_refuse_other_types_and_warn_for_an_unallocated_texture():
+    with pytest.raises(TypeError, match="Image, Texture or Fbo"):
+        render(lambda: kiln.images("fish.png", [(1, 1)]))
+    with pytest.warns(RuntimeWarning, match=r"images\(\): the texture is not allocated"):
+        render(lambda: kiln.images(kiln.Texture(), [(1, 1)]))
+
+
+def test_images_match_the_loop_for_a_float_image():
+    held = {}
+
+    def setup(app):
+        pixels = arrow_pixels().astype(np.float32) / 255
+        held["image"] = kiln.Image.from_pixels(pixels)
+
+    xy, w, angle, color = image_rows(20, 6)
+    h = w * 8 / 12
+    a = render(lambda: per_row(held["image"], xy, w, h, angle, color), setup=setup)
+    b = render(lambda: kiln.images(held["image"], xy, w, angle, color), setup=setup)
+    assert np.abs(a.astype(int) - b.astype(int)).max() <= 1
+
+
+def test_images_match_the_loop_for_a_mipmapped_texture():
+    held = {}
+
+    def setup(app):
+        held["t"] = kiln.Texture()
+        held["t"].mipmaps = True
+        held["t"].upload(arrow_pixels())
+
+    xy, w, angle, _ = image_rows(20, 8)
+    h = w * 8 / 12
+    a = render(lambda: per_row(held["t"], xy, w * 0.3, h * 0.3, angle), setup=setup)
+    b = render(lambda: kiln.images(held["t"], xy, w * 0.3, angle), setup=setup)
+    assert np.abs(a.astype(int) - b.astype(int)).max() <= 1
+
+
+def test_images_match_the_loop_at_pixel_ratio_2():
+    held = {}
+
+    def setup(app):
+        held["image"] = kiln.Image.from_pixels(arrow_pixels())
+
+    xy, w, angle, color = image_rows(15, 2)
+    h = w * 8 / 12
+    a = render(lambda: per_row(held["image"], xy, w, h, angle, color), setup=setup, pixel_ratio=2)
+    b = render(lambda: kiln.images(held["image"], xy, w, angle, color), setup=setup, pixel_ratio=2)
+    assert a.shape[0] == 2 * SIZE[1]
+    assert np.abs(a.astype(int) - b.astype(int)).max() <= 1

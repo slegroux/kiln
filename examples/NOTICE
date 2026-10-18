@@ -18,7 +18,7 @@ openFrameworks examples too (gpuParticleSystemExample, noise1dOctaveExample and
 polylineBlobsExample, same repository), and are covered by the MIT License
 below.
 
-The picture used by 05_image_loader.py, 07_shader.py and 08_vbo.py is
+The picture used by 05_image_loader.py, 07_shader.py, 08_vbo.py and 33_sprites.py is
 docs/assets/images/ming-jar-dragon.jpg: "Jar with dragon", China, Ming dynasty,
 Xuande mark and period (1426-35), porcelain painted with cobalt blue under a
 transparent glaze (Jingdezhen ware). The Metropolitan Museum of Art, Gift of
