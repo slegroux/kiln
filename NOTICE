@@ -43,6 +43,12 @@ Third-party material distributed with Kiln:
   Robert E. Tod, 1937, accession 37.191.1. Open Access, public domain (CC0):
   https://www.metmuseum.org/art/collection/search/39666. Centre-cropped and
   resized from the Met's photograph DP-32251-001.jpg.
+- docs/assets/images/pool-floor.jpg: "Baby blue aqua mosaic swimming pool square seamless
+  tiled floor texture" by Sisters.seamless (Wikimedia Commons, 2020), a photograph of
+  swimming pool tiles, made seamless with GIMP by the author. Released under CC0 1.0
+  (public domain dedication):
+  https://commons.wikimedia.org/wiki/File:Baby_blue_aqua_mosaic_swimming_pool_square_seamless_tiled_floor_texture.jpg
+  Centre-cropped to 8:5 and resized to 1280 x 800. Used by examples/33_ripple_pool.py.
 - docs/assets/logo/: the Kiln wordmark is outlined from Bricolage Grotesque,
   licensed under the SIL Open Font License 1.1.
 

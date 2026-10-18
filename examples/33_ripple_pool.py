@@ -3,8 +3,9 @@
 The surface is the damped 2D wave equation, solved on the GPU: a float texture holds the
 height of the water and its height one step ago, and one draw over the texture moves
 every cell to the next step (the ping-pong of the GPGPU tutorial). The steps run on
-`kiln.clock.fixed_steps`, so the water behaves the same at 30 or 144 fps. The height is
-drawn as light and shade.
+`kiln.clock.fixed_steps`, so the water behaves the same at 30 or 144 fps. The water's
+slope bends the photograph of the pool's floor under it (refraction), and its curvature
+gathers light into bright lines (caustics).
 
 Mouse   click to drop a stone, move to stir the water
 Keys    esc quit
@@ -12,11 +13,14 @@ Keys    esc quit
 Run: uv run python examples/33_ripple_pool.py [--frames N]
 """
 
+from pathlib import Path
+
 import numpy as np
 from _common import run_example
 
 import kiln
 
+FLOOR = Path(__file__).resolve().parent.parent / "docs/assets/images/pool-floor.jpg"
 W, H = 1280, 800  # the window, in points
 GRID_W, GRID_H = 512, 320  # the water's cells: 2.5 points each, the window's shape
 RATE = 240  # simulation steps per second (four per frame at 60 fps)
@@ -25,6 +29,8 @@ DAMPING = 0.002  # the share of a cell's velocity lost each step: ripples last a
 K_MAX = 0.7  # the largest c*dt/dx that is stable, just under 1/sqrt(2) for a 5-point Laplacian
 SPLASH = (1.0, 4.0)  # a click's height and radius, in cells
 STIR = (0.03, 3.0)  # the same for a stroke of the mouse, once per frame
+BEND = 170.0  # refraction: cells of the floor's lookup per unit of slope, per cell
+FOCUS = 30.0  # caustics: brightness per unit of curvature
 
 
 def wave_k(speed: float, rate: float = RATE) -> float:
@@ -56,11 +62,24 @@ vec4 shade(Material m) {
 """
 
 SHADE = """
-uniform sampler2D state;
+uniform sampler2D state;      // the water: height in red
+uniform sampler2D floor_pic;  // the pool's floor, a photograph
+uniform float bend;           // how far the height's slope moves the floor's lookup, in cells
+uniform float focus;          // how bright the water's curvature makes a caustic
+float height(vec2 uv) {
+    return texture(state, uv).r;
+}
 vec4 shade(Material m) {
-    float h = texture(state, m.uv).r;
-    vec3 deep = vec3(0.05, 0.22, 0.38);
-    return vec4(deep + vec3(0.5, 0.6, 0.6) * clamp(h * 2.0, -0.4, 1.0), 1.0);
+    vec2 cell = 1.0 / vec2(textureSize(state, 0));
+    float h = height(m.uv);
+    float l = height(m.uv - vec2(cell.x, 0.0)), r = height(m.uv + vec2(cell.x, 0.0));
+    float u = height(m.uv - vec2(0.0, cell.y)), d = height(m.uv + vec2(0.0, cell.y));
+    vec2 slope = 0.5 * vec2(r - l, d - u);               // per cell: the surface's tilt
+    float curve = l + r + u + d - 4.0 * h;               // negative on a crest: it gathers light
+    vec3 floor_rgb = texture(floor_pic, m.uv - slope * bend * cell).rgb;
+    float light = clamp(-curve * focus, -0.5, 3.0);
+    vec3 lit = floor_rgb * (1.0 + 0.8 * light) + vec3(0.5, 0.8, 0.9) * max(light - 0.25, 0.0);
+    return vec4(lit, 1.0);
 }
 """
 
@@ -112,6 +131,9 @@ class RipplePool(kiln.App):
     def setup(self):
         self.sim = WaveSim()
         self.shader = kiln.Shader(SHADE)
+        self.shader["floor_pic"] = kiln.Image(FLOOR)
+        self.shader["bend"] = BEND
+        self.shader["focus"] = FOCUS
         self.mouse = None  # where the mouse was when last seen
         self.stroke = None  # the poke waiting for the next step
         self.splash = None

@@ -1,5 +1,7 @@
 """The ripple pool example: the wave simulation, the water's look and the camera as its source."""
 
+import time
+
 import numpy as np
 import pytest
 from conftest import load_example
@@ -148,3 +150,55 @@ def test_the_example_runs_headless():
         env={**__import__("os").environ, "KILN_BACKGROUND": "1"},
     )
     assert result.returncode == 0, result.stderr
+
+
+class Floor(kiln.App):
+    """The floor photograph drawn plainly, to compare the flat water with."""
+
+    def setup(self):
+        self.floor = kiln.Image(pool.FLOOR)
+
+    def draw(self):
+        self.floor.draw(0, 0, kiln.window.width, kiln.window.height)
+
+
+def look(events=(), frames=3):
+    with kiln.testing.pinned_clock(60):
+        return render_frames(pool.RipplePool(), frames=frames, size=(pool.W, pool.H), events=events)
+
+
+def test_flat_water_shows_the_floor_unchanged():
+    flat = look().astype(int)
+    floor = render_frames(Floor(), size=(pool.W, pool.H)).astype(int)
+    assert np.abs(flat - floor).max() <= 1
+
+
+def test_a_ripple_displaces_the_floor_and_throws_caustics():
+    flat = look().astype(int)
+    rippled = look([(0, MousePress(x=640, y=400))], frames=40).astype(int)
+    moved = np.abs(rippled - flat).max(axis=2)
+    assert moved.max() > 40  # the tiles' edges are bent
+    assert (rippled - flat).max() > 25  # and some pixels are brighter than the floor
+    # The ring is round: far corners, which it has not reached, are the floor still.
+    assert moved[:60, :60].max() <= 1
+
+
+def test_the_pool_runs_at_60_fps_at_1280_by_800():
+    stamps = []
+
+    class Timed(pool.RipplePool):
+        def update(self):
+            stamps.append(time.perf_counter())
+            super().update()
+
+    clicks = [(f, MousePress(x=200 + 9 * f, y=100 + 5 * f)) for f in range(0, 140, 20)]
+    with kiln.testing.pinned_clock(60):  # four simulation steps a frame, as at 60 fps
+        render_frames(Timed(), frames=140, size=(pool.W, pool.H), fps=0, events=clicks)
+    done = time.perf_counter()  # the last frame's pixels have been read: the GPU has caught up
+    frame = np.diff(stamps[20:]) * 1000  # milliseconds, after the first frames
+    mean = (done - stamps[20]) * 1000 / (len(stamps) - 20)
+    print(
+        f"median {np.median(frame):.2f} ms, 95th {np.percentile(frame, 95):.2f} ms, mean {mean:.2f}"
+    )
+    assert np.median(frame) < 16.7
+    assert mean < 16.7  # the GPU's work counts as well as the CPU's
