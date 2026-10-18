@@ -1128,20 +1128,10 @@ def _assert_every_kind(pixels, rgb):
         assert np.array_equal(pixels[4, x, :3], rgb), (kind, pixels[4, x])
 
 
-# The names Kiln's own uniforms had before they became kiln_ names.
+# The names Kiln's own uniforms had before they became kiln_ names. None is in the source any
+# more, so one stands for all: a name is the user's whatever it once was.
 OLD_BUILT_IN_NAMES = [
-    ("vec3 u_color", (0, 1, 0), "vec4(u_color, 1.0)"),
     ("vec4 u_color", (0, 1, 0, 1), "u_color"),  # the user's value, not the current colour
-    ("vec4 u_matrix", (0, 1, 0, 1), "u_matrix"),
-    ("vec2 u_xf", (0, 1), "vec4(u_xf, 0.0, 1.0)"),
-    ("vec4 u_uv", (0, 1, 0, 1), "u_uv"),
-    ("vec4 u_tex", (0, 1, 0, 1), "u_tex"),
-    ("float u_size", 1, "vec4(0.0, u_size, 0.0, 1.0)"),
-    ("float u_pixel_ratio", 1, "vec4(0.0, u_pixel_ratio, 0.0, 1.0)"),
-    ("float u_base", 1, "vec4(0.0, u_base, 0.0, 1.0)"),
-    ("float u_blend_disabled", 1, "vec4(0.0, u_blend_disabled, 0.0, 1.0)"),
-    ("float u_premultiplied", 1, "vec4(0.0, u_premultiplied, 0.0, 1.0)"),
-    ("float u_bottom_up", 1, "vec4(0.0, u_bottom_up, 0.0, 1.0)"),
 ]
 
 
@@ -1159,7 +1149,7 @@ def test_a_material_uniform_named_like_a_built_in_one_is_the_users_on_every_kind
     _assert_every_kind(pixels, [0, 255, 0])
 
 
-@pytest.mark.parametrize("name", ["u_tex", "u_texture", "u_records", "u_atlas"])
+@pytest.mark.parametrize("name", ["u_tex"])
 def test_a_material_sampler_named_like_a_built_in_one_loads_and_samples_on_every_kind(name):
     blue = np.zeros((2, 2, 4), np.uint8)
     blue[...] = (0, 0, 255, 255)

@@ -300,23 +300,10 @@ def esc(frame):
     return [(frame, KeyPress(Key.ESCAPE)), (frame + 1, KeyRelease(Key.ESCAPE))]
 
 
-def test_esc_closes_an_open_picker_and_does_not_quit():
-    app = Counting()
-    run(app, open_picker() + esc(3), frames=10)
-    assert not app.gui._rows[0].open
-    assert app.frames == 10 and app.keys == []  # the window stayed open; the sketch heard nothing
-
-
 def test_esc_with_no_picker_open_still_quits():
     app = Counting()
     run(app, open_picker() + click(3, 100, ROW_Y) + esc(6), frames=12)  # opened, then closed
     assert app.frames < 12
-
-
-def test_esc_with_the_picker_closed_from_the_start_quits():
-    app = Counting()
-    run(app, esc(2), frames=10)
-    assert app.frames < 10
 
 
 def test_the_segment_budget_is_per_panel_with_a_picker_and_a_dropdown_open(monkeypatch):

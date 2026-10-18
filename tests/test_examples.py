@@ -886,10 +886,9 @@ def test_showcase_hover_every_panel():
     pixels = render_frames(app, frames=count + 2, size=(module.W, module.H), events=events)
     assert not_blank(pixels)
     assert app.hover == count - 1
-    # The grid is derived from the panel count and holds every panel but the last, which is
-    # the wide sound panel under it.
+    # The grid holds every panel but the last, which is the wide sound panel under it (that the
+    # grid has no empty cell is test_showcase_coverage's).
     grid = count - 1
-    assert module.COLS * module.ROWS >= grid > (module.ROWS - 1) * module.COLS
     x, y = module.origin(grid - 1)
     assert x + module.PW <= module.W and y + module.PH <= module.H - module.FOOTER
     x, y = module.origin(module.SOUND)
