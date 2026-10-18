@@ -71,7 +71,9 @@ class Sprites(kiln.App):
         kiln.window.title = "Sprites"
         kiln.clock.target_fps = 60
         kiln.window.background = CLAY
-        self.figures = kiln.cutout(PLATE)  # the plate's figures, each turned along +X
+        # The plate's figures, each turned along +X; the last is the pair of vessels sitting on a
+        # stain of the scan, a paper-coloured patch, so it is left out.
+        self.figures = kiln.cutout(PLATE)[:-1]
         rng = self.rng = np.random.default_rng(1987)
         heading = rng.uniform(0, 2 * np.pi, N)
         self.pop = Swimmer.population(
@@ -80,7 +82,10 @@ class Sprites(kiln.App):
             vel=np.column_stack([np.cos(heading), np.sin(heading)]) * CRUISE,
         )
         self.wears = rng.integers(0, len(self.figures), N)  # the figure each swimmer wears
-        self.width = rng.uniform(35, 80, N)  # each swimmer's own length, along its figure's +X
+        # Each swimmer's length, in proportion to its figure's size on the plate (softened, so
+        # the round medusae are not dwarfed by the colony).
+        extent = np.array([f.width for f in self.figures])[self.wears]
+        self.width = 52 * np.sqrt(extent / 300) * rng.uniform(0.8, 1.4, N)
         self.mouse = (math.nan, math.nan)
         self.paused = False
         self.caption = True

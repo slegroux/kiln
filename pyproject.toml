@@ -86,7 +86,7 @@ packages = ["src/kiln"]
 
 [tool.hatch.build.targets.sdist]
 # The docs' rendered output, videos and site assets stay in the repository; the sdist keeps
-# their sources and the one picture the examples load (docs/assets/images).
+# their sources and the pictures the examples load (docs/assets/images).
 exclude = [
     "docs/_freeze",
     "docs/_site",

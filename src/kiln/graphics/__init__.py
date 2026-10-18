@@ -14,6 +14,7 @@ import numpy as np
 from kiln import _state
 from kiln.color import ColorLike, to_rgba255
 from kiln.graphics import matrix as _m
+from kiln.graphics._cutout import cutout
 from kiln.graphics._shape import (
     bezier,
     bezier_vertex,
@@ -35,7 +36,6 @@ from kiln.graphics._style import (
     Winding,
 )
 from kiln.graphics.bulk import circles, ellipses, images, lines, rects
-from kiln.graphics.cutout import cutout
 from kiln.graphics.renderer import (
     _INV255,
     KIND_CIRCLE,

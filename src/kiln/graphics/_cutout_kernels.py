@@ -68,20 +68,26 @@ def grow(mask: np.ndarray, radius: int) -> np.ndarray:
 
 
 @njit(cache=True)
-def fill_holes(mask: np.ndarray) -> np.ndarray:
-    """Returns the mask with every region of False that does not reach its edge set True."""
+def fill_holes(mask: np.ndarray, largest: int) -> np.ndarray:
+    """Returns the mask with its holes of at most ``largest`` pixels set True.
+
+    A hole is a region of False that does not reach the mask's edge.
+    """
     outside, count = label(~mask, False)
     h, w = mask.shape
-    touches = np.zeros(count + 1, np.bool_)
-    for x in range(w):
-        touches[outside[0, x]] = True
-        touches[outside[h - 1, x]] = True
+    size = np.zeros(count + 1, np.int64)
     for y in range(h):
-        touches[outside[y, 0]] = True
-        touches[outside[y, w - 1]] = True
+        for x in range(w):
+            size[outside[y, x]] += 1
+    for x in range(w):
+        size[outside[0, x]] = largest + 1
+        size[outside[h - 1, x]] = largest + 1
+    for y in range(h):
+        size[outside[y, 0]] = largest + 1
+        size[outside[y, w - 1]] = largest + 1
     out = mask.copy()
     for y in range(h):
         for x in range(w):
-            if outside[y, x] and not touches[outside[y, x]]:
+            if outside[y, x] and size[outside[y, x]] <= largest:
                 out[y, x] = True
     return out

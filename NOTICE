@@ -49,6 +49,10 @@ Third-party material distributed with Kiln:
   (public domain dedication):
   https://commons.wikimedia.org/wiki/File:Baby_blue_aqua_mosaic_swimming_pool_square_seamless_tiled_floor_texture.jpg
   Centre-cropped to 8:5 and resized to 1280 x 800. Used by examples/33_ripple_pool.py.
+- docs/assets/images/haeckel-siphonophorae-59.jpg: Ernst Haeckel, "Siphonophorae",
+  plate 59 of Kunstformen der Natur (1899-1904), in the public domain (Wikimedia
+  Commons, "Public domain"): https://commons.wikimedia.org/wiki/File:Haeckel_Siphonophorae_59.jpg.
+  Resized to 1100 pixels wide.
 - docs/assets/logo/: the Kiln wordmark is outlined from Bricolage Grotesque,
   licensed under the SIL Open Font License 1.1.
 
