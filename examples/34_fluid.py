@@ -41,9 +41,9 @@ MAX_SPEED = 140.0
 MARGIN = 120.0  # how far from the glass a fish starts to turn back
 HOME = 0.15  # how hard the school is drawn back toward the middle of the tank
 WATER = dict(speed=10.0, cap=30.0, wall=240.0)  # the background current
-PAINT_LIFE = 5.5  # seconds for the paint to fade to 1/e
-PAINT = 5.0  # how much paint a fish leaves per second
-PAINT_SCALE = 0.6  # an amount of paint that shows at 63% of full light
+GLAZE_LIFE = 5.5  # seconds for the paint to fade to 1/e
+GLAZE = 5.0  # how much paint a fish leaves per second
+GLAZE_SCALE = 0.6  # an amount of paint that shows at 63% of full light
 SWIRL_SCALE = 5.0  # a swirl of this many radians a second shows at 63% of full light
 BEAT = 1.0 / 28.0  # tail beats a second for each point a second of speed: 3 Hz at cruise
 DEPTH = 0.5  # how far a beat swings the tail and the voice
@@ -101,7 +101,7 @@ class FluidTank(kiln.App):
         self.water = agents.Fluid((128, 80), (W, H), edge="closed")
         self.water.current(**WATER)
         self.paint = agents.Field(
-            (256, 160), (W, H), channels=3, decay=1 / PAINT_LIFE, edge="closed"
+            (256, 160), (W, H), channels=3, decay=1 / GLAZE_LIFE, edge="closed"
         )
         self.swirl = agents.Field((128, 80), (W, H), channels=3, edge="closed")
         nx, ny = self.swirl.shape  # the cells' centres, to read the water's swirl at
@@ -126,17 +126,20 @@ class FluidTank(kiln.App):
         self.paused = False
         self.caption = True
 
+    def step(self, dt):
+        """One simulation step: the school swims, drags the water, and the paint rides it."""
+        fish, water = self.fish, self.water
+        fish.sense(SIGHT)
+        Fish.run(fish, dt, water, rng=self.rng)
+        water.drag(fish.pos, fish.vel, dt)  # the school drags the water along
+        water.step(dt)  # carried, spread, curled and kept from piling up
+        self.paint.deposit(fish.pos, self.colours * (GLAZE * dt))
+        self.paint.step(dt, flow=water)  # the paint rides the eddies, and fades
+
     def update(self):
         for dt in kiln.clock.fixed_steps(60):
-            if self.paused:
-                continue
-            fish, water = self.fish, self.water
-            fish.sense(SIGHT)
-            Fish.run(fish, dt, water, rng=self.rng)
-            water.drag(fish.pos, fish.vel, dt)  # the school drags the water along
-            water.step(dt)  # carried, spread, curled and kept from piling up
-            self.paint.deposit(fish.pos, self.colours * (PAINT * dt))
-            self.paint.step(dt, flow=water)  # the paint rides the eddies, and fades
+            if not self.paused:
+                self.step(dt)
         fish = self.fish
         fish.pan[:] = np.clip(2 * fish.pos[:, 0] / W - 1, -1, 1) * 0.8  # heard where it is
         curl = self.water.curl(self.centres).reshape(self.swirl.shape)
@@ -148,7 +151,7 @@ class FluidTank(kiln.App):
     def draw(self):
         with kiln.style(tint=(255, 255, 255, 120)):
             self.swirl.draw(scale=SWIRL_SCALE)  # the water's swirl, as faint light
-        self.paint.draw(scale=PAINT_SCALE)  # the paint, as light, added to the ground
+        self.paint.draw(scale=GLAZE_SCALE)  # the paint, as light, added to the ground
         fish = self.fish
         heading = fish.vel / np.maximum(np.linalg.norm(fish.vel, axis=1), 1e-9)[:, None]
         side = np.column_stack([-heading[:, 1], heading[:, 0]])

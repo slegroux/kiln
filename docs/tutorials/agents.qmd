@@ -840,10 +840,10 @@ swirl = agents.Field((128, 80), (W, H), channels=3, edge="closed")  # the water'
 
 for dt in kiln.clock.fixed_steps(60):
     fish.sense(SIGHT)
-    Fish.run(fish, dt, water, rng=rng)  # the class is the school above, unchanged
+    Fish.run(fish, dt, water, rng=rng)  # the school above, plus a tail beat (below)
     water.drag(fish.pos, fish.vel, dt)  # the school drags the water along
     water.step(dt)                      # carried, spread, curled and kept from piling up
-    paint.deposit(fish.pos, colours * (PAINT * dt))
+    paint.deposit(fish.pos, colours * (GLAZE * dt))
     paint.step(dt, flow=water)          # the paint rides the eddies, and fades
 
 curl = water.curl(centres).reshape(swirl.shape)  # centres: the swirl Field's cell centres
@@ -858,16 +858,16 @@ it turns from +x toward +y. It is what to bend light by, or to colour, as here, 
 works out the curl of the whole grid at each call, so ask for all the positions at once.
 
 Three numbers shape the water. `viscosity` is real diffusion, in world units squared a
-second (by default three quarters of a cell's area), so small whirls fray into larger ones.
+second (by default three quarters of a cell's area), so the smallest whirls smooth out rather than fraying into the grid.
 `wake_decay` is a friction on the whole flow, a fraction a second, which drains a uniform
-drift that a net push would otherwise leave on a closed or wrapping tank forever.
+drift that a net push would otherwise leave on a wrapping tank forever.
 `vorticity` puts back the swirl that advection smooths out (vorticity confinement), which
 keeps eddies tight, but it adds energy: with `viscosity=0` and `wake_decay=0` a vortex
 grows without bound, and the defaults keep it fading. With `edge="wrap"` the tank is a
 torus; with `edge="closed"`, as here, its walls let nothing through and the water slips
 along them. The first step compiles the kernels (a second or two, a fraction of that when
-cached), and from about 80 x 80 cells the solver and a wrapping current use all cores, one
-launch at a time: Kiln's parallel kernels take turns, so only your own `numba.njit(parallel=True)`
+cached), and on larger grids the solver (from about 80 x 80 cells) and a wrapping current (from
+about 49 x 49) use all cores, one launch at a time: Kiln's parallel kernels take turns, so only your own `numba.njit(parallel=True)`
 code on another thread can clash with them on macOS. The [ripple pool](ripple-pool.qmd) is a
 different water, a height field on the GPU; this one is a velocity that agents read.
 
@@ -887,7 +887,16 @@ voices.update(salience=np.abs(water.curl(fish.pos)))  # once a frame
 
 ```{python}
 fluid = example("34_fluid.py")
-record_visual(fluid.FluidTank(), frames=420, size=(fluid.W, fluid.H), width=560, crf=30)
+
+
+class Warm(fluid.FluidTank):
+    def setup(self):
+        super().setup()
+        for _ in range(240):  # four seconds of school and water, before the clip begins
+            self.step(1 / 60)
+
+
+record_visual(Warm(), frames=420, size=(fluid.W, fluid.H), width=560, crf=30)
 ```
 
 The whole sketch is `examples/34_fluid.py`: run it with `uv run python examples/34_fluid.py`.
