@@ -835,7 +835,11 @@ def test_textures_dropped_without_release_are_reused_once_collected():
 
 
 @pytest.mark.gpu
-def test_a_persistent_texture_updated_every_frame_builds_one_pipeline():
+def test_a_persistent_texture_updated_every_frame_settles_on_its_rotation():
+    # Uploaded every frame, it rotates through 1 + _SPARES images, each with its own
+    # pipeline from one shader source; once they exist, nothing more is built.
+    from kiln.graphics.texture import _SPARES
+
     counts = []
 
     def setup(app):
@@ -845,11 +849,11 @@ def test_a_persistent_texture_updated_every_frame_builds_one_pipeline():
         value = kiln.clock.frame % 256
         app.texture.upload(solid((value, 0, 0, 255), (16, 16)))
         app.texture.draw(0, 0)
-        if kiln.clock.frame in (1, 199):
+        if kiln.clock.frame in (5, 199):
             counts.append(_gpu_counts())
 
     pixels, _ = render(draw, setup, frames=200)
-    assert counts[0] == counts[1] and counts[0][1:4] == (1, 1, 1)
+    assert counts[0] == counts[1] and counts[0][1:4] == (1 + _SPARES, 1, 1 + _SPARES)
     assert pixels[1, 1, 0] == 199
 
 
