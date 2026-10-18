@@ -686,6 +686,7 @@ def test_currents_carry_the_motes_the_school_and_their_glaze(pinned_clock):
 
 @pytest.mark.gpu
 @pytest.mark.gpu_heavy
+@pytest.mark.slow
 def test_fluid_wakes_curl_into_eddies_that_carry_paint_and_sound(pinned_clock):
     module = load_example("34_fluid.py")
     app = module.FluidTank()
@@ -695,7 +696,7 @@ def test_fluid_wakes_curl_into_eddies_that_carry_paint_and_sound(pinned_clock):
     assert (app.fish.pos >= 0).all() and (app.fish.pos <= (module.W, module.H)).all()
     # The fish beat their tails at a rate that follows their speed, and the voices play that.
     np.testing.assert_allclose(
-        app.fish.beat_rate, module.BEAT * np.linalg.norm(app.fish.vel, axis=1), rtol=0.5
+        app.fish.beat_rate, module.BEAT * np.linalg.norm(app.fish.vel, axis=1), rtol=1e-9
     )
     assert (app.voices.ids >= 0).sum() == module.VOICED
 

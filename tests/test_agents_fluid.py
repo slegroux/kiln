@@ -726,6 +726,7 @@ def test_wrap_a_debug_step_steps_a_large_fluid_without_deadlock(tmp_path):
 
 @pytest.mark.gpu
 @pytest.mark.perf
+@pytest.mark.slow
 def test_draw_dye_and_curl_every_frame_within_a_frame():
     """A closed Fluid with 200 agents dragging it, its dye (a colour Field it carries) and
     its curl (a colour Field filled from ``curl``) both drawn every frame, at 60 fps: the

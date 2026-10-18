@@ -41,7 +41,7 @@ MAX_SPEED = 140.0
 MARGIN = 120.0  # how far from the glass a fish starts to turn back
 HOME = 0.15  # how hard the school is drawn back toward the middle of the tank
 WATER = dict(speed=10.0, cap=30.0, wall=240.0)  # the background current
-PAINT_LIFE = 12.0  # seconds for the paint to fade to 1/e
+PAINT_LIFE = 5.5  # seconds for the paint to fade to 1/e
 PAINT = 5.0  # how much paint a fish leaves per second
 PAINT_SCALE = 0.6  # an amount of paint that shows at 63% of full light
 SWIRL_SCALE = 5.0  # a swirl of this many radians a second shows at 63% of full light
@@ -88,7 +88,8 @@ class Fish(agents.Agent):
         dx, dy = agents.drift(self, water)  # and the water carries it
         self.pos[0] = min(max(self.pos[0] + (self.vel[0] + dx) * dt, 0.0), W)
         self.pos[1] = min(max(self.pos[1] + (self.vel[1] + dy) * dt, 0.0), H)
-        self.beat_rate = BEAT * speed  # a faster fish beats its tail faster
+        # A faster fish beats its tail faster: the speed it has now, after the easing.
+        self.beat_rate = BEAT * math.sqrt(self.vel[0] * self.vel[0] + self.vel[1] * self.vel[1])
 
 
 class FluidTank(kiln.App):
