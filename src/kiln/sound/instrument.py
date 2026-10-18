@@ -671,8 +671,8 @@ class Synth(Instrument):
             and OB-Xa's modes). Changing it clears the filter's memory.
         highpass: A one-pole (6 dB per octave) high-pass before the filter, cutoff in
             Hz, 20 to 20000, or None (default: off, and it costs nothing), as the
-            Juno-60's HPF thins the bass out. 0 also turns it off. Applies at the next
-            buffer, without gliding.
+            Juno-60's HPF thins the bass out. 0 also turns it off. Its cutoff glides
+            like ``cutoff``; turning it on or off crossfades over 5 ms.
         cutoff: Filter cutoff, Hz, 20 to 20000 (default 2000).
         resonance: Emphasis at the cutoff, 0 to 1 (default 0). The ladder and
             "lp24" whistle on their own (self-oscillate) above about 0.95: at resonance 1,

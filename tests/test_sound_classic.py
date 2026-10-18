@@ -1443,6 +1443,24 @@ def test_highpass_none_and_amp_source_amp_leave_the_sound_bit_exact():
     assert np.abs(actual - expected).max() <= GOLDEN_TOLERANCE
 
 
+def test_highpass_toggled_and_swept_on_a_held_note_never_clicks(bare):
+    # On and off crossfade over GLIDE_S and the cutoff glides: no jump (it was
+    # x - lp to x in one sample) and no zipper at the buffer edges.
+    bare.note_on(55.0)
+    render(0.2)
+    steady = render(0.2)[:, 0].astype(np.float64)
+    parts = [steady]
+    for hp in (500.0, None, 500.0, 2000.0, 100.0, 1000.0, None, 300.0):
+        bare.highpass = hp
+        parts.append(render(0.05)[:, 0].astype(np.float64))
+    x = np.concatenate(parts)
+    step = float(np.abs(np.diff(steady)).max())
+    worst = float(np.abs(np.diff(x)).max())
+    print(f"\n  largest step {worst / step:.3f} x the steady one")
+    assert np.isfinite(x).all()
+    assert worst <= 2.0 * step
+
+
 def test_filter_controls_read_back_and_validate():
     s = kiln.Synth()
     assert s.highpass is None and s.amp_source == "amp"
