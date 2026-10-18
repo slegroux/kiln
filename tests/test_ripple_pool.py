@@ -7,13 +7,20 @@ import pytest
 from conftest import load_example
 
 import kiln
+from kiln import video as video_module
 from kiln.testing import MouseMove, MousePress, render_frames
 
 pool = load_example("33_ripple_pool.py")
 
-pytestmark = pytest.mark.gpu
+gpu = pytest.mark.gpu  # tests that open a window; CI runners have no GL
 
 CENTRE = (256.0, 160.0)
+
+
+@pytest.fixture(autouse=True)
+def no_real_camera(monkeypatch):
+    """The pool looks for a camera when it starts: these tests never open the real one."""
+    monkeypatch.setattr(video_module, "_camera_names", lambda: [])
 
 
 class Probe(kiln.App):
@@ -68,6 +75,7 @@ def test_wave_speed_is_clamped_for_stability():
     assert pool.wave_k(1e9, 1.0) == pool.K_MAX
 
 
+@gpu
 def test_a_wave_faster_than_the_limit_stays_stable():
     def script(app):
         app.sim = pool.WaveSim(speed=1e9)  # asked for far too fast
@@ -81,6 +89,7 @@ def test_a_wave_faster_than_the_limit_stays_stable():
     assert np.isfinite(app.seen).all() and np.abs(app.seen).max() < 1.0
 
 
+@gpu
 def test_a_click_makes_a_ring_that_grows_at_the_wave_speed():
     def script(app):
         splash(app.sim)
@@ -95,6 +104,7 @@ def test_a_click_makes_a_ring_that_grows_at_the_wave_speed():
     assert speed == pytest.approx(pool.SPEED, rel=0.05)
 
 
+@gpu
 def test_energy_falls_monotonically_with_damping():
     def script(app):
         splash(app.sim)
@@ -109,6 +119,7 @@ def test_energy_falls_monotonically_with_damping():
     assert e[-1] < 0.4 * e[0]  # it really decays: about exp(-damping * steps) = 0.3
 
 
+@gpu
 def test_without_damping_the_energy_is_kept():
     def script(app):
         app.sim.damping = 0.0
@@ -121,6 +132,7 @@ def test_without_damping_the_energy_is_kept():
     assert e.max() / e.min() < 1.001
 
 
+@gpu
 def test_the_same_clicks_give_identical_pixels(pinned_clock):
     def go():
         app = pool.RipplePool()
@@ -136,20 +148,34 @@ def test_the_same_clicks_give_identical_pixels(pinned_clock):
     assert (first == second).all()
 
 
-def test_the_example_runs_headless():
+NO_CAMERA = """
+import os, runpy, sys
+from kiln import video
+video._camera_names = lambda: []  # the system lists no camera
+sys.path.insert(0, os.path.dirname(sys.argv[1]))  # as running the file does
+sys.argv = [sys.argv[1], "--frames", "120"]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
+
+@gpu
+def test_the_example_runs_headless_without_a_camera():
+    import os
     import subprocess
     import sys
 
     from conftest import EXAMPLES
 
+    example = str(EXAMPLES / "33_ripple_pool.py")
     result = subprocess.run(
-        [sys.executable, str(EXAMPLES / "33_ripple_pool.py"), "--frames", "120"],
+        [sys.executable, "-c", NO_CAMERA, example],
         capture_output=True,
         text=True,
         timeout=120,
-        env={**__import__("os").environ, "KILN_BACKGROUND": "1"},
+        env={**os.environ, "KILN_BACKGROUND": "1"},
     )
     assert result.returncode == 0, result.stderr
+    assert "the mouse stirs the water" in result.stderr
 
 
 class Floor(kiln.App):
@@ -167,12 +193,14 @@ def look(events=(), frames=3):
         return render_frames(pool.RipplePool(), frames=frames, size=(pool.W, pool.H), events=events)
 
 
+@gpu
 def test_flat_water_shows_the_floor_unchanged():
     flat = look().astype(int)
     floor = render_frames(Floor(), size=(pool.W, pool.H)).astype(int)
     assert np.abs(flat - floor).max() <= 1
 
 
+@gpu
 def test_a_ripple_displaces_the_floor_and_throws_caustics():
     flat = look().astype(int)
     rippled = look([(0, MousePress(x=640, y=400))], frames=40).astype(int)
@@ -183,6 +211,7 @@ def test_a_ripple_displaces_the_floor_and_throws_caustics():
     assert moved[:60, :60].max() <= 1
 
 
+@gpu
 def test_the_pool_runs_at_60_fps_at_1280_by_800():
     stamps = []
 
@@ -202,3 +231,232 @@ def test_the_pool_runs_at_60_fps_at_1280_by_800():
     )
     assert np.median(frame) < 16.7
     assert mean < 16.7  # the GPU's work counts as well as the CPU's
+
+
+# --- the camera as the source -------------------------------------------------------------
+
+CAM = (640, 360)  # the fake camera's picture
+
+
+class FakeCamera:
+    """A camera that sees a bright blob on a grey wall: what ``kiln.Webcam`` offers the pool.
+
+    ``path(t)`` gives the blob's centre in the camera's picture as fractions of its size at
+    time t, or None for no blob. ``lamp(t)`` adds to the whole picture's brightness. A
+    picture arrives every other clock frame (30 a second at a pinned 60 fps), with a little
+    sensor noise, as a real camera has.
+    """
+
+    def __init__(self, path=lambda t: None, lamp=lambda t: 0):
+        self.path, self.lamp = path, lamp
+        self.rng = np.random.default_rng(3)
+        self.yy, self.xx = np.mgrid[0 : CAM[1], 0 : CAM[0]]
+        self.frame = -1
+        self.rgba = np.zeros((CAM[1], CAM[0], 4), np.uint8)
+
+    def _picture(self, t):
+        grey = np.full((CAM[1], CAM[0]), 90.0) + self.lamp(t)
+        at = self.path(t)
+        if at is not None:
+            x, y = at[0] * CAM[0], at[1] * CAM[1]
+            grey[(self.xx - x) ** 2 + (self.yy - y) ** 2 < 28**2] = 220.0
+        grey += self.rng.integers(-2, 3, grey.shape)
+        rgba = np.repeat(np.clip(grey, 0, 255).astype(np.uint8)[..., None], 4, axis=2)
+        rgba[..., 3] = 255
+        rgba.flags.writeable = False
+        return rgba
+
+    def _sync(self):
+        n = kiln._state.frame_num
+        if n != self.frame and n % 2 == 0:
+            self.rgba = self._picture(n / 60)
+            self.fresh = n
+        self.frame = n
+
+    @property
+    def new_frame(self):
+        self._sync()
+        return getattr(self, "fresh", -1) == self.frame
+
+    @property
+    def pixels(self):
+        self._sync()
+        return self.rgba
+
+
+class Watcher(pool.RipplePool):
+    """The pool, keeping the force it was given and the water's slope each frame."""
+
+    def __init__(self, camera):
+        super().__init__(camera)
+        self.forces, self.slopes = [], []
+
+    def update(self):
+        super().update()
+        self.forces.append(np.abs(self.motion.mask).max())
+
+    def draw(self):
+        super().draw()
+        h = self.sim.read()[..., 0]
+        gy, gx = np.gradient(h)
+        self.slopes.append(np.hypot(gx, gy))
+
+
+def watch(camera, seconds, size=(640, 400)):
+    app = Watcher(camera)
+    with kiln.testing.pinned_clock(60):
+        render_frames(app, frames=round(seconds * 60), size=size)
+    return app
+
+
+def sweep(t):  # across the picture, left to right, in one second, a third of the way up
+    return (0.15 + 0.7 * min(t, 1.0), 0.75)
+
+
+@gpu
+def test_camera_motion_leaves_a_wake_along_its_path_and_nowhere_else():
+    app = watch(FakeCamera(sweep), 1.0)
+    slope = app.slopes[-1]  # the pool's slope as the blob arrives at the end of its path
+    rows = slice(210, 270)  # 30 cells either side of the path (y = 0.75 of 320 cells)
+    near, far = slope[rows].mean(), slope[:60].mean()  # the top of the pool is 180 cells away
+    assert near > 1e-3
+    assert far < near / 20
+
+
+@gpu
+def test_camera_picture_is_mirrored_like_a_selfie():
+    app = watch(FakeCamera(sweep), 0.5)  # the blob is in the left half of the camera's picture
+    slope = app.slopes[-1][210:270].sum(axis=0)
+    cells = np.arange(len(slope))
+    assert (slope * cells).sum() / slope.sum() > 256  # and the ripples in the right half
+
+
+@gpu
+def test_camera_a_still_blob_makes_no_new_waves_after_half_a_second():
+    energies = []
+    app = Watcher(FakeCamera(sweep))  # moves for a second (60 frames), then stands still
+    with kiln.testing.pinned_clock(60):
+        render_frames(
+            app,
+            frames=240,
+            size=(640, 400),
+            on_frame=lambda _: energies.append(energy(app.sim.read(), app.sim.k)),
+        )
+    forces = np.array(app.forces)
+    assert forces[60:90].max() > 0  # it moved the water while it moved
+    assert forces[90 + 3 :].max() == 0.0  # and 0.5 s after it stopped, the force is gone
+    after = np.array(energies[90 + 3 :])  # no new waves: the water's energy only falls
+    assert (np.diff(after) <= 1e-6 * after[:-1]).all()
+    assert after[-1] < after[0]
+
+
+@gpu
+def test_camera_a_brightness_jump_is_ignored():
+    def lamp(t):  # the lamp goes on at 0.5 s and stays on
+        return 70.0 if t >= 0.5 else 0.0
+
+    app = watch(FakeCamera(lamp=lamp), 1.5)
+    assert max(app.forces) == 0.0
+    assert app.slopes[-1].max() == 0.0  # the water never moved
+
+
+@gpu
+def test_camera_without_one_the_mouse_stirs_the_water(capsys):
+    app = pool.RipplePool()  # no_real_camera: the system lists none
+    tallest = []
+    with kiln.testing.pinned_clock(60):
+        render_frames(
+            app,
+            frames=30,
+            size=(640, 400),
+            events=[(1, MouseMove(100, 100)), (2, MousePress(x=300, y=200))],
+            on_frame=lambda _: tallest.append(np.abs(app.sim.read()[..., 0]).max()),
+        )
+    assert app.camera is None
+    said = capsys.readouterr().err
+    assert said.count("the mouse stirs the water") == 1  # once, not every frame
+    assert tallest[0] == 0 and tallest[-1] > 0.01  # the click made waves
+
+
+@gpu
+def test_camera_without_the_video_extra_the_mouse_stirs_the_water(monkeypatch, capsys):
+    def missing():
+        raise ImportError('the "video" extra is not installed')
+
+    monkeypatch.setattr(video_module, "_camera_names", missing)  # as _av() would
+    app = pool.RipplePool()
+    render_frames(app, frames=3, size=(640, 400))
+    assert app.camera is None
+    assert "video" in capsys.readouterr().err
+
+
+@gpu
+def test_camera_when_it_fails_mid_run_the_mouse_takes_over(capsys):
+    class Failing(FakeCamera):
+        @property
+        def new_frame(self):
+            if kiln._state.frame_num > 5:
+                raise RuntimeError("camera 'Fake' stopped sending frames (unplugged?)")
+            return False
+
+    app = pool.RipplePool(Failing())
+    render_frames(app, frames=10, size=(640, 400))
+    assert app.camera is None
+    assert capsys.readouterr().err.count("the mouse stirs the water") == 1
+
+
+def test_camera_motion_mask_ignores_a_lamp_and_a_still_scene():
+    still = FakeCamera(lambda t: (0.5, 0.5))
+    motion = pool.Motion()
+    for n in range(0, 60, 2):
+        mask = motion.update(still._picture(n / 60), n / 60)
+    assert mask.max() == 0.0  # noise alone is below the threshold
+    lamp = FakeCamera(lamp=lambda t: 70.0 if t >= 0.5 else 0.0)
+    motion = pool.Motion()
+    for n in range(0, 60, 2):
+        mask = motion.update(lamp._picture(n / 60), n / 60)
+    assert mask.max() == 0.0
+
+
+def test_camera_motion_mask_takes_under_a_millisecond():
+    frame = np.random.default_rng(1).integers(0, 255, (720, 1280, 4), dtype=np.uint8)
+    other = np.random.default_rng(2).integers(0, 255, (720, 1280, 4), dtype=np.uint8)
+    motion = pool.Motion()
+    took = []
+    for n in range(300):
+        start = time.perf_counter()
+        motion.update(frame if n % 2 else other, n / 30)
+        took.append((time.perf_counter() - start) * 1000)
+    median = float(np.median(took[10:]))
+    print(f"motion mask from a 1280 x 720 frame: median {median:.3f} ms")
+    assert median < 1.0
+
+
+class FakeDevice:
+    """What ``kiln.Webcam`` opens in place of a camera: 30 pictures a second, a blob moving."""
+
+    name = "Fake Camera"
+
+    def __init__(self):
+        self.camera, self.n, self.last = FakeCamera(sweep), 0, 0.0
+
+    def read(self):
+        if time.monotonic() - self.last < 1 / 30:
+            return None
+        self.last, self.n = time.monotonic(), self.n + 1
+        return self.camera._picture(self.n / 30)
+
+    def close(self):
+        pass
+
+
+@gpu
+def test_camera_through_kiln_webcam_a_fake_device_stirs_the_water(monkeypatch):
+    pytest.importorskip("av")
+    monkeypatch.setattr(video_module, "_camera_names", lambda: ["Fake Camera"])
+    monkeypatch.setattr(video_module, "_open_camera", lambda device, size, fps: FakeDevice())
+    app = Watcher(None)  # no camera given: the pool opens the first one, the fake
+    render_frames(app, frames=90, size=(640, 400), fps=60)
+    assert isinstance(app.camera, kiln.Webcam)
+    assert max(app.forces) > 0
+    assert app.slopes[-1].max() > 0
