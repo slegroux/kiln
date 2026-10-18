@@ -16,6 +16,7 @@ them again.
 import math
 import os
 import re
+import stat
 import threading
 import time
 import warnings
@@ -52,7 +53,8 @@ _PERMISSION = (
 _live: weakref.WeakSet = weakref.WeakSet()  # every Video and Webcam, for the hooks
 _logging = threading.Lock()  # guards _levels and the (global) log level, not held across opens
 _levels: list[int] = []  # the levels of the captures running, one each
-_level_before = 0  # the log level before the first of them
+_level_before: int | None = None  # the log level before the first of them
+_listing = threading.Lock()  # one camera listing at a time (see _camera_names)
 
 
 def _av() -> Any:
@@ -101,7 +103,8 @@ def _join(thread: threading.Thread) -> None:
 
 def _ffmpeg_log(level: int) -> Any:
     """A context manager collecting FFmpeg's log lines, ``(level, name, text)``, from this
-    thread at ``level`` or more urgent (PyAV drops them otherwise)."""
+    thread at ``level`` or more urgent (PyAV drops them otherwise); while another capture
+    runs at a more verbose level, less urgent lines come too, so filter by level."""
     from contextlib import contextmanager
 
     from av import logging as avlog  # pyright: ignore[reportMissingImports]
@@ -221,6 +224,14 @@ class _Frames:
             self._finalizer = None
 
 
+def _is_file(path: str) -> bool:
+    """Whether ``path`` is a regular file: one that opens again at its start."""
+    try:
+        return stat.S_ISREG(os.stat(path).st_mode)
+    except OSError:
+        return False
+
+
 class _Decoder:
     """A Video's worker thread: decodes ahead into ``ring``, from ``at`` seconds on.
 
@@ -260,7 +271,7 @@ class _Decoder:
         self.loop = loop
         self._container, self._stream, self._info = container, stream, info
         self._start = start
-        self._path = path
+        self._path = path if path is not None and _is_file(path) else None
         self.thread = threading.Thread(target=self._run, name="kiln-video", daemon=True)
         self.thread.start()
 
@@ -277,9 +288,9 @@ class _Decoder:
     def _seek(self, at: float, reopen: bool = True) -> Any:
         """Seeks to the keyframe at or before ``at`` and returns a new frame iterator.
 
-        A file that can't seek (a raw .h264, a pipe) is opened again and read from the
-        start, for the caller to decode on to ``at``; with ``reopen`` off it raises
-        RuntimeError instead, for a caller that would rather go on from where it is.
+        A regular file that can't seek (a raw .h264) is opened again and read from the
+        start, for the caller to decode on to ``at``. A pipe has no start to read from
+        again, and with ``reopen`` off any file, this raises RuntimeError instead.
         """
         info, stream = self._info, self._stream
         offset = int((at + info.start) / info.time_base) if info.time_base else 0
@@ -947,7 +958,9 @@ def _camera_names() -> list[str]:
     stall the sketch while a Webcam's worker lists the cameras.
     """
     av = _av()
-    with _ffmpeg_log(av.logging.INFO) as logs:
+    # PyAV drops a log line equal to the one before it, from any thread: two listings
+    # at once would lose lines to each other. (Not held by camera opens, which can hang.)
+    with _listing, _ffmpeg_log(av.logging.INFO) as logs:
         try:
             av.open("", format="avfoundation", options={"list_devices": "true"}).close()
         except OSError:
@@ -1001,7 +1014,11 @@ def _open_camera(device: str | int | None, size: tuple[int, int], fps: float) ->
         try:
             container = av.open(name, format="avfoundation", options=options)
         except OSError as error:
-            said = "\n".join(text.rstrip() for _, _, text in logs if text.strip())
+            said = "\n".join(
+                text.rstrip()
+                for level, _, text in logs
+                if level <= av.logging.ERROR and text.strip()
+            )
             if not said:
                 raise
             raise RuntimeError(

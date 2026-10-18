@@ -1257,14 +1257,50 @@ def test_a_huge_speed_wraps_the_loop_at_once(clip):
         video = kiln.Video(clip)
         try:
             video.loop = True
-            video.speed = 1e8
+            video.speed = 1e12
             video.play()
             _state.frame_num, _state.last_frame_time = 1, 1 / 30
             start = time.perf_counter()
             video_module._advance_all()
-            assert time.perf_counter() - start < 0.005
+            assert time.perf_counter() - start < 0.5  # the old loop took minutes
+            d, eps = video.duration, video._info.eps
+            laps, at = divmod(1e12 / 30 + eps, d)
+            assert video._lap == int(laps)
+            assert video._time == pytest.approx(max(at - eps, 0.0))
         finally:
             video.release()
+
+
+@pytest.mark.timeout(30)
+def test_a_stream_that_is_not_a_file_raises_instead_of_opening_again(raw_clip, tmp_path):
+    """A pipe has no start to read from again: reopening it would wait for a new writer."""
+    import os
+
+    fifo = tmp_path / "pipe.h264"
+    os.mkfifo(fifo)
+    data = raw_clip.read_bytes()
+
+    def write():
+        with open(fifo, "wb") as pipe:
+            pipe.write(data)
+
+    writer = threading.Thread(target=write, daemon=True)
+    writer.start()
+    with pinned_clock(30):
+        _state.frame_num, _state.last_frame_time = 0, 0.0
+        video = kiln.Video(fifo)
+        try:
+            video.loop = True
+            video.play()
+            with pytest.raises(RuntimeError, match="can't seek"):
+                for n in range(1, 60):
+                    _state.frame_num, _state.last_frame_time = n, 1 / 30
+                    video_module._advance_all()
+                    _ = video.pixels
+                    time.sleep(0.02)
+        finally:
+            video.release()
+    writer.join(5)
 
 
 def test_a_file_with_no_duration_plays_to_its_end_and_loops(tmp_path):
