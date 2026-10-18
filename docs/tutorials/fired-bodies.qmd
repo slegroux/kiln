@@ -14,6 +14,13 @@ compact_video("fired-bodies", fps=30)  # the silent animations: media/fired-bodi
 sound_page("fired-bodies-sound")  # the ones with sound: media/fired-bodies-sound-<n>.mp4
 ```
 
+```{python}
+#| echo: false
+#| output: asis
+from _showcase import header
+header("fired-bodies")
+```
+
 Potters, glassblowers and faience makers have been shaping fish and turtles for four thousand
 years: a bolti fish in glazed steatite from Egypt, a Roman glass bottle in the shape of a fish,
 a Tang lamp, a Nasca vessel of two fish. Museums have photographed them and released the

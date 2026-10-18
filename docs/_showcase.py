@@ -67,7 +67,12 @@ PANELS = {
     ),
     "p_images": Panel(
         "`Image`, `draw(source=)`, texture filters and wrap modes",
-        [("Images", "images"), ("Pixels and screen", "pixels"), ("Video and webcam", "video")],
+        [
+            ("Images", "images"),
+            ("Pixels and screen", "pixels"),
+            ("Video and webcam", "video"),
+            ("Fired bodies", "fired-bodies"),
+        ],
     ),
     "p_fbo": Panel("a float Fbo with feedback trails", [("Offscreen drawing", "offscreen")]),
     "p_shader": Panel(
