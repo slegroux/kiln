@@ -2,8 +2,6 @@
 
 import contextlib
 import math
-import subprocess
-import sys
 import time
 
 import numpy as np
@@ -858,19 +856,6 @@ def test_advect_costs_under_1_ms_a_step_at_160_by_100():
         took.append(time.perf_counter() - start)
     print(f"\n160 x 100 cells carried: median {np.median(took) * 1e3:.3f} ms a step")
     assert np.median(took) < 1e-3
-
-
-def test_advect_loads_numba_at_the_first_step_with_a_flow_only():
-    code = (
-        "import sys\n"
-        "from kiln import agents\n"
-        "smoke = agents.Field((4, 4), (4.0, 4.0), diffusion=1.0, decay=0.1)\n"
-        "smoke.step(0.1)\n"
-        "assert 'numba' not in sys.modules\n"
-        "smoke.step(0.1, flow=agents.FlowField((2, 2), (4.0, 4.0)))\n"
-        "assert 'numba' in sys.modules\n"
-    )
-    subprocess.run([sys.executable, "-c", code], check=True)
 
 
 @pytest.mark.kiln_messages

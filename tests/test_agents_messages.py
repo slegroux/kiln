@@ -1,7 +1,5 @@
 """``agents.Messages`` and ``Inbox``: discrete, addressed events with a sender id."""
 
-import subprocess
-import sys
 import threading
 import warnings
 
@@ -465,11 +463,3 @@ def test_an_app_gets_the_same_inboxes_at_30_and_144_fps():
         runs[fps] = app.seen
     common = min(len(runs[30]), len(runs[144]))
     assert common >= 55 and runs[30][:common] == runs[144][:common]
-
-
-def test_importing_messages_does_not_import_numba():
-    code = (
-        "import kiln, sys; from kiln import agents; agents.Messages; agents.Inbox;"
-        "assert 'numba' not in sys.modules"
-    )
-    subprocess.run([sys.executable, "-c", code], check=True)

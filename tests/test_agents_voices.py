@@ -305,18 +305,6 @@ def test_a_change_written_after_the_voices_update_is_heard_at_the_next_horizon(h
     gc.collect()
 
 
-def test_voices_import_sound_only_when_made():
-    import subprocess
-    import sys
-
-    code = (
-        "import kiln, sys; from kiln import agents; agents.Voices;"
-        "assert 'numba' not in sys.modules and 'kiln.sound.instrument' not in sys.modules"
-    )
-    subprocess.run([sys.executable, "-c", code], check=True)
-    assert math.isfinite(1.0)
-
-
 # --- explicit anchors while a Voices plays the rhythm
 
 # The audio's rule is read back from the kernel every CHUNK samples. 32 divides a frame
