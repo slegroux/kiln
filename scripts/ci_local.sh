@@ -5,8 +5,9 @@
 # minutes ran out), so this is the merge gate instead. It repeats what the three workflows
 # check, step for step:
 #   ci.yml              ruff, pyright, the GL-free tests (type-checked on 3.13; on 3.11 all
-#                       collected, the `kiln_messages` ones run unchecked), the API map, the
-#                       Python version and the build, on Python 3.11 and 3.13
+#                       collected, the `kiln_messages` ones run unchecked; --full also runs
+#                       the whole selection on 3.11 unchecked), the API map, the Python
+#                       version and the build, on Python 3.11 and 3.13
 #   ci-agents-slow.yml  the slow agent-class tests, on Python 3.13
 #   docs.yml            the API reference, every page rendered from its frozen output, the
 #                       gallery tests
@@ -78,12 +79,26 @@ mkdir -p "$logs"
 cache=${KILN_CI_LOGS:-$HOME/.cache/kiln-ci}
 work=${KILN_CI_CHECKOUT:-$HOME/Library/Caches/kiln-ci/checkout}
 mkdir -p "${work:h}" "$cache"
-lock=$cache/lock
+# The lock sits beside the checkout it protects (one root, not two overrides that can disagree).
+# It holds the pid of the run; a lock whose pid is dead (a run killed hard) is taken over.
+lock=$work.lock
 if ! mkdir "$lock" 2>/dev/null; then
-  print -u2 "another local CI run holds $lock (if none is running, remove it)"
-  exit 1
+  holder=$(cat "$lock/pid" 2>/dev/null || true)
+  if [[ -n $holder ]] && ! kill -0 "$holder" 2>/dev/null; then
+    print "note: removing the stale lock $lock (process $holder is gone)"
+    rm -rf "$lock"
+    mkdir "$lock" 2>/dev/null || { print -u2 "another local CI run took $lock"; exit 1; }
+  else
+    print -u2 "another local CI run holds $lock (if none is running, remove it)"
+    exit 1
+  fi
 fi
+print -r -- $$ >"$lock/pid"
+# zsh skips the EXIT trap on a signal's default death: route them through exit.
 trap 'rm -rf "$lock"' EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
+trap 'exit 129' HUP
 
 if [[ -n $(git -C "$root" status --porcelain) && $rev == HEAD ]]; then
   print "note: uncommitted changes in $root are not tested; only commit $short is"
@@ -133,7 +148,8 @@ cd "$work"
 # only way Kiln's own messages for a wrong type are reached; but only the tests marked
 # `kiln_messages` mean something there, so 3.11 collects the whole selection (every test file
 # imports and parametrizes on 3.11) and runs just those. The `perf` timing guards run alone
-# after, on both.
+# after, on both. With --full, 3.11 also runs the whole selection unchecked (as CI did), so per
+# PR every GL-free test still runs on 3.11 once, in the mode sketches run in.
 ci="not gpu and not audio and not slow"
 if (( tests )); then
   export KILN_SLOW_REPORT=1  # the tests' creep guard: names any non-slow test over 1 s
@@ -163,6 +179,8 @@ if (( tests )); then
         -m "$ci and not perf"
       step "tests-${mode[1]}-$py" "${(@)mode[2,-1]}" uv run --no-sync pytest -q \
         -m "$ci and not perf and kiln_messages" -n "$workers" --dist loadfile
+      (( full )) && step "tests-all-unchecked-$py" "${(@)mode[2,-1]}" uv run --no-sync pytest -q \
+        -m "$ci and not perf and not kiln_messages" -n "$workers" --dist loadfile
     fi
     step "perf-$py" "${(@)mode[2,-1]}" uv run --no-sync pytest -q -m "$ci and perf"
   done
@@ -170,7 +188,7 @@ if (( tests )); then
   # ci-agents-slow.yml ran these nightly and when the agents changed; here, when the commit
   # changes them against main (or with --all). --full runs them with the rest of the slow tests.
   base=$(git merge-base "$sha" origin/main 2>/dev/null || print "$sha")
-  if (( all )) || git diff --name-only "$base" "$sha" | grep -qE '^(src/kiln/agents/|tests/test_agents_class|pyproject.toml|uv.lock)'; then
+  if (( all )) || git diff --name-only "$base" "$sha" | grep -qE '^(src/kiln/agents/|tests/test_agents_class|tests/_class_helpers.py|tests/conftest.py|pyproject.toml|uv.lock)'; then
     # On 3.13, as ci-agents-slow.yml ran them (the loop above ends on 3.11).
     (( full )) || step agents-slow env UV_PYTHON=3.13 UV_PROJECT_ENVIRONMENT="$work/.venv-3.13" \
       NUMBA_CACHE_DIR="${KILN_CI_LOGS:-$HOME/.cache/kiln-ci}/numba-3.13" \
@@ -188,10 +206,13 @@ if (( docs )); then
   step docs-install uv sync --locked --extra sound --group docs
   step docs-reference zsh -c 'cd docs && rm -f reference/*.qmd(N) && uv run --no-sync quartodoc build'
   step docs-render zsh -c 'cd docs && KILN_BACKGROUND=1 uv run --no-sync quarto render'
-  pages=$(git ls-files 'docs/*.qmd' | grep -vc '/_')
+  missing=()
+  for q in $(git ls-files 'docs/*.qmd' | grep -v '/_'); do  # each authored page's own HTML
+    [[ -f docs/_site/${${q#docs/}%.qmd}.html ]] || missing+=$q
+  done
   built=$(find docs/_site -name '*.html' 2>/dev/null | wc -l | tr -d ' ')
-  if [[ ! -f docs/_site/index.html ]] || (( built < pages )); then
-    print "FAIL  docs-site: the render made $built pages for $pages .qmd files"
+  if [[ ! -f docs/_site/index.html ]] || (( ${#missing} )); then
+    print "FAIL  docs-site: the render has no HTML for: ${missing[*]}"
     post_status failure "docs render incomplete"
     exit 1
   fi
@@ -217,7 +238,7 @@ if (( full )); then
   export UV_PYTHON=3.13 UV_PROJECT_ENVIRONMENT="$work/.venv-full" \
     NUMBA_CACHE_DIR="${KILN_CI_LOGS:-$HOME/.cache/kiln-ci}/numba-3.13"
   step full-install uv sync --locked --all-extras --group docs
-  step full-gpu-slow env KILN_BACKGROUND=1 uv run --no-sync pytest -q -m "(gpu or slow) and not audio" --durations=40
+  step full-gpu-slow env KILN_BACKGROUND=1 KILN_TEST_TAILS=1 uv run --no-sync pytest -q -m "(gpu or slow) and not audio" --durations=40
   step full-audio env KILN_BACKGROUND=1 uv run --no-sync pytest -q -m audio --durations=15
 fi
 
