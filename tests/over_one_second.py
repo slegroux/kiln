@@ -22,6 +22,9 @@ ALLOWED: dict[str, str] = {
     "tests/test_agents_class_tree.py::*overlay_of_a_tree*": "compiles a tree of over 31 nodes",
     "tests/test_agents_class_tree.py::*newcomers_mistakes*": "compiles to reach the message",
     "tests/test_agents_class_tree.py::*kill_and_a_spawn*": "compiles a class",
+    "tests/test_agents_fields.py::*a_current_runs_as_the_look_dev_water*": "compiles a Field",
+    "tests/test_agents_brains.py::*generations_of_brains*": "trains generations in compiled code",
+    "tests/test_agents_class_steer.py::*wrong_steering_argument*": "compiles a class per case",
     "tests/test_agents_class_runtime.py::*many_fields*": "compiles wide Field classes",
     "tests/test_agents_class_runtime.py::*no_call_numba_must_inline*": "compiles a class",
     "tests/test_agents_class_runtime.py::*calls_count*": "compiles a class",
@@ -34,6 +37,7 @@ ALLOWED: dict[str, str] = {
     # Seconds of simulated sound and drawing, checked sample-exact; the chunking is already
     # as coarse as the 2 ms phase gate allows (diet item 2).
     "tests/test_agents_voices.py::*foreground*": "seconds of audio against a 2 ms phase gate",
+    "tests/test_agents_voices.py::*recording_that_renders*": "renders a recording, rhythm",
     "tests/test_agents_voices.py::*budget*": "renders seconds of voices against the budget",
     "tests/test_agents_voices.py::*bank_*": "renders seconds of bank partials, sample-exact",
     "tests/test_agents_rhythm.py::*breathes_in_phase*": "10-30 s of rate changes at 60-144 fps",
@@ -53,7 +57,8 @@ ALLOWED: dict[str, str] = {
     " a scaled decoder is not behind the clock, and a one-frame wait would pass",
     # A fresh Python on purpose: the thing under test is the import or the process state.
     "tests/test_typecheck.py::*flag_takes_true*": "fresh interpreters, one per spelling",
-    "tests/test_sound_offline_reset.py::*matches_a_fresh_process*": "compared with a fresh process",
+    "tests/test_sound_offline_reset.py::*fresh_process*": "compared with a fresh process",
+    "tests/test_sound_offline_reset.py::*byte_identical*": "renders after a reset, sample-exact",
     "tests/test_sound_player.py::*no_pool_before*": "fresh interpreter: no pool before a load",
     "tests/test_sound_instrument.py::*import_kiln_loads_neither*": "fresh interpreter: imports",
     "tests/test_sound_instrument.py::*star_import*": "fresh interpreter: what a star import loads",
