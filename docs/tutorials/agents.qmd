@@ -10,7 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, "..")
 sys.path.insert(0, "../../examples")
-from _render import compact_video, show, show_video
+from _render import compact_video, record_visual, show, show_video, sound_page
 
 import kiln
 from kiln.testing import MouseMove, MousePress, MouseRelease
@@ -25,6 +25,7 @@ def example(filename):
 
 
 compact_video("agents", frames=60, fps=30)
+sound_page("agents-fluid")
 ```
 
 ```{python}
@@ -818,6 +819,87 @@ show_video(currents.Currents(), frames=90, start=300, size=(currents.W, currents
 ```
 
 The whole sketch is `examples/31_currents.py`: run it with `uv run python examples/31_currents.py`.
+
+## A real fluid
+
+The water above is a stirred field, not a fluid: nothing keeps it from piling up or thinning
+out, so a wake spreads and fades rather than swirling back. `agents.Fluid` is a `FlowField`
+that is also solved, once per `step`. What the swimmers drag into it is carried by the flow
+itself, kept from piling up (the flow stays divergence-free, to rounding) and curled into
+vortices that are shed behind a swimmer and last after it has gone. Because it is a
+`FlowField`, everything that takes a flow takes it unchanged: `follow`, `drift`, a class
+step's `agents.drift(self, water)` and `field.step(dt, flow=water)`. `drag`, `stir`,
+`sample` and `current` work as before. Only `step` differs, and the paint is still an
+ordinary `Field` that the water carries; there is no dye inside the fluid.
+
+```python
+water = agents.Fluid((128, 80), (W, H), edge="closed")  # a FlowField, solved
+water.current(speed=10.0, cap=30.0, wall=240.0)         # the same background current
+paint = agents.Field((256, 160), (W, H), channels=3, decay=1 / 5.5, edge="closed")
+swirl = agents.Field((128, 80), (W, H), channels=3, edge="closed")  # the water's turning
+
+for dt in kiln.clock.fixed_steps(60):
+    fish.sense(SIGHT)
+    Fish.run(fish, dt, water, rng=rng)  # the school above, plus a tail beat (below)
+    water.drag(fish.pos, fish.vel, dt)  # the school drags the water along
+    water.step(dt)                      # carried, spread, curled and kept from piling up
+    paint.deposit(fish.pos, colours * (GLAZE * dt))
+    paint.step(dt, flow=water)          # the paint rides the eddies, and fades
+
+curl = water.curl(centres).reshape(swirl.shape)  # centres: the swirl Field's cell centres
+swirl.values[..., 0] = np.maximum(curl, 0.0)     # red where the water turns one way
+swirl.values[..., 2] = np.maximum(-curl, 0.0)    # blue where it turns the other
+swirl.draw(scale=5.0)
+paint.draw(scale=0.6)
+```
+
+`water.curl(pos)` is the swirl of the flow at positions, in radians a second: positive where
+it turns from +x toward +y. It is what to bend light by, or to colour, as here, and it
+works out the curl of the whole grid at each call, so ask for all the positions at once.
+
+Three numbers shape the water. `viscosity` is real diffusion, in world units squared a
+second (by default three quarters of a cell's area), so the smallest whirls smooth out rather than fraying into the grid.
+`wake_decay` is a friction on the whole flow, a fraction a second, which drains a uniform
+drift that a net push would otherwise leave on a wrapping tank forever.
+`vorticity` puts back the swirl that advection smooths out (vorticity confinement), which
+keeps eddies tight, but it adds energy: with `viscosity=0` and `wake_decay=0` a vortex
+grows without bound, and the defaults keep it fading. With `edge="wrap"` the tank is a
+torus; with `edge="closed"`, as here, its walls let nothing through and the water slips
+along them. The first step compiles the kernels (a second or two, a fraction of that when
+cached), and on larger grids the solver (from about 80 x 80 cells) and a wrapping current (from
+about 49 x 49) use all cores, one launch at a time: Kiln's parallel kernels take turns, so only your own `numba.njit(parallel=True)`
+code on another thread can clash with them on macOS. The [ripple pool](ripple-pool.qmd) is a
+different water, a height field on the GPU; this one is a velocity that agents read.
+
+The sound is the school's own body. Each fish beats its tail at a rate that follows its
+speed, an `agents.Rhythm` on a `beat_rate` field. The tail that swings on screen is that
+rhythm's value, and `agents.Voices` plays the same rhythm as the loudness and the brightness
+of the fish's voice, so a fish is heard beating when it is seen to. The six fish heard are
+those in the strongest swirl, `salience=np.abs(water.curl(fish.pos))`, so the sound moves
+through the school as the eddies do:
+
+```python
+beat = agents.Rhythm(fish, rate="beat_rate", depth=0.5, rng=rng)  # beat_rate = speed / 28
+voices = agents.Voices(fish, voice=voice, foreground=6, bank=24, margin=0.15)
+voices.bind(amp=beat, cutoff=(beat, 400.0, 3000.0), pitch="pitch", pan="pan")
+voices.update(salience=np.abs(water.curl(fish.pos)))  # once a frame
+```
+
+```{python}
+fluid = example("34_fluid.py")
+
+
+class Warm(fluid.FluidTank):
+    def setup(self):
+        super().setup()
+        for _ in range(240):  # four seconds of school and water, before the clip begins
+            self.step(1 / 60)
+
+
+record_visual(Warm(), frames=420, size=(fluid.W, fluid.H), width=560, crf=30)
+```
+
+The whole sketch is `examples/34_fluid.py`: run it with `uv run python examples/34_fluid.py`.
 
 ## Try this
 

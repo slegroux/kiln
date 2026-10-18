@@ -9,7 +9,8 @@ turn them into forces, and ``drift`` gives the velocity a flow carries them at;
 ``pop.step`` moves the agents. A ``Field``
 holds amounts on a grid over the world (food, pheromone, paint) that agents deposit, sample
 and take, and that a flow can carry; a ``FlowField`` holds directions for ``follow`` and
-``drift``, a current that turns over time, and the wakes agents stir. Both wrap round the world's
+``drift``, a current that turns over time, and the wakes agents stir; a ``Fluid`` is one that
+is solved, so wakes curl into eddies. They wrap round the world's
 edges, or are walled in with ``edge=FieldEdge.CLOSED``. A ``Genome`` gives every agent
 genes in [0, 1] that map to traits; ``metabolize``, ``reproduce`` and ``die`` run the life
 cycle on an ``energy`` field, handing genes down with mutation and ``Crossover``, so
@@ -44,6 +45,7 @@ from kiln.agents.agent import Agent, TreeView
 from kiln.agents.brains import Activation, Brains, drive
 from kiln.agents.evolve import Selection, next_generation
 from kiln.agents.fields import Field, FieldEdge, FlowField
+from kiln.agents.fluid import Fluid
 from kiln.agents.genome import Crossover, Genome
 from kiln.agents.life import die, metabolize, reproduce
 from kiln.agents.messages import Inbox, Messages
@@ -92,6 +94,7 @@ __all__ = [
     "Field",
     "FieldEdge",
     "FlowField",
+    "Fluid",
     "Genome",
     "Inbox",
     "Messages",

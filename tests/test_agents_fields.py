@@ -1167,3 +1167,62 @@ def test_current_none_takes_no_other_settings():
     flow.current()
     with pytest.raises(ValueError, match="no other settings"):
         flow.current(None, speed=2.0)
+
+
+def numpy_current(flow, scale, speed, cap, wall, drift, period, t):
+    """The current as the numpy version computed it, before it was compiled."""
+    from kiln.math import signed_noise
+
+    nx, ny = flow.shape
+    (cw, ch), (w, h) = flow.cell, flow.extent
+    x = (np.arange(nx + 1) * cw)[:, None] + np.zeros(ny + 1)
+    y = (np.arange(ny + 1) * ch)[None, :] + np.zeros((nx + 1, 1))
+    k = 1.0 / scale
+
+    def noise(x, y):
+        return signed_noise(x * k, y * k, np.full(x.shape, 0.025 * t)) + 0.4 * signed_noise(
+            2.3 * k * x + 7.1, 2.3 * k * y, np.full(x.shape, 0.06 * t)
+        )
+
+    push = drift * math.sin(2 * math.pi * t / period)
+    if flow.edge is agents.FieldEdge.CLOSED:
+        psi = noise(x, y) * (speed * scale) + push * (y - h / 2)
+
+        def ramp(d):
+            s = np.clip(d / wall, 0.0, 1.0) if wall > 0 else np.ones_like(d)
+            return s * s * (3.0 - 2.0 * s)
+
+        psi *= ramp(x) * ramp(w - x) * ramp(y) * ramp(h - y)
+    else:
+        u, v = x / w, y / h
+        u, v = u * u * (3 - 2 * u), v * v * (3 - 2 * v)
+        psi = (
+            noise(x, y) * (1 - u) * (1 - v)
+            + noise(x - w, y) * u * (1 - v)
+            + noise(x, y - h) * (1 - u) * v
+            + noise(x - w, y - h) * u * v
+        ) * (speed * scale)
+        psi /= np.sqrt(((1 - u) ** 2 + u**2) * ((1 - v) ** 2 + v**2))
+    out = np.empty((nx, ny, 2))
+    out[..., 0] = (psi[:-1, 1:] + psi[1:, 1:] - psi[:-1, :-1] - psi[1:, :-1]) / (2 * ch)
+    out[..., 1] = -(psi[1:, :-1] + psi[1:, 1:] - psi[:-1, :-1] - psi[:-1, 1:]) / (2 * cw)
+    if flow.edge is agents.FieldEdge.WRAP:
+        out[..., 0] += push
+    fast = np.hypot(out[..., 0], out[..., 1]) / cap
+    return out / np.sqrt(1.0 + fast * fast)[..., None]
+
+
+@pytest.mark.parametrize("edge", ["wrap", "closed"])
+@pytest.mark.parametrize("shape, extent", [((80, 25), (2560.0, 800.0)), ((64, 64), (640.0, 640.0))])
+def test_the_compiled_current_is_the_numpy_one_to_rounding(edge, shape, extent):
+    # (64, 64) has over 2,500 corners: a wrapping current computes it on all cores.
+    settings = [(480.0, 4.5, 16.0, 320.0, 5.0, 240.0), (150.0, 9.0, 3.0, 100.0, 8.0, 30.0)]
+    for t in (0.0, 1.7, 33.3, 240.0, 1234.5):
+        for setting in settings:
+            flow = agents.FlowField(shape, extent, edge=edge)
+            flow.step(0.0, t=t)
+            flow.current(*setting)
+            expected = numpy_current(flow, *setting, t)
+            np.testing.assert_allclose(
+                flow.vectors, expected, rtol=0, atol=1e-9 * np.abs(expected).max()
+            )
