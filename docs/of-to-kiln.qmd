@@ -397,6 +397,16 @@ Kiln name in full; it is generated from the docstrings.
 | `GL_NEAREST`, `GL_LINEAR`, `GL_LINEAR_MIPMAP_LINEAR`, ... | `kiln.TextureFilter` | `NEAREST`, `LINEAR` and the four `*_MIPMAP_*` filters, with the GL values. |
 | `GL_CLAMP_TO_EDGE`, `GL_REPEAT`, `GL_MIRRORED_REPEAT` | `kiln.TextureWrap` | `CLAMP_TO_EDGE`, `REPEAT`, `MIRRORED_REPEAT`, with the GL values. |
 
+### Video and camera
+
+Needs the "video" extra: `pip install "kiln-gl[video]"` (macOS 14 or later). The
+[Video and webcam tutorial](tutorials/video.qmd) walks through both.
+
+| oF | Kiln | Notes |
+|---|---|---|
+| `ofVideoPlayer` | `kiln.Video` | Plays on Kiln's clock and needs no `update` call: the frame shown is uploaded on first use in each frame. A slow `draw` skips frames instead of slowing the video. `play`, `pause`, `stop`, `time` (seconds, set it to seek), `speed`, `loop`, `duration`, `playing`, `ended`, `new_frame`, `pixels` (RGBA numpy), `texture`, `draw`. No sound track. |
+| `ofVideoGrabber` | `kiln.Webcam` | Opens the camera by name (`Webcam.list_devices()`), on a worker thread, so the sketch never waits; shows the newest frame. Same `pixels`, `texture`, `draw` and `new_frame` as `Video`. A camera that sends only black frames (macOS permission) warns. |
+
 ### Offscreen drawing
 
 | oF | Kiln | Notes |
@@ -605,6 +615,8 @@ These have no oF counterpart.
 | none | `kiln.Sequencer.ramp` | Long automation: a control moves from one bar line to another, or from bar `at_bar`, to the sample. |
 | none | `kiln.Sequencer.start` | Plays from step 0; `stop()` stops scheduling. |
 | none | `kiln.Sequencer.beat` | Beats since `start()`, as heard (output latency taken off); `bar` and `phase` too, for visuals. |
+| none | `kiln.Sequencer.heard` | The hits heard since the last call, each a `kiln.sound.Hit(instrument, step, accent, note, time)` on the swung grid, in the frame the sound reaches the speakers: for visuals that react to what played. |
+| none | `kiln.sound.Hit` | One note the sequencer played, as `heard()` returns it. It lives in `kiln.sound` only: a sketch receives it, never builds one. |
 | none | `kiln.Instrument.bind` | `bind(name, param)` makes a control follow a `kiln.Gui` `Parameter`, now and on every slider move or preset load; a `choice` Parameter drives a waveform or filter-type control. Binding a control again replaces the first binding, and the Parameter lets go when the instrument goes away. |
 | none | `kiln.Instrument.unbind` | `unbind(name)` stops a control following its Parameter. |
 | none | `kiln.Effect.bind` | `bind(name, param)` for an effect's parameters, as for an instrument's controls; a bool Parameter drives an on/off parameter such as `ping_pong`. |
@@ -684,13 +696,15 @@ per agent against a structure of arrays that you write one class for.
 | none | `kiln.agents.align` | Steers toward the mean velocity of the neighbours. |
 | none | `kiln.agents.cohere` | Steers toward the centre of the neighbours. |
 | none | `kiln.agents.follow` | Steering force along a `FlowField`, at `max_speed` where the flow is 1 long or more and slower where it is weaker. |
+| none | `kiln.agents.drift` | The `FlowField` where each agent is, a velocity to add to its own so the flow carries it: `drift(pop, flow)`, or `dx, dy = drift(self, flow)` in a step. |
 | none | `kiln.agents.pursue` | Steering force toward where a moving target will be: `pursue(pop, target, target_vel, max_speed, *, max_lead=None)`. |
 | none | `kiln.agents.evade` | Steering force away from where a moving threat will be, within a radius: `evade(pop, threat, threat_vel, max_speed, radius=inf, *, max_lead=None)`. |
 | none | `kiln.agents.follow_path` | Steering force along a path of points, keeping within `radius` of it; `closed=True` loops it. |
 | none | `kiln.agents.contain` | Steering force that turns agents back from the walls of a box, harder the nearer the wall, within a margin. |
 | none | `kiln.agents.avoid` | Steering force round the round obstacles ahead, looking `look_ahead` seconds along the velocity: `avoid(pop, centers, radii, *, look_ahead=1.0)`. |
-| none | `kiln.agents.Field` | Amounts on a grid over the world (food, pheromone, heat) that agents deposit, sample and take; wraps around its edges or is walled in. `Field(shape, extent, *, diffusion=0, decay=0, regrowth=0, cap=None, edge=FieldEdge.WRAP)`. |
-| none | `kiln.agents.Field.values` | `(nx, ny)` amount in each cell; edit it in place. |
+| none | `kiln.agents.Field` | Amounts on a grid over the world (food, pheromone, heat) that agents deposit, sample and take; wraps around its edges or is walled in. `Field(shape, extent, *, diffusion=0, decay=0, regrowth=0, cap=None, edge=FieldEdge.WRAP, channels=1)`. |
+| none | `kiln.agents.Field.values` | `(nx, ny)` amount in each cell, or `(nx, ny, channels)`; edit it in place. |
+| none | `kiln.agents.Field.channels` | How many amounts each cell holds: 1, or 3 for colour. |
 | none | `kiln.agents.Field.shape` | `(nx, ny)`, the number of cells across and down. |
 | none | `kiln.agents.Field.extent` | `(width, height)` of the world the grid covers. |
 | none | `kiln.agents.Field.cell` | The width and height of one cell, in world units. |
@@ -703,19 +717,25 @@ per agent against a structure of arrays that you write one class for.
 | none | `kiln.agents.Field.sample` | `field.sample(pos)` is the field at each position, interpolated bilinearly. |
 | none | `kiln.agents.Field.gradient` | `field.gradient(pos)` is the `(n, 2)` slope at each position: which way it rises. |
 | none | `kiln.agents.Field.take` | `field.take(pos, amount)` removes up to `amount` per agent from its cell; never more than is there. |
-| none | `kiln.agents.Field.step` | `field.step(dt)` diffuses, decays and regrows the field over `dt` seconds. |
-| none | `kiln.agents.Field.draw` | `field.draw(x, y, w, h, *, scale=None)` draws it as a picture in the current colour, as opaque as each cell is full. |
+| none | `kiln.agents.Field.step` | `field.step(dt, *, flow=None)` carries the field on a `FlowField`, then diffuses, decays and regrows it over `dt` seconds. |
+| none | `kiln.agents.Field.draw` | `field.draw(x, y, w, h, *, scale=None)` draws it as a picture in the current colour, as opaque as each cell is full; three channels draw as colour light, `1 - exp(-amount / scale)`, added to the scene. |
 | none | `kiln.agents.FieldEdge` | What a `Field` or `FlowField` does at the edges of its world. |
 | none | `kiln.agents.FieldEdge.WRAP` | The edges wrap round like a torus, and so do positions outside the world. The default. |
 | none | `kiln.agents.FieldEdge.CLOSED` | The edges are walls: nothing diffuses through them, and positions outside the world move to the nearest point inside. |
-| none | `kiln.agents.FlowField` | A direction on a grid over the world, for `follow`. `FlowField(shape, extent, *, edge=FieldEdge.WRAP)`. |
+| none | `kiln.agents.FlowField` | A direction on a grid over the world, for `follow`, plus the wakes agents stir into it. `FlowField(shape, extent, *, edge=FieldEdge.WRAP, wake_diffusion=None, wake_decay=0.7)`. |
 | none | `kiln.agents.FlowField.vectors` | `(nx, ny, 2)` flow in each cell; edit it in place. |
 | none | `kiln.agents.FlowField.shape` | `(nx, ny)`, the number of cells across and down. |
 | none | `kiln.agents.FlowField.extent` | `(width, height)` of the world the grid covers. |
 | none | `kiln.agents.FlowField.cell` | The width and height of one cell, in world units. |
 | none | `kiln.agents.FlowField.edge` | What happens at the edges of the world, a `FieldEdge`. |
 | none | `kiln.agents.FlowField.fill_noise` | `flow.fill_noise(scale, t=0)` fills it, in place, with unit vectors turning smoothly with `signed_noise`. |
-| none | `kiln.agents.FlowField.sample` | `flow.sample(pos)` is the flow at each position, interpolated bilinearly. |
+| none | `kiln.agents.FlowField.sample` | `flow.sample(pos)` is the flow at each position, `vectors` plus the wakes, interpolated bilinearly. |
+| none | `kiln.agents.FlowField.stir` | `flow.stir(pos, dv)` adds velocity at positions, split bilinearly, as a wake. |
+| none | `kiln.agents.FlowField.drag` | `flow.drag(pos, vel, dt, rate=1.6)`: swimmers drag the flow round them toward their velocity. |
+| none | `kiln.agents.FlowField.step` | `flow.step(dt, t=None)` moves the flow's clock on (or to `t`), writes its `current` at that time, then spreads and fades the wakes. |
+| none | `kiln.agents.FlowField.current` | `flow.current(scale=480, speed=4.5, cap=16, wall=320, drift=5, drift_period=240)` makes it a slow curl-noise current that turns over time, along closed edges, softly capped; `current(None)` stops it. |
+| none | `kiln.agents.FlowField.wake_diffusion` | How fast the wakes spread, in world units squared per second. |
+| none | `kiln.agents.FlowField.wake_decay` | How fast the wakes fade, per second. |
 | none | `kiln.agents.Genome` | Genes in [0, 1] for every agent, a `genome` field of the population that follows spawn and kill, mapped to traits through ranges. `Genome(pop, genes, *, weight_count=0)`, with `genes={"size": (2, 9), ...}`; `genome["speed"]` is one gene, a writable view of its column, in [0, 1]. |
 | none | `kiln.agents.Genome.pop` | The population whose agents carry the genes. |
 | none | `kiln.agents.Genome.names` | The named genes, in column order. |
@@ -1349,12 +1369,11 @@ Kiln takes inspiration from oF's `ofShader` and changes it where a simpler API e
 
 ### Not yet implemented
 
-Kiln 0.1 draws in 2D and puts the GPU in reach (images, Fbos, shaders, meshes, Vbos,
+Kiln draws in 2D and puts the GPU in reach (images, video, Fbos, shaders, meshes, Vbos,
 instancing). These openFrameworks features do not exist yet:
 
 - `ofPolyline` (custom shapes take its curves and beziers, but there is no polyline object)
 - 3D drawing, cameras and lights
-- Video playback and camera capture (`ofVideoPlayer`, `ofVideoGrabber`)
 - Sound files, addons and touch events (microphone input does exist: `kiln.mic`)
 - Windows and Linux (macOS on Apple Silicon only)
 

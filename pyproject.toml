@@ -45,6 +45,9 @@ sound = [
 minds = [
     "claude-agent-sdk>=0.2.167",
 ]
+video = [
+    "av>=18,<20",
+]
 
 [dependency-groups]
 dev = [
@@ -56,6 +59,7 @@ dev = [
     "pyright>=1.1.414",
     "pytest",
     "pytest-timeout>=2.4.0",
+    "pytest-xdist>=3.6",
     "pyyaml>=6.0", # tests/test_docs_themes.py reads docs/_quarto.yml
     "ruff",
 ]
@@ -116,6 +120,7 @@ markers = [
     "sim: long seeded simulation runs (10k-20k steps); skipped unless asked for: uv run pytest -m sim",
     "audio: needs an audio output device; CI deselects with -m 'not audio'",
     "network: calls a real model (the minds extra and a Claude login); skipped unless asked for: uv run pytest -m network",
+    "camera: opens a real camera (the video extra, a device and macOS camera permission); skipped unless asked for: uv run pytest -m camera",
 ]
 
 [tool.pyright]

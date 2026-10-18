@@ -14,8 +14,10 @@ the kernel depends on: the rewritten step, the values of the globals it reads, a
 source of the steering functions and random draws it calls (``_one``, ``_rng``). A global
 that can't be pinned down that way turns the cache off for that class.
 
-This is the only part of ``kiln.agents`` that imports numba, and it is imported at the
-first run.
+This module imports numba, as do ``_one`` (which it imports) and ``_advect`` (which
+``Field.step`` imports at its first step with a flow); none of them is imported before it
+is needed, so ``import kiln.agents`` stays numba-free. This one is imported at the first
+run.
 """
 
 from __future__ import annotations

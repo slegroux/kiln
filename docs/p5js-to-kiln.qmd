@@ -46,9 +46,9 @@ by line, lists the pitfalls, and ends with a table of the names you use most.
 - **Other platforms, for now.** Kiln runs on macOS on Apple Silicon only.
 - **The zero-install editor.** You install Python, [uv](https://docs.astral.sh/uv/) and Kiln
   (see [Getting started](getting-started.qmd)) instead of opening an editor in a tab.
-- **The DOM and the web APIs.** No HTML elements, no `createCapture` camera or video, no
-  `fetch`. `kiln.Gui` covers the sliders and buttons; for the rest, Python's own libraries
-  take the place of the web APIs.
+- **The DOM and the web APIs.** No HTML elements and no `fetch`. `kiln.Gui` covers the
+  sliders and buttons; `kiln.Video` and `kiln.Webcam` cover `createVideo` and
+  `createCapture`; for the rest, Python's own libraries take the place of the web APIs.
 - **3D and sound, for now.** Kiln draws in 2D: there is no WEBGL-style 3D scene, camera or
   lighting yet, and nothing like p5.sound yet (sound is being worked on).
 - **A large community.** p5.js has years of examples, courses and forum answers. Kiln is new.
@@ -273,6 +273,8 @@ the WebGL-only `createFramebuffer` and `buildGeometry`) have no Processing count
 | p5.js | Processing | Kiln | Notes |
 |---|---|---|---|
 | `loadImage`, `p5.Image` | `PImage` | `kiln.Image` | `kiln.Image(path)` loads before it returns. |
+| `createVideo` | | `kiln.Video` | `kiln.Video(path)` plays a file on Kiln's clock: `play`, `pause`, `stop`, `loop`, `speed`, `time` (set it to seek), `draw(x, y, w, h)`, and `pixels` as numpy. Needs the "video" extra and has no sound. See [Video and webcam](tutorials/video.qmd). |
+| `createCapture(VIDEO)` | | `kiln.Webcam` | `kiln.Webcam("name")`; `kiln.Webcam.list_devices()` lists the cameras. Draws the newest frame like an image. |
 | `image` | | `kiln.Image.draw` | `img.draw(x, y, w, h)`, tinted by `kiln.tint`. |
 | `tint` | | `kiln.tint` | `kiln.tint(255)` (the default) draws images untinted. |
 | `imageMode` | | `kiln.rect_mode` | Or `kiln.Image.anchor`. |

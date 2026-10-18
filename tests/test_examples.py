@@ -212,6 +212,7 @@ def test_vbo_matches_mesh():
         "27_paths.py",
         "28_flow_field.py",
         "30_foragers.py",
+        "31_currents.py",
         "showcase.py",
         "stress.py",
         "abyss.py",
@@ -590,6 +591,32 @@ def test_meadow_steps_lets_hunters_in_and_out_and_draws_moss_and_grazers(pinned_
     render_frames(out, frames=20, size=(module.W, module.H), events=events)
     assert not out.world.hunting and not (out.world.pop.kind == module.HUNTER).any()
     assert app.caption and not out.caption
+
+
+def test_currents_carry_the_motes_the_school_and_their_glaze(pinned_clock):
+    module = load_example("31_currents.py")
+    size = (module.W, module.H)
+    start = module.Currents()  # the same seed: the same tank one step in
+    render_frames(start, frames=2, size=size)
+    app = module.Currents()
+    render_frames(app, frames=181, size=size)  # three seconds of 60 steps a second
+    moved = np.linalg.norm(app.motes.pos - start.motes.pos, axis=1)
+    assert np.median(moved) > 5.0  # the motes drift, at up to 40 points a second
+    assert (app.fish.pos > 0).all() and (app.fish.pos < size).all()  # off the glass
+    assert (app.paint.values.sum(axis=(0, 1)) > 0).all()  # glaze in all three channels
+
+
+@pytest.mark.perf
+def test_currents_holds_60_fps_at_1280_by_800():
+    module = load_example("31_currents.py")
+    app = module.Currents()
+    stamps = []
+    draw = app.draw
+    app.draw = lambda: (stamps.append(time.perf_counter()), draw())
+    render_frames(app, frames=360, size=(module.W, module.H), fps=60)
+    frame = np.median(np.diff(stamps[60:])) * 1e3
+    print(f"\ncurrents at 1280 x 800: {1000 / frame:.1f} fps (median frame {frame:.2f} ms)")
+    assert frame <= 1.05 * 1000 / 60
 
 
 def test_foragers_written_as_a_class_feed_on_the_coal_the_mouse_leads(pinned_clock):
@@ -971,6 +998,7 @@ def test_showcase_names_every_public_api():
         "contain": "walls; the panel's world wraps: examples/23_ecosystem.py and 27_paths.py",
         "avoid": "obstacles; the panel has none: examples/27_paths.py",
         "follow": "flow fields; the panel has none: examples/28_flow_field.py",
+        "drift": "currents; the panel has none: examples/31_currents.py",
         "FlowField": "flow fields; the panel has none: examples/28_flow_field.py",
         "follow_path": "paths; the panel has none: examples/27_paths.py",
         # The panel is silent; these sound, so the multimodal-agents tutorial and two
@@ -983,6 +1011,10 @@ def test_showcase_names_every_public_api():
         # A mind calls a model: the agent-minds tutorial and example 22 show it.
         "Minds": "minds: the agent-minds tutorial and examples/22_protagonist.py",
         "MindError": "minds: the agent-minds tutorial and examples/22_protagonist.py",
+        # Video needs the video extra, which the showcase doesn't: a movie and the camera are
+        # drawn like the images panel's picture, so its tutorial is listed under that panel.
+        "Video": "a movie: the video tutorial and examples/29_video.py",
+        "Webcam": "the camera: the video tutorial and examples/32_webcam.py",
     }
     missing = [name for name in names if name != "run" and name not in used | sound | {*elsewhere}]
     assert missing == []

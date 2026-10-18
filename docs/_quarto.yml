@@ -56,6 +56,8 @@ website:
             href: tutorials/images.qmd
           - text: "Pixels and screen"
             href: tutorials/pixels.qmd
+          - text: "Video and webcam"
+            href: tutorials/video.qmd
           - text: "Offscreen drawing"
             href: tutorials/offscreen.qmd
           - text: "Shaders"
@@ -302,6 +304,8 @@ quartodoc:
             - name: agents.cohere
               package: kiln
             - name: agents.follow
+              package: kiln
+            - name: agents.drift
               package: kiln
             - name: agents.pursue
               package: kiln
@@ -564,6 +568,8 @@ quartodoc:
             - TextureFilter
             - TextureWrap
             - save_screen
+            - Video
+            - Webcam
     - title: Fbo
       desc: Drawing offscreen into an Fbo and reusing it as a texture.
       contents:
@@ -624,6 +630,7 @@ quartodoc:
             - Sample
             - SoundStream
             - Sequencer
+            - sound.Hit
             - note_to_freq
     - title: Drums
       desc: Synthesised drums after the TR-808 and TR-909, one instrument per drum.

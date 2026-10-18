@@ -344,20 +344,24 @@ and bass stay dry and centred.
 ## Drawing on the beat
 
 The picture reads the same clock. `seq.beat` is where the music is as you hear it, and
-`seq.phase` is how far through the beat. So `(1 - phase) ** 3` is a pulse that peaks on
-every beat. It only thumps when the kick's own line has a hit there, so the core rests in
-the breakdown:
+`seq.heard()` returns the hits that just reached the speakers, each with its instrument,
+step and pitch, so the sketch never reads the track's lines back. The kick's core thumps
+on each kick heard and rests in the breakdown, where there are none:
 
 ```{python}
 #| eval: false
-step = int(track.beat * 4)                       # the 16th being heard
-on_kick = track.lines["kick"][step - step % 4] != "."
-pulse = (1 - track.seq.phase) ** 3 if on_kick else 0.0
+for hit in track.seq.heard():
+    if hit.instrument is kick:
+        kick_beat = hit.step / 4                  # the beat it was heard on
+since_kick = track.seq.beat - kick_beat
+pulse = (1 - since_kick) ** 3 if 0 <= since_kick < 1 else 0.0
 radius = 60 + 50 * pulse
 ```
 
-The arpeggio's ring uses the same step: the notes of this bar are `lines["arp"]` from the
-bar's first step, and the one at `step` is lit.
+The arpeggio's ring is filled the same way: each arpeggio note heard is placed at its
+step in the bar (`hit.step % 16`), at a height from its pitch (`hit.note`), and the
+latest is lit. The ring clears after a bar with no arpeggio, so it is empty in the intro
+and outro, and it shows last bar's notes faintly until this bar fills them in.
 
 Run it yourself (press space to stop and start; the track loops):
 

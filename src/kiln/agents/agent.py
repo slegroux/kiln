@@ -125,7 +125,7 @@ class Agent:
     before the step moves the agent. ``separate``, ``align`` and ``cohere`` take a radius
     up to the last ``pop.sense``'s. Points are tuples or arrays of two numbers, so
     a neighbour is pursued with ``agents.pursue(self, other.pos, other.vel, speed)``, and a
-    ``FlowField`` for ``follow`` is passed to ``run``. ``wander`` draws the agent's own
+    ``FlowField`` for ``follow`` or ``drift`` is passed to ``run``. ``wander`` draws the agent's own
     random numbers, as ``self.normal`` does, and takes no ``rng``. Steering inside a step
     works in 2D.
 
@@ -567,7 +567,7 @@ class Agent:
         if step.writes is None and step.kernel is None and not step.debug:
             step.kernel = _compile.build(step, pinned=pinned)  # compiles nothing yet
             step.writes = _compile.recorded_writes(step) or None  # a warm start knows
-        if "follow" in step.steers:  # a FlowField reaches compiled code as its arrays
+        if {"follow", "drift"} & {*step.steers}:  # a FlowField reaches compiled code as arrays
             args = tuple(_flow(a) for a in args)
         parallel = step.parallel or _compile.passes_parallel(args)  # a helper passed in
         nested = step.nests or any(_holds_tuple(a) for a in args)  # numba's prange can't
@@ -871,11 +871,11 @@ def _raise(
 
 
 def _flow(value):
-    """A ``FlowField`` as compiled code reads it: its vectors, cell size and edge."""
+    """A ``FlowField`` as compiled code reads it: its vectors plus wakes, cell size and edge."""
     if not isinstance(value, FlowField):
         return value
     width, height = value.cell
-    return value.vectors, width, height, value.edge is FieldEdge.WRAP
+    return value._total(), width, height, value.edge is FieldEdge.WRAP
 
 
 def _holds_tuple(value) -> bool:

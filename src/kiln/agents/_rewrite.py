@@ -57,6 +57,7 @@ _MOVES = ("pos", "vel")
 _READS = {
     **dict.fromkeys(("seek", "arrive", "flee", "pursue", "evade"), _MOVES),
     **dict.fromkeys(("follow", "follow_path", "contain", "avoid"), _MOVES),
+    "drift": ("pos",),
     "wander": ("vel", "draw"),
     "separate": ("pos", "~pos", "lists"),
     "align": ("vel", "~vel", "lists"),

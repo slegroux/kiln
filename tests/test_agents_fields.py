@@ -1,6 +1,10 @@
 """kiln.agents fields: diffusion, decay, regrowth, sampling, taking, flow fields and follow."""
 
+import contextlib
 import math
+import subprocess
+import sys
+import time
 
 import numpy as np
 import pytest
@@ -490,6 +494,474 @@ def test_follow_brakes_where_there_is_no_flow():
     np.testing.assert_allclose(agents.follow(pop, flow, 10.0), [[-3.0, -4.0], [0.0, 0.0]])
 
 
+# Wakes.
+
+
+def centres(flow):
+    """Every cell centre of ``flow``, in the order of ``vectors.reshape(-1, 2)``."""
+    i, j = np.meshgrid(np.arange(flow.shape[0]), np.arange(flow.shape[1]), indexing="ij")
+    return np.column_stack([(i.ravel() + 0.5) * flow.cell[0], (j.ravel() + 0.5) * flow.cell[1]])
+
+
+def wakes(flow):
+    """The flow on every cell centre less ``vectors``: the wakes, (nx, ny, 2)."""
+    return flow.sample(centres(flow)).reshape(*flow.shape, 2) - flow.vectors
+
+
+def test_a_stir_on_a_cell_centre_reads_back_whole_and_leaves_vectors_alone():
+    flow = agents.FlowField((8, 6), extent=(80.0, 60.0))
+    assert flow.wake_diffusion == 0.75 * 10.0 * 10.0 and flow.wake_decay == 0.7
+    flow.vectors[..., 0] = 1.0
+    flow.stir(np.array([[35.0, 25.0]]), (3.0, -2.0))  # the centre of cell (3, 2)
+    np.testing.assert_allclose(flow.sample(np.array([[35.0, 25.0]])), [[4.0, -2.0]])
+    assert (flow.vectors[..., 0] == 1.0).all() and not flow.vectors[..., 1].any()
+    woken = wakes(flow)
+    assert woken[3, 2].tolist() == [3.0, -2.0] and np.count_nonzero(woken) == 2
+    # Between centres, split bilinearly as a deposit is, so the pushes add up to dv.
+    flow.stir(np.array([[40.0, 45.0], [12.5, 15.0]]), np.array([[4.0, 0.0], [0.0, 8.0]]))
+    woken = wakes(flow)
+    np.testing.assert_allclose(woken[3:5, 4, 0], [2.0, 2.0])
+    np.testing.assert_allclose(woken[0:2, 1, 1], [2.0, 6.0])
+    np.testing.assert_allclose(woken.sum(axis=(0, 1)), [7.0, 6.0])
+
+
+def test_a_wake_spreads_to_its_neighbours_and_fades_to_1_over_e_over_its_life():
+    for edge in agents.FieldEdge:
+        flow = agents.FlowField((16, 16), extent=(160.0, 160.0), edge=edge)
+        flow.stir(np.array([[5.0, 85.0]]), (6.0, 0.0))  # on the left edge, cell (0, 8)
+        flow.step(1 / 60)
+        woken = wakes(flow)[..., 0]
+        assert woken[1, 8] > 0 and woken[0, 7] > 0 and woken[0, 9] > 0
+        assert (woken[-1, 8] > 0) == (edge is agents.FieldEdge.WRAP)  # across the seam
+        steps = round(60 / flow.wake_decay)  # its life, 1 / wake_decay seconds
+        for _ in range(steps - 1):
+            flow.step(1 / 60)
+        # The spread moves the wake between cells; the fade alone changes its total.
+        total = wakes(flow)[..., 0].sum()
+        assert total == pytest.approx(6.0 * math.exp(-0.7 * steps / 60), rel=1e-12)
+        assert total == pytest.approx(6.0 / math.e, rel=0.01)
+        assert wakes(flow)[0, 8, 0] < 6.0 * math.exp(-1) / 4  # it spread too
+        assert not wakes(flow)[..., 1].any()
+    still = agents.FlowField((4, 4), extent=(4.0, 4.0), wake_diffusion=0.0, wake_decay=0.5)
+    still.stir(centres(still), (1.0, 2.0))
+    still.step(2.0)
+    np.testing.assert_allclose(wakes(still), np.broadcast_to([1.0, 2.0], (4, 4, 2)) / math.e)
+
+
+def test_a_wake_keeps_its_total_without_a_fade_and_steps_need_no_stir():
+    flow = agents.FlowField((12, 9), extent=(120.0, 90.0), edge="closed", wake_decay=0.0)
+    flow.vectors[..., 1] = -1.0
+    flow.step(1 / 60)  # no wake yet: nothing changes
+    assert (flow.vectors[..., 1] == -1.0).all() and not flow.vectors[..., 0].any()
+    rng = np.random.default_rng(5)
+    flow.stir(rng.uniform(0, [120, 90], (50, 2)), rng.normal(0, 5, (50, 2)))
+    total = wakes(flow).sum(axis=(0, 1))
+    for _ in range(120):
+        flow.step(1 / 60)
+    np.testing.assert_allclose(wakes(flow).sum(axis=(0, 1)), total, atol=1e-9)
+    assert (flow.vectors[..., 1] == -1.0).all()  # the wakes never land in vectors
+
+
+@pytest.mark.parametrize("dt", [1 / 60, 0.5])
+def test_drag_by_a_crowd_in_one_cell_never_overshoots(dt):
+    flow = agents.FlowField((8, 8), extent=(80.0, 80.0), wake_decay=0.0)
+    rng = np.random.default_rng(14)
+    crowd = np.vstack([np.full((500, 2), 45.0), rng.uniform(30, 60, (500, 2))])
+    vel = np.array([12.0, -6.0])
+    for _ in range(600):
+        flow.drag(crowd, vel, dt)
+        flow.step(dt)
+        woken = wakes(flow)
+        assert np.isfinite(woken).all()
+        assert (woken[..., 0] >= -1e-9).all() and (woken[..., 0] <= 12.0 + 1e-9).all()
+        assert (woken[..., 1] <= 1e-9).all() and (woken[..., 1] >= -6.0 - 1e-9).all()
+    np.testing.assert_allclose(flow.sample(np.array([[45.0, 45.0]])), [vel], rtol=0.02)
+
+
+def test_drag_by_a_lone_swimmer_splits_its_pull_bilinearly_and_smoothly():
+    pull = -np.expm1(-1.6 / 60)
+    before = None
+    for x in (34.999999, 35.0, 35.000001, 37.5, 41.0):  # across the centre line x = 35
+        flow = agents.FlowField((8, 8), extent=(80.0, 80.0))
+        flow.drag(np.array([[x, 22.0]]), (10.0, 0.0), 1 / 60)
+        woken = wakes(flow)
+        np.testing.assert_allclose(woken.sum(axis=(0, 1)), [10.0 * pull, 0.0], rtol=1e-12)
+        if before is not None and abs(x - 35.0) < 1e-5:
+            assert np.abs(woken - before).max() < 1e-6  # no jump across the line
+        before = woken
+    flow = agents.FlowField((8, 8), extent=(80.0, 80.0))
+    flow.drag(np.array([[37.5, 25.0]]), (10.0, 0.0), 1 / 60)  # a quarter of a cell over
+    np.testing.assert_allclose(wakes(flow)[3:5, 2, 0], [7.5 * pull, 2.5 * pull], rtol=1e-12)
+
+
+def test_drag_pulls_the_flow_toward_a_swimmers_velocity():
+    flow = agents.FlowField((8, 8), extent=(80.0, 80.0), wake_decay=0.0)
+    at = np.array([[25.0, 45.0]])  # a cell centre: the pull reads back whole
+    for k in range(1, 61):
+        flow.drag(at, (10.0, -5.0), 1 / 60, rate=1.6)
+        np.testing.assert_allclose(
+            flow.sample(at), np.array([[10.0, -5.0]]) * -np.expm1(-1.6 * k / 60), rtol=1e-12
+        )
+    # A swimmer going with the flow leaves no wake.
+    flow = agents.FlowField((8, 8), extent=(80.0, 80.0))
+    flow.vectors[:] = (3.0, 4.0)
+    pos = np.random.default_rng(6).uniform(0, 80, (20, 2))
+    flow.drag(pos, (3.0, 4.0), 0.5)
+    np.testing.assert_allclose(wakes(flow), 0.0, atol=1e-15)
+    flow.drag(pos, np.zeros((20, 2)), 0.0)  # no time, no pull
+    np.testing.assert_allclose(wakes(flow), 0.0, atol=1e-15)
+
+
+def test_follow_steers_along_the_wakes_too():
+    flow = agents.FlowField((4, 4), extent=(4.0, 4.0))
+    flow.stir(centres(flow), (0.0, 0.5))
+    pop = agents.Population(1, pos=np.array([[1.5, 2.5]]))
+    np.testing.assert_allclose(agents.follow(pop, flow, 10.0), [[0.0, 5.0]])
+
+
+def test_stir_drag_and_wake_rates_are_checked():
+    flow = agents.FlowField((4, 4), extent=(4.0, 4.0))
+    pos = np.ones((3, 2))
+    for dv, match in [
+        (np.ones(3), r"dv must be \(2,\) or \(n, 2\) for 3 positions"),
+        (np.ones((2, 2)), "for 3 positions"),
+        ((np.nan, 0.0), "dv must be finite"),
+    ]:
+        with pytest.raises(ValueError, match=match):
+            flow.stir(pos, dv)
+    with pytest.raises(ValueError, match="vel must be finite"):
+        flow.drag(pos, (np.inf, 0.0), 0.1)
+    with pytest.raises(ValueError, match="dt"):
+        flow.drag(pos, (1.0, 0.0), -0.1)
+    with pytest.raises(ValueError, match="rate"):
+        flow.drag(pos, (1.0, 0.0), 0.1, rate=-1.0)
+    with pytest.raises(ValueError, match="dt"):
+        flow.step(-0.1)
+    with pytest.raises(ValueError, match="finite"):
+        flow.stir(np.array([[np.nan, 1.0]]), (1.0, 0.0))
+    assert not wakes(flow).any()
+    for name in ("wake_diffusion", "wake_decay"):
+        with raises_bad_type(ValueError, match=name):
+            agents.FlowField((4, 4), (4.0, 4.0), **{name: -1.0})
+        with pytest.raises(ValueError, match=name):
+            setattr(flow, name, np.nan)
+    flow.wake_diffusion = 2
+    assert flow.wake_diffusion == 2.0 and isinstance(flow.wake_diffusion, float)
+    flow.wake_diffusion = None  # back to the default
+    assert flow.wake_diffusion == 0.75
+
+
+# Currents.
+
+
+def test_a_current_runs_as_the_look_dev_water_did():
+    # The look-dev measured 5.2 pt/s on average, p99 13.3 and a peak of 14.6 over 300 s,
+    # in a 1280 x 800 world of 32-point cells, at these settings (the defaults).
+    flow = agents.FlowField((40, 25), (1280.0, 800.0), edge="closed")
+    flow.current(scale=480.0, speed=4.5, cap=16.0, wall=320.0, drift=5.0, drift_period=240.0)
+    speeds = []
+    for _ in range(3000):
+        flow.step(0.1)
+        speeds.append(np.hypot(flow.vectors[..., 0], flow.vectors[..., 1]).ravel())
+    speeds = np.concatenate(speeds)
+    mean, p99, peak = speeds.mean(), np.percentile(speeds, 99), speeds.max()
+    print(f"\ncurrent over 300 s: mean {mean:.2f}, p99 {p99:.2f}, peak {peak:.2f} pt/s")
+    for got, spike in ((mean, 5.2), (p99, 13.3), (peak, 14.6)):
+        assert got == pytest.approx(spike, rel=0.1)
+
+
+def test_a_current_neither_piles_up_nor_runs_through_a_closed_wall():
+    flow = agents.FlowField((40, 25), (1280.0, 800.0), edge="closed")
+    flow.current()
+    for _ in range(60):
+        flow.step(5.0)
+        u, v = flow.vectors[..., 0], flow.vectors[..., 1]
+        div = (u[2:, 1:-1] - u[:-2, 1:-1] + v[1:-1, 2:] - v[1:-1, :-2]) / 64
+        curl = (v[2:, 1:-1] - v[:-2, 1:-1] - u[1:-1, 2:] + u[1:-1, :-2]) / 64
+        assert np.sqrt((div**2).mean() / (curl**2).mean()) < 0.2  # random vectors: about 1
+        across = max(np.abs(u[[0, -1]]).max(), np.abs(v[:, [0, -1]]).max())
+        assert across < 0.05 * np.hypot(u, v).max()  # along the walls, not into them
+    # So a field it carries keeps its total.
+    smoke = agents.Field((160, 100), (1280.0, 800.0), edge="closed")
+    smoke.values[:] = 1.0
+    for _ in range(600):
+        flow.step(1 / 60)
+        smoke.step(1 / 60, flow=flow)
+    assert smoke.values.sum() == pytest.approx(16000.0, rel=0.02)
+
+
+@pytest.mark.parametrize("edge", ["wrap", "closed"])
+def test_a_current_stays_under_its_cap(edge):
+    flow = agents.FlowField((40, 25), (1280.0, 800.0), edge=edge)
+    flow.current(speed=60.0, cap=16.0, drift=30.0)  # a torrent, held under the cap
+    for _ in range(30):
+        flow.step(10.0)
+        assert np.hypot(flow.vectors[..., 0], flow.vectors[..., 1]).max() < 16.0
+
+
+def test_a_wrapped_current_is_as_strong_in_the_middle_as_at_the_edges():
+    flow = agents.FlowField((80, 50), (2560.0, 1600.0))
+    flow.current(cap=np.inf, drift=0.0)
+    centre, corners = [], []
+    for _ in range(100):
+        flow.step(3.0)
+        speed = np.hypot(flow.vectors[..., 0], flow.vectors[..., 1])
+        centre.append(speed[30:50, 18:32].mean())
+        corners.append(
+            np.mean(
+                [
+                    speed[a, b].mean()
+                    for a in (np.s_[:10], np.s_[-10:])
+                    for b in (np.s_[:8], np.s_[-8:])
+                ]
+            )
+        )
+    assert np.mean(centre) == pytest.approx(np.mean(corners), rel=0.15)
+
+
+def test_a_wrapped_current_is_seamless():
+    # Across the seam the current changes like neighbouring cells do inside (no tiling
+    # gives more than 3 times their difference).
+    flow = agents.FlowField((40, 25), (1280.0, 800.0))
+    flow.current()
+    for _ in range(50):
+        flow.step(6.0)
+        vec = flow.vectors
+        for axis in (0, 1):
+            seam = np.take(vec, 0, axis) - np.take(vec, -1, axis)
+            inside = np.diff(vec, axis=axis)
+            assert np.sqrt((seam**2).mean()) < 2 * np.sqrt((inside**2).mean())
+
+
+def test_a_current_keeps_its_own_clock_or_the_time_given():
+    one, two = (agents.FlowField((20, 10), (640.0, 320.0), edge="closed") for _ in "ab")
+    one.current(drift_period=60.0)
+    two.current(drift_period=60.0)
+    for _ in range(30):
+        one.step(0.5)  # its own clock: 15 s
+    two.step(0.0, t=15.0)  # the time given
+    np.testing.assert_allclose(one.vectors, two.vectors, rtol=1e-12, atol=1e-12)
+    two.step(0.5)  # on from the time given
+    one.step(0.0, t=15.5)
+    np.testing.assert_allclose(one.vectors, two.vectors, rtol=1e-12, atol=1e-12)
+    # current() writes it at once; the wakes ride on top and fade as before.
+    fresh = agents.FlowField((20, 10), (640.0, 320.0), edge="closed")
+    assert not fresh.vectors.any()
+    fresh.current()
+    assert fresh.vectors.any()
+    calm = fresh.vectors.copy()
+    fresh.stir(np.array([[336.0, 176.0]]), (5.0, 0.0))  # the centre of cell (10, 5)
+    np.testing.assert_allclose(fresh.sample(np.array([[336.0, 176.0]])), [calm[10, 5] + (5, 0)])
+    fresh.vectors[:] = 0.0  # hand-written vectors are overwritten at the next step
+    fresh.step(0.0)
+    np.testing.assert_allclose(fresh.vectors, calm)
+    fresh.current(None)  # stopped: the vectors stay as last written
+    fresh.step(30.0)
+    np.testing.assert_array_equal(fresh.vectors, calm)
+    fresh.vectors[:] = (1.0, 0.0)
+    fresh.step(1.0)
+    assert (fresh.vectors == (1.0, 0.0)).all()
+
+
+def test_a_current_checks_its_settings_and_step_its_time():
+    flow = agents.FlowField((4, 4), (400.0, 400.0))
+    for bad, match in [
+        ({"scale": 0.0}, "scale"),
+        ({"drift_period": np.inf}, "drift_period"),
+        ({"cap": 0.0}, "cap"),
+        ({"speed": -1.0}, "speed"),
+        ({"wall": np.nan}, "wall"),
+        ({"drift": np.inf}, "drift must be finite"),
+    ]:
+        with raises_bad_type(ValueError, match=match):
+            flow.current(**bad)
+    assert not flow.vectors.any()  # nothing set
+    flow.current(cap=np.inf)  # no cap
+    with pytest.raises(ValueError, match="t must be finite"):
+        flow.step(0.1, t=np.nan)
+
+
+# Fields carried by a flow.
+
+
+def swirl(edge):
+    """A flow round the middle of a 1280 x 800 world, at up to about 48 world units a second.
+
+    Closed: one vortex, along the walls and never through them. Wrapped: shear in both
+    directions. Neither piles up nor thins out.
+    """
+    flow = agents.FlowField((40, 25), (1280.0, 800.0), edge=edge)
+    x, y = centres(flow).T.reshape(2, 40, 25)
+    if edge == "closed":
+        # The curl of sin(pi x / 1280) * sin(pi y / 800), 0 on every wall.
+        flow.vectors[..., 0] = 48.0 * np.sin(np.pi * x / 1280) * np.cos(np.pi * y / 800)
+        flow.vectors[..., 1] = -30.0 * np.cos(np.pi * x / 1280) * np.sin(np.pi * y / 800)
+    else:
+        flow.vectors[..., 0] = 40.0 * np.sin(2 * np.pi * y / 800)
+        flow.vectors[..., 1] = 40.0 * np.sin(2 * np.pi * x / 1280)
+    return flow
+
+
+@pytest.mark.parametrize("edge", ["wrap", "closed"])
+def test_advect_takes_each_cell_from_upstream_as_sample_reads_it(edge):
+    rng = np.random.default_rng(10)
+    flow = swirl(edge)
+    flow.stir(rng.uniform(0, [1280, 800], (30, 2)), rng.normal(0, 40, (30, 2)))  # read too
+    field = agents.Field((64, 40), (1280.0, 800.0), edge=edge)
+    field.values[:] = rng.uniform(0, 1, (64, 40))
+    upstream = centres(field) - flow.sample(centres(field)) * 0.4
+    expected = field.sample(upstream).reshape(64, 40)
+    field.step(0.4, flow=flow)
+    np.testing.assert_allclose(field.values, expected, rtol=1e-12, atol=1e-15)
+
+
+def test_a_blob_advects_v_times_t_in_a_uniform_flow():
+    for flow_shape in ((160, 100), (5, 3)):  # the field's grid, and a coarser one
+        flow = agents.FlowField(flow_shape, (1280.0, 800.0))
+        flow.vectors[:] = (30.0, -20.0)
+        smoke = agents.Field((160, 100), (1280.0, 800.0))
+        smoke.deposit(np.array([[400.0, 400.0]]), 1.0)
+        for _ in range(120):  # 2 s
+            smoke.step(1 / 60, flow=flow)
+        centre = (centres(smoke) * smoke.values.reshape(-1, 1)).sum(axis=0) / smoke.values.sum()
+        assert np.abs(centre - [460.0, 360.0]).max() <= smoke.cell[0]  # within one cell
+        assert smoke.values.sum() == pytest.approx(1.0, rel=1e-12)  # a uniform shift loses none
+
+
+@pytest.mark.parametrize("edge", ["wrap", "closed"])
+def test_advect_without_decay_keeps_the_total_within_2_percent(edge):
+    rng = np.random.default_rng(11)
+    flow = swirl(edge)
+    paint = agents.Field((160, 100), (1280.0, 800.0), edge=edge)
+    paint.deposit(rng.uniform(0, [1280, 800], (2000, 2)), 1.0)
+    for _ in range(600):  # 10 s
+        paint.step(1 / 60, flow=flow)
+    print(f"\n{edge}: total {paint.values.sum() / 2000:.4f} of what it was after 600 steps")
+    assert paint.values.sum() == pytest.approx(2000.0, rel=0.02)
+    assert paint.values.min() >= 0.0  # bilinear reads make nothing negative
+
+
+@pytest.mark.perf
+def test_advect_costs_under_1_ms_a_step_at_160_by_100():
+    paint = agents.Field((160, 100), (1280.0, 800.0), edge="closed", decay=0.1)
+    paint.values[:] = 1.0
+    flow = swirl("closed")
+    flow.stir(np.array([[640.0, 400.0]]), (50.0, 0.0))
+    paint.step(1 / 60, flow=flow)  # compiled, or loaded from numba's cache
+    took = []
+    for _ in range(300):
+        start = time.perf_counter()
+        paint.step(1 / 60, flow=flow)
+        took.append(time.perf_counter() - start)
+    print(f"\n160 x 100 cells carried: median {np.median(took) * 1e3:.3f} ms a step")
+    assert np.median(took) < 1e-3
+
+
+def test_advect_loads_numba_at_the_first_step_with_a_flow_only():
+    code = (
+        "import sys\n"
+        "from kiln import agents\n"
+        "smoke = agents.Field((4, 4), (4.0, 4.0), diffusion=1.0, decay=0.1)\n"
+        "smoke.step(0.1)\n"
+        "assert 'numba' not in sys.modules\n"
+        "smoke.step(0.1, flow=agents.FlowField((2, 2), (4.0, 4.0)))\n"
+        "assert 'numba' in sys.modules\n"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)
+
+
+def test_advect_comes_before_decay_and_needs_a_flow_field():
+    flow = agents.FlowField((4, 1), (4.0, 1.0))
+    flow.vectors[:] = (1.0, 0.0)
+    smell = agents.Field((4, 1), (4.0, 1.0), decay=0.5)
+    smell.values[0, 0] = 1.0
+    smell.step(1.0, flow=flow)  # one cell along, then faded
+    np.testing.assert_allclose(smell.values[:, 0], [0.0, math.exp(-0.5), 0.0, 0.0])
+    smell.step(0.0, flow=flow)
+    np.testing.assert_allclose(smell.values[:, 0], [0.0, math.exp(-0.5), 0.0, 0.0])
+    with raises_bad_type(TypeError, match="flow must be a FlowField or None, got Field"):
+        smell.step(0.1, flow=smell)
+    with pytest.raises(ValueError, match="dt"):
+        smell.step(-1.0, flow=flow)
+    flow.vectors[2, 0] = (np.nan, 0.0)
+    with pytest.raises(ValueError, match="finite everywhere"):
+        smell.step(0.1, flow=flow)
+    flow.vectors[2, 0] = (1.0, 0.0)
+    with pytest.raises(ValueError, match="dt must be finite to carry a field"):
+        smell.step(np.inf, flow=flow)
+    np.testing.assert_allclose(smell.values[:, 0], [0.0, math.exp(-0.5), 0.0, 0.0])
+    # However far upstream a cell looks, it reads the field, wrapped round it.
+    flow.vectors[:] = (1e9, 0.0)
+    smell.step(1e6, flow=flow)
+    assert np.isfinite(smell.values).all()
+
+
+# Fields with channels.
+
+
+def test_a_field_with_channels_holds_one_amount_per_channel():
+    paint = agents.Field((8, 4), extent=(80.0, 20.0), channels=3)
+    assert paint.channels == 3 and paint.values.shape == (8, 4, 3)
+    assert agents.Field((8, 4), (80.0, 20.0)).channels == 1
+    assert "8x4x3 over 80x20" in repr(paint)
+    at = np.array([[15.0, 7.5], [55.0, 12.5]])  # the centres of cells (1, 1) and (5, 2)
+    paint.deposit(at, [0.9, 0.4, 0.1])  # one per channel, for both
+    paint.deposit(at[1:], np.array([[0.0, 0.0, 2.0]]))  # one per position and channel
+    paint.deposit(at, 0.5)  # one for all
+    np.testing.assert_allclose(paint.values[1, 1], [1.4, 0.9, 0.6])
+    np.testing.assert_allclose(paint.sample(at), [[1.4, 0.9, 0.6], [1.4, 0.9, 2.6]])
+    np.testing.assert_allclose(paint.values.sum(axis=(0, 1)), [2.8, 1.8, 3.2])
+    got = paint.take(at, [1.0, 0.0, 3.0])
+    np.testing.assert_allclose(got, [[1.0, 0.0, 0.6], [1.0, 0.0, 2.6]])
+    np.testing.assert_allclose(paint.values[5, 2], [0.4, 0.9, 0.0])
+    assert paint.gradient(at).shape == (2, 3, 2)
+    with pytest.raises(ValueError, match=r"broadcast to \(2, 3\), got shape \(2,\)"):
+        paint.deposit(at, [1.0, 2.0])
+    with pytest.raises(ValueError, match="0 or more"):
+        paint.deposit(at, [1.0, -2.0, 0.0])
+    for bad in (0, -1, 1.5):
+        with raises_bad_type(ValueError, match="channels must be a whole number, 1 or more"):
+            agents.Field((8, 4), (80.0, 20.0), channels=bad)
+
+
+def test_each_channel_of_a_field_with_channels_changes_as_a_field_of_its_own():
+    rng = np.random.default_rng(12)
+    cap = rng.uniform(0.5, 3.0, (32, 20))
+    kwargs = dict(diffusion=400.0, decay=0.2, regrowth=0.3, cap=cap, edge="closed")
+    paint = agents.Field((32, 20), (320.0, 200.0), channels=3, **kwargs)
+    alone = [agents.Field((32, 20), (320.0, 200.0), **kwargs) for _ in range(3)]
+    # Over 1280 x 800 on 32-unit cells: a coarser grid over a larger world, read at the
+    # field's cell centres in world units (the field covers its top-left corner).
+    flow = swirl("closed")
+    flow.stir(rng.uniform(0, 320, (20, 2)), rng.normal(0, 60, (20, 2)))
+    for _ in range(30):
+        pos = rng.uniform(-10, 330, (40, 2))
+        amount = rng.uniform(0, 0.5, (40, 3))
+        paint.deposit(pos, amount)
+        bite = rng.uniform(0, 0.2, (40, 3))
+        got = paint.take(pos[::2], bite[::2])
+        paint.step(1 / 30, flow=flow)
+        for k, field in enumerate(alone):
+            field.deposit(pos, amount[:, k])
+            np.testing.assert_array_equal(got[:, k], field.take(pos[::2], bite[::2, k]))
+            field.step(1 / 30, flow=flow)
+    probe = rng.uniform(0, [320, 200], (50, 2))
+    for k, field in enumerate(alone):
+        np.testing.assert_allclose(paint.values[..., k], field.values, rtol=1e-12, atol=1e-15)
+        np.testing.assert_allclose(paint.sample(probe)[:, k], field.sample(probe), rtol=1e-12)
+        np.testing.assert_allclose(paint.gradient(probe)[:, k], field.gradient(probe), rtol=1e-12)
+    assert paint.values.max() <= cap.max() and paint.values.min() >= 0.0
+
+
+def test_draw_shows_fields_of_one_or_three_channels_only():
+    for channels in (2, 4):
+        field = agents.Field((4, 4), (4.0, 4.0), channels=channels)
+        with pytest.raises(
+            ValueError, match=f"one channel, or three as colour; this one has {channels}"
+        ):
+            field.draw()
+
+
 # Drawing.
 
 
@@ -546,3 +1018,111 @@ def test_a_field_draws_where_and_as_large_as_asked():
     lit = np.argwhere(pixels[..., 0] > 128)
     assert lit[:, 0].min() == 60 and lit[:, 0].max() == 99
     assert lit[:, 1].min() == 50 and lit[:, 1].max() == 149
+
+
+class LightScene(kiln.App):
+    def __init__(self, field, **draw):
+        self.field = field
+        self.draw_args = draw
+
+    def draw(self):
+        kiln.background(40)
+        self.field.draw(**self.draw_args)  # added as light, whatever the blend mode
+        kiln.fill(255, 255, 255, 128)  # and the blend mode is as it was: ALPHA
+        kiln.rect(0, 240, 16, 16)
+
+
+@pytest.mark.gpu
+def test_a_field_with_three_channels_draws_as_light_added_to_the_scene():
+    paint = agents.Field((64, 32), extent=(256.0, 128.0), channels=3)
+    paint.values[..., 0] = np.linspace(0, 4, 64)[:, None]  # red, piling up to the right
+    paint.values[..., 1] = 0.5  # a little green everywhere
+    pixels = render_frames(LightScene(paint), size=(256, 256)).astype(int)
+    for i in (2, 20, 40, 61):  # cell centres, where the picture is the cell's own colour
+        light = 255 * -np.expm1(-paint.values[i, 16])
+        expected = np.minimum(40 + np.rint(light), 255)
+        assert np.abs(pixels[66, 4 * i + 2, :3] - expected).max() <= 2, (i, pixels[66, 4 * i + 2])
+    assert pixels[200, 128, :3].tolist() == [40, 40, 40]  # below the field: the background
+    assert np.abs(pixels[248, 8, :3] - 148).max() <= 2  # 40 / 2 + 255 / 2, not 40 + 128
+    paint.values[:] = 0.0  # empty paint adds nothing
+    pixels = render_frames(LightScene(paint, scale=2.0), size=(256, 256))
+    assert (pixels[:128, :, :3] == 40).all()
+
+
+def test_a_colour_field_scale_must_be_above_0():
+    paint = agents.Field((4, 4), (4.0, 4.0), channels=3)
+    for scale in (0.0, -1.0, np.nan, np.inf):
+        with pytest.raises(ValueError, match="scale must be finite and above 0"):
+            paint.draw(scale=scale)
+
+
+def test_successive_draws_upload_into_two_images_in_turn(monkeypatch):
+    from kiln.graphics.image import Image
+
+    drawn = []  # (image, its pixels) at each draw, without a window
+    monkeypatch.setattr(Image, "draw", lambda image, *args: drawn.append((image, image.pixels)))
+    monkeypatch.setattr(kiln.graphics, "style", lambda **_: contextlib.nullcontext())
+    for channels in (1, 3):
+        drawn.clear()
+        field = agents.Field((4, 2), (4.0, 2.0), channels=channels, cap=4.0)
+        for k in range(4):
+            field.values[:] = k
+            field.draw()
+        images = [image for image, _ in drawn]
+        assert images[0] is images[2] and images[1] is images[3] and images[0] is not images[1]
+        levels = [int(pixels[0, 0, -1 if channels == 1 else 0]) for _, pixels in drawn]
+        assert levels == sorted(levels) and len(set(levels)) == 4  # each its frame's cells
+
+
+@pytest.mark.gpu
+@pytest.mark.perf
+def test_a_field_drawn_every_frame_does_not_wait_for_the_gpu_as_one_texture_does():
+    """The paint is drawn first, as a background, then a heavy draw on top, at 60 fps. Once
+    more with a single texture as the control: uploading into the texture the GPU is still
+    drawing from waits for that work. Skipped where the control doesn't wait (a GPU that
+    finishes the heavy draw well within a frame)."""
+
+    class Heavy(kiln.App):
+        def __init__(self, one_texture):
+            self.one_texture = one_texture
+
+        def setup(self):
+            self.paint = agents.Field((320, 100), (1280.0, 800.0), channels=3)
+            if self.one_texture:
+                self.paint._images = [kiln.Image()] * 2
+            self.discs = np.random.default_rng(13).uniform(0, [1280, 800], (3000, 2))
+            self.took, self.frames, self.last = [], [], None
+
+        def draw(self):
+            now = time.perf_counter()
+            if self.last is not None:
+                self.frames.append(now - self.last)
+            self.last = now
+            kiln.background(0)
+            self.paint.values[:] += 0.001  # it changes every frame
+            start = time.perf_counter()
+            self.paint.draw()
+            self.took.append(time.perf_counter() - start)
+            kiln.fill(255, 255, 255, 8)
+            for x, y in self.discs:
+                kiln.circle(x, y, 200)
+
+    took, frame = {}, {}
+    for one in (True, False):
+        scene = Heavy(one)
+        render_frames(scene, frames=180, size=(1280, 800), fps=60)
+        took[one] = np.median(scene.took[30:]) * 1e3
+        frame[one] = np.median(scene.frames[30:]) * 1e3
+    print(f"\nfield draw median: one texture {took[True]:.2f} ms, two {took[False]:.2f} ms")
+    if took[True] < 5.0:
+        pytest.skip(f"one texture waited only {took[True]:.2f} ms here: nothing to compare")
+    if frame[False] > 1.05 * 1000 / 60:  # the GPU is over a frame behind: both must wait
+        pytest.skip(f"frames took {frame[False]:.1f} ms here: the heavy draw is too heavy")
+    assert took[False] < took[True] / 4
+
+
+def test_current_none_takes_no_other_settings():
+    flow = agents.FlowField((8, 8), (80.0, 80.0), edge="closed")
+    flow.current()
+    with pytest.raises(ValueError, match="no other settings"):
+        flow.current(None, speed=2.0)

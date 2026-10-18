@@ -66,6 +66,7 @@ STEERING = (
     "follow_path",
     "contain",
     "avoid",
+    "drift",
 )
 # What each argument of a steering function is, inside a step.
 _KINDS = {

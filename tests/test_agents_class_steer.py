@@ -1,6 +1,6 @@
 """Steering inside an agent class's step: ``agents.seek(self, ...)`` is this agent's force.
 
-Each of the 13 steering functions, called with ``self`` first, must give the row the array
+Each of the 14 steering functions, called with ``self`` first, must give the row the array
 function gives for the same agents: one step, to 1e-12, on one core, on all cores and with
 ``debug=True``. ``wander`` draws the agent's own random numbers (``_rng``), so a
 ``Generator`` that replays those draws hands the array function the same ones; it is
@@ -101,6 +101,11 @@ class Follows(Forces):
         self.fx, self.fy = agents.follow(self, flow, speed)
 
 
+class Drifts(Forces):
+    def step(self, flow):
+        self.fx, self.fy = agents.drift(self, flow)
+
+
 class FollowsAPath(Forces):
     def step(self, path, radius, speed, closed, ahead):
         self.fx, self.fy = agents.follow_path(
@@ -166,7 +171,8 @@ def flow(edge):
     return field
 
 
-WRAP, CLOSED = flow("wrap"), flow("closed")
+WRAP, CLOSED, WAKES = flow("wrap"), flow("closed"), flow("closed")
+WAKES.stir(np.random.default_rng(2).uniform(0, SIZE, (40, 2)), (30.0, -20.0))  # read too
 PATH32 = np.random.default_rng(0).uniform(0, SIZE, (6, 2)).astype(np.float32)
 
 # (id, class, run's arguments, the array function on the same agents, how to sense)
@@ -218,6 +224,9 @@ CASES = [
     ("cohere, sensed in a cone", Coheres, (R,), lambda p: agents.cohere(p, R), "fov"),
     ("follow", Follows, (WRAP, 80.0), lambda p: agents.follow(p, WRAP, 80.0), None),
     ("follow, closed", Follows, (CLOSED, 80.0), lambda p: agents.follow(p, CLOSED, 80.0), None),
+    ("follow, with wakes", Follows, (WAKES, 80.0), lambda p: agents.follow(p, WAKES, 80.0), None),
+    ("drift", Drifts, (WRAP,), lambda p: agents.drift(p, WRAP), None),
+    ("drift, with wakes", Drifts, (WAKES,), lambda p: agents.drift(p, WAKES), None),
     (
         "follow_path",
         FollowsAPath,
