@@ -42,10 +42,15 @@ Chicago and the Cleveland Museum of Art, all CC0; the credits are in the reposit
 
 A word on the picture, because it is the one thing `cutout` is fussy about: it wants a plain
 light ground. Museum photographs of objects are shot on a sweep that darkens toward the corners,
-and a cut-out reads every dark corner as ink. So the shelf was made by cutting each object from
+and a cut-out reads every dark corner as ink. Evening out means fitting a smooth model of the
+backdrop to the pixels that look like ground, dividing the photograph by it, and setting the
+ground to one grey, so the object keeps its colour and the corners vanish; nearly every museum
+photo of an object is shot this way and needs it. So the shelf was made by cutting each object from
 its own photograph (evening out the backdrop first, where it was graded), setting them on one even
 grey ground with clear gaps, and trimming the soft shadows under them. That is a few lines of
-numpy and Pillow, done once, outside Kiln; after it a single call does the rest.
+numpy and Pillow, done once, outside Kiln, by
+[`scripts/make_shelf.py`](https://github.com/slegroux/kiln/blob/main/scripts/make_shelf.py), which also
+fetches the photographs; after it a single call does the rest.
 
 ```{python}
 import pathlib
@@ -58,7 +63,9 @@ PLATES = {  # the pictures of this page: a file and the options `cutout` takes f
     "shelf": ("kiln-shelf.jpg", {"holes": 0.02}),
 }
 with warnings.catch_warnings():
-    warnings.simplefilter("ignore", RuntimeWarning)  # a scan edge, if there is one
+    warnings.filterwarnings(  # a scan's edge noise, said below; other warnings would show
+        "ignore", message=r"cutout\(\): dropped a region", category=RuntimeWarning
+    )
     cut = {name: kiln.cutout(images / file, **options) for name, (file, options) in PLATES.items()}
 print({name: len(figures) for name, figures in cut.items()}, "figures")
 print(cut["shelf"][3].width, "x", cut["shelf"][3].height, "px")
@@ -179,8 +186,8 @@ pass is the way the agent is going.
 ## Bend a body
 
 A drawing does not move. With `bend=` each copy is drawn on a grid of 24 by 12 cells, in one
-draw call, and the grid is bent by one of three motions taken from the meshes of the
-dreamfauna project: `"wave"`, `"pulse"` and `"flap"`. `phase` is where each copy is in its
+draw call, and the grid is bent by one of three motions adapted from the meshes of the
+dreamfauna project (the pulse is new): `"wave"`, `"pulse"` and `"flap"`. `phase` is where each copy is in its
 cycle, in radians, one value or one per image; `amp` is how far it is bent, from 0 (exactly the
 straight image) to 1, one value or one per image.
 

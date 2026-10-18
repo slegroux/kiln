@@ -334,12 +334,15 @@ def reset_sound(*_) -> None:
     _reset()
 
 
-def sound_page(slug: str, count: int = 0) -> None:
+def sound_page(slug: str, count: int = 0) -> tuple[str, int]:
     """Names this page's sound files ``media/<slug>-<n>.mp3``, counting from 1.
 
-    ``count`` is how many files this slug has named already: a page that gives some of its
-    clips a slug of their own and then goes back to this one passes how many it had made,
-    so the next is ``<slug>-<count + 1>``, not a second ``<slug>-1``.
+    ``count`` is how many files this slug has named already. It returns the slug and count it
+    replaces, so a page that gives some of its clips a slug of their own can go back::
+
+        previous = sound_page("gallery-fired")
+        ...
+        sound_page(*previous)   # the next clip is <old slug>-<old count + 1>, not a second -1
 
     Also resets the offline engine before every later code cell, so a cell renders the
     same whatever the cells before it played (the sample clock seeds the notes' phases,
@@ -349,6 +352,7 @@ def sound_page(slug: str, count: int = 0) -> None:
     prints) an exception raised in ``pre_run_cell``, so a failed reset would not stop the
     cell; it can only fail while a live stream runs, which never happens in the docs.
     """
+    previous = (_sound["page"], _sound["count"])
     _sound["page"] = slug
     _sound["count"] = count
     from IPython import get_ipython
@@ -356,6 +360,7 @@ def sound_page(slug: str, count: int = 0) -> None:
     shell = get_ipython()
     if shell is not None and reset_sound not in shell.events.callbacks["pre_run_cell"]:
         shell.events.register("pre_run_cell", reset_sound)
+    return previous
 
 
 def wait(seconds: float) -> None:

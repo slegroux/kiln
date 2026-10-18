@@ -53,39 +53,41 @@ Third-party material distributed with Kiln:
   plate 59 of Kunstformen der Natur (1899-1904), in the public domain (Wikimedia
   Commons, "Public domain"): https://commons.wikimedia.org/wiki/File:Haeckel_Siphonophorae_59.jpg.
   Resized to 1100 pixels wide.
-- docs/assets/images/kiln-shelf.jpg (used by examples/33_sprites.py and the fired-bodies tutorial) is
-  composited, by a script that is not in the repository, from ten
-museum photographs, all in the public domain and released as CC0 by their museums. Each object was cut
-from its own photograph (the backdrops of some were first flattened to an even ground, and soft contact
-shadows were trimmed) and set on one even light-grey ground with clear gaps, so that a single
-kiln.cutout() call returns them. The objects, left to right and top to bottom:
-  1. Cosmetic Dish in the Shape of a Bolti Fish, Egypt, New Kingdom, ca. 1479-1425 BCE,
-     glazed steatite. The Metropolitan Museum of Art, 547764, Open Access (CC0):
-     https://www.metmuseum.org/art/collection/search/547764
-  2. Fish vessel, Tell el-Yahudiya ware, Egypt, Second Intermediate Period, ca. 1640-1550
-     BCE, pottery. The Metropolitan Museum of Art, 548322, Open Access (CC0):
-     https://www.metmuseum.org/art/collection/search/548322
-  3. Fish-Shaped Oil Lamp, China, Tang dynasty, first half of the 8th century, earthenware
-     with sancai glaze. Art Institute of Chicago, 22207, public domain (CC0):
-     https://www.artic.edu/artworks/22207
-  4. Box in the Form of a Fish, Niderviller, France, 1767, faience. The Cleveland Museum of
-     Art, 1983.1008, CC0: https://clevelandart.org/art/1983.1008
-  5. Fish Amulet, Egypt, Late Middle Kingdom to early New Kingdom, ca. 1802-1450 BCE,
-     faience. The Metropolitan Museum of Art, 547892, Open Access (CC0):
-     https://www.metmuseum.org/art/collection/search/547892
-  6. Glass bottle in the shape of a fish, Roman, 1st-2nd century CE. The Metropolitan Museum
-     of Art, 249494, Open Access (CC0):
-     https://www.metmuseum.org/art/collection/search/249494
-  7. Glass flask in the form of a fish, Roman, 3rd century CE. The Metropolitan Museum of
-     Art, 248939, Open Access (CC0): https://www.metmuseum.org/art/collection/search/248939
-  8. Bridge Vessel in the Form of a Pair of Interlocked Fish, Nasca, Peru, 180 BCE-500 CE,
-     ceramic and pigment. Art Institute of Chicago, 6986, public domain (CC0):
-     https://www.artic.edu/artworks/6986
-  9. Vessel: Turtle, Panama, Parita style, 1000-1300, ceramic and slip. The Cleveland Museum
-     of Art, 1998.30, CC0: https://clevelandart.org/art/1998.30
-  10. Turtle Vessel, Colima, Mexico, 200 BCE-300 CE, ceramic and slip. The Metropolitan
-     Museum of Art, 319065, Open Access (CC0):
-     https://www.metmuseum.org/art/collection/search/319065
+- docs/assets/images/kiln-shelf.jpg (about 1700 x 1200 pixels; used by examples/33_sprites.py
+  and the fired-bodies tutorial) is composited by scripts/make_shelf.py from ten museum
+  photographs, fetched from the museums' open-access APIs. All are in the public domain and
+  released as CC0 by their museums, and the composite is released the same way (CC0). Each
+  object is cut from its own photograph (the backdrops of some are first flattened to an even
+  ground, and soft contact shadows are trimmed) and set on one even light-grey ground with
+  clear gaps, so that a single kiln.cutout() call returns them. The objects, left to right and
+  top to bottom:
+    1. Cosmetic Dish in the Shape of a Bolti Fish, Egypt, New Kingdom, ca. 1479-1425 BCE,
+       glazed steatite. The Metropolitan Museum of Art, 547764, Open Access (CC0):
+       https://www.metmuseum.org/art/collection/search/547764
+    2. Fish vessel, Tell el-Yahudiya ware, Egypt, Second Intermediate Period, ca. 1640-1550
+       BCE, pottery. The Metropolitan Museum of Art, 548322, Open Access (CC0):
+       https://www.metmuseum.org/art/collection/search/548322
+    3. Fish-Shaped Oil Lamp, China, Tang dynasty, first half of the 8th century, earthenware
+       with sancai glaze. Art Institute of Chicago, 22207, public domain (CC0):
+       https://www.artic.edu/artworks/22207
+    4. Box in the Form of a Fish, Niderviller, France, 1767, faience. The Cleveland Museum of
+       Art, 1983.1008, CC0: https://clevelandart.org/art/1983.1008
+    5. Fish Amulet, Egypt, Late Middle Kingdom to early New Kingdom, ca. 1802-1450 BCE,
+       faience. The Metropolitan Museum of Art, 547892, Open Access (CC0):
+       https://www.metmuseum.org/art/collection/search/547892
+    6. Glass bottle in the shape of a fish, Roman, 1st-2nd century CE. The Metropolitan Museum
+       of Art, 249494, Open Access (CC0):
+       https://www.metmuseum.org/art/collection/search/249494
+    7. Glass flask in the form of a fish, Roman, 3rd century CE. The Metropolitan Museum of
+       Art, 248939, Open Access (CC0): https://www.metmuseum.org/art/collection/search/248939
+    8. Bridge Vessel in the Form of a Pair of Interlocked Fish, Nasca, Peru, 180 BCE-500 CE,
+       ceramic and pigment. Art Institute of Chicago, 6986, public domain (CC0):
+       https://www.artic.edu/artworks/6986
+    9. Vessel: Turtle, Panama, Parita style, 1000-1300, ceramic and slip. The Cleveland Museum
+       of Art, 1998.30, CC0: https://clevelandart.org/art/1998.30
+    10. Turtle Vessel, Colima, Mexico, 200 BCE-300 CE, ceramic and slip. The Metropolitan
+       Museum of Art, 319065, Open Access (CC0):
+       https://www.metmuseum.org/art/collection/search/319065
 - docs/assets/logo/: the Kiln wordmark is outlined from Bricolage Grotesque,
   licensed under the SIL Open Font License 1.1.
 

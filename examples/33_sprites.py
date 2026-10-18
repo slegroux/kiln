@@ -1,13 +1,13 @@
 """Sprites: a mixed flock of fired creatures, clay and glass, beating in time with its sound.
 
 ``kiln.cutout`` cuts ten museum objects off one shelf (see NOTICE): fish and turtles in glazed
-steatite, faience, pottery, earthenware and Roman glass, from Egypt, China, Peru, Mexico and
-France, all in the public domain. Each comes back as an ``Image`` with the ground transparent and
-its long axis along +X. Every agent of one flock wears one of them (its ``wears`` field), so they
-flock with and flee from one another; ``kiln.images`` draws the agents that wear a figure in one
-call, each at its position, turned to its heading, at its own size and tinted by how crowded
-it is. A figure whose head is at its left is drawn with a negative width, which mirrors it to
-lead with its head.
+steatite, faience, pottery, earthenware and Roman glass, from Egypt, China, Peru, Mexico,
+Panama, France and Rome, all in the public domain. Each comes back as an ``Image`` with the
+ground transparent and its long axis along +X. Every agent of one flock wears one of them (its
+``wears`` field), so they flock with and flee from one another; ``kiln.images`` draws the agents
+that wear a figure in one call, each at its position, turned to its heading, at its own size and
+tinted by how crowded it is. A figure whose head is at its left is drawn with a negative width,
+which mirrors it to lead with its head. The shelf is rebuilt by ``scripts/make_shelf.py``.
 
 The figures move: ``bend="wave"`` sends a wave down the fish from head to tail, and
 ``bend="pulse"`` makes the round vessels breathe. What moves them is a rhythm,

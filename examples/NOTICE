@@ -27,11 +27,13 @@ the Met's Open Access program (https://www.metmuseum.org/art/collection/search/3
 centre-cropped and resized from the Met's photograph DP-32251-001.jpg.
 
 The picture used by 33_sprites.py and the fired-bodies tutorial is
-docs/assets/images/kiln-shelf.jpg. It is composited, by a script that is not in the repository, from ten
-museum photographs, all in the public domain and released as CC0 by their museums. Each object was cut
-from its own photograph (the backdrops of some were first flattened to an even ground, and soft contact
-shadows were trimmed) and set on one even light-grey ground with clear gaps, so that a single
-kiln.cutout() call returns them. The objects, left to right and top to bottom:
+docs/assets/images/kiln-shelf.jpg (about 1700 x 1200 pixels). scripts/make_shelf.py composites it
+from ten museum photographs, fetched from the museums' open-access APIs; all are in the public
+domain and released as CC0 by their museums, and the composite is released the same way (CC0).
+Each object is cut from its own photograph (the backdrops of some are first flattened to an
+even ground, and soft contact shadows are trimmed) and set on one even light-grey ground with
+clear gaps, so that a single kiln.cutout() call returns them. The objects, left to right and
+top to bottom:
   1. Cosmetic Dish in the Shape of a Bolti Fish, Egypt, New Kingdom, ca. 1479-1425 BCE,
      glazed steatite. The Metropolitan Museum of Art, 547764, Open Access (CC0):
      https://www.metmuseum.org/art/collection/search/547764
@@ -59,7 +61,6 @@ kiln.cutout() call returns them. The objects, left to right and top to bottom:
   10. Turtle Vessel, Colima, Mexico, 200 BCE-300 CE, ceramic and slip. The Metropolitan
      Museum of Art, 319065, Open Access (CC0):
      https://www.metmuseum.org/art/collection/search/319065
-resized to about 1700 x 1200 pixels. Reproduction of the photographs is free (CC0); the composite is released the same way.
 
 The plate used by tests/test_cutout.py is docs/assets/images/haeckel-siphonophorae-59.jpg:
 Ernst Haeckel, "Siphonophorae", plate 59 of Kunstformen der Natur (Leipzig and Vienna:

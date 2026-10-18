@@ -449,7 +449,7 @@ is an original piece, and it needs the sound extra.
 
 ```{python}
 #| echo: false
-sound_page("gallery-fired")  # this card's own clip: gallery-fired-1.mp4
+previous = sound_page("gallery-fired")  # this card's own clip: gallery-fired-1.mp4
 
 
 sprites = example("33_sprites.py")
@@ -466,10 +466,10 @@ class Warm(sprites.Sprites):
 
 
 record_visual(Warm(), frames=180, size=(1280, 800), width=560, crf=34, loudness=-18)
-sound_page("gallery-sound", count=3)  # back to the others: Breathing, Chorus and the Protagonist made 3
+sound_page(*previous)  # back to the others, numbered on from where they were
 ```
 
-The techniques: `kiln.cutout` to cut the figures off the plates, `kiln.images(..., bend=)` to
+The techniques: `kiln.cutout` to cut the figures off the shelf photograph, `kiln.images(..., bend=)` to
 draw each figure's agents bent in one call, and one `agents.Rhythm` whose rate follows speed,
 read by the drawing and by `agents.Voices`
 ([fired bodies](tutorials/fired-bodies.qmd)).
