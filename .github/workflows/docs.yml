@@ -44,7 +44,7 @@ jobs:
         with:
           version: 1.10.19
       - name: Install (quartodoc reads the docstrings from the installed package)
-        run: uv sync --locked --extra sound --group docs
+        run: uv sync --locked --extra sound --extra video --group docs
       - name: API reference
         working-directory: docs
         run: |
