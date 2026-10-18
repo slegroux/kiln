@@ -532,3 +532,75 @@ def test_stopping_a_stream_that_ended_itself_is_not_an_error(hanging):
     _engine.open_stream(*SETTINGS, None)
     _engine.close()
     assert hanging.calls[-2:] == ["stop", "close"] and not _engine.is_open()
+
+
+# --- A device with fewer output channels than asked (AirPods in hands-free mode) --------
+
+
+class MonoPortAudio(FakePortAudio):
+    """One output channel; asking for more fails as PortAudio does."""
+
+    def Pa_GetDeviceInfo(self, index):  # noqa: N802 (PortAudio's C names)
+        info = super().Pa_GetDeviceInfo(index)
+        info.contents.max_output_channels = 1
+        return info
+
+    def Pa_OpenStream(self, stream, inp, out, *args):  # noqa: N802 (PortAudio's C names)
+        self.calls.append(f"open {out._obj.channel_count}")
+        if out._obj.channel_count > 1:
+            return _engine._PA_INVALID_CHANNEL_COUNT
+        return super().Pa_OpenStream(stream, inp, out, *args)
+
+
+def test_a_mono_device_opens_in_mono_and_plays_the_mid(monkeypatch, capsys):
+    import numpy as np
+
+    import kiln
+    from kiln.sound._kernel import mix
+
+    _engine.close()
+    pa = MonoPortAudio()
+    monkeypatch.setattr(_engine, "_pa", pa)
+    monkeypatch.setattr(_engine, "_pa_ready", True)
+    monkeypatch.setattr(_engine, "_start_watchdog", lambda: None)
+    monkeypatch.setattr(_engine, "_stuck", [])
+    synth = kiln.Synth()
+    try:
+        _engine.open_stream(*SETTINGS, None)
+        assert pa.calls == ["open 2", "open 1"]
+        assert _engine.is_open() and _shared.block[_shared.H_OUT_CH] == 1.0
+        notice = capsys.readouterr().out.strip().splitlines()
+        assert notice == ["kiln: 'Fake Out' has 1 output channel(s); playing the mix in mono"]
+        _engine.close()
+        # The callback's mix on the mono layout: (L + R) / 2 of the stereo one.
+        synth.pan = 0.6  # left and right differ
+        synth.note_on(220.0)
+        mono = _shared.block.copy()
+        stereo = _shared.block.copy()
+        stereo[_shared.H_OUT_CH] = 2.0
+        empty = np.zeros(0, dtype=np.float32)
+        out1 = np.zeros(256, dtype=np.float32)
+        out2 = np.zeros(512, dtype=np.float32)
+        assert mix(mono, out1, empty, 256, 0.0, 0.0) and mix(stereo, out2, empty, 256, 0.0, 0.0)
+        left, right = out2[0::2].astype(np.float64), out2[1::2].astype(np.float64)
+        assert np.abs(left - right).max() > 1e-3 and np.abs(out1).max() > 1e-3
+        assert np.abs(out1 - 0.5 * (left + right)).max() < 1e-7
+    finally:
+        synth.note_off()
+        _engine.close()
+        _shared.apply_settings(48000, 256, 2, 0)
+
+
+@pytest.mark.parametrize(
+    ("err", "asked", "device_max", "retry"),
+    [
+        (_engine._PA_INVALID_CHANNEL_COUNT, 2, 1, 1),  # a mono device
+        (_engine._PA_INVALID_CHANNEL_COUNT, 2, 0, 1),  # one that reports none: at least 1
+        (_engine._PA_INVALID_CHANNEL_COUNT, 8, 2, 2),
+        (_engine._PA_INVALID_CHANNEL_COUNT, 2, 2, 0),  # not the output's fault: no retry
+        (-10000, 2, 1, 0),  # another error
+        (0, 2, 1, 0),  # opened
+    ],
+)
+def test_only_too_many_output_channels_retries_with_the_devices_own(err, asked, device_max, retry):
+    assert _engine._fallback_channels(err, asked, device_max) == retry
