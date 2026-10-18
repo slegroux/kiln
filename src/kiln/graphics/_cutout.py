@@ -191,8 +191,10 @@ def cutout(
             stays part of the figure it touches, so a figure that reaches the page's edge is
             cut by it, not erased; only a region whose ink lies at least 80% inside the
             band (a scan edge, a fold, a figure that is all edge) is dropped, with a
-            RuntimeWarning. ``border=0`` drops nothing, and leaves scan-edge noise to join
-            the figures it touches.
+            RuntimeWarning. Inside the band only clear ink is kept, at least twice
+            ``threshold`` (the pale shading of a scan's edge is not), so a pale wash running
+            off the page is cut a band's width short of the edge. ``border=0`` drops nothing, and
+            leaves scan-edge noise to join the figures it touches.
         pad: Transparent pixels left around each figure.
 
     Returns:

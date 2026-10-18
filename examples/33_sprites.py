@@ -75,7 +75,9 @@ class Sprites(kiln.App):
         # The plate's figures, each turned along +X. Its scan edge makes cutout warn that it
         # dropped some edge noise, which is what it is for.
         with warnings.catch_warnings():
-            warnings.simplefilter("ignore", RuntimeWarning)
+            warnings.filterwarnings(
+                "ignore", message=r"cutout\(\): dropped a region", category=RuntimeWarning
+            )
             figures = kiln.cutout(PLATE)
         # The last of the 8 is the pair of vessels sitting on a stain of the scan, a
         # paper-coloured patch, so it is left out; the count says the order is the one expected.

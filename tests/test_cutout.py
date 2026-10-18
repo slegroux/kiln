@@ -379,3 +379,23 @@ def test_cutout_needs_no_window_and_is_exported():
     import kiln.graphics
 
     assert "cutout" in kiln.graphics.__all__ and "cutout" in kiln.__all__
+
+
+def test_a_dark_scanner_strip_does_not_glue_a_stub_onto_a_figure_that_touches_it():
+    rng = np.random.default_rng(0)
+    page = np.empty((600, 800, 3), np.float32)
+    page[:] = (0.93, 0.89, 0.80)
+    page += rng.normal(0, 0.01, page.shape).astype(np.float32)
+    page[:, :7] = (0.05, 0.05, 0.05)  # a black strip down the left edge
+    yy, xx = np.mgrid[0:600, 0:800]
+    page[np.hypot(xx - 66, yy - 300) < 62] = (0.6, 0.1, 0.1)  # a disc touching it
+    image = kiln.Image.from_pixels((np.clip(page, 0, 1) * 255).astype(np.uint8))
+    with pytest.warns(RuntimeWarning, match="along the page edge"):
+        figures = kiln.cutout(image)
+    assert len(figures) == 1
+    pixels = np.asarray(figures[0].pixels)
+    opaque = pixels[..., 3] > 128
+    assert abs(figures[0].height - 127) <= 8  # the disc, not the disc and a stretch of strip
+    # Only the strip beside the disc stays with it; none runs on above and below.
+    dark_rows = np.nonzero(((pixels[..., :3].max(axis=2) < 40) & opaque).any(axis=1))[0]
+    assert dark_rows.max() - dark_rows.min() + 1 <= 127

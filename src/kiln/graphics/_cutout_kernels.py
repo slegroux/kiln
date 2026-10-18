@@ -75,23 +75,30 @@ def grow(mask: np.ndarray, radius: int) -> np.ndarray:
 
 
 @njit(cache=True)
-def spread(labels: np.ndarray, allowed: np.ndarray, steps: int) -> np.ndarray:
-    """Lets labelled regions flow over the ``allowed`` unlabelled pixels, ``steps`` pixels deep."""
+def spread(labels: np.ndarray, allowed: np.ndarray, band: int) -> np.ndarray:
+    """Lets labelled regions flow outward over the ``allowed`` pixels of the outer ``band``.
+
+    A pixel takes the label of its neighbour on the side toward the page's centre, so a
+    region reaches the edge across the band and never runs along it.
+    """
     h, w = labels.shape
     out = labels.copy()
-    for _ in range(steps):
+    for _ in range(band):
         before = out.copy()
         for y in range(h):
             for x in range(w):
-                if out[y, x] == 0 and allowed[y, x]:
-                    if y > 0 and before[y - 1, x]:
-                        out[y, x] = before[y - 1, x]
-                    elif y < h - 1 and before[y + 1, x]:
-                        out[y, x] = before[y + 1, x]
-                    elif x > 0 and before[y, x - 1]:
-                        out[y, x] = before[y, x - 1]
-                    elif x < w - 1 and before[y, x + 1]:
-                        out[y, x] = before[y, x + 1]
+                if out[y, x] != 0 or not allowed[y, x]:
+                    continue
+                found = 0
+                if y < band and before[y + 1, x]:
+                    found = before[y + 1, x]
+                elif y >= h - band and before[y - 1, x]:
+                    found = before[y - 1, x]
+                elif x < band and before[y, x + 1]:
+                    found = before[y, x + 1]
+                elif x >= w - band and before[y, x - 1]:
+                    found = before[y, x - 1]
+                out[y, x] = found
     return out
 
 
