@@ -179,9 +179,10 @@ Controls, at ``P_CTRL + A_*`` (``_shared``; ``Synth`` documents units and ranges
     23 filter_env_amount,
     24 pitch_env_amount, 25 lfo_rate, 26 lfo_shape, 27 lfo_to_pitch,
     28 lfo_to_cutoff, 29 lfo_to_pwm, 30 glide, then Pluck's own 31 and 32, and the
-    rhythm: 33 rate, 34 depth_amp, 35 depth_cutoff, 36 phase at sample 0, 37 wave
+    rhythm: 33 rate, 34 depth_amp, 35 depth_cutoff, 36 phase at sample 0, 37 wave, and
+    38 the pitch bend (semitones; ``Synth.play`` writes it)
 
-State slots, from ``V_STATE`` (94 of the 120):
+State slots, from ``V_STATE`` (95 of the 120):
 
     | Slots  | Holds                                                             |
     |--------|-------------------------------------------------------------------|
@@ -214,6 +215,7 @@ State slots, from ``V_STATE`` (94 of the 120):
     | 86     | that fade's length, samples (``FADE_S`` or ``FADE_RELEASED_S``)   |
     | 87, 88 | the rhythm's glided depths: loudness, cutoff (octaves)            |
     | 89..93 | the rhythm's controls the voice plays (rate to wave)              |
+    | 94     | glided pitch bend, semitones                                      |
 
 The voice stops (``V_ACTIVE`` 0) when its release is below ``SILENT`` (-90 dBFS at
 full scale), or when the budget's fade has ended.
@@ -228,6 +230,7 @@ from kiln.sound._atomics import fence  # first: importing it clears a stale Numb
 from kiln.sound._fntable import call, float32_at
 from kiln.sound._shared import (
     A_ATTACK,
+    A_BEND,
     A_CUTOFF,
     A_DECAY,
     A_DETUNE,
@@ -453,7 +456,8 @@ S_FADE = 85  # 0, or 1 + samples into the voice budget's fade
 S_FADE_N = 86  # that fade's length, samples
 S_RHYTHM = 87  # the rhythm's glided depths (2 slots): loudness, cutoff
 S_RULE = 89  # the rhythm's controls the voice plays (5 slots, from A_RHYTHM_RATE on)
-S_END = 94
+S_BEND = 94  # the glided pitch bend, semitones
+S_END = 95
 FILTER_SLOTS = 6
 # Every analog state slot fits in the voice record: a larger S_END would overwrite the
 # next voice (Numba has no bounds checks).
@@ -563,6 +567,7 @@ def _start_analog(block, v, p):
     for i in range(len(SMOOTHED)):
         block[s + S_SMOOTH + i] = _target(block, p, SMOOTHED[i])
     block[s + S_RHYTHM] = block[p + P_CTRL + A_RHYTHM_DEPTH_AMP]
+    block[s + S_BEND] = block[p + P_CTRL + A_BEND]  # a note struck while bent starts bent
     block[s + S_RHYTHM + 1] = block[p + P_CTRL + A_RHYTHM_DEPTH_CUTOFF]
 
 
@@ -700,6 +705,7 @@ def _render_analog(block, v, n, sr, k_glide, t0):
     t_lc = block[c + A_LFO_TO_CUTOFF]
     t_lw = block[c + A_LFO_TO_PWM]
     t_kt = block[c + A_KEYTRACK]
+    t_bend = block[c + A_BEND]
     cut = block[sm]
     res = block[sm + 1]
     drive = block[sm + 2]
@@ -716,6 +722,7 @@ def _render_analog(block, v, n, sr, k_glide, t0):
     lc = block[sm + 13]
     lw = block[sm + 14]
     kt = block[sm + 15]
+    bend = block[s + S_BEND]
     vel = block[s + S_VEL]
     width0 = block[s + S_WIDTH]
     ph1 = block[s + S_PH1]
@@ -739,6 +746,7 @@ def _render_analog(block, v, n, sr, k_glide, t0):
         lc += k * (t_lc - lc)
         lw += k * (t_lw - lw)
         kt += k * (t_kt - kt)
+        bend += k * (t_bend - bend)
         vel += k * (t_vel - vel)
         logf += k_port * (t_logf - logf)
         r_gain = 1.0
@@ -774,7 +782,7 @@ def _render_analog(block, v, n, sr, k_glide, t0):
         hiss = osc.white(block, s + S_RNG)
         noise = osc.pink(block, s + S_PINK, hiss) if pink else hiss
 
-        pitch = logf + (pea * fenv + lp * mod) / 12.0
+        pitch = logf + (pea * fenv + lp * mod + bend) / 12.0
         dt1 = min(2.0 ** (pitch + drift_c * d1), osc_max) / sr8
         dt2 = min(2.0 ** (pitch + det / 1200.0 + drift_c * d2), osc_max) / sr8
         dts = 0.5 * dt1
@@ -845,6 +853,7 @@ def _render_analog(block, v, n, sr, k_glide, t0):
     block[s + S_PH2] = ph2
     block[s + S_PHSUB] = phs
     block[s + S_VEL] = _settle(vel, t_vel)
+    block[s + S_BEND] = _settle(bend, t_bend)
     block[s + S_RHYTHM] = _settle(rda, t_rda)
     block[s + S_RHYTHM + 1] = _settle(rdc, t_rdc)
     block[s + S_WIDTH] = width0

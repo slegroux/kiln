@@ -612,7 +612,10 @@ A_RHYTHM_DEPTH_AMP = 34  # how far the wave moves the gain (gliding over GLIDE_S
 A_RHYTHM_DEPTH_CUTOFF = 35  # how far it moves the cutoff, octaves (gliding); 0: none
 A_RHYTHM_PHASE = 36  # the phase the rule has at sample 0 of the H_FRAMES clock, cycles
 A_RHYTHM_WAVE = 37  # 0 sine, 1 triangle, 2 saw, 3 square
-assert A_RHYTHM_WAVE < PARAM_W - P_CTRL  # 38 of the 48 control slots
+# The analog kind's pitch bend, semitones (glided): Synth.play writes it from a MIDI input's
+# pitch-bend messages. Not a Synth attribute; a new Synth starts at 0.
+A_BEND = 38
+assert A_BEND < PARAM_W - P_CTRL  # 39 of the 48 control slots
 
 # The sfx kind's controls (kiln.Sfx), at P_CTRL + SFX_*: sfxr's parameter set, in seconds,
 # Hz and octaves (dsp.sfxr documents each one). The kernel reads them all at each hit.

@@ -48,6 +48,9 @@ minds = [
 video = [
     "av>=18,<20",
 ]
+midi = [
+    "python-rtmidi>=1.5.8",
+]
 
 [dependency-groups]
 dev = [
@@ -121,6 +124,7 @@ markers = [
     "kiln_messages: asserts Kiln's own error messages for a wrong type, reached only unchecked (KILN_TYPECHECK=0, where beartype doesn't answer first); the local CI's 3.11 step runs just these",
     "audio: needs an audio output device; CI deselects with -m 'not audio'",
     "network: calls a real model (the minds extra and a Claude login); skipped unless asked for: uv run pytest -m network",
+    "midi: opens real MIDI ports (the midi extra and macOS CoreMIDI virtual ports); skipped unless asked for: uv run --extra midi pytest -m midi",
     "camera: opens a real camera (the video extra, a device and macOS camera permission); skipped unless asked for: uv run pytest -m camera",
 ]
 

@@ -186,6 +186,11 @@ THEMES = {
             "Draw the sound: loudness, a spectrum of 64 bands and the waveform, live from a synth or your microphone.",
         ),
         Tutorial(
+            "midi",
+            "MIDI",
+            "Play and shape a synth from a keyboard or controller, and lead Ableton with notes and clock.",
+        ),
+        Tutorial(
             "melodic-techno",
             "Making a track",
             "All the pieces together: synth, drums, sequencer and effects in one track, with visuals on the beat.",

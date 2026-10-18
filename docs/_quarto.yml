@@ -102,6 +102,8 @@ website:
             href: tutorials/effects.qmd
           - text: "Audio-reactive visuals"
             href: tutorials/audio-reactive.qmd
+          - text: "MIDI"
+            href: tutorials/midi.qmd
           - text: "Making a track"
             href: tutorials/melodic-techno.qmd
           - text: "---"
@@ -652,6 +654,19 @@ quartodoc:
             - Rimshot
             - Cowbell
             - Cymbal
+    - title: MIDI
+      desc: Keyboards, controllers and clock in and out, to play and shape a Synth.
+      contents:
+        - kind: page
+          path: midi
+          summary:
+            name: MIDI
+            desc: Keyboards, controllers and clock in and out, to play and shape a Synth.
+          contents:
+            - MidiInput
+            - MidiMessage
+            - MidiOutput
+            - MidiClock
     - title: Plucks and sound effects
       desc: A synth pluck and retro game sound effects (sfxr).
       contents:

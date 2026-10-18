@@ -252,6 +252,7 @@ the WebGL-only `createFramebuffer` and `buildGeometry`) have no Processing count
 | `mouseWheel` | | `App.mouse_scrolled` | Receives x, y and the horizontal and vertical scroll. |
 | `keyPressed`, `keyReleased` | | `App.key_pressed`, `App.key_released` | Receive the key as a number: `key == ord("a")`. |
 | `keyIsDown` | | `kiln.keys` | `ord("a") in kiln.keys`, or a `kiln.Key` such as `kiln.Key.LEFT` for `LEFT_ARROW`. |
+| `navigator.requestMIDIAccess`, `onmidimessage` (Web MIDI) | MidiBus (a library) | `kiln.MidiInput`, `App.midi_received` | `kiln.MidiInput(name)` opens a port; `midi_received(message)` gets each message. Values are 0 to 1, not 0 to 127. Needs the midi extra. See [MIDI](tutorials/midi.qmd). |
 
 ### Maths
 
