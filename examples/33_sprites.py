@@ -1,17 +1,16 @@
-"""Sprites: a mixed flock wears figures cut from old plates, and beats in time with its sound.
+"""Sprites: a mixed flock of fired creatures, clay and glass, beating in time with its sound.
 
-``kiln.cutout`` cuts the figures off two scanned plates, both in the public domain (see NOTICE):
-the fishes of Louis Renard's *Poissons, ecrevisses et crabes* (Amsterdam, 1719) and the
-medusae of Ernst Haeckel's *Kunstformen der Natur* (plate 16, 1904). Each figure comes back
-as an ``Image`` with the paper transparent and its long axis along +X. Every agent of one
-flock wears one of them (its ``wears`` field), fish and medusae together, so they flock with
-and flee from one another; ``kiln.images`` draws the agents that wear a figure in one call,
-each at its position, turned to its heading, at its own size and tinted by how crowded it is.
-The engraver drew the fish facing left, so they are drawn with a negative width, which
-mirrors them to lead with their heads; a medusa's bell leads its tentacles.
+``kiln.cutout`` cuts ten museum objects off one shelf (see NOTICE): fish and turtles in glazed
+steatite, faience, pottery, earthenware and Roman glass, from Egypt, China, Peru, Mexico and
+France, all in the public domain. Each comes back as an ``Image`` with the ground transparent and
+its long axis along +X. Every agent of one flock wears one of them (its ``wears`` field), so they
+flock with and flee from one another; ``kiln.images`` draws the agents that wear a figure in one
+call, each at its position, turned to its heading, at its own size and tinted by how crowded
+it is. A figure whose head is at its left is drawn with a negative width, which mirrors it to
+lead with its head.
 
 The figures move: ``bend="wave"`` sends a wave down the fish from head to tail, and
-``bend="pulse"`` makes the round medusae breathe. What moves them is a rhythm,
+``bend="pulse"`` makes the round vessels breathe. What moves them is a rhythm,
 ``agents.Rhythm``, one for the whole flock, whose rate follows each agent's speed
 (``beat_rate = BEAT * speed``): a swimmer at rest holds its phase and a darting one beats
 fast, and how far it bends (``amp``) is its speed too. A figure's agents are a subset of the
@@ -41,23 +40,30 @@ from kiln import agents
 W, H = 1280, 800
 N = 300  # swimmers in the flock
 VOICED = 10  # how many are heard at once, the fastest
-CREDIT = "Renard, Poissons, 1719, and Haeckel, Kunstformen der Natur, 1904: public domain"
+CREDIT = "Fired creatures: Met, Art Institute of Chicago, Cleveland Museum of Art; CC0"
 IMAGES = Path(__file__).resolve().parent.parent / "docs/assets/images"
 
 # THE PICTURES, all in this one table: what to cut, which figures to keep and how each is worn.
-# A plate is cut once, with its own ``cutout`` options, and ``count`` is how many figures it must
-# give (the table's indices are read off a contact sheet, so a changed count says the order is
-# not the one expected). Each figure: (plate, index on it, bend, side, length). ``side`` -1
-# mirrors the picture, for a drawing whose head is at its left; ``length`` is about how long a
+# A picture is cut once, with its own ``cutout`` options, and ``count`` is how many figures it
+# must give (the table's indices are read off a contact sheet, so a changed count says the order
+# is not the one expected). Each figure: (picture, index on it, bend, side, length). ``side`` -1
+# mirrors the figure, for one whose head is at its left once cut out; ``length`` is how long a
 # swimmer wearing it is, in points.
 PLATES = {
-    "fish": dict(path=IMAGES / "renard-1719-fish-23.jpg", options={}, count=6),
-    "medusae": dict(path=IMAGES / "haeckel-narcomedusae-16.jpg", options={"holes": 0.002}, count=8),
+    # Ten objects on an even ground, cut in one call; ``holes`` fills the pale gaps of glazes.
+    "shelf": dict(path=IMAGES / "kiln-shelf.jpg", options={"holes": 0.02}, count=10),
 }
 FIGURES = [
-    *[("fish", i, "wave", -1, 70.0) for i in range(6)],  # Renard drew them all facing left
-    *[("medusae", i, "pulse", 1, 48.0) for i in (0, 2, 7)],  # round top views breathe
-    ("medusae", 4, "wave", -1, 56.0),  # a side view, bell at -X: swims bell first
+    ("shelf", 0, "wave", -1, 66.0),  # bolti fish dish, glazed steatite, Egypt
+    ("shelf", 1, "wave", -1, 60.0),  # Tell el-Yahudiya fish vessel, Egypt
+    ("shelf", 2, "wave", -1, 60.0),  # Tang sancai fish lamp, China
+    ("shelf", 3, "wave", 1, 76.0),  # Niderviller faience trout box, France
+    ("shelf", 4, "wave", 1, 52.0),  # faience fish amulet, Egypt
+    ("shelf", 5, "wave", -1, 88.0),  # Roman glass fish bottle
+    ("shelf", 6, "wave", 1, 68.0),  # Roman glass fish flask
+    ("shelf", 7, "pulse", 1, 44.0),  # Nasca twin-fish bridge vessel, Peru
+    ("shelf", 8, "pulse", 1, 42.0),  # Parita turtle jar, Panama
+    ("shelf", 9, "pulse", 1, 46.0),  # Colima turtle vessel, Mexico
 ]
 SIGHT = 70.0  # how far a swimmer sees its neighbours, in points
 SPACE = 34.0  # the personal space it keeps

@@ -26,20 +26,39 @@ Robert E. Tod, 1937, accession 37.191.1. It is in the public domain (CC0), via
 the Met's Open Access program (https://www.metmuseum.org/art/collection/search/39666),
 centre-cropped and resized from the Met's photograph DP-32251-001.jpg.
 
-The pictures used by 33_sprites.py are two plates under docs/assets/images/:
-
-- renard-1719-fish-23.jpg: Louis Renard (after Samuel Fallours), "Poissons, ecrevisses et crabes
-  de diverses couleurs et figures extraordinaires que l'on trouve autour des isles Moluques et
-  sur les cotes des terres australes" (Amsterdam, 1719), plate 23 of the first edition (image 23
-  of 126), Bibliotheque nationale de France, Gallica ark:/12148/btv1b84573724, BnF Estampes
-  PETFOL-JB-61. In the public domain (published 1719, Renard died in 1746; Wikimedia Commons
-  tags it PD-old-100-expired, PD-France and CC-PD-Mark). Cropped to the page and downscaled to
-  1200 pixels wide from the Commons file
-  https://commons.wikimedia.org/wiki/File:Poissons,_%C3%A9crevisses_et_crabes_de_diverses_couleurs_et_figures_extraordinaires_que_l%27on_trouve_autour_des_%C3%AEles_Moluques_et_sur_les_c%C3%B4tes_des_terres_australes_(...)_-_(estampes)_(1ere_%C3%A9dition)_-..._-_btv1b84573724_(023_of_126).jpg
-- haeckel-narcomedusae-16.jpg: Ernst Haeckel, "Narcomedusae", plate 16 of Kunstformen der Natur
-  (1899-1904), in the public domain (the author died in 1919; Wikimedia Commons tags it
-  PD-old-100-expired and CC-PD-Mark): https://commons.wikimedia.org/wiki/File:Haeckel_Narcomedusae.jpg.
-  Cropped 2% on each side and downscaled to 1100 pixels wide.
+The picture used by 33_sprites.py and the drawn-bodies tutorial is docs/assets/images/kiln-shelf.jpg is composited, by a script that is not in the repository, from ten
+museum photographs, all in the public domain and released as CC0 by their museums. Each object was cut
+from its own photograph (the backdrops of some were first flattened to an even ground, and soft contact
+shadows were trimmed) and set on one even light-grey ground with clear gaps, so that a single
+kiln.cutout() call returns them. The objects, left to right and top to bottom:
+  1. Cosmetic Dish in the Shape of a Bolti Fish, Egypt, New Kingdom, ca. 1479-1425 BCE,
+     glazed steatite. The Metropolitan Museum of Art, 547764, Open Access (CC0):
+     https://www.metmuseum.org/art/collection/search/547764
+  2. Fish vessel, Tell el-Yahudiya ware, Egypt, Second Intermediate Period, ca. 1640-1550
+     BCE, pottery. The Metropolitan Museum of Art, 548322, Open Access (CC0):
+     https://www.metmuseum.org/art/collection/search/548322
+  3. Fish-Shaped Oil Lamp, China, Tang dynasty, first half of the 8th century, earthenware
+     with sancai glaze. Art Institute of Chicago, 22207, public domain (CC0):
+     https://www.artic.edu/artworks/22207
+  4. Box in the Form of a Fish, Niderviller, France, 1767, faience. The Cleveland Museum of
+     Art, 1983.1008, CC0: https://clevelandart.org/art/1983.1008
+  5. Fish Amulet, Egypt, Late Middle Kingdom to early New Kingdom, ca. 1802-1450 BCE,
+     faience. The Metropolitan Museum of Art, 547892, Open Access (CC0):
+     https://www.metmuseum.org/art/collection/search/547892
+  6. Glass bottle in the shape of a fish, Roman, 1st-2nd century CE. The Metropolitan Museum
+     of Art, 249494, Open Access (CC0):
+     https://www.metmuseum.org/art/collection/search/249494
+  7. Glass flask in the form of a fish, Roman, 3rd century CE. The Metropolitan Museum of
+     Art, 248939, Open Access (CC0): https://www.metmuseum.org/art/collection/search/248939
+  8. Bridge Vessel in the Form of a Pair of Interlocked Fish, Nasca, Peru, 180 BCE-500 CE,
+     ceramic and pigment. Art Institute of Chicago, 6986, public domain (CC0):
+     https://www.artic.edu/artworks/6986
+  9. Vessel: Turtle, Panama, Parita style, 1000-1300, ceramic and slip. The Cleveland Museum
+     of Art, 1998.30, CC0: https://clevelandart.org/art/1998.30
+  10. Turtle Vessel, Colima, Mexico, 200 BCE-300 CE, ceramic and slip. The Metropolitan
+     Museum of Art, 319065, Open Access (CC0):
+     https://www.metmuseum.org/art/collection/search/319065
+resized to about 1700 x 1200 pixels. Reproduction of the photographs is free (CC0); the composite is released the same way.
 
 The plate used by tests/test_cutout.py is docs/assets/images/haeckel-siphonophorae-59.jpg:
 Ernst Haeckel, "Siphonophorae", plate 59 of Kunstformen der Natur (Leipzig and Vienna:
