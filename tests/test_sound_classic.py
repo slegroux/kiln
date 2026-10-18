@@ -1639,3 +1639,22 @@ def test_heaviest_patch_on_the_device_under_the_10k_circle_load(monkeypatch):
         kiln.SoundStream().close()
         kiln.master.fx = []
         kiln.master.volume = 1.0
+
+
+# --- Presets ----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("name", sorted(kiln.sound.PRESETS))
+def test_every_preset_constructs_and_renders_finite_sound(name):
+    _reset(collect=True)
+    synth = kiln.Synth(preset=name)
+    for midi in (48, 55, 60):
+        synth.note_on(kiln.note_to_freq(midi), 0.9)
+    head = render(0.6)
+    synth.note_off()
+    audio = np.concatenate([head, render(0.2)])
+    del synth
+    _reset(collect=True)
+    assert set(kiln.sound.PRESETS) == set(kiln.sound.presets.SETTINGS)
+    assert np.isfinite(audio).all()
+    assert np.abs(audio).max() > 1e-3  # sound, not silence

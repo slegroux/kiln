@@ -831,6 +831,28 @@ class Synth(Instrument):
     _midi_maps: dict | None = None  # Synth.map's {input: {controller: setting}}
     _midi_played: dict | None = None  # Synth.play's {input: (held notes, [latest bend])}
 
+    def __init__(self, polyphony: int | None = None, preset: str | None = None) -> None:
+        """A Synth at its defaults, or set up as ``preset`` (a name in ``kiln.sound.PRESETS``).
+
+        Args:
+            polyphony: Notes at once (default 8, or the preset's; 1 is mono and legato).
+            preset: A preset's name, such as "mono_bass": its settings, polyphony and
+                effects (a chorus, for some). Every setting can be changed afterwards.
+
+        Raises:
+            ValueError: An unknown preset.
+        """
+        from kiln.sound import presets
+
+        found = presets.settings(preset) if preset is not None else {}
+        preset_polyphony = found.pop("polyphony", _shared.DEFAULT_POLYPHONY)
+        chorus = found.pop("chorus", None)
+        super().__init__(preset_polyphony if polyphony is None else polyphony)
+        for name, value in found.items():
+            setattr(self, name, value)
+        if chorus is not None:
+            self.fx = [effects.Chorus(**chorus)]
+
     def play(self, midi_input, channel: int | None = 1, bend_range: float = 2.0) -> None:
         """Plays this synth from a MIDI keyboard or controller: its notes and its pitch bend.
 

@@ -23,10 +23,12 @@ from kiln.sound.effects import (
 )
 from kiln.sound.instrument import Instrument, Pluck, Sfx, Synth
 from kiln.sound.player import Sample
+from kiln.sound.presets import PRESETS
 from kiln.sound.sequencer import Hit, Sequencer, note_to_freq
 from kiln.sound.stream import SoundStream
 
 __all__ = [
+    "PRESETS",
     "Bitcrush",
     "Chorus",
     "Clap",
