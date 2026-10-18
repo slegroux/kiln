@@ -1113,6 +1113,7 @@ def test_two_draws_of_a_field_in_one_frame_keep_each_its_own_contents():
 @pytest.mark.gpu
 @pytest.mark.perf
 @pytest.mark.gpu_heavy
+@pytest.mark.slow
 def test_a_field_drawn_every_frame_does_not_wait_for_the_gpu_unlike_one_without_rotation(
     monkeypatch,
 ):
