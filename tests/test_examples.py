@@ -56,6 +56,7 @@ def not_blank(pixels: np.ndarray) -> bool:
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 @pytest.mark.slow
 def test_graphics():
     module = load_example("01_graphics.py")
@@ -68,6 +69,7 @@ def test_graphics():
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 @pytest.mark.slow
 def test_polygon_drag_handle():
     module = load_example("02_polygon.py")
@@ -85,6 +87,7 @@ def test_polygon_drag_handle():
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 @pytest.mark.slow
 def test_blending_keys_switch_mode():
     module = load_example("03_blending.py")
@@ -96,6 +99,7 @@ def test_blending_keys_switch_mode():
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 @pytest.mark.slow
 def test_noise_field_click_and_debug():
     module = load_example("04_noise_field.py")
@@ -108,6 +112,7 @@ def test_noise_field_click_and_debug():
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 def test_image_loader_loupe_and_halftone():
     module = load_example("05_image_loader.py")
     app = module.ImageLoaderExample()
@@ -130,6 +135,7 @@ def test_image_loader_loupe_and_halftone():
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 def test_fbo_trails_fade_keys_and_mouse():
     module = load_example("06_fbo_trails.py")
     app = module.FboTrailsExample()
@@ -144,6 +150,7 @@ def test_fbo_trails_fade_keys_and_mouse():
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 @pytest.mark.parametrize("key, fade", [("1", 1), ("2", 5), ("3", 15)])
 def test_fbo_trails_number_keys_set_the_fade_amount(key, fade):
     module = load_example("06_fbo_trails.py")
@@ -153,6 +160,7 @@ def test_fbo_trails_number_keys_set_the_fade_amount(key, fade):
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 def test_fbo_trails_c_clears_the_fbos_every_frame():
     module = load_example("06_fbo_trails.py")
     # The mouse draws a circle at (100, 106) of each Fbo, then moves on to (400, 106).
@@ -172,6 +180,7 @@ def test_fbo_trails_c_clears_the_fbos_every_frame():
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 def test_shader_prints_lines_and_toggles():
     module = load_example("07_shader.py")
     app = module.ShaderExample()
@@ -189,6 +198,7 @@ def test_shader_prints_lines_and_toggles():
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 def test_shader_pushes_the_picture_away_from_the_mouse():
     module = load_example("07_shader.py")
 
@@ -209,6 +219,7 @@ def test_shader_pushes_the_picture_away_from_the_mouse():
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 def test_vbo_matches_mesh():
     module = load_example("08_vbo.py")
 
@@ -232,6 +243,7 @@ def test_vbo_matches_mesh():
 # examples run the same ``kiln.run``; what differs is their own code, which the in-process
 # tests below and above render, with the clock pinned and nothing paced.
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 @pytest.mark.slow
 @pytest.mark.parametrize("filename", ["09_gui.py", "showcase.py"])
 def test_example_runs_120_frames_and_exits(filename):
@@ -248,6 +260,7 @@ def test_example_runs_120_frames_and_exits(filename):
 # rest of that list, 05 06 07 08 13 14 16 17 21 23 24 30 31 and stress, each have an
 # in-process render in this file or in test_sound_pluck_sfx.py.)
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 @pytest.mark.slow
 @pytest.mark.parametrize(
     "filename, class_name",
@@ -267,6 +280,7 @@ def test_example_draws_120_frames(filename, class_name):
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 @pytest.mark.slow
 def test_protagonist_runs_120_frames_without_a_mind():
     """``--no-mind``: no model, no network (the row-3 gate's live run asks the model)."""
@@ -303,6 +317,7 @@ class FakeClaude:
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 def test_protagonist_follows_its_minds_goal_and_says_its_line(monkeypatch, capsys):
     from kiln.agents import _claude
 
@@ -336,6 +351,7 @@ class LoggedOut(FakeClaude):
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 def test_protagonist_without_a_login_swims_on_without_a_mind(monkeypatch, capsys):
     from kiln.agents import _claude
 
@@ -368,6 +384,7 @@ class Flaky(FakeClaude):
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 def test_protagonist_keeps_its_mind_through_a_failed_call(monkeypatch, capsys):
     from kiln.agents import _claude
 
@@ -392,6 +409,7 @@ class Far(FakeClaude):
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 def test_protagonist_keeps_its_ray_in_the_room_whatever_goal_its_mind_sets(monkeypatch):
     from kiln.agents import _claude
 
@@ -444,6 +462,7 @@ def run_protagonist(monkeypatch, answers, frames, every=None):
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 @pytest.mark.parametrize("mood", [7, -1])
 def test_protagonist_reads_a_mood_outside_its_three_as_calm(monkeypatch, capsys, mood):
     """A model's mood is only a wish: 7 doesn't crash the sketch, and -1 is not 'afraid'."""
@@ -458,6 +477,7 @@ def test_protagonist_reads_a_mood_outside_its_three_as_calm(monkeypatch, capsys,
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 @pytest.mark.parametrize("half", [{"goal_x": 900.0}, {"goal_y": 200.0}])
 def test_protagonist_takes_no_goal_from_half_a_point(monkeypatch, capsys, half):
     """An answer with one of goal_x and goal_y is not a goal: nothing logged, nothing followed."""
@@ -470,6 +490,7 @@ def test_protagonist_takes_no_goal_from_half_a_point(monkeypatch, capsys, half):
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 def test_protagonist_never_pairs_a_new_x_with_an_old_y(monkeypatch, capsys):
     """A whole goal, then an answer with goal_x alone: the step drops the goal, not mixes it."""
     answers = [{"goal_x": 900.0, "goal_y": 200.0}, {"goal_x": 300.0}]
@@ -482,6 +503,7 @@ def test_protagonist_never_pairs_a_new_x_with_an_old_y(monkeypatch, capsys):
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 def test_gui_slider_sets_the_radius_and_clicks_outside_move_the_circle():
     module = load_example("09_gui.py")
     app = module.GuiExample()
@@ -500,6 +522,7 @@ def test_gui_slider_sets_the_radius_and_clicks_outside_move_the_circle():
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 def test_flocking_steps_at_a_fixed_rate_and_space_pauses(pinned_clock):
     module = load_example("16_flocking.py")
     app = module.Flocking()
@@ -516,6 +539,7 @@ def test_flocking_steps_at_a_fixed_rate_and_space_pauses(pinned_clock):
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 def test_flocking_tree_sends_the_sparks_near_the_mouse_fleeing(pinned_clock):
     module = load_example("16_flocking.py")
     app = module.Flocking()
@@ -548,6 +572,7 @@ def test_flocking_tree_sends_the_sparks_near_the_mouse_fleeing(pinned_clock):
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 def test_predators_eat_breed_and_obey_a_fresh_goal_until_it_goes_stale(pinned_clock):
     module = load_example("17_predators.py")
     app = module.Predators()
@@ -598,6 +623,7 @@ def test_predators_eat_breed_and_obey_a_fresh_goal_until_it_goes_stale(pinned_cl
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 def test_a_minnow_feeds_only_one_ember(pinned_clock):
     module = load_example("17_predators.py")
     app = module.Predators()
@@ -618,6 +644,7 @@ def test_a_minnow_feeds_only_one_ember(pinned_clock):
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 def test_meadow_steps_lets_hunters_in_and_out_and_draws_moss_and_grazers(pinned_clock):
     module = load_example("23_ecosystem.py")
     app = module.Ecosystem()
@@ -643,6 +670,7 @@ def test_meadow_steps_lets_hunters_in_and_out_and_draws_moss_and_grazers(pinned_
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 def test_currents_carry_the_motes_the_school_and_their_glaze(pinned_clock):
     module = load_example("31_currents.py")
     size = (module.W, module.H)
@@ -657,6 +685,7 @@ def test_currents_carry_the_motes_the_school_and_their_glaze(pinned_clock):
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 @pytest.mark.perf
 def test_currents_holds_60_fps_at_1280_by_800():
     module = load_example("31_currents.py")
@@ -671,6 +700,7 @@ def test_currents_holds_60_fps_at_1280_by_800():
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 def test_foragers_written_as_a_class_feed_on_the_coal_the_mouse_leads(pinned_clock):
     module = load_example("30_foragers.py")
     app = module.Foragers()
@@ -690,6 +720,7 @@ def test_foragers_written_as_a_class_feed_on_the_coal_the_mouse_leads(pinned_clo
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 def test_neuroevolution_steps_fast_forwards_pauses_and_draws(pinned_clock, monkeypatch):
     module = load_example("24_neuroevolution.py")
     steps = {}  # frame -> steps run in it
@@ -718,6 +749,7 @@ def test_neuroevolution_steps_fast_forwards_pauses_and_draws(pinned_clock, monke
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 def test_breathing_hears_the_nearest_eight_and_passes_their_voices_on(pinned_clock):
     """Example 21: of 64 embers the 8 most salient to the mouse are heard (within the hold
     and the margin), breathing on the heard clock while sound is in use; deaths and births
@@ -761,6 +793,7 @@ def test_breathing_hears_the_nearest_eight_and_passes_their_voices_on(pinned_clo
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 def test_logo_draws_the_ember():
     module = load_example("logo.py")
     pixels = render_frames(module.LogoExample(), frames=3, size=(module.SIZE, module.SIZE))
@@ -772,6 +805,7 @@ def test_logo_draws_the_ember():
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 def test_synth_mouse_plays_pitch_and_cutoff():
     from kiln.sound.offline import render  # conftest sets KILN_AUDIO=offline: no device
 
@@ -798,6 +832,7 @@ def test_synth_mouse_plays_pitch_and_cutoff():
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 def test_drums_example_plays_its_pattern_and_lights_the_picture():
     from kiln.sound.offline import render  # conftest sets KILN_AUDIO=offline: no device
 
@@ -832,6 +867,7 @@ def test_drums_example_plays_its_pattern_and_lights_the_picture():
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 def test_showcase_reacts_to_input():
     module = load_example("showcase.py")
     app = module.Showcase()
@@ -874,6 +910,7 @@ def test_showcase_reacts_to_input():
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 @pytest.mark.slow
 def test_the_showcase_panel_never_burns_into_its_trails(pinned_clock):
     from kiln.gui.layer import GuiLayer
@@ -908,6 +945,7 @@ def test_the_showcase_panel_never_burns_into_its_trails(pinned_clock):
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 def test_stress_layers_and_keys():
     module = load_example("stress.py")
     app = module.Supernova()
@@ -926,6 +964,7 @@ def test_stress_layers_and_keys():
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 def test_stress_grows_from_the_floor():
     module = load_example("stress.py")
     app = module.Supernova()
@@ -936,6 +975,7 @@ def test_stress_grows_from_the_floor():
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 def test_showcase_hover_every_panel():
     module = load_example("showcase.py")
     app = module.Showcase()
@@ -959,6 +999,7 @@ def test_showcase_hover_every_panel():
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 def test_showcase_text_and_gui_panels():
     from kiln.gui import theme
 
@@ -993,6 +1034,7 @@ def test_showcase_text_and_gui_panels():
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 @pytest.mark.parametrize("size", [(1598, 1286), (1470, 900), (1200, 847)])
 def test_the_rose_gui_stays_in_its_panel_at_any_window_size(size):
     """A Gui keeps its size in points as the canvas scales down: it never covers the rose."""
@@ -1086,6 +1128,7 @@ def test_showcase_names_every_public_api():
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 def test_showcase_uses_sound():
     """The showcase calls kiln.sound, yet a run with no clicks imports Numba for its agents only.
 
@@ -1128,6 +1171,7 @@ def test_showcase_uses_sound():
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 def test_showcase_sound_panel_plays_on_click():
     from kiln.sound.offline import render
 
@@ -1159,6 +1203,7 @@ def test_showcase_sound_panel_plays_on_click():
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 def test_showcase_sound_panel_click_plays_one_bar_of_groove_with_its_playhead():
     from kiln.sound.offline import render
 
@@ -1187,6 +1232,7 @@ def test_showcase_sound_panel_click_plays_one_bar_of_groove_with_its_playhead():
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 def test_showcase_gpu_keys():
     module = load_example("showcase.py")
     app = module.Showcase()
@@ -1199,6 +1245,7 @@ def test_showcase_gpu_keys():
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 def test_gui_synth_example_keyboard_plays_and_the_panel_drives_the_synth():
     from kiln.sound import note_to_freq
 
@@ -1230,6 +1277,7 @@ def panel_pixels(module, pixels, name):
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 def test_showcase_gpgpu_particles_move_and_the_mouse_stirs_them(pinned_clock):
     module = load_example("showcase.py")
     app = module.Showcase()
@@ -1247,6 +1295,7 @@ def test_showcase_gpgpu_particles_move_and_the_mouse_stirs_them(pinned_clock):
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 def test_showcase_instancing_panel_takes_two_draw_calls(pinned_clock):
     """Every arrow in one instanced draw, and the panel's labels in one more."""
     from kiln import _state
@@ -1271,6 +1320,7 @@ def test_showcase_instancing_panel_takes_two_draw_calls(pinned_clock):
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 def test_showcase_frame_timers_run_on_the_frame_time():
     """The agents' fixed steps leave the frame's dt alone: the rose turns at spin a second."""
     from kiln.testing import pinned_clock
@@ -1283,6 +1333,7 @@ def test_showcase_frame_timers_run_on_the_frame_time():
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 def test_showcase_agents_flock_decide_and_hovering_shows_their_tree(pinned_clock):
     from kiln.agents.agent import TreeView
 
@@ -1319,6 +1370,7 @@ def test_showcase_agents_flock_decide_and_hovering_shows_their_tree(pinned_clock
 
 
 @pytest.mark.gpu
+@pytest.mark.gpu_heavy
 def test_showcase_window_fits_1080p_and_hidden_renders_keep_their_size():
     """The showcase opens within a 1920 x 1080 display; a test render is never clamped to one."""
     module = load_example("showcase.py")

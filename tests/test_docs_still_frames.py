@@ -22,7 +22,7 @@ import pytest
 
 from kiln.testing import pinned_clock, render_frames
 
-pytestmark = pytest.mark.gpu
+pytestmark = [pytest.mark.gpu, pytest.mark.gpu_heavy]
 
 DOCS = Path(__file__).resolve().parent.parent / "docs"
 PAGES = sorted(
