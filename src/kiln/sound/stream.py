@@ -83,7 +83,7 @@ class SoundStream:
         sample_rate: Samples per second, per channel.
         buffer_size: Frames per buffer; smaller is lower latency and more work.
         output_channels: Output channels; the mix's left and right go to channels 0 and 1,
-            and any further channels are silent.
+            and any further channels are silent. On a mono device, 1: the mix's (L + R) / 2.
         input_channels: Input channels (the first one is recorded for analysis).
         device: The device asked for: None (the default), an index, or part of a name.
     """
@@ -121,7 +121,8 @@ class SoundStream:
         Args:
             sample_rate: Samples per second, per channel.
             buffer_size: Frames per buffer, 1 to 4096. 256 frames at 48 kHz is 5.3 ms.
-            output_channels: Output channels, at least 1.
+            output_channels: Output channels, at least 1. A device with fewer opens with
+                its own count instead (one notice line); a mono one plays (L + R) / 2.
             input_channels: Input channels; 0 opens no input.
             device: None for the default device, a PortAudio device index, or part of
                 a device name (case-insensitive).

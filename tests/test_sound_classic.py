@@ -1443,6 +1443,66 @@ def test_highpass_none_and_amp_source_amp_leave_the_sound_bit_exact():
     assert np.abs(actual - expected).max() <= GOLDEN_TOLERANCE
 
 
+def test_highpass_toggled_and_swept_on_a_held_note_never_clicks(bare):
+    # On and off crossfade over GLIDE_S and the cutoff glides: no jump (it was
+    # x - lp to x in one sample) and no zipper at the buffer edges.
+    bare.note_on(55.0)
+    render(0.2)
+    steady = render(0.2)[:, 0].astype(np.float64)
+    parts = [steady]
+    for hp in (500.0, None, 500.0, 2000.0, 100.0, 1000.0, None, 300.0):
+        bare.highpass = hp
+        parts.append(render(0.05)[:, 0].astype(np.float64))
+    x = np.concatenate(parts)
+    step = float(np.abs(np.diff(steady)).max())
+    worst = float(np.abs(np.diff(x)).max())
+    print(f"\n  largest step {worst / step:.3f} x the steady one")
+    assert np.isfinite(x).all()
+    assert worst <= 2.0 * step
+
+
+@pytest.mark.parametrize("release", [0.0, 0.001, 0.005])
+def test_a_low_note_with_a_short_release_stops_without_a_jump(bare, release):
+    from kiln.sound import _kernel
+
+    # The amp is silent within a few ms, but the DC blocker still holds a tail of a low
+    # note: the voice ramps its last output to 0 (TAIL_S) rather than cutting it.
+    bare.release = release
+    bare.note_on(55.0)
+    head = render(0.3)[:, 0].astype(np.float64)
+    bare.note_off()
+    tail = render(0.1)[:, 0].astype(np.float64)
+    peak = float(np.abs(head[len(head) // 2 :]).max())
+    stop = int(np.nonzero(tail)[0][-1])
+    jump = abs(tail[stop]) / peak
+    ramp = tail[max(stop - int(_kernel.TAIL_S * SR) - 1, 0) : stop + 2]  # into it and out
+    worst = float(np.abs(np.diff(ramp)).max()) / peak
+    print(f"\n  release {release * 1000:g} ms: jump at the stop {jump:.2e}, step {worst:.4f}")
+    assert len(_voices(bare)) == 0  # freed all the same
+    assert stop < len(tail) - 1
+    assert jump < 0.01 and worst < 0.01
+
+
+def test_a_legato_note_on_a_voice_in_its_tail_out_still_sounds(bare):
+    # Mono, sustain 0: the held note decays to silence and its row tails out with the key
+    # still down. A note then must start, not retune a row that is about to be freed.
+    from kiln.sound import _kernel, _shared
+
+    bare.polyphony, bare.sustain, bare.decay = 1, 0.0, 0.005
+    bare.note_on(55.0)
+    for _ in range(2000):
+        render(16 / SR)
+        rows = _voices(bare)
+        if len(rows) and rows[0, _shared.V_STATE + _kernel.S_TAIL] > 0.0:
+            break
+    else:
+        pytest.fail("the voice never tailed out")
+    bare.sustain = 1.0  # the new note holds (the tailing row is past its envelope)
+    bare.note_on(110.0)
+    x = render(0.2)[:, 0].astype(np.float64)
+    assert np.abs(x[len(x) // 2 :]).max() > 0.05
+
+
 def test_filter_controls_read_back_and_validate():
     s = kiln.Synth()
     assert s.highpass is None and s.amp_source == "amp"
