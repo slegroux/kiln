@@ -297,6 +297,7 @@ H_CTRL_LOGN = 15  # entries written to the control log, ever
 H_NOTES_ON = 24  # notes started (a voice, or a legato retune), counted in the kernel
 H_STEALS = 25  # held notes released, or voices reused, to make room for a new note
 H_SCHED_N = 26  # rows in use in the schedule (audio thread)
+H_NEXT_ROW = 27  # where the next voice-row search starts, with tolerance on (audio thread)
 H_BUDGET_FADES = 40  # voices the sounding-voice budget faded out (_kernel._budget, _admit)
 H_ADMIT_WAITS = 41  # new notes that waited a buffer for the budget's admission limit
 H_POOL = 42  # the sample pool's address, published last (0: no pool yet)

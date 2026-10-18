@@ -1044,7 +1044,7 @@ def test_unison_spread_at_0_is_the_mono_mix():
 def test_polyphony_steals_whole_unison_groups(uni):
     from kiln.sound import _shared
 
-    uni.unison, uni.polyphony = 4, 2
+    uni.unison, uni.polyphony, uni.release = 4, 2, 0.5
     for f in (200.0, 300.0, 400.0):
         uni.note_on(f)
         render(0.02)
@@ -1053,18 +1053,27 @@ def test_polyphony_steals_whole_unison_groups(uni):
     assert sorted(set(held[:, _shared.V_FREQ].tolist())) == [300.0, 400.0]
     assert len(held) == 8
     released = rows[rows[:, _shared.V_GATE] == 0.0]
-    assert set(released[:, _shared.V_FREQ].tolist()) <= {200.0}
-    assert len(released) in (0, 4)
+    assert set(released[:, _shared.V_FREQ].tolist()) == {200.0}
+    assert len(released) == 4  # the stolen note rings out its release, whole
 
 
-def test_the_per_instrument_budget_fades_whole_groups(uni):
-    uni.unison, uni.polyphony = 8, 4
+def test_a_unison_8_pads_third_chord_tone_releases_the_first_rather_than_cutting(uni):
+    from kiln.sound import _shared
+
+    uni.unison, uni.polyphony, uni.release = 8, 4, 0.5  # 16 // 8: two notes held at most
+    assert uni.polyphony == 4  # reads back what was set
     for f in (200.0, 250.0, 300.0):
         uni.note_on(f)
         render(0.02)
+    render(0.1)
     notes = _sounding_notes(uni)
+    rows = _voices(uni)
+    first = rows[rows[:, _shared.V_FREQ] == 200.0]
     print(f"\n  sounding copies per note: {sorted(notes.values())}")
-    assert sorted(notes.values()) == [8, 8]  # 16 voices: the oldest group faded whole
+    assert sorted(notes.values()) == [8, 8, 8]  # two held, and the first's tail, unfaded
+    assert len(first) == 8 and (first[:, _shared.V_GATE] == 0.0).all()
+    uni.note_off()
+    render(0.6)
 
 
 def test_the_global_budget_fades_whole_groups():
@@ -1090,7 +1099,7 @@ def test_the_global_budget_fades_whole_groups():
 
     total = _sounding_cost(_shared.block)
     print(f"\n  lead copies per note {sorted(notes.values())}, budget {total:.2f}")
-    assert set(notes.values()) <= {4}
+    assert sorted(notes.values()) == [4, 4]
     assert total < _shared.SOUNDING_MAX + 1.0
     for s in pads + [lead]:
         s.note_off()
@@ -1114,9 +1123,9 @@ def test_a_heavy_patch_caps_unison_at_4_and_costs_more(uni):
     uni.osc2_to_osc1 = 7.0
     assert _kernel._analog_weight(_shared.block, p) == pytest.approx(1.35)
     uni.osc2_to_pwm, uni.filter_env_to_pwm = 0.2, 0.2
-    assert _kernel._analog_weight(_shared.block, p) == pytest.approx(1.65)
+    assert _kernel._analog_weight(_shared.block, p) == pytest.approx(1.67)
     uni.osc3_level = 0.5
-    assert _kernel._analog_weight(_shared.block, p) == pytest.approx(1.8)
+    assert _kernel._analog_weight(_shared.block, p) == pytest.approx(1.82)
     uni.note_off()
     render(0.05)
 
@@ -1209,3 +1218,42 @@ def test_unison_validation_and_defaults():
             s.unison = bad
     s.unison_detune, s.unison_spread, s.tolerance = 500.0, -1.0, 3.0
     assert (s.unison_detune, s.unison_spread, s.tolerance) == (100.0, 0.0, 1.0)
+
+
+def test_a_burst_in_one_buffer_keeps_groups_whole_and_note_off_ends_them():
+    from kiln.sound import _shared
+
+    _reset(collect=True)
+    s = kiln.Synth(polyphony=4)
+    s.unison = 8
+    for f in (200.0, 250.0, 300.0):
+        s.note_on(f)
+    s.note_off(200.0)  # all before one render
+    render(0.05)
+    assert set(_sounding_notes(s).values()) <= {8} and _sounding_notes(s)
+    s.note_off()
+    render(0.02)
+    assert (_voices(s)[:, _shared.V_GATE] == 0.0).all()
+    render(0.3)
+    assert len(_voices(s)) == 0
+    del s
+    _reset(collect=True)
+
+
+def test_tolerance_hands_repeated_notes_different_voice_cards():
+    from kiln.sound import _kernel, _shared
+
+    _reset(collect=True)
+    s = kiln.Synth()
+    s.tolerance, s.release = 1.0, 0.0
+    cards = []
+    for _ in range(4):  # staccato: each note ends before the next
+        s.note_on(220.0)
+        render(0.02)
+        cards.append(_voices(s)[0, _shared.V_STATE + _kernel.S_TOL])
+        s.note_off()
+        render(0.05)
+    print(f"\n  pitch offsets, cents: {np.round(np.array(cards) * 1200, 2)}")
+    assert len(set(cards)) == 4
+    del s
+    _reset(collect=True)

@@ -385,6 +385,7 @@ from kiln.sound._shared import (
     H_FRAMES,
     H_IN_CH,
     H_LAYOUT,
+    H_NEXT_ROW,
     H_NOTES_ON,
     H_OUT_CH,
     H_OUT_GAIN,
@@ -625,7 +626,7 @@ SAMPLE_COST = 0.1
 W_OSC3 = 0.15  # osc3 sounding or modulating
 W_MODDED = 0.15  # the modulated 8x loop: sync, or any audio-rate route
 W_FM = 0.2  # exponential FM: osc2_to_osc1, osc3_to_pitch
-W_ROUTES = 0.3  # pulse-width and cutoff routes (per-sample widths, a cutoff per 4x sample)
+W_ROUTES = 0.32  # pulse-width and cutoff routes (per-sample widths, a cutoff per 4x sample)
 # Tolerance at 1: each voice row's fixed offsets reach these (uniform, either way).
 TOL_CENTS = 10.0
 TOL_CUTOFF_OCT = 0.25
@@ -1771,12 +1772,23 @@ def _held(block, slot, gen, newest):
 
 
 @njit(**_JIT)
-def _free_voice(block):
+def _free_voice(block, rotate):
     """Returns a voice row for a new note, or -1 when every candidate has not sounded yet.
 
     An idle row if there is one; otherwise the table is full and the oldest voice
-    is reused, a released one before a held one.
+    is reused, a released one before a held one. With ``rotate`` (tolerance on) the idle
+    rows are handed out in turn, the search starting after the last row taken
+    (``H_NEXT_ROW``), so repeated notes get different voice cards; without it, the first
+    idle row, as before.
     """
+    if rotate:
+        start = int(block[H_NEXT_ROW]) % MAX_VOICES
+        for j in range(MAX_VOICES):
+            k = (start + j) % MAX_VOICES
+            v = VOICE_OFF + k * VOICE_W
+            if block[v + V_ACTIVE] == 0.0:
+                block[H_NEXT_ROW] = (k + 1) % MAX_VOICES
+                return v
     victim = -1
     victim_released = False
     victim_age = 0.0
@@ -1851,9 +1863,14 @@ def _note_on(block, slot, p, freq, velocity, started, note):
     ``note`` names the note (its event's queue index plus 1), for a release of it alone.
 
     Polyphony ``n`` holds at most ``n`` notes: a note beyond that releases the
-    instrument's oldest held note (voice stealing). Polyphony 1 is mono legato: a
-    note while one is held retunes that voice, which glides to the new pitch and
-    keeps its envelope and velocity; with nothing held, the note starts fresh.
+    instrument's oldest held note (voice stealing), which then rings out its release.
+    For an analog instrument ``n`` is lowered to fit ``SOUNDING_PER_INSTRUMENT`` (at
+    most ``floor(SOUNDING_PER_INSTRUMENT / cost)`` notes, a note's cost counting its
+    unison copies), so held notes never have to be faded to make room; a unison group's
+    release tail does not count against that cap (the global budget still trims it).
+    Polyphony 1 is mono legato: a note while one is held retunes that voice, which
+    glides to the new pitch and keeps its envelope and velocity; with nothing held, the
+    note starts fresh.
 
     Check, then act: every reason to wait is found before anything changes, so a note
     that waits has released, faded or choked nothing. A note waits while a note it
@@ -1872,6 +1889,7 @@ def _note_on(block, slot, p, freq, velocity, started, note):
     if kind == KIND_ANALOG:
         copies = _unison(block, p)
         cost = copies * _analog_weight(block, p)
+        poly = min(poly, max(1, int(SOUNDING_PER_INSTRUMENT / cost + 1e-9)))
     # 1. Check: one pass, changing nothing.
     total = 0.0  # cost of the voices sounding and not fading, fresh ones included
     own = 0.0  # cost of this instrument's voices sounding and not fading (a voice each,
@@ -1892,6 +1910,8 @@ def _note_on(block, slot, p, freq, velocity, started, note):
         if int(block[v + V_INSTR]) != slot:
             continue
         mine = c if kind == KIND_ANALOG else 1.0  # other kinds: a voice each, as before
+        if block[v + V_GATE] == 0.0 and _grouped(block, v):
+            mine = 0.0  # a unison tail rings on: the global budget trims it
         own += mine
         ready = not _fresh(block, v)
         if ready:
@@ -1931,7 +1951,11 @@ def _note_on(block, slot, p, freq, velocity, started, note):
         need = own + (cost if kind == KIND_ANALOG else 1.0) - SOUNDING_PER_INSTRUMENT
         if need > 1e-9 and own_ready < need - 1e-9:
             return False  # not enough of its voices have sounded to make room
-        freed = max(need, 0.0)
+        if copies > 1:  # the notes it steals become unison tails, which do not count
+            need -= steal * cost
+        freed = max(need, 0.0)  # in cost: analog voices are counted by cost already
+        if kind != KIND_ANALOG:
+            freed *= _kind_cost(kind)
         # A note waits while a burst has the voices past the admission limit. One that only
         # a whole unison group passes is let in while the budget holds (_budget then makes
         # room), so a large group is never starved.
@@ -1951,16 +1975,29 @@ def _note_on(block, slot, p, freq, velocity, started, note):
             count, oldest = _held(block, slot, gen, False)
             _release_note(block, oldest)
             block[H_STEALS] += 1.0
+        if steal > 0 and kind == KIND_ANALOG:  # what is left to make room for, exactly
+            own = 0.0
+            for k in range(MAX_VOICES):
+                u = VOICE_OFF + k * VOICE_W
+                if (
+                    block[u + V_ACTIVE] != 0.0
+                    and int(block[u + V_INSTR]) == slot
+                    and not _fading(block, u)
+                    and not (block[u + V_GATE] == 0.0 and _grouped(block, u))
+                ):
+                    own += _cost(block, u)
+            need = own + cost - SOUNDING_PER_INSTRUMENT
         freed = 0.0
         while freed < need - 1e-9:
             victim = _victim(block, slot, 0.0)
             if victim < 0:
                 break
-            f = _fade_note(block, victim)
+            f = _fade_note(block, victim)  # (a unison tail is never needed here)
             freed += f if kind == KIND_ANALOG else 1.0
     c = p + P_CTRL
+    rotate = kind == KIND_ANALOG and block[c + A_TOLERANCE] > 0.0
     for i in range(copies):
-        v = _free_voice(block)
+        v = _free_voice(block, rotate)
         block[v + V_KIND] = block[p + P_KIND]
         block[v + V_ACTIVE] = 1.0
         block[v + V_INSTR] = slot

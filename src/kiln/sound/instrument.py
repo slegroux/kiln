@@ -331,7 +331,11 @@ class Instrument(Bindable):
         pan: Stereo position, -1 (left) to 1 (right), default 0 (centre). Equal
             power: a sound panned to one side is as loud as in the centre.
         polyphony: How many notes it holds at once, 1 to 16; changing it applies
-            from the next note.
+            from the next note. It reads back what was set, but a ``Synth`` holds at
+            most ``16 // cost`` notes, a note's cost counting its ``unison`` copies and
+            their weight (1 plain, about 1.15 to 1.8 with osc3, sync or modulation):
+            ``unison=8`` holds 2 notes, a Poly-Mod patch 9. A note past that releases
+            the oldest held note, which rings out its release.
         fx: This instrument's effects, in order (a list of ``Effect``; empty by
             default). Assign a new list to change them: effects that leave fade out
             and new ones fade in, over 20 ms, so it never clicks.
@@ -695,14 +699,16 @@ class Synth(Instrument):
             osc3 on (or modulating), ``sync`` or ``osc2_to_osc1`` plays at most 4 copies:
             a larger value is kept, and plays as 4 (no error). The copies count against
             the budget, so with ``unison`` 4 an instrument holds 4 notes (16 voices) at
-            most, and fewer with costly settings (sync, modulation: see ``Instrument``).
+            most, and fewer with costly settings (sync, modulation: see ``polyphony``).
             ``polyphony`` counts notes, not copies; ``polyphony=1`` stays mono and legato,
             all copies sliding together.
         unison_detune: How far apart the copies are, cents from the lowest to the highest,
             0 to 100 (default 20), spread evenly around the note. Live: it glides.
         unison_spread: How far the copies spread across the stereo field, 0 to 1 (default
             0.5): the lowest copy towards the left, the highest towards the right, equal
-            power. Live: it glides. The instrument's ``pan`` then moves the whole image.
+            power. Live: it glides. The instrument's ``pan`` then moves the whole image,
+            as a balance: a hard ``pan`` of -1 or 1 silences the copies spread to the
+            other side.
         tolerance: Voice-to-voice variation, as analog voice cards have it, 0 to 1
             (default 0: none). Each of the engine's voice rows has its own fixed offsets,
             the same on every run (so offline renders reproduce): at 1, pitch within +-10
