@@ -152,10 +152,10 @@ if (( docs )); then
   step docs-install uv sync --locked --extra sound --group docs
   step docs-reference zsh -c 'cd docs && rm -f reference/*.qmd(N) && uv run --no-sync quartodoc build'
   step docs-render zsh -c 'cd docs && KILN_BACKGROUND=1 uv run --no-sync quarto render'
-  stale=$(git status --porcelain -- docs/_freeze)
+  stale=$(git status --porcelain -- docs/_freeze docs/objects.json)
   if [[ -n $stale ]]; then
-    print "FAIL  docs-freeze: these pages were re-run, so their frozen output is stale"
-    print "      (re-render them in your checkout and commit _freeze):"
+    print "FAIL  docs-freeze: these generated files are stale (pages Quarto re-ran, or the"
+    print "      API index quartodoc rewrote); re-render in your checkout and commit them:"
     print -- "$stale" | sed 's/^/      /'
     post_status failure "stale docs _freeze"
     exit 1
