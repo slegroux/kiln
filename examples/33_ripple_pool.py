@@ -7,9 +7,10 @@ every cell to the next step (the ping-pong of the GPGPU tutorial). The steps run
 slope bends the photograph of the pool's floor under it (refraction), and its curvature
 gathers light into bright lines (caustics).
 
-Camera  move in front of the camera and the water ripples where you moved: the camera's
-        picture, mirrored like a selfie, becomes a mask of what moved, and the mask lifts the
-        water. Standing still makes no waves. A sudden change of light (a lamp) is ignored.
+Camera  move in front of the camera and the water ripples where you moved: `kiln.Motion`
+        turns the camera's pictures, mirrored like a selfie, into a mask of what moved, and
+        the mask lifts the water. Standing still makes no waves. A sudden change of light
+        (a lamp) is ignored.
 Mouse   without a camera (or without the "video" extra, or the camera's permission), the
         mouse stirs the water instead, and the example says so: click to drop a stone,
         move to stir
@@ -36,17 +37,7 @@ K_MAX = 0.7  # the largest c*dt/dx that is stable, just under 1/sqrt(2) for a 5-
 SPLASH = (1.0, 4.0)  # a click's height and radius, in cells
 STIR = (0.03, 3.0)  # a stroke of the mouse, once per frame: the same, but it adds to the speed
 DEPTH = 120.0  # how deep the floor is, in cells: both the refraction and the caustics follow it
-CAM_W, CAM_H = 144, 90  # the camera's picture, cropped to the pool's 8:5, shrunk to this size
-SMOOTH = 0.1  # seconds: a motion fades out over about this long
-THRESHOLD = 0.02  # the smoothed brightness change that counts as motion (sensor noise is ~0.01)
-CONTRAST = 8.0  # the mask is 1 where the smoothed change is THRESHOLD + 1/CONTRAST or more
-LIGHT_JUMP = 0.03  # a change of the picture's mean brightness this big in a frame is a light
 STRENGTH = 0.8  # acceleration where the mask is 1: speed added per second, in height per second
-BLACK = (
-    0.02  # a picture whose brightest cell is below this is black: shutter, lens cap, no permission
-)
-BLACK_SECONDS = 1.0  # a camera that sends only black for this long at the start is given up on
-STALE = 0.5  # seconds without a camera frame before the mask is dropped
 
 
 def wave_k(speed: float, rate: float = RATE) -> float:
@@ -62,6 +53,7 @@ uniform vec4 poke;            // a stroke from (x, y) to (z, w), in cells
 uniform vec3 shape;           // the stroke's height, radius, and whether it starts at rest
 uniform sampler2D force;      // the camera's motion, over the whole pool, red channel
 uniform float push;           // speed added per step where the force is 1
+uniform float force_mean;     // the force's mean: a body moves water, it adds none
 vec4 shade(Material m) {
     ivec2 p = ivec2(floor(m.position));
     vec4 s = texelFetch(state, p, 0);
@@ -76,7 +68,7 @@ vec4 shade(Material m) {
     vec2 d = c - (a + ab * t);
     float lift = shape.x * exp(-dot(d, d) / (2.0 * shape.y * shape.y));
     vec2 uv = (vec2(p) + 0.5) / vec2(textureSize(state, 0));
-    next += push * texture(force, uv).r;
+    next += push * (texture(force, uv).r - force_mean);
     return vec4(next + lift, h + shape.z * lift, 0.0, 1.0);
 }
 """
@@ -129,8 +121,9 @@ class WaveSim:
         self.k = wave_k(speed, rate)
         self.damping = damping
         self.push = STRENGTH / rate
-        self.force = kiln.Texture(format=f32)  # what lifts the water, at any resolution
-        self.set_force(np.zeros((CAM_H, CAM_W), np.float32))
+        self.at_rest = kiln.Texture(format=f32)  # no force: all zeros, at any resolution
+        self.at_rest.upload(np.zeros((2, 2), np.float32))
+        self.force, self.force_mean = self.at_rest, 0.0
 
     @property
     def state(self) -> kiln.Fbo:
@@ -148,76 +141,15 @@ class WaveSim:
         sh["shape"] = poke[4:]
         sh["force"] = self.force
         sh["push"] = self.push
+        sh["force_mean"] = self.force_mean
         with dst, sh:
             kiln.blend(kiln.Blend.REPLACE)
             kiln.rect(0, 0, dst.width, dst.height)
         self.fbos.reverse()
 
-    def set_force(self, force: np.ndarray) -> None:
-        """Lifts the water where ``force`` (an (h, w) float array over the pool) is above 0."""
-        self.force.upload(force)
-
     def read(self) -> np.ndarray:
         """The state as an (h, w, 2) array: height, then the height one step before."""
         return self.state.read()[..., :2]
-
-
-LUMA = np.array([0.299, 0.587, 0.114], np.float32) / 255
-
-
-class Motion:
-    """Camera frames to a mask of where things moved: (CAM_H, CAM_W) floats, 0 to 1.
-
-    A frame is cropped, shrunk and mirrored, so the water shows what the camera sees as
-    a mirror would. The brightness change since the last frame, smoothed over time, is the
-    motion; the mask is that, past a threshold and blurred. A frame whose mean brightness
-    jumped (a lamp) counts as no change.
-    """
-
-    def __init__(self) -> None:
-        self.prev: np.ndarray | None = None
-        self.mean = 0.0
-        self.time = 0.0
-        self.smooth = np.zeros((CAM_H, CAM_W), np.float32)
-        self.mask = np.zeros((CAM_H, CAM_W), np.float32)
-
-    @staticmethod
-    def shrink(rgba: np.ndarray) -> np.ndarray:
-        """The frame's brightness, 0 to 1, mirrored, as (CAM_H, CAM_W): 2 x 2 samples a cell.
-
-        The picture is cropped to the pool's shape first, from the middle, so it isn't stretched.
-        """
-        h, w = rgba.shape[:2]
-        ch, cw = min(h, round(w * CAM_H / CAM_W)), min(w, round(h * CAM_W / CAM_H))
-        y0, x0 = (h - ch) // 2, (w - cw) // 2
-        ys = y0 + ((np.arange(2 * CAM_H) + 0.5) * ch / (2 * CAM_H)).astype(np.intp)
-        xs = x0 + ((np.arange(2 * CAM_W) + 0.5) * cw / (2 * CAM_W)).astype(np.intp)
-        pixels = np.ascontiguousarray(rgba).view(np.uint32)[..., 0]  # a pixel in one gather
-        taken = pixels[ys[:, None], xs[None, ::-1]].view(np.uint8).reshape(2 * CAM_H, 2 * CAM_W, 4)
-        grey = taken[..., :3] @ LUMA
-        return grey.reshape(CAM_H, 2, CAM_W, 2).mean(axis=(1, 3))
-
-    def update(self, rgba: np.ndarray, now: float) -> np.ndarray:
-        """Takes the camera's next frame, at time ``now`` in seconds, and returns the mask."""
-        grey = self.shrink(rgba)
-        mean = float(grey.mean())
-        if self.prev is not None:
-            moved = np.abs(grey - self.prev)
-            if abs(mean - self.mean) > LIGHT_JUMP:
-                moved[:] = 0.0
-            fade = np.exp(-max(now - self.time, 0.0) / SMOOTH)
-            self.smooth = self.smooth * fade + moved * (1.0 - fade)
-            mask = np.clip((self.smooth - THRESHOLD) * CONTRAST, 0.0, 1.0)
-            self.mask = blur(blur(mask))
-        self.prev, self.mean, self.time = grey, mean, now
-        return self.mask
-
-
-def blur(a: np.ndarray) -> np.ndarray:
-    """A 3 x 3 binomial blur, the edges kept."""
-    p = np.pad(a, 1, mode="edge")
-    a = (p[:-2] + 2 * p[1:-1] + p[2:]) / 4
-    return (a[:, :-2] + 2 * a[:, 1:-1] + a[:, 2:]) / 4
 
 
 class RipplePool(kiln.App):
@@ -227,13 +159,10 @@ class RipplePool(kiln.App):
 
     def setup(self):
         self.sim = WaveSim()
-        self.motion = Motion()
         self.told = False
-        self.seen = -1.0  # when the camera's last frame came
-        self.first = None  # when its first frame came
-        self.lit = False  # whether a frame with any light in it has come
         if self.camera is None:
             self.camera = self.open_camera()
+        self.motion = None if self.camera is None else kiln.Motion(self.camera)
         self.shader = kiln.Shader(SHADE)
         floor = kiln.Image(FLOOR)
         floor.texture.wrap = kiln.TextureWrap.MIRRORED_REPEAT  # a lookup past the edge mirrors
@@ -260,23 +189,15 @@ class RipplePool(kiln.App):
 
     def watch(self) -> None:
         """Turns the camera's newest frame into force on the water."""
-        now = kiln.clock.time
         try:
-            if self.camera.new_frame and self.camera.pixels.size:
-                mask = self.motion.update(self.camera.pixels, now)
-                self.first = now if self.first is None else self.first
-                self.lit = self.lit or self.motion.prev.max() > BLACK
-                if not self.lit and now - self.first >= BLACK_SECONDS:
-                    raise RuntimeError("it sends only black: is its permission allowed?")
-                self.sim.set_force(mask - mask.mean())  # a body moves water, it adds none
-                self.seen = now
+            mask = self.motion.mask
+            if self.motion.blind:
+                raise RuntimeError("it sends only black: is its permission allowed?")
+            self.sim.force, self.sim.force_mean = self.motion.texture, float(mask.mean())
         except (RuntimeError, TimeoutError, ValueError) as error:
-            self.camera = None
+            self.camera = self.motion = None
+            self.sim.force, self.sim.force_mean = self.sim.at_rest, 0.0
             self.say(f"the camera failed ({str(error).splitlines()[0]})")
-        if self.camera is None or now - self.seen > STALE:  # the camera froze, or is gone
-            if self.motion.mask.any():
-                self.motion = Motion()
-                self.sim.set_force(self.motion.mask)
 
     def to_cells(self, x: float, y: float) -> tuple[float, float]:
         state = self.sim.state

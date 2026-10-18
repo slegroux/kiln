@@ -257,8 +257,8 @@ def show_video(
 # --- A camera for pages ------------------------------------------------------------
 
 
-class BlobCamera:
-    """A camera that sees a bright blob on a grey wall: what ``kiln.Webcam`` offers a sketch.
+class BlobCamera(kiln.Webcam):
+    """A camera that sees a bright blob on a grey wall: a ``kiln.Webcam`` that opens nothing.
 
     ``path(t)`` gives the blob's centre as fractions of the picture at time ``t`` in
     seconds, or ``None`` for no blob; ``lamp(t)`` adds to the whole picture's brightness.
@@ -267,7 +267,7 @@ class BlobCamera:
     No camera is opened.
     """
 
-    def __init__(self, path, lamp=lambda t: 0, size=(320, 180)):
+    def __init__(self, path, lamp=lambda t: 0, size=(320, 180)):  # not Webcam's: no device
         self.path, self.lamp, self.size = path, lamp, size
         self.rng = np.random.default_rng(3)
         self.yy, self.xx = np.mgrid[0 : size[1], 0 : size[0]]

@@ -6,6 +6,7 @@ import time
 import numpy as np
 import pytest
 from conftest import load_example
+from test_motion import FakeCamera, sweep
 
 import kiln
 from kiln import video as video_module
@@ -231,54 +232,6 @@ def test_the_pool_runs_at_60_fps_at_1280_by_800():
 
 # --- the camera as the source -------------------------------------------------------------
 
-CAM = (640, 360)  # the fake camera's picture
-
-
-class FakeCamera:
-    """A camera that sees a bright blob on a grey wall: what ``kiln.Webcam`` offers the pool.
-
-    ``path(t)`` gives the blob's centre in the camera's picture as fractions of its size at
-    time t, or None for no blob. ``lamp(t)`` adds to the whole picture's brightness. A
-    picture arrives every other clock frame (30 a second at a pinned 60 fps), with a little
-    sensor noise, as a real camera has.
-    """
-
-    def __init__(self, path=lambda t: None, lamp=lambda t: 0):
-        self.path, self.lamp = path, lamp
-        self.rng = np.random.default_rng(3)
-        self.yy, self.xx = np.mgrid[0 : CAM[1], 0 : CAM[0]]
-        self.frame = -1
-        self.rgba = np.zeros((CAM[1], CAM[0], 4), np.uint8)
-
-    def _picture(self, t):
-        grey = np.full((CAM[1], CAM[0]), 90.0) + self.lamp(t)
-        at = self.path(t)
-        if at is not None:
-            x, y = at[0] * CAM[0], at[1] * CAM[1]
-            grey[(self.xx - x) ** 2 + (self.yy - y) ** 2 < 28**2] = 220.0
-        grey += self.rng.integers(-2, 3, grey.shape)
-        rgba = np.repeat(np.clip(grey, 0, 255).astype(np.uint8)[..., None], 4, axis=2)
-        rgba[..., 3] = 255
-        rgba.flags.writeable = False
-        return rgba
-
-    def _sync(self):
-        n = kiln._state.frame_num
-        if n != self.frame and n % 2 == 0:
-            self.rgba = self._picture(n / 60)
-            self.fresh = n
-        self.frame = n
-
-    @property
-    def new_frame(self):
-        self._sync()
-        return getattr(self, "fresh", -1) == self.frame
-
-    @property
-    def pixels(self):
-        self._sync()
-        return self.rgba
-
 
 class Watcher(pool.RipplePool):
     """The pool, keeping the force it was given and the water's slope each frame."""
@@ -289,7 +242,8 @@ class Watcher(pool.RipplePool):
 
     def update(self):
         super().update()
-        self.forces.append(np.abs(self.motion.mask).max())
+        if self.motion is not None:
+            self.forces.append(np.abs(self.motion.mask).max())
 
     def draw(self):
         super().draw()
@@ -303,10 +257,6 @@ def watch(camera, seconds, size=(640, 400)):
     with kiln.testing.pinned_clock(60):
         render_frames(app, frames=round(seconds * 60), size=size)
     return app
-
-
-def sweep(t):  # across the picture, left to right, in one second, three quarters of the way down
-    return (0.15 + 0.7 * min(t, 1.0), 0.75)
 
 
 @gpu
@@ -399,34 +349,6 @@ def test_camera_when_it_fails_mid_run_the_mouse_takes_over(capsys):
     render_frames(app, frames=10, size=(640, 400))
     assert app.camera is None
     assert capsys.readouterr().err.count("the mouse stirs the water") == 1
-
-
-def test_camera_motion_mask_ignores_a_lamp_and_a_still_scene():
-    still = FakeCamera(lambda t: (0.5, 0.5))
-    motion = pool.Motion()
-    for n in range(0, 60, 2):
-        mask = motion.update(still._picture(n / 60), n / 60)
-    assert mask.max() == 0.0  # noise alone is below the threshold
-    lamp = FakeCamera(lamp=lambda t: 70.0 if t >= 0.5 else 0.0)
-    motion = pool.Motion()
-    for n in range(0, 60, 2):
-        mask = motion.update(lamp._picture(n / 60), n / 60)
-    assert mask.max() == 0.0
-
-
-@pytest.mark.perf
-def test_camera_motion_mask_takes_under_a_millisecond():
-    frame = np.random.default_rng(1).integers(0, 255, (720, 1280, 4), dtype=np.uint8)
-    other = np.random.default_rng(2).integers(0, 255, (720, 1280, 4), dtype=np.uint8)
-    motion = pool.Motion()
-    took = []
-    for n in range(300):
-        start = time.perf_counter()
-        motion.update(frame if n % 2 else other, n / 30)
-        took.append((time.perf_counter() - start) * 1000)
-    median = float(np.median(took[10:]))
-    print(f"motion mask from a 1280 x 720 frame: median {median:.3f} ms")
-    assert median < 1.0
 
 
 class FakeDevice:
@@ -594,9 +516,8 @@ def test_the_pool_on_the_real_camera_keeps_up_and_answers_within_a_few_frames(mo
             camera = self.camera
             fresh = camera.new_frame  # picks the newest frame, as watch will see it
             slot = camera._capture.slot if fresh else None
-            before = self.seen
             super().watch()
-            if slot is not None and self.seen != before:  # its force went to the water
+            if slot is not None and self.motion is not None and self.motion.new_frame:
                 self.pending.append(arrived_at[slot[0]])
                 self.arrivals.append(time.perf_counter())
 

@@ -67,8 +67,8 @@ example's own source:
    clock.
 2. **The light**: one bend strength makes both the bend of the floor under the water and the bright
    caustic lines.
-3. **Your movement** becomes a force on the water: a mirrored, shrunken difference between two
-   camera frames.
+3. **Your movement** becomes a force on the water: `kiln.Motion`, a mirrored, shrunken
+   difference between two camera frames.
 4. **The mouse** stirs the water when there is no camera.
 
 ```
@@ -78,9 +78,9 @@ uv run python examples/33_ripple_pool.py
 The camera needs the `video` extra (see [Video and webcam](video.qmd#the-webcam)) and the
 operating system's permission. The cells below never open a camera: the docs render with
 `KILN_CAMERA=none`, which lists no cameras, and a stand-in with a moving bright blob,
-`BlobCamera` from the docs' helpers, plays one. The same goes for the pictures of the
-[gallery](../gallery.qmd#ripple-pool). Anything with `.pixels` and `.new_frame` can be the
-camera, as `kiln.Webcam` is. Run the example at home and the camera it finds is yours.
+`BlobCamera` from the docs' helpers (a `kiln.Webcam` that opens nothing), plays one. The same
+goes for the pictures of the [gallery](../gallery.qmd#ripple-pool). Run the example at home and
+the camera it finds is yours.
 
 ## The water is a texture
 
@@ -234,51 +234,70 @@ released under [CC0](https://creativecommons.org/publicdomain/zero/1.0/) and cre
 
 ## Your movement as a force
 
-A camera sees a picture, not a movement. `Motion` takes the movement out of two pictures in a
-few steps, on the CPU, in under a millisecond, from a camera frame that is already small:
+A camera sees a picture, not a movement. `kiln.Motion` takes the movement out of the camera's
+pictures: give it a `kiln.Webcam` (or a `kiln.Video`), and read its `mask` each frame, a small
+array that is 0 where the picture was still and up to 1 where it changed.
 
-```{python}
-#| echo: false
-#| output: asis
-source(pool.Motion.shrink)
+```python
+camera = kiln.Webcam()
+motion = kiln.Motion(camera)      # in setup
+
+moved = motion.mask               # in update: (90, 144) floats, 0 to 1
 ```
 
-1. **Crop, shrink and mirror.** The frame is cropped from the middle to the pool's 8:5 shape,
+It does that in a few steps, on the CPU, in under a millisecond, from a camera frame that is
+already small:
+
+1. **Crop, shrink and mirror.** The frame is cropped from the middle to the mask's 8:5 shape,
    shrunk to $144 \times 90$ cells (a gather of 2 by 2 samples each, in grey), and mirrored,
    so the water shows what the camera sees as a mirror does: wave your right hand and the
    ripples are on the right.
 2. **Difference.** The brightness change since the last frame, per cell, in absolute value:
    what moved.
-3. **Smooth over time.** The change fades with a time constant of 0.1 s, so a motion rises and falls
-   instead of flickering with the sensor noise (about 0.01 of the brightness).
+3. **Smooth over time.** The change fades with a time constant of 0.1 s (`smoothing`), so a
+   motion rises and falls instead of flickering with the sensor noise (about 0.01 of the
+   brightness).
 4. **Threshold and blur.** The smoothed change past 0.02 is the motion, scaled to the range 0 to 1 and
    blurred twice, so the force has no hard edges.
 
-```{python}
-#| echo: false
-#| output: asis
-source(pool.Motion.update)
-```
-
-Here is a blob crossing the picture in one second. Its picture, as the pool sees it, what moved
-(smoothed), and the mask:
+Here is a blob crossing the picture in one second, read through a `Motion` on the pages'
+stand-in camera. Its picture, as the pool sees it, and the mask:
 
 ```{python}
+class Reader(kiln.App):
+    """Reads a Motion's mask in every frame."""
+
+    def __init__(self, camera):
+        super().__init__()
+        self.camera, self.masks = camera, []
+
+    def setup(self):
+        self.motion = kiln.Motion(self.camera)
+
+    def draw(self):
+        self.masks.append(self.motion.mask)
+
+
+def masks_of(camera, frames):
+    app = Reader(camera)
+    with pinned_clock(60):
+        render_frames(app, frames=frames, size=(64, 64))
+    return app.masks
+
+
 def crossing(t):
     return (0.15 + 0.7 * min(t, 1.0), 0.5)  # left to right, in a second
 
 
 camera = BlobCamera(crossing)
-motion = pool.Motion()
-for i in range(10):  # a third of a second in, at 30 pictures a second
-    mask = motion.update(camera.picture(i / 30), i / 30)
-seen = motion.shrink(camera.picture(9 / 30))
-strip([grey(seen), grey(motion.smooth * 4), grey(mask)], quality=85)
+mask = masks_of(camera, 20)[-1]  # a third of a second in
+seen = camera.picture(19 / 60)[:, ::-1, 0] / 255  # what the mirror shows
+strip([grey(seen, 1), grey(mask, 2)], quality=85)
 ```
 
 The blob is in the left half of the camera's picture and on the right in the first panel, where
-a mirror would put it, with the movement trailing behind. The mask is a soft smudge where the blob was
-moving. A mask is not a wave yet: the force that reaches the water is the mask with its mean
+a mirror would put it. The mask is a soft smudge where the blob was moving, trailing behind.
+A mask is not a wave yet: the force that reaches the water is the mask with its mean
 removed: a body that moves water does not add any.
 
 ```{python}
@@ -286,22 +305,19 @@ force = mask - mask.mean()
 print(f"the mask pushes {mask.sum():.1f} in all, the force {force.sum():.1e}")
 ```
 
-In the example, `watch` hands that force to the water through `WaveSim.set_force`, and the step
-shader adds it to the speed of every cell, each step (`push`, in the step above). A moving person
+In the example, `watch` gives the water the mask's texture (`Motion.texture`, the same numbers
+in a float texture, uploaded once per new picture) and its mean, and the step shader adds the
+difference to the speed of every cell, each step (`push`, in the step above). A moving person
 drags a wake through the water; a person standing still makes none.
 
 **The brightness guard.** A lamp switched on brightens the whole picture, and a mask of "every cell
-changed" would shake the whole pool. A frame whose mean brightness changes by more than
-`LIGHT_JUMP` (0.03) counts as no change at all. (The guard has limits: a body close to the lens
-can trip it, and a slow change of exposure passes under it.)
+changed" would shake the whole pool. A picture whose mean brightness changes by more than 0.03
+counts as no change at all. (The guard has limits: a body close to the lens can trip it, and a
+slow change of exposure passes under it.)
 
 ```{python}
 lamp = BlobCamera(lambda t: None, lamp=lambda t: 70 if t >= 0.5 else 0)  # the lamp comes on at 0.5 s
-motion = pool.Motion()
-worst = 0.0
-for i in range(31):
-    mask = motion.update(lamp.picture(i / 30), i / 30)
-    worst = max(worst, mask.max())
+worst = max(m.max() for m in masks_of(lamp, 62))
 print(f"the picture brightened by {70 / 255:.2f} at 0.5 s; the biggest mask value was {worst}")
 ```
 

@@ -75,6 +75,13 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 - The `video` extra, `pip install "kiln-gl[video]"`, brings PyAV; its wheels need macOS 14 or
   later on Apple Silicon. `import kiln` stays free of it. Examples `29_video.py` and
   `32_webcam.py`, and a Video and webcam tutorial.
+- `kiln.Motion(source)` turns a `Webcam`'s (or a `Video`'s) pictures into a mask of where things
+  moved: `mask`, a small float numpy array (144 x 90 by default, 0 to 1), and `texture`, the
+  same in a float texture for a shader. The picture is mirrored like a selfie and cropped to the
+  mask's shape; the brightness change is smoothed over time (`smoothing`, 0.1 s), thresholded and
+  blurred; a lamp switching on is ignored, and `blind` says when the source has sent only black
+  for its first second (a denied permission, a closed shutter). It takes under a millisecond from
+  a 1280 x 720 camera. Example 33, the ripple pool, is made with it.
 
 ### Changed
 

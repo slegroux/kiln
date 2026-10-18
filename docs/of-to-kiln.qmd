@@ -594,6 +594,7 @@ These have no oF counterpart.
 | none | `kiln.typing.TextureWrapValue` | Type alias: `TextureWrap`'s values. |
 | none | `kiln.typing.PrimitiveModeValue` | Type alias: `PrimitiveMode`'s values. |
 | none | `kiln.typing.BufferUsageValue` | Type alias: `BufferUsage`'s values. |
+| none | `kiln.Motion` | `Motion(source, size=(144, 90), *, mirror=True, smoothing=0.1)` reads a `Webcam` or `Video` and gives where things moved: `mask` (a read-only float32 numpy array, 0 to 1), `texture` (the same in a float texture), `new_frame`, and `blind` (the source has sent only black for its first second). Mirrored, cropped to the mask's shape, smoothed over time, thresholded and blurred; a lamp switching on is ignored. |
 | none | `kiln.Synth` | A virtual-analog subtractive synth: two drifting oscillators, sub and noise, a resonant ladder or SVF filter with drive, amp and filter envelopes, an LFO and glide. |
 | none | `kiln.sound.offline.render` | Renders the next seconds of sound into an array, with no device. Used by the docs and the tests. |
 | none | `kiln.sound.offline.rendering` | `with kiln.sound.offline.rendering():` marks an offline render in progress for the block, so sound counts as in use there as it does while the device plays: a `Rhythm` follows `kiln.master.time`. Wrap a frame loop that renders its sound frame by frame. |

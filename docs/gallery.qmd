@@ -1042,9 +1042,8 @@ class WakeThenMouse(pool.RipplePool):
 
     def update(self):
         if self.camera is not None and kiln.clock.time > 1.5:
-            self.camera = None
-            self.motion = pool.Motion()
-            self.sim.set_force(self.motion.mask)
+            self.camera = self.motion = None
+            self.sim.force, self.sim.force_mean = self.sim.at_rest, 0.0
         super().update()
 
 

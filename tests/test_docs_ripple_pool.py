@@ -17,7 +17,7 @@ def test_the_tutorials_snippets_are_the_examples_current_source():
     pool = load_example("33_ripple_pool.py")
     page = json.loads(FROZEN.read_text())["result"]["markdown"]
     shown = [pool.STEP, pool.SHADE]
-    for function in (pool.WaveSim.step, pool.Motion.shrink, pool.Motion.update):
+    for function in (pool.WaveSim.step,):
         shown.append(textwrap.dedent(inspect.getsource(function)))
     shown += [
         textwrap.dedent(inspect.getsource(f))
