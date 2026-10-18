@@ -341,11 +341,15 @@ def test_a_texture_kept_across_two_windows_streams_in_each():
         shared.upload(solid(_state.frame_num + 1))
         shared.draw(0, 0)
         if _state.frame_num == 5:
-            infos.append((1 + len(shared._spares), len(_state.renderer.streaming)))
+            pool = _state.renderer.textures
+            free = sum(len(slots) for slots in pool._free.values())
+            infos.append(
+                (1 + len(shared._spares), len(_state.renderer.streaming), pool.created, free)
+            )
 
     for _ in range(2):  # the second window is a new renderer: the old images went with it
         render_app(draw, frames=8)
-    assert infos == [(IMAGES, 1)] * 2
+    assert infos == [(IMAGES, 1, IMAGES, 0)] * 2
     assert distinct_images(shared) == IMAGES
 
 
@@ -353,9 +357,9 @@ def test_releasing_a_streamed_texture_takes_it_out_of_the_sweep():
     def draw(app):
         app.texture.upload(solid(_state.frame_num))
         app.texture.draw(0, 0)
-        if _state.frame_num == 4:
-            app.texture.release()
-            app.tracked = len(_state.renderer.streaming)
 
-    _, app = render_app(draw, setup=lambda app: setattr(app, "texture", kiln.Texture()), frames=8)
-    assert app.tracked == 0
+    _, app = render_app(draw, setup=lambda app: setattr(app, "texture", kiln.Texture()), frames=4)
+    old = app.renderer
+    assert len(old.streaming) == 1
+    app.texture.release()  # the window is closed: its renderer is not the current one
+    assert len(old.streaming) == 0
