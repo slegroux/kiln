@@ -1536,3 +1536,106 @@ def test_lp24_costs_its_budget_weight():
     assert _kernel._analog_weight(_shared.block, p) == pytest.approx(1.0 + _kernel.W_LP24)
     s.filter_type, s.highpass, s.amp_source = "notch", 300.0, "gate"
     assert _kernel._analog_weight(_shared.block, p) == 1.0
+
+
+# --- Live: the heaviest patch on the device, under the 10,000-circle draw load -----------
+
+
+def _heaviest_patch() -> "kiln.Synth":
+    """Osc3 on, sync, osc2 to osc1, PWM and cutoff routes, lp24, unison 4, 8 notes."""
+    s = kiln.Synth(polyphony=8)
+    s.volume = 0.1
+    s.osc1_wave, s.osc2_wave, s.osc3_wave = "saw+pulse", "saw", "triangle"
+    s.osc2_octave, s.osc3_level = 1, 0.5
+    s.sync, s.osc2_to_osc1, s.osc2_to_pwm, s.osc2_to_cutoff = True, 0.3, 0.2, 0.5
+    s.osc3_to_cutoff, s.filter_type, s.cutoff, s.unison = 0.3, "lp24", 1800.0, 4
+    return s
+
+
+@pytest.mark.audio
+@pytest.mark.slow
+def test_heaviest_patch_on_the_device_under_the_10k_circle_load(monkeypatch):
+    """No lost buffers with the heaviest patch (8 notes, unison 4) on the real device,
+    silent (gain 0), while Kiln draws 10,000 circles a frame. Reports render µs per voice."""
+    import os
+    import time
+
+    from _overload import inconclusive_if_overloaded
+    from _sketch import Sketch
+
+    from kiln.sound import _kernel, _shared
+    from kiln.testing import render_frames
+
+    notes = [55.0 * 2 ** (k / 12) for k in (0, 3, 7, 10, 12, 15, 19, 22)]
+    block = _shared.block
+
+    # Offline, quiet of the draw: render cost per buffer of the same patch.
+    synth = _heaviest_patch()
+    for f in notes:
+        synth.note_on(f)
+    render(0.3)  # warm up (compile, voice start)
+    buffer = int(block[_shared.H_BUFFER])
+    sr = block[_shared.H_SR]
+    seconds = []
+    for _ in range(8):
+        t = time.perf_counter()
+        render(0.5)
+        seconds.append((time.perf_counter() - t) / (0.5 * sr / buffer))
+    per_buffer = min(seconds)
+    # The budget holds floor(16 / cost) notes of 4 copies each; the rest are faded out.
+    p = _shared.PARAM_OFF + synth._slot * _shared.PARAM_W
+    weight = _kernel._analog_weight(block, p)
+    voices = min(len(notes), int(_kernel.SOUNDING_PER_INSTRUMENT // (4 * weight))) * 4
+    period = buffer / sr
+    print(
+        f"\n  offline: {per_buffer * 1e6:.0f} us a buffer for {voices} voices"
+        f" (weight {weight:.2f} each) = {per_buffer * 1e6 / voices:.1f} us a voice,"
+        f" {100 * per_buffer / period:.1f} % of the {period * 1e3:.2f} ms period;"
+        f" budget fades {block[_shared.H_BUDGET_FADES]:.0f}"
+    )
+    _reset()
+
+    # Live: the device, silent, and the draw load on the main thread.
+    monkeypatch.delenv("KILN_AUDIO", raising=False)
+    kiln.master.volume = 0.0
+    try:
+        stream = kiln.SoundStream()
+        stream.open(sample_rate=48000, buffer_size=256)
+        live = _heaviest_patch()
+        for f in notes:
+            live.note_on(f)
+        deadline = time.perf_counter() + 2.0
+        while block[_shared.H_CALLS] < 5 and time.perf_counter() < deadline:
+            time.sleep(0.001)
+        rng = np.random.default_rng(1)
+        pos = rng.uniform(0, 512, (10_000, 2)).astype(np.float32)
+
+        def draw(app):
+            kiln.circles(pos, 3.0, (255, 160, 60))
+
+        start_calls, fades = block[_shared.H_CALLS], block[_shared.H_BUDGET_FADES]
+        t0 = time.perf_counter()
+        render_frames(Sketch(draw), frames=300, size=(512, 512), fps=60)
+        wall = time.perf_counter() - t0
+        time.sleep(0.1)
+        span = block[_shared.H_TLAST] - block[_shared.H_T0]
+        lost = span * block[_shared.H_SR] / buffer + 1 - block[_shared.H_CALLS]
+        calls = block[_shared.H_CALLS] - start_calls
+        underflows = block[_shared.H_UNDERFLOWS]
+        average, cores = os.getloadavg()[0], os.cpu_count()
+        print(
+            f"  live: {calls:.0f} buffers in {wall:.1f} s, 10,000 circles x 300 frames at 60 fps;"
+            f" lost {lost:.1f}, PortAudio underflows {underflows:.0f}, budget fades"
+            f" {block[_shared.H_BUDGET_FADES] - fades:.0f}; load {average:.1f} on {cores} cores"
+        )
+        if abs(lost) >= 1.0 or underflows:
+            inconclusive_if_overloaded(f"lost {lost:.1f}, underflows {underflows:.0f}")
+        assert abs(lost) < 1.0
+        assert underflows == 0
+        # Loose bounds, for a loaded machine: well under the period; under 4x the plain voice.
+        assert per_buffer < 0.8 * period
+        assert per_buffer * 1e6 / voices < 400.0
+    finally:
+        kiln.SoundStream().close()
+        kiln.master.fx = []
+        kiln.master.volume = 1.0
