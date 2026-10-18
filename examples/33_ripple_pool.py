@@ -34,15 +34,18 @@ SPEED = 120.0  # wave speed, in cells per second: the pool is crossed in about f
 DAMPING = 0.002  # the share of a cell's velocity lost each step: ripples last about two seconds
 K_MAX = 0.7  # the largest c*dt/dx that is stable, just under 1/sqrt(2) for a 5-point Laplacian
 SPLASH = (1.0, 4.0)  # a click's height and radius, in cells
-STIR = (0.03, 3.0)  # the same for a stroke of the mouse, once per frame
-BEND = 170.0  # refraction: cells of the floor's lookup per unit of slope, per cell
-FOCUS = 30.0  # caustics: brightness per unit of curvature
-CAM_W, CAM_H = 160, 90  # the camera's picture, shrunk to this before anything is computed on it
+STIR = (0.03, 3.0)  # a stroke of the mouse, once per frame: the same, but it adds to the speed
+DEPTH = 120.0  # how deep the floor is, in cells: both the refraction and the caustics follow it
+CAM_W, CAM_H = 144, 90  # the camera's picture, cropped to the pool's 8:5, shrunk to this size
 SMOOTH = 0.1  # seconds: a motion fades out over about this long
 THRESHOLD = 0.02  # the smoothed brightness change that counts as motion (sensor noise is ~0.01)
 CONTRAST = 8.0  # the mask is 1 where the smoothed change is THRESHOLD + 1/CONTRAST or more
 LIGHT_JUMP = 0.03  # a change of the picture's mean brightness this big in a frame is a light
-STRENGTH = 0.8  # height lifted per second where the mask is 1
+STRENGTH = 0.8  # acceleration where the mask is 1: speed added per second, in height per second
+BLACK = (
+    0.02  # a picture whose brightest cell is below this is black: shutter, lens cap, no permission
+)
+BLACK_SECONDS = 1.0  # a camera that sends only black for this long at the start is given up on
 STALE = 0.5  # seconds without a camera frame before the mask is dropped
 
 
@@ -58,7 +61,7 @@ uniform float keep;           // 1 - damping
 uniform vec4 poke;            // a stroke from (x, y) to (z, w), in cells
 uniform vec3 shape;           // the stroke's height, radius, and whether it starts at rest
 uniform sampler2D force;      // the camera's motion, over the whole pool, red channel
-uniform float push;           // height lifted per step where the force is 1
+uniform float push;           // speed added per step where the force is 1
 vec4 shade(Material m) {
     ivec2 p = ivec2(floor(m.position));
     vec4 s = texelFetch(state, p, 0);
@@ -81,21 +84,27 @@ vec4 shade(Material m) {
 SHADE = """
 uniform sampler2D state;      // the water: height in red
 uniform sampler2D floor_pic;  // the pool's floor, a photograph
-uniform float bend;           // how far the height's slope moves the floor's lookup, in cells
-uniform float focus;          // how bright the water's curvature makes a caustic
+uniform float depth;          // the floor's depth below the water, in cells
 float height(vec2 uv) {
     return texture(state, uv).r;
 }
 vec4 shade(Material m) {
     vec2 cell = 1.0 / vec2(textureSize(state, 0));
+    vec2 dx = vec2(cell.x, 0.0), dy = vec2(0.0, cell.y);
     float h = height(m.uv);
-    float l = height(m.uv - vec2(cell.x, 0.0)), r = height(m.uv + vec2(cell.x, 0.0));
-    float u = height(m.uv - vec2(0.0, cell.y)), d = height(m.uv + vec2(0.0, cell.y));
+    float l = height(m.uv - dx), r = height(m.uv + dx);
+    float u = height(m.uv - dy), d = height(m.uv + dy);
+    float hxy = 0.25 * (height(m.uv + dx + dy) - height(m.uv + dx - dy)
+                      - height(m.uv - dx + dy) + height(m.uv - dx - dy));
     vec2 slope = 0.5 * vec2(r - l, d - u);               // per cell: the surface's tilt
-    float curve = l + r + u + d - 4.0 * h;               // negative on a crest: it gathers light
-    vec3 floor_rgb = texture(floor_pic, m.uv - slope * bend * cell).rgb;
-    float light = clamp(-curve * focus, -0.5, 3.0);
-    vec3 lit = floor_rgb * (1.0 + 0.8 * light) + vec3(0.5, 0.8, 0.9) * max(light - 0.25, 0.0);
+    // The floor seen at a pixel is the one at x - depth * slope: a map whose Jacobian is
+    // I - depth * Hessian. Light that the map squeezes into less floor is brighter by the
+    // ratio of areas, 1 / |det|: bright where the surface is a lens, a line where it folds.
+    float det = (1.0 - depth * (r - 2.0 * h + l)) * (1.0 - depth * (d - 2.0 * h + u))
+              - depth * depth * hxy * hxy;
+    float light = clamp(1.0 / max(abs(det), 1e-3), 0.35, 4.0);
+    vec3 floor_rgb = texture(floor_pic, m.uv - slope * depth * cell).rgb;
+    vec3 lit = floor_rgb * light + vec3(0.5, 0.8, 0.9) * 0.1 * max(light - 1.5, 0.0);
     return vec4(lit, 1.0);
 }
 """
@@ -159,7 +168,7 @@ LUMA = np.array([0.299, 0.587, 0.114], np.float32) / 255
 class Motion:
     """Camera frames to a mask of where things moved: (CAM_H, CAM_W) floats, 0 to 1.
 
-    A frame is shrunk to 160 x 90 and mirrored, so the water shows what the camera sees as
+    A frame is cropped, shrunk and mirrored, so the water shows what the camera sees as
     a mirror would. The brightness change since the last frame, smoothed over time, is the
     motion; the mask is that, past a threshold and blurred. A frame whose mean brightness
     jumped (a lamp) counts as no change.
@@ -174,10 +183,15 @@ class Motion:
 
     @staticmethod
     def shrink(rgba: np.ndarray) -> np.ndarray:
-        """The frame's brightness, 0 to 1, mirrored, as (CAM_H, CAM_W): 2 x 2 samples a cell."""
+        """The frame's brightness, 0 to 1, mirrored, as (CAM_H, CAM_W): 2 x 2 samples a cell.
+
+        The picture is cropped to the pool's shape first, from the middle, so it isn't stretched.
+        """
         h, w = rgba.shape[:2]
-        ys = ((np.arange(2 * CAM_H) + 0.5) * h / (2 * CAM_H)).astype(np.intp)
-        xs = ((np.arange(2 * CAM_W) + 0.5) * w / (2 * CAM_W)).astype(np.intp)
+        ch, cw = min(h, round(w * CAM_H / CAM_W)), min(w, round(h * CAM_W / CAM_H))
+        y0, x0 = (h - ch) // 2, (w - cw) // 2
+        ys = y0 + ((np.arange(2 * CAM_H) + 0.5) * ch / (2 * CAM_H)).astype(np.intp)
+        xs = x0 + ((np.arange(2 * CAM_W) + 0.5) * cw / (2 * CAM_W)).astype(np.intp)
         pixels = np.ascontiguousarray(rgba).view(np.uint32)[..., 0]  # a pixel in one gather
         taken = pixels[ys[:, None], xs[None, ::-1]].view(np.uint8).reshape(2 * CAM_H, 2 * CAM_W, 4)
         grey = taken[..., :3] @ LUMA
@@ -208,6 +222,7 @@ def blur(a: np.ndarray) -> np.ndarray:
 
 class RipplePool(kiln.App):
     def __init__(self, camera=None):
+        super().__init__()
         self.camera = camera  # anything with .pixels and .new_frame; None opens the camera
 
     def setup(self):
@@ -215,12 +230,15 @@ class RipplePool(kiln.App):
         self.motion = Motion()
         self.told = False
         self.seen = -1.0  # when the camera's last frame came
+        self.first = None  # when its first frame came
+        self.lit = False  # whether a frame with any light in it has come
         if self.camera is None:
             self.camera = self.open_camera()
         self.shader = kiln.Shader(SHADE)
-        self.shader["floor_pic"] = kiln.Image(FLOOR)
-        self.shader["bend"] = BEND
-        self.shader["focus"] = FOCUS
+        floor = kiln.Image(FLOOR)
+        floor.texture.wrap = kiln.TextureWrap.MIRRORED_REPEAT  # a lookup past the edge mirrors
+        self.shader["floor_pic"] = floor
+        self.shader["depth"] = DEPTH
         self.mouse = None  # where the mouse was when last seen
         self.stroke = None  # the poke waiting for the next step
         self.splash = None
@@ -246,6 +264,10 @@ class RipplePool(kiln.App):
         try:
             if self.camera.new_frame and self.camera.pixels.size:
                 mask = self.motion.update(self.camera.pixels, now)
+                self.first = now if self.first is None else self.first
+                self.lit = self.lit or self.motion.prev.max() > BLACK
+                if not self.lit and now - self.first >= BLACK_SECONDS:
+                    raise RuntimeError("it sends only black: is its permission allowed?")
                 self.sim.set_force(mask - mask.mean())  # a body moves water, it adds none
                 self.seen = now
         except (RuntimeError, TimeoutError, ValueError) as error:

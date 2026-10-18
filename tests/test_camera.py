@@ -393,6 +393,8 @@ def log_lines(*lines):
 def test_the_device_list_leaves_out_screens_and_microphones(monkeypatch):
     import av
 
+    monkeypatch.delenv("KILN_CAMERA", raising=False)  # conftest's "none" would list nothing
+
     opened = []
 
     def listing(file, format=None, options=None):
@@ -482,7 +484,9 @@ def test_draw_shows_the_newest_frame_and_threads_end_with_the_app(fake):
     assert fake.closed.is_set()
 
 
-CAMERA = os.environ.get("KILN_CAMERA", "EMEET PIXY")
+CAMERA = os.environ.get("KILN_CAMERA", "none")  # a name; "none" (the tests' default) is the switch
+if CAMERA == "none":
+    CAMERA = "EMEET PIXY"
 LIVE_SECONDS = 5.0
 LIVE_WARMUP = 15  # frames before the shader and the texture are warm, left out of the timings
 
@@ -529,7 +533,7 @@ def raw_latency(device: str, seconds: float = 3.0) -> tuple[float, float, float,
 
 
 @pytest.mark.camera
-def test_the_real_camera_streams_at_speed_and_the_sketch_keeps_its_frame_time():
+def test_the_real_camera_streams_at_speed_and_the_sketch_keeps_its_frame_time(monkeypatch):
     """A real window draws the camera through a shader for about five seconds.
 
     Needs the device (env KILN_CAMERA, default "EMEET PIXY"), macOS camera permission and
@@ -537,6 +541,7 @@ def test_the_real_camera_streams_at_speed_and_the_sketch_keeps_its_frame_time():
     the numbers it measured; run it with ``-s`` to see them.
     """
     pytest.importorskip("av")
+    monkeypatch.delenv("KILN_CAMERA", raising=False)  # conftest's "none" hides every camera
     names = kiln.Webcam.list_devices()
     if not any(CAMERA.lower() in name.lower() for name in names):
         pytest.skip(f"no camera named {CAMERA!r}: {names}")
@@ -622,3 +627,12 @@ def test_the_real_camera_streams_at_speed_and_the_sketch_keeps_its_frame_time():
     # The gate is relative: the camera's own rate depends on the light (many cameras slow
     # down in a dim room), and Kiln's job is to keep every frame the camera sends.
     assert np.median(work) < 1000 / 60, f"median frame work {np.median(work):.2f} ms"
+
+
+def test_kiln_camera_none_lists_no_cameras_without_asking_the_system(monkeypatch):
+    def system():
+        raise AssertionError("the system was asked")
+
+    monkeypatch.setenv("KILN_CAMERA", "none")
+    monkeypatch.setattr(video_module, "_av", system)
+    assert kiln.Webcam.list_devices() == []

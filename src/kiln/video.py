@@ -928,7 +928,13 @@ def _camera_names() -> list[str]:
     ``av.enumerate_input_devices`` does; opening it with ``av.open`` lets go of the GIL,
     where PyAV's own listing holds it (about half a second the first time), which would
     stall the sketch while a Webcam's worker lists the cameras.
+
+    ``KILN_CAMERA=none`` in the environment lists no cameras, without touching the system
+    (a developer setting, like ``KILN_AUDIO=offline``: tests and docs renders set it so
+    that no run opens a real camera; any other value is not looked at here).
     """
+    if os.environ.get("KILN_CAMERA") == "none":
+        return []
     av = _av()
     with _ffmpeg_log(av.logging.INFO) as logs:
         try:

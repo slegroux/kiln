@@ -17,12 +17,6 @@ gpu = pytest.mark.gpu  # tests that open a window; CI runners have no GL
 CENTRE = (256.0, 160.0)
 
 
-@pytest.fixture(autouse=True)
-def no_real_camera(monkeypatch):
-    """The pool looks for a camera when it starts: these tests never open the real one."""
-    monkeypatch.setattr(video_module, "_camera_names", lambda: [])
-
-
 class Probe(kiln.App):
     """Runs the water by hand, a scripted number of steps per frame, and keeps what it saw."""
 
@@ -211,6 +205,7 @@ def test_a_ripple_displaces_the_floor_and_throws_caustics():
     assert moved[:60, :60].max() <= 1
 
 
+@pytest.mark.perf
 @gpu
 def test_the_pool_runs_at_60_fps_at_1280_by_800():
     stamps = []
@@ -309,7 +304,7 @@ def watch(camera, seconds, size=(640, 400)):
     return app
 
 
-def sweep(t):  # across the picture, left to right, in one second, a third of the way up
+def sweep(t):  # across the picture, left to right, in one second, three quarters of the way down
     return (0.15 + 0.7 * min(t, 1.0), 0.75)
 
 
@@ -418,6 +413,7 @@ def test_camera_motion_mask_ignores_a_lamp_and_a_still_scene():
     assert mask.max() == 0.0
 
 
+@pytest.mark.perf
 def test_camera_motion_mask_takes_under_a_millisecond():
     frame = np.random.default_rng(1).integers(0, 255, (720, 1280, 4), dtype=np.uint8)
     other = np.random.default_rng(2).integers(0, 255, (720, 1280, 4), dtype=np.uint8)
@@ -460,3 +456,61 @@ def test_camera_through_kiln_webcam_a_fake_device_stirs_the_water(monkeypatch):
     assert isinstance(app.camera, kiln.Webcam)
     assert max(app.forces) > 0
     assert app.slopes[-1].max() > 0
+
+
+@gpu
+def test_the_pool_under_the_tests_never_looks_for_a_real_camera(monkeypatch):
+    """conftest sets KILN_CAMERA=none: the system's device lookup is never reached."""
+    import os
+
+    assert os.environ.get("KILN_CAMERA") == "none"
+
+    def lookup():
+        raise AssertionError("the real device lookup was called")
+
+    monkeypatch.setattr(video_module, "_av", lookup)
+    app = pool.RipplePool()
+    render_frames(app, frames=3, size=(640, 400))
+    assert app.camera is None
+    assert video_module._camera_names() == []
+
+
+@gpu
+def test_camera_wake_throws_caustics_brighter_than_the_floor():
+    with kiln.testing.pinned_clock(60):
+        wake = render_frames(
+            pool.RipplePool(FakeCamera(sweep)), frames=60, size=(pool.W, pool.H)
+        ).astype(int)
+    flat = look().astype(int)
+    assert (wake - flat).max() > 40  # lines of light where the surface acts as a lens
+
+
+@gpu
+def test_camera_the_mean_removed_force_adds_no_water():
+    app = Watcher(FakeCamera(sweep))
+    heights = []
+    with kiln.testing.pinned_clock(60):
+        render_frames(
+            app,
+            frames=60,
+            size=(640, 400),
+            on_frame=lambda _: heights.append(app.sim.read()[..., 0]),
+        )
+    height = heights[-1]
+    assert np.abs(height).max() > 0.01  # the sweep did lift the water...
+    assert abs(height.mean()) < 1e-3 * np.abs(height).max()  # ...and the volume is still zero
+
+
+@gpu
+def test_camera_that_sends_only_black_for_a_second_gives_way_to_the_mouse(capsys):
+    black = FakeCamera(lamp=lambda t: -90.0)  # the wall as black as a closed shutter
+    app = pool.RipplePool(black)
+    with kiln.testing.pinned_clock(60):
+        render_frames(app, frames=45, size=(640, 400))
+        assert app.camera is black  # half a second in: it may still be warming up
+        app = pool.RipplePool(black)
+        render_frames(app, frames=100, size=(640, 400), events=[(90, MousePress(x=300, y=200))])
+    assert app.camera is None
+    said = capsys.readouterr().err
+    assert said.count("the mouse stirs the water") == 1
+    assert "black" in said

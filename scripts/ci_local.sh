@@ -151,7 +151,7 @@ if (( docs )); then
   export UV_PYTHON=3.11 UV_PROJECT_ENVIRONMENT="$work/.venv-docs"
   step docs-install uv sync --locked --extra sound --group docs
   step docs-reference zsh -c 'cd docs && rm -f reference/*.qmd(N) && uv run --no-sync quartodoc build'
-  step docs-render zsh -c 'cd docs && KILN_BACKGROUND=1 uv run --no-sync quarto render'
+  step docs-render zsh -c 'cd docs && KILN_BACKGROUND=1 KILN_CAMERA=none uv run --no-sync quarto render'
   stale=$(git status --porcelain -- docs/_freeze)
   if [[ -n $stale ]]; then
     print "FAIL  docs-freeze: these pages were re-run, so their frozen output is stale"
