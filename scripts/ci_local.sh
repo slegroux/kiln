@@ -17,6 +17,9 @@
 # Quarto; GitHub's runners can't open a window, so CI failed there. This Mac can, so instead
 # a render that changes any _freeze file fails the docs step.
 #
+# The test steps also print a `WARN  slow test:` line for each test that isn't marked `slow`
+# and took over a second, unless tests/over_one_second.py allows it (it never fails the gate).
+#
 #   scripts/ci_local.sh                  # check HEAD
 #   scripts/ci_local.sh 1a2b3c4          # check another commit
 #   scripts/ci_local.sh --full           # also the gpu, audio and slow tests: the one
@@ -99,6 +102,10 @@ step() {  # name, command...: runs one step, quietly, logging to $logs/<name>.lo
   local start=$SECONDS
   if "$@" >"$log" 2>&1; then
     print "ok    $name ($(( SECONDS - start )) s)"
+    # The creep guard (tests/_slow_report.py, on with KILN_SLOW_REPORT=1): one line per test
+    # that isn't marked `slow`, isn't in tests/over_one_second.py, and took over a second.
+    # A warning only; it never fails the gate.
+    grep -h '^SLOW-REPORT WARN ' "$log" | sed 's/^SLOW-REPORT WARN /WARN  slow test: /' || true
   else
     print "FAIL  $name ($(( SECONDS - start )) s): see $log"
     tail -n 25 "$log" | sed 's/^/      /'
@@ -129,6 +136,7 @@ cd "$work"
 # after, on both.
 ci="not gpu and not audio and not slow"
 if (( tests )); then
+  export KILN_SLOW_REPORT=1  # the tests' creep guard: names any non-slow test over 1 s
   for py in 3.13 3.11; do
     # Numba's caches outlive the run, one per Python: a cold cache costs every
     # gate about 2 minutes of compiling. A cache built from other sources is never used, as

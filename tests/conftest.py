@@ -11,6 +11,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+# The creep guard that names a non-slow test over a second (KILN_SLOW_REPORT=1).
+pytest_plugins = ["_slow_report"]
+
 # Every call into Kiln is checked against its annotations (beartype.claw, which
 # kiln/__init__.py turns on), so an annotation that lies fails a test. Set before
 # anything imports kiln. KILN_TYPECHECK=0 runs the tests unchecked.
