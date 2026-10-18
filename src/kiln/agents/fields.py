@@ -169,8 +169,8 @@ class _Grid:
 
 
 def _check_dt(dt: float) -> None:
-    if not dt >= 0:
-        raise ValueError(f"dt must be 0 or more, got {dt!r}")
+    if not 0 <= dt < math.inf:
+        raise ValueError(f"dt must be 0 or more and finite, got {dt!r}")
 
 
 def _per_point(value: ArrayLike, n: int, what: str) -> np.ndarray:
@@ -183,7 +183,7 @@ def _per_point(value: ArrayLike, n: int, what: str) -> np.ndarray:
     return np.broadcast_to(value, (n, 2))
 
 
-def _amounts(amount: ArrayLike, shape: tuple[int, ...], what: str) -> np.ndarray:
+def _amounts(amount: ArrayLike, shape: tuple[int, ...], what: str, hint: str = "") -> np.ndarray:
     amount = np.asarray(amount, np.float64)
     if not (np.isfinite(amount).all() and (amount >= 0).all()):  # NaN fails both
         raise ValueError(f"{what} amounts must be finite and 0 or more, got {amount!r}")
@@ -192,6 +192,7 @@ def _amounts(amount: ArrayLike, shape: tuple[int, ...], what: str) -> np.ndarray
     except ValueError:
         raise ValueError(
             f"{what} amounts must broadcast to {shape}, got shape {amount.shape}"
+            + (f" ({hint}, not (n,))" if hint and amount.ndim == 1 else "")
         ) from None
 
 
@@ -219,7 +220,8 @@ class Field(_Grid):
       cell takes what was ``dt`` seconds upstream of it, read bilinearly
       (semi-Lagrangian). It is stable for any ``dt`` and blurs a little at each step. In
       a flow that neither piles up nor thins out, the total stays about the same; where
-      the flow runs into a closed edge or out of it, some is lost or gained there.
+      the flow runs out through a closed edge, some is lost there, and nothing comes in
+      through one.
     - **diffusion** spreads it like heat: the 5-point Laplacian, with as many substeps as
       keep it stable, so any ``dt`` is safe. It moves amounts between cells and never
       changes the total, whatever the edge.
@@ -400,7 +402,7 @@ class Field(_Grid):
         """An amount per position and channel, (n, channels)."""
         if self._channels == 1:
             return _amounts(amount, (n,), what)[:, None]
-        return _amounts(amount, (n, self._channels), what)
+        return _amounts(amount, (n, self._channels), what, hint="one per position is (n, 1)")
 
     def _out(self, got: np.ndarray) -> np.ndarray:
         """(n, channels, ...) per position, without the channel axis for one channel."""
@@ -418,7 +420,9 @@ class Field(_Grid):
             pos: (n, 2) positions in world units.
             amount: The amount each position adds: one for all, or (n,). Finite, 0 or
                 more. With channels, anything that broadcasts to (n, channels): one
-                per channel, ``(channels,)``, or one per position and channel.
+                per channel, ``(channels,)``, or one per position and channel. A 1-D
+                amount is per channel, so per-agent amounts are ``(n, 1)`` or
+                ``(n, channels)``, never ``(n,)``.
 
         Raises:
             ValueError: If the positions are not (n, 2) or not finite, or an amount is
@@ -492,7 +496,8 @@ class Field(_Grid):
             pos: (n, 2) positions in world units.
             amount: How much each agent tries to take: one for all, or (n,). Finite, 0 or
                 more. With channels, anything that broadcasts to (n, channels), as for
-                ``deposit``; each channel is shared out on its own.
+                ``deposit``: per-agent amounts are ``(n, 1)`` or ``(n, channels)``. Each
+                channel is shared out on its own.
 
         Returns:
             (n,) what each agent got: at most its ``amount``, and at most what its cell
@@ -826,7 +831,6 @@ class FlowField(_Grid):
         rate = Field._rate("rate", rate)
         pos = self._points(pos)
         vel = _per_point(vel, len(pos), "vel")
-        ask = vel - self.sample(pos)
         index, weight = self._corners(pos)
         cells = len(self._vectors.reshape(-1, 2))
         total = np.bincount(index.ravel(), weight.ravel(), cells)
@@ -834,11 +838,17 @@ class FlowField(_Grid):
         if self._wakes is None:
             self._wakes = np.zeros_like(self._vectors)
         flat = self._wakes.reshape(-1, 2)
+        here = self._total().reshape(-1, 2)
         pull = -math.expm1(-rate * dt)
         for axis in (0, 1):
-            asked = np.bincount(index.ravel(), (weight * ask[:, axis]).ravel(), cells)
-            # A crowd pulls a cell toward its mean; a lone swimmer by its bilinear share.
-            flat[pulled, axis] += pull * asked[pulled] / np.maximum(total[pulled], 1.0)
+            asked = np.bincount(index.ravel(), (weight * vel[:, axis]).ravel(), cells)
+            # Each cell is pulled toward the swimmers' mean velocity by its own difference;
+            # a crowd pulls no harder than one swimmer on the cell's centre, a lone
+            # swimmer by its bilinear share.
+            gap = (asked[pulled] - total[pulled] * here[pulled, axis]) / np.maximum(
+                total[pulled], 1.0
+            )
+            flat[pulled, axis] += pull * gap
 
     def current(
         self,
