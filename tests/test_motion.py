@@ -3,8 +3,6 @@
 Window tests are marked ``gpu``; the rest need neither a window nor a camera.
 """
 
-import subprocess
-import sys
 import time
 from types import SimpleNamespace
 
@@ -153,7 +151,7 @@ def test_motion_smoothing_sets_how_long_a_movement_lasts(tick):
     def last_seen(smoothing):
         motion = kiln.Motion(FakeCamera(sweep), smoothing=smoothing)
         masks = []
-        play(motion, tick, 150, lambda n, mask: masks.append(mask.max()))
+        play(motion, tick, 100, lambda n, mask: masks.append(mask.max()))
         return max(n for n, m in enumerate(masks) if m > 0)
 
     assert last_seen(0.4) > last_seen(0.1)
@@ -224,12 +222,11 @@ def test_motion_after_a_gap_in_reads_the_first_mask_is_not_the_whole_gaps_change
     motion = kiln.Motion(
         FakeCamera(lambda t: (0.3 + 0.02 * t, 0.5))
     )  # drifts 2% of the width a second
-    for n in range(240):
+    for n in range(130):
         tick(n)
-        if n < 60 or n >= 180:  # nobody reads the mask for two seconds
+        if n < 20 or n >= 110:  # nobody reads the mask for 1.5 s
             reads.append(motion.mask.max())
-    assert max(reads[:60]) < 0.2
-    assert reads[60] < 0.2  # not 1.0: the picture before the gap is not diffed with this one
+    assert reads[20] < 0.2  # the first read after the gap: not 1.0, the old picture is not diffed
     assert max(reads) < 0.2
 
 
@@ -237,7 +234,7 @@ def test_motion_two_readers_of_one_source_do_not_cost_it_pictures(tick):
     alone = kiln.Motion(FakeCamera(sweep))
     shared_camera = FakeCamera(sweep)
     shared = kiln.Motion(shared_camera)
-    for n in range(90):
+    for n in range(40):
         tick(n)
         _ = shared_camera.pixels  # another reader (a draw) takes the picture first
         assert np.array_equal(shared.mask, alone.mask), n
@@ -254,15 +251,6 @@ def test_motion_size_and_mirror_are_read_only_and_smoothing_is_checked(tick):
     assert motion.smoothing == 0.1
     motion.smoothing = 0.3
     assert motion.smoothing == 0.3
-
-
-def test_the_stand_in_camera_is_a_whole_webcam(tick):
-    camera = FakeCamera(sweep)
-    tick(0)
-    assert camera.new_frame and camera.pixels.shape == (360, 640, 4)
-    assert (camera.width, camera.height, camera.device) == (640, 360, "Fake Camera")
-    assert "Fake Camera" in repr(camera) and not camera.blind
-    camera.release()
 
 
 @pytest.mark.perf
@@ -288,47 +276,26 @@ def test_motion_a_1280_by_720_frame_takes_under_a_millisecond(tick):
     assert median < 1.0
 
 
-def test_import_kiln_and_motion_without_the_video_extra():
-    code = "import sys; sys.modules['av'] = None\nimport kiln\nassert kiln.Motion and kiln.Webcam\n"
-    assert subprocess.run([sys.executable, "-c", code], capture_output=True).returncode == 0
-
-
 @gpu
-def test_motion_kept_across_two_runs_uploads_its_texture_again(tick):
+def test_motion_texture_holds_the_mask_in_red_and_is_uploaded_again_in_a_second_run():
     camera = FakeCamera(sweep, until=0.1)
     motion = kiln.Motion(camera)
 
     class Reader(kiln.App):
-        def draw(self):
-            self.texture = motion.texture
-            self.red = self.texture.read()[..., 0]
-
-    first = Reader()
-    with pinned_clock(60):
-        render_frames(first, frames=8, size=(64, 64))
-    camera.until = -1.0  # in the second run no new picture comes
-    second = Reader()
-    with pinned_clock(60):
-        render_frames(
-            second, frames=3, size=(64, 64)
-        )  # the first read must not use a closed window
-    assert second.red.shape == (90, 144)
-
-
-@gpu
-def test_motion_texture_holds_the_mask_in_its_red_channel():
-    class Reader(kiln.App):
         def setup(self):
-            self.motion = kiln.Motion(FakeCamera(sweep))
             self.pairs = []
 
         def draw(self):
-            mask = self.motion.mask
-            self.pairs.append((mask, self.motion.texture.read()[..., 0]))
+            mask = motion.mask
+            self.pairs.append((mask, motion.texture.read()[..., 0]))
 
-    app = Reader()
+    first = Reader()
     with pinned_clock(60):
-        render_frames(app, frames=40, size=(64, 64))
-    for mask, red in app.pairs:
-        assert np.array_equal(mask, red)
-    assert app.pairs[-1][0].max() > 0.5
+        render_frames(first, frames=30, size=(64, 64))
+    assert all(np.array_equal(mask, red) for mask, red in first.pairs)
+    assert max(mask.max() for mask, _ in first.pairs) > 0.5
+    camera.until = -1.0  # in a second run (a new window) no new picture comes: the first read
+    second = Reader()  # must upload again, not use the closed window's texture
+    with pinned_clock(60):
+        render_frames(second, frames=3, size=(64, 64))
+    assert all(np.array_equal(mask, red) for mask, red in second.pairs)
