@@ -609,3 +609,21 @@ def test_closed_a_bad_flow_is_refused_like_a_wrapping_one():
     water.vectors[0, 0] = (math.nan, 0.0)
     with pytest.raises(ValueError, match="finite everywhere"):
         water.step(0.1)
+
+
+@pytest.mark.parametrize("edge", ["wrap", "closed"])
+def test_wrap_advecting_on_all_cores_gives_the_serial_values(edge, monkeypatch):
+    from kiln.agents import _fluid
+
+    def run():
+        rng = np.random.default_rng(16)
+        water = agents.Fluid((96, 96), (960.0, 960.0), edge=edge)  # past 80 x 80: parallel
+        water.current()
+        for _ in range(10):
+            water.drag(rng.uniform(0, 960, (50, 2)), rng.normal(0, 80, (50, 2)), 1 / 60)
+            water.step(1 / 60)
+        return water.sample(centres(water))
+
+    parallel = run()
+    monkeypatch.setattr(_fluid, "advect_parallel", _fluid.advect)
+    np.testing.assert_array_equal(run(), parallel)

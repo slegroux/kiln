@@ -73,6 +73,13 @@ class Fluid(FlowField):
     Backtraces that cross a wall are taken at the wall, as a ``FlowField`` samples its
     closed edge.
 
+    **Threads.** From about 80 x 80 cells, advection (the one heavy kernel) runs on all
+    cores, and so does a wrapping ``current``'s stream function; the rest is serial or
+    numpy. They give the same values as the serial versions. On macOS, numba's parallel
+    kernels abort the process if two Python threads run them at once, so don't step a
+    ``Fluid`` on a worker thread while an ``agents.Agent`` step (which is parallel from
+    about 5,000 agents) runs on another. On one thread there is no such risk.
+
     **Units.** ``wake_diffusion`` is the viscosity here: they are one number. ``wake_decay``
     is a friction: the solved part loses ``1 - exp(-wake_decay * dt)`` of its velocity
     each step, evenly everywhere, which also drains the uniform drift that
@@ -312,8 +319,9 @@ class Fluid(FlowField):
             flow_u, flow_v = u.copy(), v.copy()
             flow_u[1:-1] += 0.5 * (vec[:-1, :, 0] + vec[1:, :, 0])
             flow_v[:, 1:-1] += 0.5 * (vec[:, :-1, 1] + vec[:, 1:, 1])
-        _fluid.advect(u, fwd_u, new_u, flow_u, flow_v, 0.0, 0.5, dt / cw, dt / ch, wrap)
-        _fluid.advect(v, fwd_v, new_v, flow_u, flow_v, 0.5, 0.0, dt / cw, dt / ch, wrap)
+        advect = _fluid.advect_parallel if u.size >= 6400 else _fluid.advect  # about 80 x 80
+        advect(u, fwd_u, new_u, flow_u, flow_v, 0.0, 0.5, dt / cw, dt / ch, wrap)
+        advect(v, fwd_v, new_v, flow_u, flow_v, 0.5, 0.0, dt / cw, dt / ch, wrap)
         if wrap:
             # Spread, fade and project in Fourier space, where all three are one multiply.
             spectrum_u, spectrum_v = np.fft.rfft2(new_u), np.fft.rfft2(new_v)

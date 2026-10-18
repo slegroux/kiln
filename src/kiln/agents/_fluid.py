@@ -7,8 +7,9 @@
 these kernels are in cells: ``(x, y)`` is ``(X / cw, Y / ch)``, and a face array sits at
 ``(i + ox, j + oy)`` for its offset ``(ox, oy)``.
 
-The kernels are serial: a ``parallel=True`` launch costs about 250 us on macOS's workqueue
-layer, more than a 128 x 128 sweep. They give the same output for the same input.
+The stencil kernels are serial: a ``parallel=True`` launch costs about 250 us on macOS's
+workqueue layer, more than a 128 x 128 sweep. Advection, the one heavy kernel, also has a
+parallel version. All give the same output for the same input.
 
 This module imports numba, so ``fluid`` imports it at the first step, and numba compiles
 it then (or loads it from its cache).
@@ -61,6 +62,27 @@ def _back(u, v, x, y, sx, sy, wrap):
     return x - sx * ux, y - sy * vy
 
 
+@numba.njit(cache=True, inline="always")
+def _forward(src, fwd, u, v, ox, oy, sx, sy, wrap, i):
+    """Row ``i`` of the semi-Lagrangian step forward, into ``fwd``."""
+    for j in range(src.shape[1]):
+        x, y = i + ox, j + oy
+        xb, yb = _back(u, v, x, y, sx, sy, wrap)
+        fwd[i, j] = _read(src, xb - ox, yb - oy, wrap)[0]
+
+
+@numba.njit(cache=True, inline="always")
+def _correct(src, fwd, out, u, v, ox, oy, sx, sy, wrap, i):
+    """Row ``i`` of the MacCormack correction of ``fwd``, held within the backtrace's values."""
+    for j in range(src.shape[1]):
+        x, y = i + ox, j + oy
+        xb, yb = _back(u, v, x, y, sx, sy, wrap)
+        xf, yf = _back(u, v, x, y, -sx, -sy, wrap)
+        _, low, high = _read(src, xb - ox, yb - oy, wrap)
+        back = _read(fwd, xf - ox, yf - oy, wrap)[0]
+        out[i, j] = min(max(fwd[i, j] + 0.5 * (src[i, j] - back), low), high)
+
+
 @numba.njit(cache=True)
 def advect(src, fwd, out, u, v, ox, oy, sx, sy, wrap):
     """Writes into ``out`` the face array ``src`` (offset ``ox, oy``) carried on ``u``, ``v``.
@@ -72,20 +94,22 @@ def advect(src, fwd, out, u, v, ox, oy, sx, sy, wrap):
     ``wrap`` False the arrays hold the walls' faces too, and a point traced past a wall is
     taken at the wall; the caller zeroes the wall faces afterwards.
     """
-    mx, my = src.shape
-    for i in range(mx):
-        for j in range(my):
-            x, y = i + ox, j + oy
-            xb, yb = _back(u, v, x, y, sx, sy, wrap)
-            fwd[i, j] = _read(src, xb - ox, yb - oy, wrap)[0]
-    for i in range(mx):
-        for j in range(my):
-            x, y = i + ox, j + oy
-            xb, yb = _back(u, v, x, y, sx, sy, wrap)
-            xf, yf = _back(u, v, x, y, -sx, -sy, wrap)
-            _, low, high = _read(src, xb - ox, yb - oy, wrap)
-            back = _read(fwd, xf - ox, yf - oy, wrap)[0]
-            out[i, j] = min(max(fwd[i, j] + 0.5 * (src[i, j] - back), low), high)
+    for i in range(src.shape[0]):
+        _forward(src, fwd, u, v, ox, oy, sx, sy, wrap, i)
+    for i in range(src.shape[0]):
+        _correct(src, fwd, out, u, v, ox, oy, sx, sy, wrap, i)
+
+
+@numba.njit(cache=True, parallel=True)
+def advect_parallel(src, fwd, out, u, v, ox, oy, sx, sy, wrap):
+    """``advect`` on all cores, a row of faces each: the same values, in any order.
+
+    Not for two Python threads at once: macOS's workqueue layer aborts the process.
+    """
+    for i in numba.prange(src.shape[0]):
+        _forward(src, fwd, u, v, ox, oy, sx, sy, wrap, i)
+    for i in numba.prange(src.shape[0]):
+        _correct(src, fwd, out, u, v, ox, oy, sx, sy, wrap, i)
 
 
 @numba.njit(cache=True)

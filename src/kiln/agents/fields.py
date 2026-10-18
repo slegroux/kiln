@@ -871,9 +871,13 @@ class FlowField(_Grid):
         stops it: ``vectors`` keep the current as it was last written, and steps leave
         them alone.
 
-        **Cost.** A step evaluates the noise on every cell corner, so it grows with the
-        number of cells: about 0.4 ms at 80 x 25 cells closed, and about 3.5 times that
-        wrapped, where four copies of the noise are blended.
+        **Cost.** A step evaluates the noise on every cell corner (compiled, at the first
+        step), so it grows with the number of cells: about 0.7 ms at 128 x 128 cells
+        closed, and about 1.3 ms wrapped, where four copies of the noise are blended and
+        a grid of 2,500 corners or more uses all cores. Numba's parallel kernels abort
+        the process on macOS if two Python threads run them at once, so don't step a
+        wrapping ``FlowField`` with a current on a worker thread while an ``Agent`` step
+        runs on another.
 
         Args:
             scale: The size of the eddies, in world units, above 0; None stops the
@@ -912,49 +916,21 @@ class FlowField(_Grid):
         self._flow_now()
 
     def _flow_now(self) -> None:
-        """Writes the current at the flow's time into ``vectors``."""
+        """Writes the current at the flow's time into ``vectors`` (``_current``, compiled)."""
+        from kiln.agents import _current  # numba loads here, not when kiln.agents does
+
         assert self._current is not None
         scale, speed, cap, wall, drift, period = self._current
         nx, ny = self.shape
-        (cw, ch), (w, h), t = self.cell, self.extent, self._t
+        t = self._t
         # The stream function on the cells' corners, so the curl at each centre takes
         # what flows in through one side out through the other.
-        x = (np.arange(nx + 1) * cw)[:, None] + np.zeros(ny + 1)
-        y = (np.arange(ny + 1) * ch)[None, :] + np.zeros((nx + 1, 1))
-        k = 1.0 / scale
-
-        def noise(x, y):
-            return signed_noise(x * k, y * k, np.full(x.shape, 0.025 * t)) + 0.4 * signed_noise(
-                2.3 * k * x + 7.1, 2.3 * k * y, np.full(x.shape, 0.06 * t)
-            )
-
         push = drift * math.sin(2 * math.pi * t / period)
-        if self._edge is FieldEdge.CLOSED:
-            psi = noise(x, y) * (speed * scale) + push * (y - h / 2)  # the drift: d psi/dy
-
-            def ramp(d):
-                s = np.clip(d / wall, 0.0, 1.0) if wall > 0 else np.ones_like(d)
-                return s * s * (3.0 - 2.0 * s)
-
-            psi *= ramp(x) * ramp(w - x) * ramp(y) * ramp(h - y)
-        else:  # four copies blended so the stream function tiles smoothly across the edges
-            u, v = x / w, y / h
-            u, v = u * u * (3 - 2 * u), v * v * (3 - 2 * v)  # flat at the edges: no kink
-            psi = (
-                noise(x, y) * (1 - u) * (1 - v)
-                + noise(x - w, y) * u * (1 - v)
-                + noise(x, y - h) * (1 - u) * v
-                + noise(x - w, y - h) * u * v
-            ) * (speed * scale)
-            # Averaging noises weakens them: as strong in the middle as at the edges.
-            psi /= np.sqrt(((1 - u) ** 2 + u**2) * ((1 - v) ** 2 + v**2))
-        flow = self._vectors
-        flow[..., 0] = (psi[:-1, 1:] + psi[1:, 1:] - psi[:-1, :-1] - psi[1:, :-1]) / (2 * ch)
-        flow[..., 1] = -(psi[1:, :-1] + psi[1:, 1:] - psi[:-1, :-1] - psi[:-1, 1:]) / (2 * cw)
-        if self._edge is FieldEdge.WRAP:
-            flow[..., 0] += push
-        fast = np.hypot(flow[..., 0], flow[..., 1]) / cap
-        flow /= np.sqrt(1.0 + fast * fast)[..., None]
+        wrap = self._edge is FieldEdge.WRAP
+        psi = np.empty((nx + 1, ny + 1))
+        stream = _current.stream_parallel if wrap and psi.size >= 2500 else _current.stream
+        stream(psi, self._cell, np.asarray(self.extent), t, scale, speed, wall, push, wrap)
+        _current.curl(self._vectors, psi, self._cell, cap, push, wrap)
 
     def step(self, dt: float, t: float | None = None) -> None:
         """Advances the flow by ``dt`` seconds: the current, then the wakes.
