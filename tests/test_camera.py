@@ -419,6 +419,81 @@ def test_the_device_list_leaves_out_screens_and_microphones(monkeypatch):
     assert av.logging.get_level() == before  # put back
 
 
+def test_a_hung_camera_open_does_not_block_the_device_list(monkeypatch):
+    import av
+
+    monkeypatch.delenv("KILN_CAMERA", raising=False)  # conftest's "none" would list nothing
+    release = threading.Event()
+    inside = threading.Event()
+
+    def open_(file, format=None, options=None):
+        if options and options.get("list_devices"):
+            raise OSError(5, "Input/output error")
+        inside.set()
+        release.wait(10)  # the camera with the lid closed
+        raise OSError(5, "gave up")
+
+    monkeypatch.setattr(video_module, "_find_camera", lambda device, names: "EMEET PIXY")
+    monkeypatch.setattr(av, "open", open_)
+    before = av.logging.get_level()
+    outcome = []
+
+    def opening():
+        try:
+            video_module._open_camera(None, (640, 480), 30)
+        except BaseException as error:
+            outcome.append(error)
+
+    opener = threading.Thread(target=opening, daemon=True)
+    opener.start()
+    try:
+        assert inside.wait(5)
+        listed = threading.Thread(target=kiln.Webcam.list_devices, daemon=True)
+        listed.start()
+        listed.join(2)
+        assert not listed.is_alive(), "list_devices() waits for the hung open"
+    finally:
+        release.set()
+        opener.join(5)
+    assert [type(error) for error in outcome] == [OSError]
+    assert av.logging.get_level() == before
+
+
+def test_listings_at_the_same_time_each_get_every_camera(monkeypatch):
+    """PyAV drops a log line the same as the one before it, from any thread: listings
+    must not overlap, or each loses cameras to the other."""
+    import av
+
+    monkeypatch.delenv("KILN_CAMERA", raising=False)  # conftest's "none" would list nothing
+    lines = [
+        (av.logging.INFO, "AVFoundation video devices:"),
+        (av.logging.INFO, "[0] FaceTime HD Camera"),
+        (av.logging.INFO, "[1] EMEET PIXY"),
+        (av.logging.INFO, "AVFoundation audio devices:"),
+        (av.logging.INFO, "[0] MacBook Pro Microphone"),
+    ]
+
+    def listing(file, format=None, options=None):
+        for level, text in lines:
+            log_lines((level, text))
+            time.sleep(0.0005)  # FFmpeg lets go of the GIL between lines
+        raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(av, "open", listing)
+    for _ in range(20):
+        found = [None, None]
+
+        def list_(i, found=found):
+            found[i] = video_module._camera_names()
+
+        threads = [threading.Thread(target=list_, args=(i,)) for i in (0, 1)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(10)
+        assert found == [["FaceTime HD Camera", "EMEET PIXY"]] * 2
+
+
 def test_an_unsupported_mode_error_says_what_the_camera_supports(monkeypatch):
     import av
 

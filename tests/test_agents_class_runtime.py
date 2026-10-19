@@ -257,6 +257,330 @@ def test_a_nan_cast_by_an_earlier_agent_is_not_the_error(monkeypatch, cores):
         CastsNanThenOverreaches.run(pop, np.arange(10.0), 5_990)
 
 
+class OverreachesWhenSteppedTwice(agents.Agent):
+    x: float = 0.0
+    y: float = 0.0
+
+    def step(self, arr, bad):  # indices of the agent's own, which numba doesn't hoist
+        if self.x > 0.5:
+            self.y = arr[int(self.x) + 9]  # only an agent stepped twice gets here
+        if self.id == bad:
+            self.y = arr[self.id - bad + 20]
+        self.x += 1.0
+
+
+class StepsThenOverreaches(agents.Agent):
+    x: float = 0.0
+    y: float = 0.0
+
+    def step(self, arr, bad):
+        self.x += 1.0
+        if self.x < 1.5 and self.id >= bad:  # every agent from bad on
+            self.y = arr[self.id - bad + 20]
+
+
+class OverreachesThenSteps(agents.Agent):  # the same, storing nothing before its error
+    x: float = 0.0
+    y: float = 0.0
+
+    def step(self, arr, bad):
+        if self.x < 0.5 and self.id >= bad:
+            self.y = arr[self.id - bad + 20]
+        self.x += 1.0
+
+
+class OverreachesWhereItsReplayDoesNot(agents.Agent):
+    x: float = 0.0
+    y: float = 0.0
+    z: float = 0.0
+
+    def step(self, arr, bad):
+        self.x += 1.0
+        if self.x < 1.5 and self.id == bad:
+            self.y = arr[self.id - bad + 20]  # agent bad's error
+        if self.x < 1.5 and self.id > bad:
+            self.z = arr[self.id - bad + 30]  # the agents after it, which one core never runs
+
+
+def raised(monkeypatch) -> list:
+    """What the kernel raised, as run hands it to _raise: None where all cores dropped it."""
+    seen, said = [], agent_module._raise
+
+    def spy(cls, step, error, *rest):
+        seen.append(error)
+        said(cls, step, error, *rest)
+
+    monkeypatch.setattr(agent_module, "_raise", spy)
+    return seen
+
+
+@pytest.mark.parametrize("cores", [False, True])
+def test_the_replay_steps_no_agent_the_run_had_stepped(monkeypatch, cores):
+    # On one core the replay ran the agents before the failing one again, from where the
+    # run left them, and named a line the run never reached.
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
+    kind, seen = OverreachesWhenSteppedTwice, raised(monkeypatch)
+    pop = kind.population(6_000)
+    at = OverreachesWhenSteppedTwice.step.__code__.co_firstlineno + 4
+    with pytest.raises(IndexError, match=rf"line {at}: `self.y = arr\[self.id - bad \+ 20\]`: an "
+                       r"index is out of range: index 20 is out of bounds"):  # fmt: skip
+        kind.run(pop, np.zeros(3), 5_990)
+    assert not isinstance(seen[0], IndexError) if cores else True  # all cores' replay
+
+
+@pytest.mark.parametrize("cores", [False, True])
+@pytest.mark.parametrize("kind", [StepsThenOverreaches, OverreachesWhereItsReplayDoesNot])
+def test_an_agent_passed_over_ends_the_replay_of_those_never_started_raised_or_not(
+    monkeypatch, kind, cores
+):
+    # The failing agent's own self.x += 1.0 ran before its error, so its replay, which reads
+    # x, goes past the line and raises nothing. The agents the run never started used to be
+    # replayed then: the first gave StepsThenOverreaches' line, with its own index (21, not
+    # the run's 20), and OverreachesWhereItsReplayDoesNot's second line, which the run
+    # never ran on one core. On all cores the threads' first agents wrote x too.
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
+    seen = raised(monkeypatch)
+    error = RuntimeError if cores else IndexError
+    with pytest.raises(error, match=r"\): an .*; run the class with debug=True to see the line"):
+        kind.run(kind.population(6_000), np.zeros(3), 7)
+    assert seen[0] is None if cores else isinstance(seen[0], IndexError)
+
+
+@pytest.mark.parametrize("cores", [False, True])
+def test_an_agent_that_stored_nothing_before_its_error_gets_its_line(monkeypatch, cores):
+    # It replays as it started, so its own line and index are said (20, the run's own).
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
+    kind, seen = OverreachesThenSteps, raised(monkeypatch)
+    at = OverreachesThenSteps.step.__code__.co_firstlineno + 2
+    with pytest.raises(IndexError, match=rf"line {at}: `self.y = arr\[self.id - bad \+ 20\]`: an "
+                       r"index is out of range: index 20 is out of bounds"):  # fmt: skip
+        kind.run(kind.population(6_000), np.zeros(3), 7)
+    assert not isinstance(seen[0], IndexError) if cores else True
+
+
+class CutShortThenOverreaches(agents.Agent):
+    y: float = 0.0
+    z: float = 0.0
+
+    def step(self, arr, bad):
+        r = math.sqrt(self.id - bad - 0.5)  # agent bad: nan compiled, ValueError in Python
+        if self.id == bad:
+            self.y = arr[int(r != r) + 20]  # agent bad's error
+        if self.id > bad:
+            self.z = arr[self.id - bad + 30]  # the agents after it, which one core never runs
+
+
+@pytest.mark.parametrize("cores", [False, True])
+def test_an_agent_cut_short_ends_the_replay_of_those_never_started(monkeypatch, cores):
+    # Agent 7's replay stops at the square root, before its error. Agent 8, which the run
+    # never started, would name the last line, which one core never ran: only the square
+    # root is said, as where Python stopped. On all cores the threads' first agents, which
+    # the run started, did fail on the last line, and replay as they started.
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
+    kind = CutShortThenOverreaches
+    with pytest.raises(IndexError) as got:
+        kind.run(kind.population(6_000), np.zeros(3), 7)
+    said, last = str(got.value), "self.z = arr[self.id - bad + 30]"
+    if cores:
+        assert last in said and "index 31 " not in said  # not agent 8's
+    else:
+        assert last not in said and "arr[int(r != r) + 20]" not in said
+        assert "math domain error as plain Python" in said
+
+
+@numba.njit
+def seed_numbas_random(seed):  # compiled, random.random() draws from numba's own generator
+    random.seed(seed)
+
+
+class DrawsThenOverreaches(agents.Agent):
+    y: float = 0.0
+    u: float = -1.0
+
+    def step(self, arr, bad):
+        u = random.random()  # numba's generator in the run, Python's in a replay
+        self.u = u
+        if self.id == bad and u < 0.5:
+            self.y = arr[20]
+        if self.id == bad and u >= 0.5:
+            self.y = arr[30]
+
+
+@pytest.mark.parametrize("cores", [False, True])
+def test_a_step_that_draws_from_pythons_random_gets_no_line(monkeypatch, cores):
+    # With these seeds, on one core, agent 7 drew under 0.5 and failed on arr[20]; a replay
+    # draws from Python's generator, over 0.5, and used to name arr[30], which never ran.
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
+    kind = DrawsThenOverreaches
+    pop = kind.population(6_000 if cores else 64)
+    states = random.getstate()
+    seed_numbas_random(1)
+    random.seed(1001)
+    try:
+        with pytest.raises(IndexError, match=r"\): an .*; run the class with debug=True to see"):
+            kind.run(pop, np.zeros(3), 7)  # all cores: numba hoists arr[20], so one core runs
+    finally:
+        random.setstate(states)
+    assert cores or pop.u[7] < 0.5  # the run took arr[20]
+
+
+class ReadsAsArrayThenOverreaches(agents.Agent):
+    y: float = 0.0
+
+    def step(self, grid, arr, bad):
+        t = np.asarray(grid)[1]  # 0 in the run: read before agent bad writes it
+        if self.id == bad:
+            grid[1] = 7.0
+        if self.id == bad and t < 1.0:
+            self.y = arr[20]
+        if self.id == bad and t >= 1.0:
+            self.y = arr[30]  # where a replay from grid[1] = 7 goes
+
+
+@pytest.mark.parametrize("cores", [False, True])
+def test_an_agent_that_wrote_what_np_asarray_reads_gets_no_line(monkeypatch, cores):
+    # np.asarray reads the whole grid in C, past every hook of the replay's watched copy:
+    # the replay of agent 7, which wrote grid[1], would read 7 and name arr[30].
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
+    kind = ReadsAsArrayThenOverreaches
+    with pytest.raises(IndexError, match=r"\): an index is out of range .*debug=True to see"):
+        kind.run(kind.population(64), np.zeros(3), np.zeros(3), 7)
+
+
+class WritesThenOverreaches(agents.Agent):
+    x: float = 0.0
+    y: float = 0.0
+
+    def step(self, arr, bad):
+        self.x += 1.0
+        if self.x > 1.5:
+            self.y = arr[int(self.x) + 8]  # only a replay from x = 1, not the run, gets here
+        if self.id == bad:
+            self.y = arr[self.id - bad + 20]
+
+
+@pytest.mark.parametrize("cores", [False, True])
+def test_an_agent_that_wrote_what_its_replay_reads_gets_no_line(monkeypatch, cores):
+    # The failing agent's self.x += 1.0 ran before its error, and its replay reads x again:
+    # from x = 1 it takes the other branch, so no line is said rather than a wrong one.
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
+    seen = raised(monkeypatch)
+    pop = WritesThenOverreaches.population(6_000)
+    with pytest.raises(Exception, match="run the class with debug=True to see the line") as got:
+        WritesThenOverreaches.run(pop, np.zeros(3), 7)
+    assert "arr[int(self.x) + 8]" not in str(got.value)
+    assert type(got.value) is (RuntimeError if cores else IndexError)
+    assert seen[0] is None if cores else True  # all cores dropped it: all cores' replay
+
+
+class LeafWritesThenOverreaches(agents.Agent):
+    x: float = 0.0
+    y: float = 0.0
+
+    @agents.leaf
+    def act(self, arr, bad):  # the same lines in a tree's leaf
+        self.x += 1.0
+        if self.x > 1.5:
+            self.y = arr[int(self.x) + 8]
+        if self.id == bad:
+            self.y = arr[self.id - bad + 20]
+        return agents.SUCCESS
+
+    tree = agents.Sequence(act)
+
+
+@pytest.mark.parametrize("cores", [False, True])
+def test_a_leaf_that_wrote_what_its_replay_reads_gets_no_line(monkeypatch, cores):
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
+    pop = LeafWritesThenOverreaches.population(6_000)
+    with pytest.raises(Exception, match="run the class with debug=True to see the line") as got:
+        LeafWritesThenOverreaches.run(pop, np.zeros(3), 7)
+    assert "arr[int(self.x) + 8]" not in str(got.value)
+
+
+class PassesOverThenNeverStarted(agents.Agent):
+    x: float = 0.0
+    w: float = 0.0
+    y: float = 0.0
+    z: float = 0.0
+
+    def step(self, arr):
+        if self.w > 0.5:
+            self.y = arr[int(self.w) + 9]  # agents 1 on, which one core never reaches
+        self.x += 1.0
+        self.z = arr[int(self.w) + 10]  # agent 0 fails here
+
+
+@pytest.mark.parametrize("cores", [False, True])
+def test_an_agent_passed_over_ends_the_replay_of_those_never_started(monkeypatch, cores):
+    # Agent 0's replay reads x, which its run wrote, and is passed over; agent 1, which one
+    # core never started, would fail on the first line, which the run never ran there. On
+    # all cores the other threads' first agents did fail there, and replay as they started.
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
+    pop = PassesOverThenNeverStarted.population(6_000)
+    pop.w[1:] = 1.0
+    with pytest.raises(IndexError) as got:
+        PassesOverThenNeverStarted.run(pop, np.zeros(10))
+    said = str(got.value)
+    if cores:
+        assert "arr[int(self.w) + 9]" in said  # from a thread's first agent, which did fail there
+    else:
+        assert said.endswith("run the class with debug=True to see the line")
+    assert "arr[int(self.w) + 10]" not in said  # agent 0's line: its replay can't tell
+
+
+class ReplayFailsAnAssert(agents.Agent):
+    x: float = 0.0
+    y: float = 0.0
+
+    def step(self, arr, bad):
+        self.x += 1.0
+        assert self.x < 1.5, "too big"  # the run passes it; a replay from x = 1 fails it
+        if self.id == bad:
+            self.y = arr[self.id - bad + 20]  # the run's error, on agent bad only
+
+
+@pytest.mark.parametrize("cores", [False, True])
+def test_an_agent_passed_over_gives_no_kind_of_its_own(monkeypatch, cores):
+    # Agent 7's replay starts from the x its run wrote and fails the assert, which the run
+    # never did: neither that line nor that kind is said, only what the run said.
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
+    pop = ReplayFailsAnAssert.population(6_000)
+    kind, says = (RuntimeError, "an agent's step stopped") if cores else (IndexError, "an index")
+    with pytest.raises(kind, match=rf"\): {says}.*run the class with debug=True to see the line"):
+        ReplayFailsAnAssert.run(pop, np.zeros(3), 7)
+
+
+@pytest.mark.parametrize(
+    "read",
+    [
+        lambda a, b: a.nonzero(),
+        lambda a, b: a.searchsorted(2.0),
+        lambda a, b: a.flat[2],
+        lambda a, b: a.item(2),
+        lambda a, b: a.tolist(),
+        lambda a, b: a.sort(),
+        lambda a, b: b[a.astype(np.intp)[:2]],  # a plain array made from it: read whole there
+        lambda a, b: b[_compile._watched(np.array([1, 2]), a.log, True)],  # as an index
+        lambda a, b: b.__setitem__(slice(0, 2), a[0:2]),
+        lambda a, b: a.view(np.ndarray)[2],
+        lambda a, b: a.base[2],
+    ],
+    ids=[
+        *("nonzero", "searchsorted", "flat", "item", "tolist", "sort", "made", "index"),
+        *("value", "view", "base"),
+    ],
+)
+def test_a_watched_array_logs_a_read_past_getitem(read):
+    log: list = []
+    a = _compile._watched(np.arange(6.0), log, True)  # what the run may have written
+    b = _compile._watched(np.arange(6.0), log, False)  # what it didn't: never logged itself
+    b[1], b.sum(), b.copy()[0]
+    assert not log
+    read(a, b)
+    assert log
+
+
 def falls_back(what: str) -> type:
     """A fresh class with a hoisted read beside draws, a tree with memory, or neighbours."""
 
@@ -697,18 +1021,18 @@ class WideStar(agents.Agent):
         self.f0 += add(*t)
 
 
-class Edge30(agents.Agent):  # 28 fields and dt: the loop's call has 30 arguments
+class Edge30(agents.Agent):  # the marks, 27 fields and dt: the loop's call has 30 arguments
+{fields(27)}
+
+    def step(self, dt):
+{bump(27)}
+
+
+class Edge31(agents.Agent):  # the marks, 28 fields and dt: 31, the first past the limit
 {fields(28)}
 
     def step(self, dt):
 {bump(28)}
-
-
-class Edge31(agents.Agent):  # 29 fields and dt: 31, the first past the limit
-{fields(29)}
-
-    def step(self, dt):
-{bump(29)}
 """
 
 
@@ -811,8 +1135,11 @@ def test_many_fields_index_out_of_range_is_said_on_its_line(monkeypatch, many, c
     monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
     pop = many_start(many.Wide)
     pop.sense(4.0)
-    short = np.ones(1)  # the step reads weights[0] to weights[31]
-    match = r"line \d+: `self.f1 \+= dt \* weights\[1\].*out of range"
+    # The step reads weights[0] to weights[31]: it fails on its first line, before it
+    # stores, so the failing agent replays as it started. (Failing on weights[1], after
+    # self.f0 stored, its replay would read f0 as the run left it: no line.)
+    short = np.ones(0)
+    match = r"line \d+: `self.f0 \+= dt \* weights\[0\].*out of range"
     with pytest.raises(IndexError, match=match):
         many.Wide.run(pop, 0.1, short)
 
@@ -827,7 +1154,7 @@ def test_a_call_numba_can_not_inline_is_said_on_the_class_line(monkeypatch, tmp_
     pop = many_start(module.Wide)
     pop.sense(4.0)
     match = (
-        r"Wide\.step \(.*\), line \d+: numba can't compile the call that passes the step its 42 "
+        r"Wide\.step \(.*\), line \d+: numba can't compile the call that passes the step its 43 "
         r"arrays and values \(.*\*args.*\), a limit of numba's rather than a mistake in the "
         r"class; split the fields between two classes, or pass run's arrays as one tuple, as "
         r"Wide\.run\(pop, \(a, b, c\)\), and unpack it in the step, as a, b, c = arrays \(a tuple "
@@ -882,7 +1209,7 @@ def test_a_tree_call_numba_can_not_inline_names_that_calls_count(monkeypatch, tm
     pop = many_start(module.WideTree)
     match = (
         r"WideTree\.tree \(.*\), line \d+: numba can't compile the call that passes "
-        r"WideTree\.look its 34 arrays and values.*unpack it in the leaves"
+        r"WideTree\.look its 35 arrays and values.*unpack it in the leaves"
     )
     with pytest.raises(TypeError, match=match):
         module.WideTree.run(pop, 0.1, np.ones(WIDE))
@@ -978,7 +1305,7 @@ def test_many_fields_at_the_limit_and_one_past_it(many, kind, arguments):
     cls.run(pop, 0.5)
     step = cls._step
     assert len(step.passed) + 1 == arguments
-    call = _compile.loop_source(step, "loop").splitlines()[-1]
+    call = _compile.loop_source(step, "loop").splitlines()[-2]  # before the agent's mark
     assert ("dt=_kiln_arg_0" in call) == (arguments > _rewrite.MOST)
     assert all(np.array_equal(getattr(pop, f), np.full(5, 0.5 + int(f[1:]) / 10))
                for f in many_fields(cls))  # fmt: skip
@@ -1029,8 +1356,8 @@ class Treed(agents.Agent):
 
 class Oops(agents.Agent):
     def step(self, dt):
-        x = random.random()  # Python's own, in the replay: put back as it was
-        self.pos[2] = x
+        x = dt * 2.0
+        self.pos[2] = x  # its replay, which beartype may draw in: put back as it was
 """
 
 
@@ -1254,10 +1581,13 @@ class TwoRaises(agents.Agent):
 )
 def test_two_lines_that_raise_the_same_error_name_none(monkeypatch, kind, error, says, cores):
     # Run again from where the compiled step left the agents, the first assert would fail
-    # for agent 0: of two lines that may have raised it, none is guessed.
+    # for agent 0: of two lines that may have raised it, none is guessed. On all cores the
+    # run said nothing, and agent 7's replay, from the x its run wrote, is no witness of
+    # its kind either.
     monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
     kind = type(kind.__name__, (kind,), {})
     n = 6_000 if cores else 64
+    error, says = (RuntimeError, "an agent's step stopped") if cores else (error, says)
     with pytest.raises(error, match=rf"{kind.__name__}.step \([^)]*\): {says}; run the class"):
         kind.run(kind.population(n), 0.5)
 

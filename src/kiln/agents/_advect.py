@@ -4,7 +4,8 @@ Semi-Lagrangian advection: each cell centre looks back along the flow where it i
 where its contents were ``dt`` seconds ago, and takes the values there, interpolated
 bilinearly. It is stable for any ``dt``; the bilinear reads blur a little at every step.
 Both grids are read as ``kiln.agents.fields`` reads them: cell centres at ``(i + 0.5) *
-cell``, wrapped, or with closed edges clamped to the outermost centres.
+cell``, wrapped, or closed: the flow is clamped to the outermost centres, and the values
+upstream of a closed wall read 0, so nothing flows in through it.
 
 This module imports numba, so ``fields`` imports it at the first step with a flow, and
 numba compiles it then (or loads it from its cache).
@@ -56,11 +57,26 @@ def advect(values, out, flow, flow_cell, flow_wrap, cell, wrap, dt):
             vy = flow[a0, b0, 1] * w00 + flow[a1, b0, 1] * w10
             vy += flow[a0, b1, 1] * w01 + flow[a1, b1, 1] * w11
             # Where this cell's contents were dt seconds ago, in this grid's coordinates.
-            i0, i1, j0, j1, fx, fy = _corners(
-                i - vx * dt / cell[0], j - vy * dt / cell[1], nx, ny, wrap
-            )
-            w00, w10 = (1 - fx) * (1 - fy), fx * (1 - fy)
-            w01, w11 = (1 - fx) * fy, fx * fy
+            u, v = i - vx * dt / cell[0], j - vy * dt / cell[1]
+            if wrap:
+                i0, i1, j0, j1, fx, fy = _corners(u, v, nx, ny, wrap)
+                w00, w10 = (1 - fx) * (1 - fy), fx * (1 - fy)
+                w01, w11 = (1 - fx) * fy, fx * fy
+            else:
+                # Beyond a closed wall there is nothing: those corners read 0, so no
+                # inflow, and the cell fades toward 0 over the cell nearest the wall.
+                u, v = min(max(u, -1.0), float(nx)), min(max(v, -1.0), float(ny))
+                fu, fv = math.floor(u), math.floor(v)
+                fx, fy = u - fu, v - fv
+                i0, j0 = int(fu), int(fv)
+                i1, j1 = i0 + 1, j0 + 1
+                wx0 = (1 - fx) if 0 <= i0 < nx else 0.0
+                wx1 = fx if 0 <= i1 < nx else 0.0
+                wy0 = (1 - fy) if 0 <= j0 < ny else 0.0
+                wy1 = fy if 0 <= j1 < ny else 0.0
+                i0, i1 = min(max(i0, 0), nx - 1), min(max(i1, 0), nx - 1)
+                j0, j1 = min(max(j0, 0), ny - 1), min(max(j1, 0), ny - 1)
+                w00, w10, w01, w11 = wx0 * wy0, wx1 * wy0, wx0 * wy1, wx1 * wy1
             for k in range(nc):
                 out[i, j, k] = (
                     values[i0, j0, k] * w00

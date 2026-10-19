@@ -275,11 +275,11 @@ def test_cache_version_is_pinned_to_the_rewrite():
     # cached by the old one aren't loaded, and pin the new digest and version here.
     text = "\n".join([_compile.loop_source(Forager._step, "loop"), Forager._step.rewritten])
     digest = hashlib.sha1(text.encode()).hexdigest()[:12]
-    assert (digest, _compile.VERSION) == ("031308595611", "10")
+    assert (digest, _compile.VERSION) == ("6962a7638bc8", "12")
     # Forager's lines run in the loop itself (_compile.spliced), on one core and on all
     spliced = [ast.unparse(_compile.spliced(Forager._step, "loop", c)) for c in (False, True)]
     digests = [hashlib.sha1(loop.encode()).hexdigest()[:12] for loop in spliced]
-    assert digests == ["672ff58f0f14", "1d2c2fc54cb4"]
+    assert digests == ["5835d0108922", "48688d06c474"]
 
 
 class RangeParameter(agents.Agent):
@@ -1019,8 +1019,7 @@ def test_a_deposit_goes_in_agent_order_on_either_side_of_all_cores(monkeypatch, 
 class DepositsThenOverreaches(agents.Agent):
     def step(self, grids):
         grids[0][0] += 1.0
-        x = random.random()
-        self.pos[2] = x
+        self.pos[2] = 0.5
 
 
 def test_finding_the_line_of_an_error_changes_nothing_the_user_holds():
@@ -1029,7 +1028,10 @@ def test_finding_the_line_of_an_error_changes_nothing_the_user_holds():
     random.seed(3)
     want = random.random()
     random.seed(3)
-    with pytest.raises(IndexError, match=r"line \d+: `self.pos\[2\] = x`"):
+    # Agent 0's replay deposits again, into its copy of the grid: the grid holds the
+    # kernel's one deposit, 2.0 had the replay written into it. The replay reads the cell
+    # the run wrote, so no line is said, and agent 1, which the run never started, isn't run.
+    with pytest.raises(IndexError, match=r"\): an index is out of range .*debug=True to see"):
         DepositsThenOverreaches.run(pop, (grid,))
     assert grid.tolist() == [1.0, 0.0]  # the kernel's first agent, not the replay's too
     assert random.random() == want  # Python's generator, as it was

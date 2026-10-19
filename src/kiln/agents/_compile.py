@@ -5,9 +5,9 @@ lines, where they mean the same there (``spliceable``), or else calls the step, 
 inlines into it; a tree's loop runs the tick's lines itself, with the leaves inlined into
 it. The loop runs on one core, or on all of them (numba's ``prange``) for a large
 population; each is compiled the first time it is needed, and cached under a key of its
-own. Compiling takes a second or two, so numba keeps the result on disk, next to the
-sketch (``__pycache__``), and the next run of the sketch loads it. ``KILN_AGENTS_CACHE=0``
-turns that off.
+own. Compiling takes about a second to a few seconds (longer for a large tree), so numba
+keeps the result on disk, next to the sketch (``__pycache__``), and the next run of the
+sketch loads it. ``KILN_AGENTS_CACHE=0`` turns that off.
 
 numba's cache knows only the file a function is in, so the loop's name carries what else
 the kernel depends on: the rewritten step, the values of the globals it reads, and the
@@ -45,6 +45,7 @@ from numba.extending import overload
 from kiln.agents import _checks, _one, _rng, _tree
 from kiln.agents._rewrite import (
     COUNT,
+    DONE,
     DRAW,
     KEY,
     LISTS,
@@ -53,6 +54,7 @@ from kiln.agents._rewrite import (
     ROW,
     STATUS,
     TEST,
+    WROTE,
     Step,
     age,
     call,
@@ -69,7 +71,7 @@ CACHE = os.environ.get("KILN_AGENTS_CACHE", "1").strip().lower() not in ("0", "f
 # Part of every cache key. Bump it when what a cached kernel does changes in a way the
 # rewritten step's text and the loop's source don't show (numba's options, how run passes
 # the columns): tests/test_agents_class.py pins it to the rewrite's and the loop's output.
-VERSION = "10"
+VERSION = "12"
 
 # The steering functions and the random draws for one agent are inlined into the steps that
 # call them, and numba doesn't see them change: their source is part of those steps'
@@ -80,11 +82,13 @@ _RNG = hashlib.sha1(inspect.getsource(_rng).encode()).hexdigest()
 PRANGE = "_kiln_prange"  # numba's prange, in the loop on all cores
 # On all cores numba drops an error raised in a thread (an index out of range): the rest of
 # that thread's agents are skipped, silently. So each agent marks itself: STARTED as its
-# step begins, FINISHED once it ends. numba also hoists a read it sees as the same for every
-# agent, such as arr[20] of an array passed to run, out of the loop and out of the ``if``
-# that guards it, so that it runs before any agent: where it is out of range, no agent
-# starts at all, though the step is correct (``Agent.run`` then runs it on one core).
-DONE = "_kiln_done"
+# step begins, FINISHED once it ends; on one core too, so the replay that finds an error's
+# line runs the failing agent only, not the ones the run had stepped already. numba also
+# hoists a read it sees as the same for every agent, such as arr[20] of an array passed to
+# run, out of the loop and out of the ``if`` that guards it, so that it runs before any
+# agent: where it is out of range, no agent starts at all, though the step is correct
+# (``Agent.run`` then runs it on one core). In between, a step marks the agent WROTE
+# (``_rewrite.WROTE``, 3 and up) as it stores into a field or an array passed to run.
 STARTED, FINISHED = 1, 2
 
 _LOOP = """
@@ -283,6 +287,81 @@ def calls_parallel(step: Step) -> bool:
     return _parallel(step.one.__globals__, frozenset(_names(step.one.__code__)), set())
 
 
+# Python's and numpy's own generators: compiled, a step draws from numba's copy of them, so
+# its replay as plain Python draws other numbers. self.random() (_rng) draws the same in both.
+_GENERATORS = (random.Random, np.random.RandomState, np.random.Generator, np.random.BitGenerator)
+
+
+def _generator(value, names: frozenset) -> bool:
+    """Whether ``value``, looked up with ``names``, is one of those generators or draws from one."""
+    if isinstance(value, types.ModuleType):
+        name = value.__name__
+        return (
+            name == "random"
+            or name.startswith("numpy.random")
+            or (name == "numpy" and "random" in names)
+        )
+    module = getattr(value, "__module__", None) or ""
+    owner = getattr(value, "__self__", None)  # random.random, np.random.normal: bound methods
+    return (
+        isinstance(value, _GENERATORS)
+        or isinstance(owner, _GENERATORS)
+        or module == "random"
+        or module.startswith("numpy.random")
+    )
+
+
+# numpy's functions that read an array passed whole in C, with no hook a ``_Watched`` sees:
+# not dispatched through __array_function__, and making a plain array of a subclass.
+_OPAQUE = frozenset(
+    map(id, (np.asarray, np.array, np.ascontiguousarray, np.asfortranarray, np.frombuffer))
+)
+
+
+def _opaque(value, names: frozenset) -> bool:
+    return id(value) in _OPAQUE
+
+
+def _reaches(space: dict, names: frozenset, seen: set, hit: Callable) -> bool:
+    """Whether code looking up ``names`` in ``space``, or code it calls, reaches a ``hit``."""
+    for name in names:
+        value = space.get(name)
+        module = isinstance(value, types.ModuleType)
+        key = (id(value), names) if module else id(value)  # as _parallel walks them
+        if value is None or key in seen:
+            continue
+        seen.add(key)
+        if hit(value, names):
+            return True
+        inner = value.py_func if isinstance(value, CPUDispatcher) else value
+        if isinstance(inner, types.FunctionType):
+            if _reaches(inner.__globals__, frozenset(_names(inner.__code__)), seen, hit):
+                return True
+        elif module and _reaches(vars(value), names, seen, hit):
+            return True
+    return False
+
+
+def _step_reaches(step: Step, hit: Callable) -> bool:
+    if step.parts:
+        return any(_step_reaches(part, hit) for part in step.parts)
+    return _reaches(step.one.__globals__, frozenset(_names(step.one.__code__)), set(), hit)
+
+
+def draws_globally(step: Step) -> bool:
+    """Whether the step, or a function it calls, draws from Python's or numpy's generators.
+
+    Its replay can't be trusted to take the branches the run took (``replay``).
+    """
+    return _step_reaches(step, _generator)
+
+
+def reads_opaquely(step: Step) -> bool:
+    """Whether the step, or a function it calls, may read an array whole where no
+    ``_Watched`` hook sees it (``np.asarray``, ``np.array``: ``_OPAQUE``)."""
+    return _step_reaches(step, _opaque)
+
+
 def _passed(step: Step) -> list:
     """The loop's parameters after the count: what the step reads, then run's arguments.
 
@@ -306,25 +385,26 @@ def loop_source(step: Step, name: str, cores: bool = False) -> str:
 
     It calls the step for each agent; compiled, a tree's loop runs the tick's lines itself,
     which numba would otherwise copy into the loop whole, a copy that grows as the tree's
-    size times its number of variables. On all cores the loop is numba's ``prange``, takes
-    ``done`` after the count, and marks each agent started, then done (``STARTED``,
-    ``FINISHED``). A step whose lines keep their meaning in the loop runs them there
+    size times its number of variables. On all cores the loop is numba's ``prange``.
+    Compiled, it takes ``done`` after the count, and marks each agent started, then done
+    (``STARTED``, ``FINISHED``). A step whose lines keep their meaning in the loop runs them there
     instead (``spliced``).
     """
     passed = _passed(step)
     if step.parts and not step.debug:
         body = "\n".join(f"    {line}" for line in step.tick)
     else:  # the step's own last parameter's name, for a call of more than 30 arguments
-        body = f"        {call(ONE, [ROW, *passed], (step.passed or [ROW])[-1])}"
+        marks = [DONE] if step.stored else []  # the step takes them first, after the row
+        body = f"        {call(ONE, [ROW, *marks, *passed], (step.passed or [ROW])[-1])}"
     return _LOOP.format(
         name=name,
-        header=", ".join([COUNT, *([DONE] if cores else []), *passed]),
+        header=", ".join([COUNT, *([] if step.debug else [DONE]), *passed]),
         row=ROW,
         loop=PRANGE if cores else "range",
         count=COUNT,
-        start=f"        {DONE}[{ROW}] = {STARTED}\n" if cores else "",
+        start="" if step.debug else f"        {DONE}[{ROW}] = {STARTED}\n",
         body=body,
-        done=f"\n        {DONE}[{ROW}] = {FINISHED}" if cores else "",
+        done="" if step.debug else f"\n        {DONE}[{ROW}] = {FINISHED}",
     )
 
 
@@ -650,7 +730,8 @@ def _constant(test: ast.expr, glob: dict, local: frozenset) -> bool | None:
 
 def _varying(fn: ast.FunctionDef, me: str) -> set:
     """The names whose value may differ from one agent to the next: the agent, and what is
-    worked out from it (``d = self.pos[0] - 5``, ``for other in self.neighbours``).
+    worked out from it (``d = self.pos[0] - 5``, ``for other in self.neighbours``), or set
+    where it decides (``hungry = True`` inside ``if self.energy < 1.0:``).
 
     What the module and run's arguments hold is the same for every agent of a run.
     """
@@ -660,13 +741,22 @@ def _varying(fn: ast.FunctionDef, me: str) -> set:
         grown = False
         for node in ast.walk(fn):
             if isinstance(node, (ast.Assign, ast.AugAssign, ast.AnnAssign, ast.NamedExpr)):
-                source = node.value
+                sources = [node.value]
                 targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            elif isinstance(node, (ast.For, ast.comprehension)):
-                source, targets = node.iter, [node.target]
+            elif isinstance(node, ast.comprehension):
+                sources, targets = [node.iter], [node.target]
+            # What a branch or a loop's body sets is set for the agents its test lets in only.
+            elif isinstance(node, (ast.If, ast.While, ast.For)):
+                sources = [node.iter if isinstance(node, ast.For) else node.test]
+                targets = _set_in([*node.body, *node.orelse])
+                targets += [node.target] if isinstance(node, ast.For) else []
+            elif isinstance(node, ast.IfExp):
+                sources, targets = [node.test], _set_in([node.body, node.orelse])
+            elif isinstance(node, ast.BoolOp):  # the right of and, or: (k := 1.0)
+                sources, targets = node.values[:-1], _set_in(node.values[1:])
             else:
                 continue
-            read = {n.id for n in ast.walk(source) if isinstance(n, ast.Name)} if source else set()
+            read = {n.id for s in sources if s for n in ast.walk(s) if isinstance(n, ast.Name)}
             if not read & names:
                 continue
             for target in targets:  # a[i] = self.x changes what a holds, for the next agent
@@ -677,6 +767,17 @@ def _varying(fn: ast.FunctionDef, me: str) -> set:
                     names |= new
                     grown = True
     return names
+
+
+def _set_in(nodes: list) -> list:
+    """The targets that ``nodes`` store into: ``x``, ``a[i]``, ``(k := ...)``."""
+    kinds = (ast.Name, ast.Subscript, ast.Attribute)
+    return [
+        n
+        for node in nodes
+        for n in ast.walk(node)
+        if isinstance(n, kinds) and isinstance(n.ctx, ast.Store)
+    ]
 
 
 def _merge(
@@ -733,9 +834,15 @@ def _unset_after(
             unset = {k: v for k, v in unset.items() if k not in _binds(node.test)}  # (k := ...)
             constant = _constant(node.test, glob, local)
             if constant is not None:  # only one branch runs, as if the if weren't there
+                skipped = set().union(*map(_binds, node.orelse if constant else node.body))
                 unset = _unset_after(
                     node.body if constant else node.orelse, unset, depth, glob, local, varying
                 )
+                if unset is not None:  # what only the skipped branch sets is never set
+                    unset = {
+                        k: (depth, node.lineno) if v == _NEVER and k in skipped else v
+                        for k, v in unset.items()
+                    }
             else:
                 branches = [_unset_after(b, dict(unset), depth + 1, glob, local, varying)
                             for b in (node.body, node.orelse)]  # fmt: skip
@@ -772,9 +879,10 @@ def maybe_unset(step: Step) -> tuple[str, int, int] | None:
     can show counts: a local that one branch of an ``if`` sets and the other doesn't, set on
     no path before it, read after it on every path, with no other ``if``, loop or condition
     in between that may be tied to the first (``if near: ...``, ``elif d >= r:``, an early
-    ``return``), and the if's test must read the agent (``self``, or what is worked out
-    from it): a test of the module's values and run's arguments is the same for every
-    agent, worked out where it can be (``WIND > 0`` takes its branch), and otherwise may
+    ``return``), and the if's test must read the agent (``self``, what is worked out
+    from it, or set where it decides, ``_varying``): a test of the module's values and
+    run's arguments is the same for every agent, worked out where it can be (``WIND > 0``
+    takes its branch, and a local only the other sets is never set), and otherwise may
     always take its branch. A loop may run any number of times, so what it sets counts as
     set after it. So no step the walk of ``spliceable`` accepts is refused here.
 
@@ -822,12 +930,12 @@ def spliced(step: Step, name: str, cores: bool = False) -> ast.Module:
     )
     each = "".join(f"        {b}\n" for b, p in zip(bind, step.params, strict=True) if p in stored)
     source = (
-        f"def _kiln_rows({', '.join([COUNT, *([DONE] if cores else []), *_passed(step)])}):\n"
+        f"def _kiln_rows({', '.join([COUNT, DONE, *_passed(step)])}):\n"
         f"{before}"
         f"    for {ROW} in {PRANGE if cores else 'range'}({COUNT}):\n"
-        + (f"        {DONE}[{ROW}] = {STARTED}\n" if cores else "")
-        + f"{each}        pass\n"
-        + (f"        {DONE}[{ROW}] = {FINISHED}\n" if cores else "")
+        f"        {DONE}[{ROW}] = {STARTED}\n"
+        f"{each}        pass\n"
+        f"        {DONE}[{ROW}] = {FINISHED}\n"
     )
     tree = ast.parse(source)
     for node in ast.walk(tree):
@@ -912,8 +1020,99 @@ def _copy(value):
     return value.copy() if isinstance(value, np.ndarray) else value
 
 
+# The ndarray members that read every cell, or hand out its memory, past __getitem__ and
+# numpy's function and ufunc hooks: the replay logs each as a read of the whole array.
+_WHOLE = frozenset(
+    ("flat", "item", "tolist", "tobytes", "nonzero", "searchsorted", "sort", "partition")
+    + ("data", "ctypes", "view", "base", "__array__")
+)
+
+
+class _Watched(np.ndarray):
+    """A copy that the replay of an agent the run marked ``WROTE`` reads through.
+
+    A read of a cell the replay hasn't written itself is put in ``log``: the run may have
+    written that cell before its error, and the replay would then not read what the run
+    read. ``x[i] += 1`` reads, then writes. A numpy function or ufunc given the array, a
+    member in ``_WHOLE`` (``x.item(i)``, ``x.sort()``), the array as another's index
+    (``y[x]``, ``y`` watched too), or an array made from it by a method (``x.T``,
+    ``x.copy()``) reads every cell. An array made from it is a ``_Watched`` with ``mine``
+    None, read freely, as is what a read returns: a plain array or a scalar. An array the
+    run didn't write is watched too (``mine`` all True), only so that its index is seen.
+    numpy's own C code reading the buffer isn't seen: ``y[x]`` with ``y`` an array of the
+    step's own, or the array passed whole to an ``@njit`` function.
+    """
+
+    mine: np.ndarray | None  # the cells the replay wrote; None for an array made from one
+    log: list
+
+    def __array_finalize__(self, obj):
+        self.mine, self.log = None, getattr(obj, "log", [])
+        if isinstance(obj, _Watched):
+            _plain(obj)
+
+    def __getattribute__(self, name):
+        if name in _WHOLE:
+            _plain(self)
+        return super().__getattribute__(name)
+
+    def __getitem__(self, index):
+        index = _plain(index)  # an array as an index: read whole
+        got = np.ndarray.view(self, np.ndarray)[index]
+        if self.mine is not None and not self.mine[index].all():
+            self.log.append(index)
+        return got
+
+    def __setitem__(self, index, value):
+        index = _plain(index)
+        np.ndarray.view(self, np.ndarray)[index] = _plain(value)
+        if self.mine is not None:
+            self.mine[index] = True
+
+    def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
+        mine = {k: _plain(v) for k, v in kwargs.items()}  # out=, read as a whole too
+        return getattr(ufunc, method)(*_plain(inputs), **mine)
+
+    def __array_function__(self, func, types, args, kwargs):
+        return func(*_plain(args), **{k: _plain(v) for k, v in kwargs.items()})
+
+
+def _plain(value):
+    """``value`` with every ``_Watched`` array in it plain, each logged as read whole.
+
+    An array made from a watched one (``mine`` None) isn't logged: making it was.
+    """
+    if isinstance(value, _Watched):
+        if value.mine is not None and not value.mine.all():
+            value.log.append(...)
+        return np.ndarray.view(value, np.ndarray)  # past __getattribute__
+    if isinstance(value, (tuple, list)):
+        return type(value)(_plain(v) for v in value)
+    return value
+
+
+def _watched(value, log: list, tainted: bool):
+    """``value``'s arrays, inside tuples too, read through ``_Watched`` with ``log``.
+
+    Each read of a ``tainted`` array's cell is logged until the replay writes it; another
+    array's never are.
+    """
+    if isinstance(value, tuple):
+        return tuple(_watched(v, log, tainted) for v in value)
+    if not isinstance(value, np.ndarray):
+        return value
+    out = value.view(_Watched)
+    out.mine, out.log = np.full(value.shape, not tainted), log
+    return out
+
+
 def replay(
-    step: Step, rows, arrays: list, args: tuple, want: Exception | None = None
+    step: Step,
+    rows,
+    arrays: list,
+    args: tuple,
+    want: Exception | None = None,
+    done: np.ndarray | None = None,
 ) -> Exception | None:
     """The step as plain Python, agent by agent, on copies: what the first failing one raised.
 
@@ -925,30 +1124,72 @@ def replay(
     the line to say if no other error is met. Given ``want``, the error the compiled step
     raised, only that error counts.
 
+    An agent the run marked ``WROTE`` may have written some of its cells before its error,
+    so its replay starts from where the run left it, not from where it started. Its error
+    counts only if the replay read none of the cells the run may have written
+    (``Step.taints``) before writing it itself: then it read what the run read, and met
+    the same line. Otherwise it is passed over, whether its replay raised or not.
+
+    Where the run started an agent, those it never started aren't replayed: the run's error
+    is one of the started ones' (on all cores each of them failed in the run), and an agent
+    the run never reached would name a line the run never ran. So an agent passed over, cut
+    short by an error only Python raises, or raising nothing it wants, leaves no line.
+
+    A step that draws from Python's or numpy's generators (``random.random()``,
+    ``np.random``; ``draws_globally``) isn't replayed: compiled, it drew other numbers.
+    An agent the run marked ``WROTE`` is passed over when its taint holds an argument of
+    run's and the step reaches ``np.asarray``, ``np.array`` or the like
+    (``reads_opaquely``), which read an array whole in C, past every hook.
+    What the replay can't see: a write through another name (``p = self.pos; p[0] = 1``,
+    ``np.copyto``, ``out=``) or in a helper, which sets no mark, and a read numpy or
+    numba makes in C (an ``@njit`` helper given the array, ``y[x]`` with ``y`` the step's
+    own; ``_Watched``).
+
     Args:
         step: The rewritten step.
-        rows: The agents to run again: their number, or their rows (on all cores, those
-            left undone, so the ones already stepped aren't stepped twice).
+        rows: The agents to run again: their rows (those the compiled run started and
+            didn't finish, so none it stepped is stepped twice), or their number when no
+            agent started.
         arrays: The columns, the neighbours' copies, the neighbour lists and the sensed
             radius, as passed.
         args: The step's own parameters, as passed.
         want: The compiled error to find, by type and message; None takes the first.
+        done: The run's marks, (n,) (``DONE``); None in debug mode.
 
     Returns:
         The error, with its traceback; else the first error only Python raises; or None.
     """
     arrays = [_copy(a) for a in arrays]
     args = _copy(args)
+    marks = (np.zeros_like(done),) if step.stored and done is not None else ()  # its own
+    names = step.passed[len(marks) :]  # what each of arrays and args is
     states = random.getstate(), np.random.get_state()
     hint = None  # the first error only Python raises
+    started = done is not None and bool(((done != 0) & (done != FINISHED)).any())
     try:
+        if draws_globally(step):  # beartype may draw as it checks: inside the try
+            return None
+        opaque = set(names[len(arrays) :]) if reads_opaquely(step) else set()  # run's args
         for row in range(rows) if isinstance(rows, int) else rows:
+            mark = 0 if done is None else int(done[row])
+            if started and mark == 0:  # never started: it may name a line the run never ran
+                continue
+            log: list = []  # what the replay read that the run may have written
+            given = [*arrays, *args]
+            if mark >= WROTE:
+                k = mark - WROTE - 1
+                taint = step.taints[k] if 0 <= k < len(step.taints) else step.stored
+                given = [_watched(v, log, name in taint)
+                         for name, v in zip(names, given, strict=True)]  # fmt: skip
+                if not opaque.isdisjoint(taint):  # np.asarray(arg) would read it unseen
+                    log.append(...)
             try:
-                step.one(int(row), *arrays, *args)
+                step.one(int(row), *marks, *given)
             except Exception as error:
-                if _checks.python_only(error):
+                wanted = want is None or (type(error) is type(want) and str(error) == str(want))
+                if not log and _checks.python_only(error):
                     hint = hint or error
-                elif want is None or (type(error) is type(want) and str(error) == str(want)):
+                elif not log and wanted:  # with log, it may not have read what the run read
                     return error
         return hint
     finally:
@@ -978,9 +1219,9 @@ def build(step: Step, cores: bool = False, pinned: object = FRESH, typed: bool =
             (``retyped``); such a kernel is never cached.
 
     Returns:
-        The kernel, called as ``kernel(n, *columns, *olds, *lists, *reach, *draws, *args)``,
-        and on all cores ``kernel(n, done, ...)``, with ``done`` an (n,) int8 array of zeros
-        in which it marks each agent ``STARTED``, then ``FINISHED``.
+        The kernel, called as ``kernel(n, done, *columns, *olds, *lists, *reach, *draws,
+        *args)``, with ``done`` an (n,) int8 array of zeros in which it marks each agent
+        ``STARTED``, then ``FINISHED``; in debug mode, without ``done``.
     """
     one = step.one
     # A raise or an assert written into the all-cores loop keeps numba from running it on
@@ -1083,7 +1324,7 @@ def retyped(step: Step, n: int, arrays: list, args: tuple) -> Exception | None:
     """
     from kiln.agents.agent import _read_only  # run passes run's arrays read-only
 
-    passed = (n, *arrays, *(_read_only(a) for a in args))
+    passed = (n, np.zeros(n, np.int8), *arrays, *(_read_only(a) for a in args))
     cached = step.cached  # build sets it for the kernel it makes
     try:
         kernel = build(step, pinned=None, typed=True)

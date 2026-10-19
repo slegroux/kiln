@@ -106,6 +106,10 @@ The video's `time` follows Kiln's clock: while it plays, each frame moves it on 
 frame's duration, times `speed`. A `draw` that takes too long therefore *skips* video
 frames; it does not slow the video down. The sound track is not played.
 
+A raw stream such as `.h264` loops, seeks and replays after `stop()` by decoding from the start,
+which is slow on a long file. A pipe or a URL that can't seek plays once; looping, seeking or
+replaying it raises.
+
 ## Playback
 
 | | |

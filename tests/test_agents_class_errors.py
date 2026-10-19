@@ -289,6 +289,32 @@ CORRECT = {
         "            e = 2.0\n        else:\n            raise ValueError('energy')\n"
         "        assert e > 0\n        self.energy = a + b + c + e"
     ),
+    # A flag an agent's if sets is the agent's too; read only where it was set, it runs.
+    "flags an agent's if sets, read where they were set": dict(
+        body="        hungry = False\n        if self.energy < 0.5:\n            hungry = True\n"
+        "        if hungry:\n            a = 1.0\n        if not hungry:\n            a = 2.0\n"
+        "        d = self.energy\n        if d < 0.5:\n            b = 1.0\n"
+        "        elif d >= 0.5:\n            b = 2.0\n"
+        "        if hungry:\n            c = 1.0\n"
+        "        self.energy = a + b + (c if hungry else 0.0)\n"
+        "        if hungry and c > 0.0:\n            self.energy += dt\n"
+        "        if not hungry or c > 0.0:\n            self.energy += dt"
+    ),
+    # A module constant's if takes one branch: what that branch sets is set, and a read the
+    # same constant rules out is never made.
+    "locals a module constant's if sets, or rules out reading": dict(
+        body="        if RATE > 0:\n            k = self.energy\n        else:\n            pass\n"
+        "        if RATE < 0:\n            j = 1.0\n        elif RATE < 1:\n            j = 2.0\n"
+        "        if RATE < 0:\n            m = 1.0\n        if RATE < 0:\n            k = m\n"
+        "        self.energy = k * j"
+    ),
+    "a flag's local past a break, a loop's else or an early return": dict(
+        body="        tired = False\n        if self.energy < 0.5:\n            tired = True\n"
+        "        for j in range(3):\n            if tired:\n                f = 1.0\n"
+        "                break\n        else:\n            f = 2.0\n"
+        "        if not tired:\n            g = 1.0\n        else:\n            return\n"
+        "        self.energy = f + g"
+    ),
 }
 
 # The reviewers' mistakes, beyond the eight. Left out because numba compiles them, so
@@ -594,6 +620,24 @@ class Grazer(Animal):
     "a local an if sets on some paths only": dict(
         body="        if self.energy > 0.5:\n            k = 2.0\n"
         "        self.energy -= k * dt  # here",
+        says="k may not be set here, since the if on line \\d+ sets it on some paths only",
+    ),
+    # The flag is set where the agent's if decides, so the read takes another agent's k.
+    "a local an if on a flag the agent sets leaves unset": dict(
+        body="        hungry = False\n        if self.energy < 0.5:\n            hungry = True\n"
+        "        if hungry:\n            k = 2.0\n        self.energy -= k * dt  # here",
+        says="k may not be set here, since the if on line \\d+ sets it on some paths only",
+    ),
+    "a local an if on a flag an agent's loop sets leaves unset": dict(
+        body="        found = False\n        for j in range(int(self.energy)):\n"
+        "            found = True\n        if found:\n            k = 2.0\n"
+        "        self.energy -= k * dt  # here",
+        says="k may not be set here, since the if on line \\d+ sets it on some paths only",
+    ),
+    # numba drops the branch a module constant rules out, and named no line for k.
+    "a local only the branch a constant rules out sets": dict(
+        body="        if RATE > 0:\n            pass\n        else:\n            k = self.energy\n"
+        "        self.energy = k  # here",
         says="k may not be set here, since the if on line \\d+ sets it on some paths only",
     ),
     "with": dict(
