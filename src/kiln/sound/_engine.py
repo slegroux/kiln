@@ -76,6 +76,7 @@ _PA_FLOAT32 = 0x1
 _PA_CLIP_OFF = 0x1
 _PA_OUTPUT_UNDERFLOW = 0x4
 _PA_ABORT = 2
+_PA_INVALID_CHANNEL_COUNT = -9998  # paInvalidChannelCount: more channels than the device has
 _PA_STREAM_IS_STOPPED = -9983  # paStreamIsStopped: the callback ended the stream itself
 # Pa_AbortStream on a stream whose Pa_StopStream is still running, from another thread.
 # PortAudio's API isn't thread-safe; it is harmless with CoreAudio only, where both run
@@ -246,25 +247,53 @@ def _open(pa, sample_rate, buffer_size, output_channels, input_channels, device)
     if input_channels > 0:
         in_params = _params(pa, _find_device(pa, device, False), input_channels, False)
     block = _shared.block
-    _shared.apply_settings(sample_rate, buffer_size, output_channels, input_channels)
     block[H_UNDERFLOWS] = 0.0
     stream = ctypes.c_void_p()
-    err = pa.Pa_OpenStream(
-        ctypes.byref(stream),
-        ctypes.byref(in_params) if in_params else None,
-        ctypes.byref(out_params),
-        float(sample_rate),
-        buffer_size,
-        _PA_CLIP_OFF,
-        ctypes.c_void_p(_callback.address),
-        ctypes.c_void_p(block.ctypes.data),
-    )
+
+    def attempt(channels: int) -> int:
+        out_params.channel_count = channels
+        _shared.apply_settings(sample_rate, buffer_size, channels, input_channels)
+        return pa.Pa_OpenStream(
+            ctypes.byref(stream),
+            ctypes.byref(in_params) if in_params else None,
+            ctypes.byref(out_params),
+            float(sample_rate),
+            buffer_size,
+            _PA_CLIP_OFF,
+            ctypes.c_void_p(_callback.address),
+            ctypes.c_void_p(block.ctypes.data),
+        )
+
+    err = attempt(output_channels)
+    info = pa.Pa_GetDeviceInfo(out_index).contents
+    name = info.name.decode(errors="replace")
+    channels = _fallback_channels(err, output_channels, info.max_output_channels)
+    if channels:
+        # A device with fewer channels (AirPods in hands-free mode have 1): a mono one
+        # gets the mix's mid, (L + R) / 2 (the kernel's _output).
+        err = attempt(channels)
+        if err >= 0:
+            print(f"kiln: {name!r} has {channels} output channel(s); playing the mix in mono")
+        else:  # nothing opened: the header keeps the count asked for
+            _shared.apply_settings(sample_rate, buffer_size, output_channels, input_channels)
     _check(pa, err, "Pa_OpenStream")
     global _stream, _stream_block, _device_name
     _stream = stream
     _stream_block = block
-    _device_name = pa.Pa_GetDeviceInfo(out_index).contents.name.decode(errors="replace")
+    _device_name = name
     _start()
+
+
+def _fallback_channels(err: int, asked: int, device_max: int) -> int:
+    """The output channels to retry with after ``Pa_OpenStream`` returned ``err``, or 0.
+
+    Only an invalid channel count on a device with fewer channels than ``asked`` retries,
+    with the device's own count (at least 1).
+    """
+    channels = max(1, device_max)
+    if err != _PA_INVALID_CHANNEL_COUNT or channels >= asked:
+        return 0
+    return channels
 
 
 def _start() -> None:

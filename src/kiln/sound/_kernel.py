@@ -101,7 +101,9 @@ A virtual-analog subtractive voice, built from ``kiln.sound.dsp``::
   Juno-60 (``flt.ota_lowpass``: the ladder's linear response, clean at the input, its
   resonance limited in the feedback; it self-oscillates above resonance 0.95, as the
   ladder does). Before the filter, an optional one-pole high-pass (``A_HIGHPASS``, the
-  Juno's HPF, at 4x; at 0 it is skipped whole and costs nothing).
+  Juno's HPF, at 4x). Its cutoff glides like the filter's; turning it on or off
+  crossfades between the dry and high-passed signal over ``GLIDE_S``, and once off it
+  is skipped whole and costs nothing.
 - The VCA's envelope (``A_AMP_SOURCE``): the amp ADSR; the filter ADSR (its rates and
   sustain run the amp envelope, so the two move together, as the Juno's shared
   envelope); or the gate, which opens and closes over ``GATE_S`` (organ-style, no click).
@@ -261,9 +263,15 @@ State slots, from ``V_STATE`` (120 of the 128):
     |115..117| tolerance offsets: pitch, cutoff, envelope times                  |
     | 118    | the pre-filter high-pass's integrator                             |
     | 119    | glided pitch bend, semitones                                      |
+    | 120    | the high-pass's glided cutoff, log2 Hz                            |
+    | 121    | its crossfade, 0 (dry) to 1 (high-passed)                         |
+    | 122    | the tail-out: samples left (0: none)                              |
+    | 123    | the output's last sample; in the tail-out, the step it ramps by   |
 
 The voice stops (``V_ACTIVE`` 0) when its release is below ``SILENT`` (-90 dBFS at
-full scale), or when the budget's fade has ended.
+full scale), or when the budget's fade has ended. If its output is not silent then (a
+low note's DC blocker still holds a tail after a short release), it first ramps that
+last value down to 0 over ``TAIL_S`` without rendering, so the stop never clicks.
 """
 
 import math
@@ -542,7 +550,11 @@ S_PAN = 114  # its glided stereo position (unison_spread * S_UNI_POS)
 S_TOL = 115  # tolerance offsets: pitch (octaves), cutoff (octaves), envelope times (log2)
 S_HPF = 118  # the pre-filter high-pass's integrator
 S_BEND = 119  # the glided pitch bend, semitones (past every classic-synth slot)
-S_END = 120
+S_HPG = 120  # the high-pass's glided cutoff, log2 Hz
+S_HPMIX = 121  # and its crossfade: 0 dry (off), 1 high-passed
+S_TAIL = 122  # the tail-out after the stop: samples left
+S_LAST = 123  # the voice's last output sample; in the tail-out, the step it ramps by
+S_END = 124
 FILTER_SLOTS = 6
 # Every analog state slot fits in the voice record: a larger S_END would overwrite the
 # next voice (Numba has no bounds checks).
@@ -627,6 +639,8 @@ ADMIT_SLACK = 8
 # quarter of an exponential release is inaudible, but would still cost a voice.
 SILENT = 10.0 ** (-90.0 / 20.0)
 CHOKE_S = 0.003  # a choked drum hit fades out over this (raised cosine)
+# A stopping analog voice whose output is still above SILENT ramps it to 0 over this.
+TAIL_S = 0.002
 assert V_STATE + drums.SLOTS <= V_NOTE, (V_STATE, drums.SLOTS, V_NOTE)
 assert V_STATE + sfxr.SLOTS <= V_NOTE, (V_STATE, sfxr.SLOTS, V_NOTE)
 # The bank and crowd voices clear AG_PRIV + 16 slots from V_STATE (_start_agents).
@@ -731,6 +745,10 @@ def _start_analog(block, v, p):
     block[s + S_DET3] = block[p + P_CTRL + A_OSC3_DETUNE]
     for i in range(len(MODS)):
         block[s + S_MOD + i] = block[p + P_CTRL + MODS[i]]
+    hp = block[p + P_CTRL + A_HIGHPASS]
+    if hp > 0.0:  # a note struck with the high-pass on starts high-passed, at its cutoff
+        block[s + S_HPG] = math.log2(hp)
+        block[s + S_HPMIX] = 1.0
 
 
 @njit(**_JIT)
@@ -770,10 +788,29 @@ def _offset_log2(block, v, c):
 
 
 @njit(**_JIT)
+def _tail_out(block, v, start, n):
+    """Ramps a stopped voice's last output to 0 from sample ``start``; frees it at 0."""
+    s = v + V_STATE
+    left = block[s + S_TAIL]
+    step = block[s + S_LAST]
+    for j in range(start, n):
+        if left <= 0.0:
+            break
+        left -= 1.0
+        block[SCRATCH_OFF + j] += step * left
+    block[s + S_TAIL] = left
+    if left <= 0.0:
+        block[v + V_ACTIVE] = 0.0
+
+
+@njit(**_JIT)
 def _render_analog(block, v, n, sr, k_glide, t0):
+    s = v + V_STATE
+    if block[s + S_TAIL] > 0.0:  # stopped, ramping its last output down
+        _tail_out(block, v, 0, n)
+        return
     p = PARAM_OFF + int(block[v + V_INSTR]) * PARAM_W
     c = p + P_CTRL
-    s = v + V_STATE
     sr2 = 2.0 * sr
     sr4 = 4.0 * sr
     sr8 = OVERSAMPLE * sr
@@ -836,13 +873,27 @@ def _render_analog(block, v, n, sr, k_glide, t0):
         d_c = a_c
         sus = 1.0
         r_c = env.rc_coef(GATE_S, sr, env.RELEASE_RATIO)
+    # The high-pass: its cutoff glides in log2 Hz, and on and off crossfade over GLIDE_S;
+    # fully off (0, and faded out) skips it whole. Settled and on, it runs exactly as fixed.
     hp_hz = block[c + A_HIGHPASS]
-    use_hp = hp_hz > 0.0  # off (0) skips it whole
+    hp_mix = block[s + S_HPMIX]
+    hpg = block[s + S_HPG]
+    t_mix = 0.0
+    t_hpg = hpg  # turned off: it fades out at the cutoff it had
+    if hp_hz > 0.0:
+        t_mix = 1.0
+        t_hpg = math.log2(hp_hz)
+        if hp_mix == 0.0:
+            hpg = t_hpg  # coming on: nothing to glide from
+    use_hp = hp_hz > 0.0 or hp_mix > 0.0
+    hp_glide = hpg != t_hpg
+    hp_fade = hp_mix != t_mix
+    hp_step = 1.0 / (GLIDE_S * sr) if t_mix > 0.0 else -1.0 / (GLIDE_S * sr)
     g_hp = 0.0
-    if use_hp:
-        g_hp = flt.prewarp(hp_hz, sr4)
-    else:
+    if not use_hp:
         block[s + S_HPF] = 0.0  # nothing stale when it comes on
+    elif not hp_glide:
+        g_hp = flt.prewarp(hp_hz if hp_hz > 0.0 else 2.0**hpg, sr4)
     drift_a = block[cf + 7]
     drift_scale = block[cf + 8]
     dc_pole = block[cf + 9]
@@ -973,6 +1024,8 @@ def _render_analog(block, v, n, sr, k_glide, t0):
         det3 = t_det3  # nothing to glide from when it comes on
     dt3 = 0.0
     k = k_glide
+    last = block[s + S_LAST]  # the voice's output at its last sample
+    end = n  # the sample it stopped at
     for j in range(n):
         cut += k * (t_cut - cut)
         res += k * (t_res - res)
@@ -993,6 +1046,11 @@ def _render_analog(block, v, n, sr, k_glide, t0):
         bend += k * (t_bend - bend)
         vel += k * (t_vel - vel)
         logf += k_port * (t_logf - logf)
+        if hp_glide:
+            hpg += k * (t_hpg - hpg)
+            g_hp = flt.prewarp(2.0**hpg, sr4)
+        if hp_fade:
+            hp_mix = min(max(hp_mix + hp_step, 0.0), 1.0)
         if glide_mods:
             m21 += k * (t21 - m21)
             m2w += k * (t2w - m2w)
@@ -1018,12 +1076,14 @@ def _render_analog(block, v, n, sr, k_glide, t0):
             gate == 0.0 or (sus == 0.0 and block[s + S_AMP + 1] == env.SUSTAIN)
         ):
             stopped = True  # released (or decayed with no sustain) to inaudible: it adds nothing
+            end = j
             break
         fade_gain = 1.0
         if fade != 0.0:
             x = (fade - 1.0) / fade_n
             if x >= 1.0:
                 stopped = True
+                end = j
                 break
             fade_gain = 0.5 + 0.5 * math.cos(math.pi * x)  # raised cosine: no click
             fade += 1.0
@@ -1193,7 +1253,10 @@ def _render_analog(block, v, n, sr, k_glide, t0):
                 block, s + S_UP8, x0, x, flt.HALFBAND_4X_EVEN, flt.HALFBAND_4X_ODD
             )
             if use_hp:
-                x = flt.highpass(block, s + S_HPF, x, g_hp)
+                if hp_mix == 1.0:
+                    x = flt.highpass(block, s + S_HPF, x, g_hp)
+                else:  # crossfading on or off
+                    x += hp_mix * (flt.highpass(block, s + S_HPF, x, g_hp) - x)
             x += NOISE_FLOOR * hiss
             if ftype == LADDER:
                 y = LADDER_OUT * flt.ladder(
@@ -1219,7 +1282,8 @@ def _render_analog(block, v, n, sr, k_glide, t0):
         width0 = width
         y = flt.halfband_down(block, s + S_DEC, y0, y2, flt.HALFBAND_EVEN, flt.HALFBAND_ODD)
         y = flt.dc_block(block, s + S_DC, y, dc_pole)
-        block[SCRATCH_OFF + j] += y * vel * vol * fade_gain * r_gain
+        last = y * vel * vol * fade_gain * r_gain
+        block[SCRATCH_OFF + j] += last
 
     block[s_frq] = 2.0**logf
     block[s + S_FADE] = fade
@@ -1246,6 +1310,9 @@ def _render_analog(block, v, n, sr, k_glide, t0):
     block[s + S_SYNC_ON] = 1.0 if sync else 0.0
     block[s + S_VEL] = _settle(vel, t_vel)
     block[s + S_BEND] = _settle(bend, t_bend)
+    block[s + S_HPG] = _settle(hpg, t_hpg)
+    block[s + S_HPMIX] = hp_mix
+    block[s + S_LAST] = last
     block[s + S_RHYTHM] = _settle(rda, t_rda)
     block[s + S_RHYTHM + 1] = _settle(rdc, t_rdc)
     block[s + S_WIDTH] = width0
@@ -1279,7 +1346,14 @@ def _render_analog(block, v, n, sr, k_glide, t0):
     flt.flush(block, s + S_AMP, 1)
     flt.flush(block, s + S_FENV, 1)
     if stopped or (gate == 0.0 and block[s + S_AMP + 1] == env.IDLE):
-        block[v + V_ACTIVE] = 0.0
+        if abs(last) > SILENT:  # still sounding: ramp it out rather than cut it
+            tail = math.ceil(TAIL_S * sr)
+            block[s + S_TAIL] = tail
+            block[s + S_LAST] = last / tail
+            block[v + V_GATE] = 0.0  # no longer held: a legato note starts afresh
+            _tail_out(block, v, end, n)
+        else:
+            block[v + V_ACTIVE] = 0.0
 
 
 @njit(**_JIT)
