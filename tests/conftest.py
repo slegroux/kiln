@@ -288,13 +288,25 @@ def _forget_beartype_memo() -> None:
 
 
 @pytest.fixture(autouse=True)
-def _controllers_dir(monkeypatch, tmp_path_factory, request):
-    """A panel's controller memory goes to a folder of the test's own, never the user's."""
+def _controllers_dir(tmp_path_factory, request):
+    """A panel's controller memory goes to a folder of the test's own, never the user's.
+
+    It sets the variable by hand rather than through ``monkeypatch``: an autouse fixture
+    asking for ``monkeypatch`` would set it up first for every test, and so undo it last,
+    after fixtures that check the process was restored (test_docs_render_order).
+    """
     name = "".join(c if c.isalnum() else "_" for c in request.node.nodeid)[-120:]
     base = tmp_path_factory.getbasetemp() / "controllers"
-    monkeypatch.setenv("KILN_CONTROLLERS_DIR", str(base / name))
-    yield
-    _forget_beartype_memo()
+    before = os.environ.get("KILN_CONTROLLERS_DIR")
+    os.environ["KILN_CONTROLLERS_DIR"] = str(base / name)
+    try:
+        yield
+    finally:
+        if before is None:
+            os.environ.pop("KILN_CONTROLLERS_DIR", None)
+        else:
+            os.environ["KILN_CONTROLLERS_DIR"] = before
+        _forget_beartype_memo()
 
 
 @pytest.fixture(autouse=True)
