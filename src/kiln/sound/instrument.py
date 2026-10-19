@@ -2,6 +2,7 @@
 
 import itertools
 import math
+import threading
 import time
 import warnings
 import weakref
@@ -31,6 +32,8 @@ from kiln.sound._shared import (
     A_GLIDE,
     A_HIGHPASS,
     A_KEYTRACK,
+    A_LFO_DELAY,
+    A_LFO_MODE,
     A_LFO_RATE,
     A_LFO_SHAPE,
     A_LFO_TO_CUTOFF,
@@ -113,6 +116,7 @@ from kiln.sound.stream import _ensure_output, _preload_output
 _generations = itertools.count(1)  # P_GEN values: never reused, so stale events are recognised
 _QUEUE_WAIT_S = 1.0  # how long a push waits for the audio thread to drain a full queue
 MAX_AHEAD_S = 10.0  # how far ahead of the stream clock an event may be scheduled
+_STARTED_CAP = 256  # the started notes a Synth remembers for a freq-only release
 
 # Synth's named options, in the kernel's numbering (dsp.osc, dsp.filter, dsp.lfo).
 WAVES = ("sine", "triangle", "saw", "pulse", "tri_saw", "reverse_saw")
@@ -120,6 +124,7 @@ WAVE_MIX = 64  # dsp.osc.MIX: a mixed wave is stored as WAVE_MIX + a bitmask of 
 FILTERS = ("lp", "bp", "hp", "ladder", "notch", "lp24")
 AMP_SOURCES = ("amp", "filter", "gate")  # _kernel's amp_source numbering
 LFO_SHAPES = ("sine", "triangle", "saw", "square", "sample_hold")
+LFO_MODES = ("key", "free")  # _kernel's lfo_mode numbering
 SFX_WAVES = ("square", "saw", "sine", "noise")  # dsp.sfxr's numbering
 
 
@@ -716,6 +721,13 @@ class Synth(Instrument):
         lfo_to_pitch: Vibrato depth, semitones, -24 to 24 (default 0).
         lfo_to_cutoff: Wah depth, octaves, -8 to 8 (default 0).
         lfo_to_pwm: Pulse-width modulation depth, -0.45 to 0.45 (default 0).
+        lfo_mode: "key" (default): each note restarts its own LFO at its note-on. "free":
+            the Juno's one LFO, running whether notes play or not, which every voice
+            reads in step (a chord's notes wobble together; with "sample_hold", one
+            random value for all of them).
+        lfo_delay: How long each note's LFO depth takes to fade in after its note-on,
+            seconds, 0 to 5 (default 0: at full depth from the start), as the Juno's
+            DELAY. Applies to the depths on pitch, cutoff and pulse width.
         glide: Portamento with ``polyphony=1``: how long the pitch takes to slide to a
             note played while another is held, seconds, 0 to 10 (a time constant;
             default 0, with a 5 ms minimum).
@@ -816,6 +828,8 @@ class Synth(Instrument):
     lfo_to_pitch = _Control(P_CTRL + A_LFO_TO_PITCH, 0.0, -24.0, 24.0, "Vibrato, semitones.")
     lfo_to_cutoff = _Control(P_CTRL + A_LFO_TO_CUTOFF, 0.0, -8.0, 8.0, "Wah, octaves.")
     lfo_to_pwm = _Control(P_CTRL + A_LFO_TO_PWM, 0.0, -0.45, 0.45, "Pulse-width modulation.")
+    lfo_mode = _Choice(P_CTRL + A_LFO_MODE, LFO_MODES, "key", "LFO per note, or one free LFO.")
+    lfo_delay = _Control(P_CTRL + A_LFO_DELAY, 0.0, 0.0, 5.0, "LFO fade-in after a note-on, s.")
     glide = _Control(P_CTRL + A_GLIDE, 0.0, 0.0, 10.0, "Portamento time, seconds.")
     sync = _Switch(P_CTRL + A_SYNC, 0.0, 0.0, 1.0, "Osc1 restarts with osc2's cycle.")
     osc2_to_osc1 = _Control(
@@ -844,6 +858,12 @@ class Synth(Instrument):
     _midi_played: dict | None = None  # Synth.play's {input: (held notes, [latest bend])}
     _panel: Any = None  # the kiln.SynthPanel bound to it, if any
     _panel_warned = False  # Synth.map warned once that the panel's knobs won't follow
+    _arp: Any = None  # the arpeggiator its played keys go to while it is on, if any
+    _transpose = 0.0  # Synth.transpose, semitones
+    _velocity_sensitivity = 1.0  # Synth.velocity_sensitivity
+    _tune = 0.0  # Synth.tune, semitones, added to the pitch bend
+    _bend_range = 2.0  # Synth.bend_range: Synth.play's latest
+    _bend = 0.0  # the latest pitch bend Synth.play received, -1 to 1
 
     def __init__(self, polyphony: int | None = None, preset: str | None = None) -> None:
         """A Synth at its defaults, or set up as ``preset`` (a name in ``kiln.sound.PRESETS``).
@@ -861,13 +881,144 @@ class Synth(Instrument):
         found = presets.settings(preset) if preset is not None else {}
         preset_polyphony = found.pop("polyphony", _shared.DEFAULT_POLYPHONY)
         chorus = found.pop("chorus", None)
+        # {note id: (freq given, freq it sounds at)}, from the threads notes start on
+        self._started: dict[float, tuple[float, float]] = {}
+        self._started_lock = threading.Lock()
         super().__init__(preset_polyphony if polyphony is None else polyphony)
         for name, value in found.items():  # control_change, so a misspelt name raises
             self.control_change(name, value)
         if chorus is not None:
             self.fx = [effects.Chorus(**chorus)]
 
-    def play(self, midi_input, channel: int | None = 1, bend_range: float = 2.0) -> None:
+    @property
+    def transpose(self) -> float:
+        """Semitones added to every note started from now on (default 0): 12 is an octave up.
+
+        Notes from ``note_on``, ``Synth.play`` and a ``kiln.SynthPanel``'s keys all follow
+        it, as a keyboard's octave switch does; notes held now keep their pitch.
+
+        Raises:
+            ValueError: Not a finite number.
+        """
+        return self._transpose
+
+    @transpose.setter
+    def transpose(self, value: float) -> None:
+        value = float(value)
+        if not math.isfinite(value):
+            raise ValueError(f"transpose is a number of semitones, got {value}")
+        self._transpose = value
+
+    @property
+    def velocity_sensitivity(self) -> float:
+        """How much a note's velocity sets its loudness, 0 to 1 (clamped; default 1).
+
+        At 1 a note plays at its velocity; at 0 every note plays at full velocity, as on
+        an instrument whose keys don't sense it (a Juno-60); between, partly.
+
+        Raises:
+            ValueError: Not a finite number.
+        """
+        return self._velocity_sensitivity
+
+    @velocity_sensitivity.setter
+    def velocity_sensitivity(self, value: float) -> None:
+        value = float(value)
+        if not math.isfinite(value):
+            raise ValueError(f"velocity_sensitivity is 0 to 1, got {value}")
+        self._velocity_sensitivity = min(max(value, 0.0), 1.0)
+
+    @property
+    def tune(self) -> float:
+        """A master tune, semitones, -1 to 1 (clamped; default 0): every note, held ones too.
+
+        It moves the pitch through the pitch-bend path, gliding over about 5 ms, on top of
+        the bend ``Synth.play`` receives.
+
+        Raises:
+            ValueError: Not a finite number.
+        """
+        return self._tune
+
+    @tune.setter
+    def tune(self, value: float) -> None:
+        value = float(value)
+        if not math.isfinite(value):
+            raise ValueError(f"tune is a number of semitones, -1 to 1, got {value}")
+        self._tune = min(max(value, -1.0), 1.0)
+        self._write_bend()
+
+    @property
+    def bend_range(self) -> float:
+        """How far a full pitch bend moves the pitch, semitones, 0 to 48 (``Synth.play``'s).
+
+        Setting it rescales the bend held now.
+
+        Raises:
+            ValueError: Not 0 to 48.
+        """
+        return self._bend_range
+
+    @bend_range.setter
+    def bend_range(self, value: float) -> None:
+        value = float(value)
+        if not 0.0 <= value <= 48.0:
+            raise ValueError(f"bend_range is 0 to 48 semitones, got {value}")
+        self._bend_range = value
+        self._write_bend()
+
+    def _write_bend(self) -> None:
+        """Writes the latest bend, scaled by ``bend_range``, plus ``tune``: on any thread."""
+        block = _shared.block
+        block[_shared.param(self._slot, P_CTRL + A_BEND)] = (
+            self._bend * self._bend_range + self._tune
+        )
+        _shared.publish()
+
+    def _note_on_at(self, at: float, freq: float, velocity: float) -> float:
+        given = freq = float(freq)
+        if self._transpose:
+            freq = freq * 2.0 ** (self._transpose / 12.0)
+        if self._velocity_sensitivity != 1.0:  # at 1, the velocity as given, bit for bit
+            velocity = 1.0 + self._velocity_sensitivity * (float(velocity) - 1.0)
+        note = super()._note_on_at(at, freq, velocity)
+        with self._started_lock:  # a freq-only release finds it whatever the transpose is then
+            started = self._started
+            started.pop(note, None)
+            started[note] = (given, freq)
+            if len(started) > _STARTED_CAP:  # notes nobody released: forget the oldest
+                del started[next(iter(started))]
+        return note
+
+    def _note_off_at(self, at: float, freq: float | None, note: float = 0.0) -> None:
+        if note:  # that note alone, whatever the transpose was when it started
+            with self._started_lock:
+                self._started.pop(note, None)
+            freq = None
+        elif freq is None:
+            with self._started_lock:
+                self._started.clear()
+        else:
+            given = target = float(freq)
+            if self._transpose:
+                freq = target = given * 2.0 ** (self._transpose / 12.0)
+            if math.isfinite(given) and given > 0.0:
+                # Notes at this pitch started under another transpose sound elsewhere:
+                # release them where they sound too (a quarter semitone, as the voices match).
+                others: list[float] = []
+                with self._started_lock:
+                    for started_id, (was, sounds) in list(self._started.items()):
+                        if abs(math.log2(was / given)) <= 1.0 / 48.0:
+                            del self._started[started_id]
+                            if abs(math.log2(sounds / target)) > 1.0 / 48.0 and not any(
+                                abs(math.log2(sounds / o)) <= 1.0 / 48.0 for o in others
+                            ):
+                                others.append(sounds)
+                for sounds in others:
+                    super()._note_off_at(at, sounds)
+        super()._note_off_at(at, freq, note)
+
+    def play(self, midi_input, channel: int | None = 1, bend_range: float | None = None) -> None:
         """Plays this synth from a MIDI keyboard or controller: its notes and its pitch bend.
 
         The notes go into the sound engine straight from the input's own thread, as they
@@ -890,33 +1041,37 @@ class Synth(Instrument):
         Args:
             midi_input: A ``kiln.MidiInput``.
             channel: The channel to play from, 1 to 16; None plays every channel.
-            bend_range: How far a full pitch bend moves the pitch, semitones, 0 to 48
-                (default 2, the MIDI convention).
+            bend_range: How far a full pitch bend moves the pitch, semitones, 0 to 48;
+                None keeps ``Synth.bend_range`` (2 at first, the MIDI convention).
 
         Raises:
             ValueError: ``channel`` is not 1 to 16 or None, or ``bend_range`` not 0 to 48.
         """
         if channel is not None and channel not in range(1, 17):
             raise ValueError(f"channel is 1 to 16, or None for every channel; got {channel!r}")
-        bend_range = float(bend_range)
+        bend_range = self._bend_range if bend_range is None else float(bend_range)
         if not 0.0 <= bend_range <= 48.0:
             raise ValueError(f"bend_range is 0 to 48 semitones, got {bend_range}")
         from kiln.sound.sequencer import note_to_freq as _freq
 
-        block = _shared.block
-        bend = _shared.param(self._slot, P_CTRL + A_BEND)
         if self._midi_played is None:
             self._midi_played = {}
         # Per input, kept across a second play(): {(channel, key): note id} and the latest
         # bend, -1 to 1. Only the input's thread changes them while it plays.
         held, last_bend = self._midi_played.setdefault(midi_input, ({}, [0.0]))
-        block[bend] = last_bend[0] * bend_range  # a new range rescales the bend held now
-        _shared.publish()
+        self._bend, self._bend_range = last_bend[0], bend_range
+        self._write_bend()  # a new range rescales the bend held now
 
         def on_message(message) -> None:  # the input's thread
             kind = message.type
             if channel is not None and message.channel != channel:
                 return
+            arp = self._arp
+            if arp is not None and arp.on and kind in ("note_on", "note_off"):
+                if kind == "note_on":
+                    arp.note_on(message.note, message.value)
+                    return
+                arp.note_off(message.note)  # and a key held from before the arp, below
             if kind == "note_on":
                 key = (message.channel, message.note)
                 old = held.pop(key, None)
@@ -928,16 +1083,23 @@ class Synth(Instrument):
                 if old is not None:
                     self._note_off_at(0.0, _freq(message.note), old)
             elif kind == "pitch_bend":
-                last_bend[0] = message.value
-                block[bend] = message.value * bend_range
-                _shared.publish()
+                last_bend[0] = self._bend = message.value
+                self._write_bend()
             elif kind == "control_change" and message.control in (120, 123):
                 held.clear()
                 self._note_off_at(0.0, None)
             elif kind == "control_change" and message.control == 121:  # reset controllers
-                last_bend[0] = 0.0
-                block[bend] = 0.0
-                _shared.publish()
+                last_bend[0] = self._bend = 0.0
+                self._write_bend()
+
+        def on_bend(message) -> None:  # the main thread: a panel's bender depths follow
+            if message.type != "pitch_bend":
+                return
+            if channel is not None and message.channel != channel:
+                return
+            bent = getattr(self._panel, "_bent", None)
+            if bent is not None:
+                bent(message.value)
 
         def on_close() -> None:  # the main thread, the port closed: let go of its notes
             played = self._midi_played or {}
@@ -945,10 +1107,11 @@ class Synth(Instrument):
             for note_id in list(held.values()):
                 self._note_off_at(0.0, None, note_id)
             held.clear()
-            block[bend] = 0.0
-            _shared.publish()
+            self._bend = 0.0
+            self._write_bend()
 
         midi_input._listen((id(self), "play"), on_message, thread=True, on_close=on_close)
+        midi_input._listen((id(self), "bend"), on_bend, thread=False)
 
     def map(self, midi_input, mapping: "dict[int, str] | str | None" = None) -> None:
         """Lets a MIDI controller's knobs and faders turn this synth's settings.

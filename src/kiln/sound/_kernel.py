@@ -213,10 +213,10 @@ Controls, at ``P_CTRL + A_*`` (``_shared``; ``Synth`` documents units and ranges
     43 osc2_octave, 44 osc3_octave, 45 sync, 46 osc2_to_osc1, 47 osc2_to_pwm,
     48 osc2_to_cutoff, 49 filter_env_to_osc1, 50 filter_env_to_pwm, 51 osc3_to_pitch,
     52 osc3_to_cutoff, 53 unison, 54 unison_detune, 55 unison_spread, 56 tolerance,
-    57 highpass (0: off), 58 amp_source, and 59 the pitch bend (semitones; ``Synth.play``
-    writes it)
+    57 highpass (0: off), 58 amp_source, 59 the pitch bend (semitones; ``Synth.play``
+    writes it), 60 lfo_mode (0 key, 1 free) and 61 lfo_delay (seconds)
 
-State slots, from ``V_STATE`` (120 of the 128):
+State slots, from ``V_STATE`` (126 of the 127):
 
     | Slots  | Holds                                                             |
     |--------|-------------------------------------------------------------------|
@@ -267,6 +267,8 @@ State slots, from ``V_STATE`` (120 of the 128):
     | 121    | its crossfade, 0 (dry) to 1 (high-passed)                         |
     | 122    | the tail-out: samples left (0: none)                              |
     | 123    | the output's last sample; in the tail-out, the step it ramps by   |
+    | 124    | the LFO delay's fade-in, 0 at the note-on to 1                    |
+    | 125    | the free LFO's xorshift32 state, copied from the instrument's     |
 
 The voice stops (``V_ACTIVE`` 0) when its release is below ``SILENT`` (-90 dBFS at
 full scale), or when the budget's fade has ended. If its output is not silent then (a
@@ -301,6 +303,8 @@ from kiln.sound._shared import (
     A_GLIDE,
     A_HIGHPASS,
     A_KEYTRACK,
+    A_LFO_DELAY,
+    A_LFO_MODE,
     A_LFO_RATE,
     A_LFO_SHAPE,
     A_LFO_TO_CUTOFF,
@@ -428,6 +432,12 @@ from kiln.sound._shared import (
     KIND_SAMPLE,
     KIND_SFX,
     LAYOUT_ID,
+    LF_AT,
+    LF_HELD,
+    LF_PHASE,
+    LF_RNG,
+    LF_W,
+    LFO_OFF,
     LIM_MEM_OFF,
     LIM_OFF,
     MASTER,
@@ -554,7 +564,9 @@ S_HPG = 120  # the high-pass's glided cutoff, log2 Hz
 S_HPMIX = 121  # and its crossfade: 0 dry (off), 1 high-passed
 S_TAIL = 122  # the tail-out after the stop: samples left
 S_LAST = 123  # the voice's last output sample; in the tail-out, the step it ramps by
-S_END = 124
+S_LFO_IN = 124  # the LFO delay's fade-in, 0 to 1
+S_LFO_RNG = 125  # in free mode, the instrument LFO's random numbers (sample-and-hold)
+S_END = 126
 FILTER_SLOTS = 6
 # Every analog state slot fits in the voice record: a larger S_END would overwrite the
 # next voice (Numba has no bounds checks).
@@ -752,6 +764,32 @@ def _start_analog(block, v, p):
 
 
 @njit(**_JIT)
+def _free_lfo(block, slot, inc, shape, t0):
+    """Brings instrument ``slot``'s free LFO to sample ``t0``; returns its record's offset.
+
+    Its voices each run a copy of it through the chunk from there, in step: the same
+    phase, increment and random numbers give every voice the same value at each sample.
+    Between chunks (and while no note plays) it moves on in one step, by the samples
+    since, drawing a new sample-and-hold value if it wrapped, as the voices' copies did.
+    """
+    lf = LFO_OFF + slot * LF_W
+    if block[lf + LF_RNG] == 0.0:  # its first use: seeded from its slot, the same every run
+        osc.seed(block, lf + LF_RNG, slot * 7919.0 + 104729.0)
+        block[lf + LF_HELD] = osc.white(block, lf + LF_RNG)
+        block[lf + LF_AT] = t0
+    elapsed = t0 - block[lf + LF_AT]
+    if elapsed != 0.0:
+        phase = block[lf + LF_PHASE] + inc * elapsed
+        if phase >= 1.0 or phase < 0.0:
+            phase -= math.floor(phase)
+            if shape == lfo.SAMPLE_HOLD:
+                block[lf + LF_HELD] = osc.white(block, lf + LF_RNG)
+        block[lf + LF_PHASE] = phase
+        block[lf + LF_AT] = t0
+    return lf
+
+
+@njit(**_JIT)
 def _rhythm_wave(wave, phase, edge):
     """The rhythm's wave at ``phase`` (cycles, in [0, 1)), -1 to 1, as ``agents.Wave`` has it.
 
@@ -834,6 +872,10 @@ def _render_analog(block, v, n, sr, k_glide, t0):
     fsus = block[c + A_FILTER_SUSTAIN]
     lfo_inc = block[c + A_LFO_RATE] / sr
     lfo_shape = int(block[c + A_LFO_SHAPE])
+    lfo_rng = s + S_RNG
+    lfo_delay = block[c + A_LFO_DELAY]
+    lfo_in = block[s + S_LFO_IN]
+    lfo_in_step = 1.0 / (lfo_delay * sr) if lfo_delay > 0.0 else 0.0
     drift_c = block[c + A_DRIFT] / 1200.0
     # Events split a buffer into chunks; the transcendental coefficients are worked out
     # on the voice's first chunk of each buffer and reused for the rest.
@@ -925,12 +967,19 @@ def _render_analog(block, v, n, sr, k_glide, t0):
         env.adsr_gate(block, s + S_AMP, True)
         env.adsr_gate(block, s + S_FENV, True)
         block[s + S_LFO] = 0.0
+        lfo_in = 0.0
         if glide_s <= 0.0:
             logf = t_logf
     elif gate == 0.0 and prev_gate > 0.0:
         env.adsr_gate(block, s + S_AMP, False)
         env.adsr_gate(block, s + S_FENV, False)
     block[s + S_GATE] = gate
+    if block[c + A_LFO_MODE] > 0.5:  # free: a copy of the instrument's one LFO, in step
+        lf = _free_lfo(block, int(block[v + V_INSTR]), lfo_inc, lfo_shape, t0)
+        block[s + S_LFO] = block[lf + LF_PHASE]
+        block[s + S_LFO + 1] = block[lf + LF_HELD]
+        block[s + S_LFO_RNG] = block[lf + LF_RNG]
+        lfo_rng = s + S_LFO_RNG
     if ftype != int(block[s + S_FTYPE]):
         for i in range(FILTER_SLOTS):
             block[s + S_FILT + i] = 0.0
@@ -1088,7 +1137,10 @@ def _render_analog(block, v, n, sr, k_glide, t0):
             fade_gain = 0.5 + 0.5 * math.cos(math.pi * x)  # raised cosine: no click
             fade += 1.0
         fenv = env.adsr(block, s + S_FENV, fa_c, fd_c, fsus, fr_c)
-        mod = lfo.lfo(block, s + S_LFO, lfo_inc, lfo_shape, s + S_RNG)
+        mod = lfo.lfo(block, s + S_LFO, lfo_inc, lfo_shape, lfo_rng)
+        if lfo_in_step != 0.0:  # the delay: the depth fades in after the note-on
+            lfo_in = min(lfo_in + lfo_in_step, 1.0)
+            mod *= lfo_in
         d1 = osc.drift(block, s + S_DRIFT1, osc.white(block, s + S_RNG), drift_a, drift_scale)
         d2 = osc.drift(block, s + S_DRIFT2, osc.white(block, s + S_RNG), drift_a, drift_scale)
         hiss = osc.white(block, s + S_RNG)
@@ -1316,6 +1368,7 @@ def _render_analog(block, v, n, sr, k_glide, t0):
     block[s + S_RHYTHM] = _settle(rda, t_rda)
     block[s + S_RHYTHM + 1] = _settle(rdc, t_rdc)
     block[s + S_WIDTH] = width0
+    block[s + S_LFO_IN] = lfo_in if lfo_in_step != 0.0 else 1.0
     block[sm] = cut
     block[sm + 1] = res
     block[sm + 2] = drive

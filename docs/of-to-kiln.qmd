@@ -573,7 +573,7 @@ colour to `kiln.fill`. Set it through `param.value`. See the behaviour differenc
 | none | `kiln.Parameter.default` | The starting value. |
 | none | `kiln.Parameter.path` | The name with its folders, `"Flow/speed"`; unique in its `Gui` (a duplicate raises `ValueError`), so presets key by it. |
 | none | `kiln.Parameter.kind` | `"float"`, `"int"`, `"bool"`, `"str"`, `"color"`, `"xy"`, `"range"` or `"choice"`. |
-| none (ofxGui has no synth panel) | `kiln.SynthPanel` | `SynthPanel(synth, model="all", x=16, y=16, midi=None)`, made in `setup`: every control of a `Synth` as knobs, choices and toggles on `Gui` panels, bound to the sound, with a preset button each, a keyboard, a scope and a spectrum. `model` is `"all"`, `"moog"`, `"juno"`, `"prophet"` or `"obx"`. `panel["cutoff"]` is a control's `Parameter`. |
+| none (ofxGui has no synth panel) | `kiln.SynthPanel` | `SynthPanel(synth, model="all", x=16, y=16, midi=None)`, made in `setup`: every control of a `Synth` as knobs, choices and toggles on `Gui` panels, bound to the sound, with a preset button each, a keyboard, a scope and a spectrum. `model` is `"all"`, `"moog"`, `"juno"`, `"prophet"`, `"obx"` or `"sfc60"`. `panel["cutoff"]` is a control's `Parameter`. |
 | none | `kiln.SynthPanel.model` | An attribute; setting it rebuilds the panels in place and the sound stays. |
 | none | `kiln.SynthPanel.map` | `map(midi_input, cc_map=None)`: maps a controller onto the knobs (built in for the "SFC-60"), or learns: touch a knob, then move a controller. Use it, not `Synth.map`, so the knobs follow. |
 | `ofParameter::addListener` | `kiln.Parameter.on_change` | `on_change(fn)`: `fn(value)` runs after each change. |

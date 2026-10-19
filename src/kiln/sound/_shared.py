@@ -37,6 +37,7 @@ kernel:
     | bank copy     | [BANK_COPY_LEN]    | audio      | the bank as last read whole, twice   |
     | effect memory | [FX_MEM_LEN]       | audio      | delay lines and reverb tanks         |
     | voice memory  | [MAX_VOICES, 4096] | audio      | each voice's own line (sfx)   |
+    | free LFOs     | [MAX_INSTR, 4]     | audio      | each instrument's free LFO (LF_*)    |
 
 One region lives outside the block: the sample pool (``kiln.Sample``), below.
 
@@ -361,6 +362,13 @@ MAX_FRAMES = 4096
 # Voice memory: a delay line per voice row, too long for the voice record (sfx's
 # phaser comb). A power of two, so indices wrap with a mask.
 VOICE_MEM_LEN = 4096
+# An instrument's free-running LFO (Synth lfo_mode "free"), at LFO_OFF + slot * LF_W:
+# written by the audio thread only, advanced to each chunk its voices render.
+LF_W = 4
+LF_PHASE = 0  # cycles, before the chunk's first sample
+LF_HELD = 1  # the sample-and-hold value
+LF_RNG = 2  # its xorshift32 state (0: not seeded yet)
+LF_AT = 3  # the H_FRAMES sample LF_PHASE belongs to
 
 # Effects: slots, chains, buses, the master limiter, effect memory.
 FX_SLOTS = 64  # effects alive at once
@@ -528,7 +536,8 @@ BANK_OFF = FN_OFF + FN_SLOTS
 BANK_COPY_OFF = BANK_OFF + BANK_LEN
 FX_MEM_OFF = BANK_COPY_OFF + BANK_COPY_LEN
 VOICE_MEM_OFF = FX_MEM_OFF + FX_MEM_LEN  # voice k's line is row k (VOICE_MEM_LEN slots)
-BLOCK_LEN = VOICE_MEM_OFF + MAX_VOICES * VOICE_MEM_LEN
+LFO_OFF = VOICE_MEM_OFF + MAX_VOICES * VOICE_MEM_LEN  # instrument k's free LFO is row k
+BLOCK_LEN = LFO_OFF + MAX_INSTR * LF_W
 
 # Voice kinds, pre-assigned so kinds added independently never collide (table in _kernel).
 # 0: free. No voice has it, and the kernel deactivates any kind it has no branch for.
@@ -649,7 +658,12 @@ UNISON_HEAVY_MAX = 4  # with osc3, sync or cross-modulation on
 # pitch-bend messages. Not a Synth attribute; a new Synth starts at 0. It sits past every
 # classic-synth control (slots 38 to 58), so those keep their places.
 A_BEND = 59
-assert A_BEND < PARAM_W - P_CTRL  # 60 of the 80 control slots
+# The Juno's LFO: lfo_mode 0 ("key") restarts each voice's own LFO at its note-on;
+# 1 ("free") makes every voice read its instrument's one free-running LFO (LFO_OFF).
+# lfo_delay fades each voice's LFO depth in over that many seconds after its note-on.
+A_LFO_MODE = 60
+A_LFO_DELAY = 61
+assert A_LFO_DELAY < PARAM_W - P_CTRL  # 62 of the 80 control slots
 
 # The sfx kind's controls (kiln.Sfx), at P_CTRL + SFX_*: sfxr's parameter set, in seconds,
 # Hz and octaves (dsp.sfxr documents each one). The kernel reads them all at each hit.
@@ -843,10 +857,10 @@ def alloc_slot() -> int:
         raise SlotsExhausted(f"too many instruments: Kiln plays at most {MAX_INSTR} at once")
     voices = block[VOICE_OFF:PARAM_OFF].reshape(MAX_VOICES, VOICE_W)
     sounding = set(voices[voices[:, V_ACTIVE] != 0.0, V_INSTR].astype(int).tolist())
-    for i, slot in enumerate(_free_slots):
-        if slot not in sounding:
-            return _free_slots.pop(i)
-    return _free_slots.pop(0)
+    i = next((i for i, slot in enumerate(_free_slots) if slot not in sounding), 0)
+    slot = _free_slots.pop(i)
+    block[LFO_OFF + slot * LF_W : LFO_OFF + (slot + 1) * LF_W] = 0.0  # a fresh free LFO
+    return slot
 
 
 def free_slot(slot: int) -> None:

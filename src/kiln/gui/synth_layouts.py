@@ -72,7 +72,14 @@ def to_value(control: dict, label: str):
 
 
 # The chorus modes of a "chorus" control, as ``kiln.Chorus`` arguments (the Juno's I and II).
-CHORUS = {"I": dict(rate=0.513, depth=1.0, mix=0.5), "II": dict(rate=0.863, depth=1.0, mix=0.5)}
+CHORUS = {
+    "I": dict(rate=0.513, depth=1.0, mix=0.5),
+    "II": dict(rate=0.863, depth=1.0, mix=0.5),
+    # Both buttons: the Juno-60's fast, shallow vibrato-like mode. An estimate, not a
+    # measurement: about 9.75 Hz and a sweep a tenth as deep (the original's is mono,
+    # which kiln.Chorus's two opposite taps can't be).
+    "I+II": dict(rate=9.75, depth=0.1, mix=0.5),
+}
 
 
 def chorus(label: str) -> dict:
@@ -151,9 +158,10 @@ ALL = {
             "folder": "LFO",
             "column": 1,
             "rows": [
-                [choice("lfo_shape", "shape")],
+                [choice("lfo_shape", "shape"), choice("lfo_mode", "mode")],
                 [
                     knob("lfo_rate", "rate Hz", 0.01, 50.0),
+                    knob("lfo_delay", "delay s", 0.0, 5.0),
                     knob("lfo_to_pitch", "lfo>pitch", -24.0, 24.0),
                     knob("lfo_to_cutoff", "lfo>cutoff", -8.0, 8.0),
                     knob("lfo_to_pwm", "lfo>pw", -0.45, 0.45),
@@ -427,6 +435,7 @@ JUNO = {
         osc3_level=0.0,
         filter_type="lp24",
         lfo_shape="triangle",
+        lfo_mode="free",  # one LFO for every voice, running between notes
         sync=False,
         glide=0.0,
         unison=1,
