@@ -120,7 +120,7 @@ def agents_members() -> list[str]:
 
 def public_names() -> dict[str, str]:
     """Maps every public name to its key: ``X``, ``testing.X``, ``typing.X`` or ``agents.X``."""
-    lazy = (*kiln._MIDI_NAMES, *kiln._SOUND_NAMES, *kiln._EFFECT_NAMES)
+    lazy = (*kiln._GUI_NAMES, *kiln._MIDI_NAMES, *kiln._SOUND_NAMES, *kiln._EFFECT_NAMES)
     names = {n: n for n in (*kiln.__all__, *lazy)}
     names.update({f"agents.{n}": f"agents.{n}" for n in kiln.agents.__all__})
     names.update({f"typing.{n}": f"typing.{n}" for n in kiln.typing.__all__})

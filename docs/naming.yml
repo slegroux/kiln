@@ -448,6 +448,9 @@
 "Gui.keyboard": "Gui.keyboard"
 "Gui.pads": "Gui.pads"
 "Parameter.options": "Parameter.options"
+"SynthPanel": "SynthPanel"
+"SynthPanel.model": "SynthPanel.model"
+"SynthPanel.map": "SynthPanel.map"
 
 # --- math/random
 "clamp": "clamp"
