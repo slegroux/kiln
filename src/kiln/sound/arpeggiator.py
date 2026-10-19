@@ -103,7 +103,7 @@ class Arpeggiator:
 
     @property
     def on(self) -> bool:
-        """Playing. Turning it on starts on the next step; turning it off stops scheduling."""
+        """Playing. Turning it on starts on the next step; off stops and forgets the keys."""
         return self._on
 
     @on.setter
@@ -125,6 +125,9 @@ class Arpeggiator:
             self._tick(now)
         else:
             sequencer._running.discard(self)  # pyright: ignore[reportArgumentType]
+            with self._lock:  # off: it forgets the keys, so it never plays one nobody holds
+                self._down = {}
+                self._notes = {}
 
     def stop(self) -> None:
         """Turns it off (``on = False``): a run has ended."""

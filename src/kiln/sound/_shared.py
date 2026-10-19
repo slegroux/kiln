@@ -857,10 +857,10 @@ def alloc_slot() -> int:
         raise SlotsExhausted(f"too many instruments: Kiln plays at most {MAX_INSTR} at once")
     voices = block[VOICE_OFF:PARAM_OFF].reshape(MAX_VOICES, VOICE_W)
     sounding = set(voices[voices[:, V_ACTIVE] != 0.0, V_INSTR].astype(int).tolist())
-    for i, slot in enumerate(_free_slots):
-        if slot not in sounding:
-            return _free_slots.pop(i)
-    return _free_slots.pop(0)
+    i = next((i for i, slot in enumerate(_free_slots) if slot not in sounding), 0)
+    slot = _free_slots.pop(i)
+    block[LFO_OFF + slot * LF_W : LFO_OFF + (slot + 1) * LF_W] = 0.0  # a fresh free LFO
+    return slot
 
 
 def free_slot(slot: int) -> None:

@@ -1823,3 +1823,21 @@ def test_lfo_mode_and_delay_validation():
         synth.lfo_mode = "sync"
     synth.lfo_delay = 9.0
     assert synth.lfo_delay == 5.0
+
+
+def test_a_freq_release_ends_a_note_started_before_the_transpose_changed():
+    from kiln.sound import _shared
+
+    _reset(collect=True)
+    s = kiln.Synth(polyphony=4)
+    s.note_on(220.0)
+    render(0.05)
+    started = set(_voices(s)[:, _shared.V_NOTE].tolist())
+    s.transpose = 12.0  # an octave switch with the key still down
+    s.note_off(220.0)  # releases the note at 220 Hz, not only one at 440 Hz
+    render(0.05)
+    rows = _voices(s)
+    assert started and (rows[:, _shared.V_GATE] == 0.0).all()
+    s.transpose = 0.0
+    del s
+    _reset(collect=True)

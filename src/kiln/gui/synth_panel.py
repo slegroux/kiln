@@ -78,6 +78,9 @@ class SynthPanel:
         self._quiet = False  # the knobs are moving from a CC or a preset: not a touch
         self._chorus: Any = None  # the chorus the last preset put in the Synth's effects
         self._bend = 0.0  # the latest pitch bend, -1 to 1, for the bender's VCF/ENV/VOL
+        self._unbent: dict[str, float] | None = None  # while bent, the values it bends
+        self._pressed: dict[str, float] = {}  # a momentary button's last controller value
+        self._saved: dict[str, float] = {}  # the Synth's settings a faceplate changes
         self._keys: dict[int, float] = {}  # the panel keyboard's held notes: {note: id}
         self.arp: Arpeggiator | None = None  # a faceplate's arpeggiator, if it has one
         self.model = model
@@ -196,6 +199,11 @@ class SynthPanel:
             self.synth._panel = None
 
     def _unbuild(self) -> None:
+        if self._unbent is not None:  # bent: the values it bent back
+            for name, value in self._unbent.items():
+                setattr(self.synth, name, value)
+            self._unbent = None
+        self._pressed = {}
         bindings = self.synth.__dict__.get("_bindings", {})
         for name, token in self._tokens.items():  # only this panel's binds, still in place
             if bindings.get(name, (None,))[0] is token:
@@ -212,8 +220,10 @@ class SynthPanel:
             self.faceplate = None
         self._params = {}
         self._layout_controls = {}
-        if self.arp is not None:  # leaving a faceplate: the velocity back, the arp off
-            self.synth.velocity_sensitivity = 1.0
+        if self.arp is not None:  # leaving a faceplate: its settings back, the arp off
+            for name, value in self._saved.items():
+                setattr(self.synth, name, value)
+            self._saved = {}
             self.arp.on = False
             if self.synth._arp is self.arp:
                 self.synth._arp = None
@@ -305,14 +315,15 @@ class SynthPanel:
         press sends a value one off first, then the final one). The top LED is 127 and
         the bottom one 0, except on switches marked ``ascending`` (LFO SHAPE: SINE is 0).
         A toggle is on above the middle. A position whose LED the Synth can't follow
-        (LFO SYNC) leaves the control as it is. A momentary button acts on any value
-        above 0.
+        (LFO SYNC) leaves the control as it is. A momentary button acts once a press,
+        on the first value above 0 after a 0.
         """
         kind = control["kind"]
         if kind in ("toggle", "lamp"):
             param.value = value >= 0.5
         elif kind == "momentary":
-            if value > 0:
+            last, self._pressed[name] = self._pressed.get(name, 0.0), value
+            if value > 0 and last == 0:
                 param.value = True
                 param.value = False
         else:
@@ -342,6 +353,8 @@ class SynthPanel:
         )
         plate.extent = (left * width, top * height, (right - left) * width, (bottom - top) * height)
         self.faceplate = plate
+        names = ("velocity_sensitivity", "transpose", "tune", "bend_range")
+        self._saved = {name: getattr(self.synth, name) for name in names}  # remove restores
         self.synth.velocity_sensitivity = 0.0  # a Juno-60's keys have no velocity
         self.arp = Arpeggiator(self.synth)
         self.synth._arp = self.arp
@@ -503,7 +516,7 @@ class SynthPanel:
             amount, sign = params.get("filter_env_amount"), params.get("env_polarity")
             if amount is not None and sign is not None:
                 synth.filter_env_amount = float(amount.value) * (-1 if sign.value == "-" else 1)
-                self._bent(self._bend)
+                self._bent(self._bend, "filter_env_amount")
         elif write == "tune":
             synth.tune = float(value)
         elif write == "delay":  # a square taper: the short delays get most of the travel
@@ -522,7 +535,7 @@ class SynthPanel:
         else:
             setattr(synth, control["setting"], value)
             if control["setting"] in ("cutoff", "volume"):
-                self._bent(self._bend)
+                self._bent(self._bend, control["setting"])
 
     def _lfo_start(self, control: dict):
         """An LFO depth's size, the PWM mode or INV, read from the Synth."""
@@ -555,25 +568,37 @@ class SynthPanel:
         synth.pulse_width = 0.5 + depth if mode == "MAN" else 0.5
         synth.filter_env_to_pwm = depth if mode == "ENV" else 0.0
 
-    def _bent(self, value: float) -> None:
+    def _bent(self, value: float, moved: str | None = None) -> None:
         """A pitch bend, -1 to 1 (``Synth.play`` calls it on the main thread).
 
         The bender's VCF fader moves the cutoff, up to ``_BEND_VCF`` octaves for a full
         bend; ENV scales the filter envelope's amount and VOL the level, by up to the
-        bend (a full bend down at the top of VOL is silence). The faders keep showing the
-        unbent values.
+        bend (a full bend down at the top of VOL is silence). It bends the Synth's values
+        from where they were when the bend began, and puts them back when it ends; with
+        every depth at 0 it changes nothing. ``moved``: the Synth setting a fader has just
+        written, unbent, while bent. The faders keep showing the unbent values.
         """
         self._bend = float(value)
         p, synth = self._params, self.synth
-        names = ("bend_vcf", "bend_env", "bend_vol", "cutoff", "volume", "filter_env_amount")
-        if any(n not in p for n in names) or "env_polarity" not in p:  # still building
+        if any(n not in p for n in ("bend_vcf", "bend_env", "bend_vol")):  # still building
             return
+        names = ("cutoff", "filter_env_amount", "volume")
+        unbent = self._unbent
+        if unbent is not None and moved is not None:
+            unbent[moved] = getattr(synth, moved)
         b = self._bend
-        synth.cutoff = float(p["cutoff"].value) * 2.0 ** (_BEND_VCF * p["bend_vcf"].value * b)
-        sign = -1.0 if p["env_polarity"].value == "-" else 1.0
-        amount = sign * float(p["filter_env_amount"].value)
-        synth.filter_env_amount = amount * (1.0 + float(p["bend_env"].value) * b)
-        synth.volume = float(p["volume"].value) * (1.0 + float(p["bend_vol"].value) * b)
+        vcf, env, vol = (float(p[n].value) for n in ("bend_vcf", "bend_env", "bend_vol"))
+        if b == 0.0 or not (vcf or env or vol):  # no bend: the values it bent back
+            if unbent is not None:
+                for name in names:
+                    setattr(synth, name, unbent[name])
+                self._unbent = None
+            return
+        if unbent is None:
+            unbent = self._unbent = {name: getattr(synth, name) for name in names}
+        synth.cutoff = unbent["cutoff"] * 2.0 ** (_BEND_VCF * vcf * b)
+        synth.filter_env_amount = unbent["filter_env_amount"] * (1.0 + env * b)
+        synth.volume = unbent["volume"] * (1.0 + vol * b)
 
     def _arp_start(self, control: dict):
         arp, cid = self.arp, control["id"]

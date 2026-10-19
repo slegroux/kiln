@@ -2,6 +2,7 @@
 
 import itertools
 import math
+import threading
 import time
 import warnings
 import weakref
@@ -115,6 +116,7 @@ from kiln.sound.stream import _ensure_output, _preload_output
 _generations = itertools.count(1)  # P_GEN values: never reused, so stale events are recognised
 _QUEUE_WAIT_S = 1.0  # how long a push waits for the audio thread to drain a full queue
 MAX_AHEAD_S = 10.0  # how far ahead of the stream clock an event may be scheduled
+_STARTED_CAP = 256  # the started notes a Synth remembers for a freq-only release
 
 # Synth's named options, in the kernel's numbering (dsp.osc, dsp.filter, dsp.lfo).
 WAVES = ("sine", "triangle", "saw", "pulse", "tri_saw", "reverse_saw")
@@ -879,6 +881,9 @@ class Synth(Instrument):
         found = presets.settings(preset) if preset is not None else {}
         preset_polyphony = found.pop("polyphony", _shared.DEFAULT_POLYPHONY)
         chorus = found.pop("chorus", None)
+        # {note id: (freq given, freq it sounds at)}, from the threads notes start on
+        self._started: dict[float, tuple[float, float]] = {}
+        self._started_lock = threading.Lock()
         super().__init__(preset_polyphony if polyphony is None else polyphony)
         for name, value in found.items():  # control_change, so a misspelt name raises
             self.control_change(name, value)
@@ -971,17 +976,46 @@ class Synth(Instrument):
         _shared.publish()
 
     def _note_on_at(self, at: float, freq: float, velocity: float) -> float:
+        given = freq = float(freq)
         if self._transpose:
-            freq = float(freq) * 2.0 ** (self._transpose / 12.0)
+            freq = freq * 2.0 ** (self._transpose / 12.0)
         if self._velocity_sensitivity != 1.0:  # at 1, the velocity as given, bit for bit
             velocity = 1.0 + self._velocity_sensitivity * (float(velocity) - 1.0)
-        return super()._note_on_at(at, freq, velocity)
+        note = super()._note_on_at(at, freq, velocity)
+        with self._started_lock:  # a freq-only release finds it whatever the transpose is then
+            started = self._started
+            started.pop(note, None)
+            started[note] = (given, freq)
+            if len(started) > _STARTED_CAP:  # notes nobody released: forget the oldest
+                del started[next(iter(started))]
+        return note
 
     def _note_off_at(self, at: float, freq: float | None, note: float = 0.0) -> None:
         if note:  # that note alone, whatever the transpose was when it started
+            with self._started_lock:
+                self._started.pop(note, None)
             freq = None
-        elif self._transpose and freq is not None:
-            freq = float(freq) * 2.0 ** (self._transpose / 12.0)
+        elif freq is None:
+            with self._started_lock:
+                self._started.clear()
+        else:
+            given = target = float(freq)
+            if self._transpose:
+                freq = target = given * 2.0 ** (self._transpose / 12.0)
+            if math.isfinite(given) and given > 0.0:
+                # Notes at this pitch started under another transpose sound elsewhere:
+                # release them where they sound too (a quarter semitone, as the voices match).
+                others: list[float] = []
+                with self._started_lock:
+                    for started_id, (was, sounds) in list(self._started.items()):
+                        if abs(math.log2(was / given)) <= 1.0 / 48.0:
+                            del self._started[started_id]
+                            if abs(math.log2(sounds / target)) > 1.0 / 48.0 and not any(
+                                abs(math.log2(sounds / o)) <= 1.0 / 48.0 for o in others
+                            ):
+                                others.append(sounds)
+                for sounds in others:
+                    super()._note_off_at(at, sounds)
         super()._note_off_at(at, freq, note)
 
     def play(self, midi_input, channel: int | None = 1, bend_range: float | None = None) -> None:
@@ -1036,9 +1070,8 @@ class Synth(Instrument):
             if arp is not None and arp.on and kind in ("note_on", "note_off"):
                 if kind == "note_on":
                     arp.note_on(message.note, message.value)
-                else:
-                    arp.note_off(message.note)
-                return
+                    return
+                arp.note_off(message.note)  # and a key held from before the arp, below
             if kind == "note_on":
                 key = (message.channel, message.note)
                 old = held.pop(key, None)

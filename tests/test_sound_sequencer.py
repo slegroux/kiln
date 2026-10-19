@@ -1013,3 +1013,20 @@ def test_heard_follows_a_tempo_change():
     assert gaps[0] == pytest.approx(0.125, abs=1e-3) and gaps[-1] == pytest.approx(0.25, abs=1e-3)
     assert [hit.step for _, hit in got] == list(range(len(got)))
     render(0.1)
+
+
+def test_a_tied_note_ends_after_the_transpose_changed():
+    seq = Sequencer(bpm=120)
+    synth = pad()
+    synth.release = 0.01
+    seq.notes(synth, ["A3", "-", "-", "-", None, None, None, None])  # held 3.5 steps
+    seq.start()
+    render(0.1)
+    mine = (voices[:, V_ACTIVE] == 1.0) & (voices[:, V_GEN] == synth._gen)
+    assert (voices[mine, V_GATE] > 0.0).sum() == 1  # A3 sounds
+    synth.transpose = 12.0  # the sequencer releases it by its freq, 220 Hz
+    render(0.6)  # past its release at 3.5 steps, before the next bar
+    seq.stop()
+    mine = (voices[:, V_ACTIVE] == 1.0) & (voices[:, V_GEN] == synth._gen)
+    assert (voices[mine, V_GATE] > 0.0).sum() == 0
+    render(0.1)

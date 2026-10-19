@@ -352,6 +352,48 @@ def test_a_cc_moves_the_faceplate_control(window, fake):
         assert panel["lfo_mode"].value == "KEY"
         cc(14, 127)  # DELAY
         assert panel["lfo_delay"].value == 1.0 and synth.lfo_delay == pytest.approx(5.0)
+        # Each press sends a value one off first: it lands on the same position.
+        cc(42, 126)
+        assert panel["amp_source"].value == "ENV"
+        cc(42, 1)
+        assert panel["amp_source"].value == "GATE"
+        for value in (62, 64):
+            cc(55, 0)
+            cc(55, value)
+            assert panel["pwm_mode"].value == "MAN", value
+        for value, shape in ((31, "TRI"), (32, "TRI"), (63, "SAW"), (94, "REC"), (93, "REC")):
+            cc(15, value)  # the 5-way's middle positions, and one off
+            assert panel["lfo_shape"].value == shape, value
+        cc(15, 126)
+        assert panel["lfo_shape"].value == "RND"
+        cc(15, 1)
+        assert panel["lfo_shape"].value == "SINE"
+
+
+def test_a_momentary_button_acts_once_a_press(window, fake):
+    from kiln.sound import presets
+
+    synth = kiln.Synth()
+    panel = SynthPanel(synth, model="sfc60")
+    names = list(presets.PRESETS)
+    with MidiInput("SFC-60") as sfc:
+        panel.map(sfc)
+
+        def cc(control, value):
+            fake.inject([0xB0, control, value], 0)
+            kiln.testing.drain_calls()
+
+        cc(106, 126)  # NEXT: one off, then the final value, then the release
+        cc(106, 127)
+        assert panel._preset == names[0]
+        cc(106, 0)
+        assert panel._preset == names[0]
+        cc(106, 127)
+        assert panel._preset == names[1]
+        cc(106, 0)
+        cc(105, 126)  # PREV
+        cc(105, 127)
+        assert panel._preset == names[0]
 
 
 # --- item 6: the gaps built outside the kernel
@@ -559,6 +601,91 @@ def test_the_sfc60_plays_every_velocity_at_the_same_level(window):
     np.testing.assert_array_equal(levels[0], levels[1])
     panel.remove()  # off the faceplate: velocity as played again
     assert synth.velocity_sensitivity == 1.0
+    levels = []
+    for velocity in (0.2, 1.0):
+        offline._reset()
+        synth.note_on(220.0, velocity)
+        levels.append(offline.render(0.3))
+        synth.note_off()
+    offline._reset()
+    assert np.abs(levels[0]).max() < 0.5 * np.abs(levels[1]).max()
+
+
+def test_leaving_the_faceplate_puts_back_the_settings_it_changed(window):
+    synth = kiln.Synth()
+    before = {"velocity_sensitivity": 0.5, "transpose": -12.0, "tune": 0.25, "bend_range": 7.0}
+    for name, value in before.items():
+        setattr(synth, name, value)
+    panel = SynthPanel(synth, model="sfc60")
+    panel["octave"].value = "+1"
+    panel["master_tune"].value = -0.5
+    panel["bend_dco"].value = 1.0
+    assert synth.velocity_sensitivity == 0.0 and synth.transpose == 12.0
+    panel.model = "sfc60"  # a model switch (here, a rebuild) puts them back first
+    assert synth.velocity_sensitivity == 0.0
+    assert all(getattr(synth, name) == before[name] for name in list(before)[1:])
+    panel["octave"].value = "+1"
+    panel["bend_dco"].value = 0.0
+    panel.remove()  # and so does remove
+    assert {name: getattr(synth, name) for name in before} == before
+
+
+def _gated(synth) -> int:
+    from kiln.sound import _shared
+
+    rows = _shared.block[_shared.VOICE_OFF : _shared.PARAM_OFF].reshape(-1, _shared.VOICE_W)
+    mine = (rows[:, _shared.V_ACTIVE] != 0.0) & (rows[:, _shared.V_GEN] == synth._gen)
+    return int((rows[mine, _shared.V_GATE] > 0.0).sum())
+
+
+def test_a_key_held_before_the_arp_ends_on_its_release(window, fake):
+    synth, panel = _sine_panel()
+    offline._reset()
+    with MidiInput("SFC-60") as keys:
+        synth.play(keys)
+        fake.inject([0x90, 60, 100], 0)  # held, played directly
+        offline.render(0.05)
+        assert _gated(synth) == 1
+        panel["arp_on"].value = True
+        fake.inject([0x80, 60, 0], 0)  # released while the arp is on
+        panel["arp_on"].value = False
+        offline.render(0.05)
+        assert _gated(synth) == 0
+    offline._reset()
+
+
+def test_turning_the_arp_off_forgets_its_keys(window):
+    synth = kiln.Synth()
+    arp = Arpeggiator(synth, hold=True)
+    offline._reset()
+    arp.on = True
+    arp.note_on(60)
+    arp.note_off(60)  # held on by hold
+    assert arp.order() == [(60, 1.0)]
+    arp.on = False
+    assert arp.order() == [] and arp._down == {}
+    arp.on = True
+    assert arp.order() == []  # nothing nobody holds
+    arp.on = False
+    offline._reset()
+
+
+def test_a_bend_at_depth_0_leaves_the_synths_values(window, fake):
+    synth = kiln.Synth()
+    panel = SynthPanel(synth, model="sfc60")
+    for name in ("bend_vcf", "bend_env", "bend_vol"):
+        panel[name].value = 0.0
+    synth.cutoff = 3000.0  # from code, not the fader
+    with MidiInput("IAC Driver Bus 1") as keys:
+        synth.play(keys)
+        fake.inject([0xE0, 127, 127], 0)  # bent all the way up, at depth 0
+        kiln.testing.drain_calls()
+        assert synth.cutoff == 3000.0
+        panel["bend_vcf"].value = 0.25  # an octave up from where the bend began
+        assert synth.cutoff == pytest.approx(6000.0)
+        fake.inject([0xE0, 0, 64], 0)  # back to the middle: the value it bent
+        kiln.testing.drain_calls()
+        assert synth.cutoff == pytest.approx(3000.0)
 
 
 # --- item 7: the Juno LFO's MODE and DELAY ----------------------------------------------
