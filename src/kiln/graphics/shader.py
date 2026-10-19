@@ -1442,7 +1442,9 @@ class Shader:
                 packed = pack(*numbers)
             except (struct.error, OverflowError, TypeError):
                 return False  # a float for an int, out of range, not a number: _pack says
-            raw = value
+            # Kept to compare only when it is plain numbers: a numpy scalar in a tuple can
+            # change in place, and the same tuple would then compare equal.
+            raw = value if all(type(x) in _NUMBERS for x in numbers) else None
         current = values.get(name)
         if current == packed:
             packed = current

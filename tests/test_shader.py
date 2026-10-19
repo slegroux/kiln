@@ -2501,3 +2501,17 @@ def test_bad_values_still_raise_after_good_ones_were_set():
 
     _, app = render(lambda app: None, setup)
     assert app.ok
+
+
+@pytest.mark.gpu
+def test_a_tuple_with_a_numpy_scalar_changed_in_place_is_sent_again():
+    def setup(app):
+        s = kiln.Shader(PROBE)
+        a = np.array(2.0)
+        s["v2"] = (1.0, a)
+        a[...] = 3.0
+        s["v2"] = (1.0, a)  # the same tuple, its scalar changed: not skipped as unchanged
+        app.got = s["v2"]
+
+    _, app = render(lambda app: None, setup)
+    assert app.got == pytest.approx((1.0, 3.0))

@@ -429,7 +429,11 @@ class Field(_Grid):
         amounts = self._asked(amount, len(pos), "deposit")
         from kiln.agents import _splat  # numba loads here, not when kiln.agents does
 
-        cap = np.empty(0) if self._cap is None else np.reshape(self._cap, -1).astype(np.float64)
+        cap = (
+            np.empty(0)
+            if self._cap is None
+            else np.asarray(self._cap, dtype=np.float64).reshape(-1)
+        )
         _splat.splat(self._flat(), index, weight, amounts, cap)
 
     def sample(self, pos: ArrayLike) -> np.ndarray:
@@ -515,6 +519,11 @@ class Field(_Grid):
     def step(self, dt: float, *, flow: FlowField | None = None) -> None:
         """Advances the field by ``dt`` seconds: advection, diffusion, decay, regrowth.
 
+        A large field (6,400 cells times channels or more) is advected on all cores.
+        Kiln's own parallel kernels take turns, so a step may run on a worker thread
+        beside an ``Agent`` step; your own ``numba.njit(parallel=True)`` code on another
+        thread can still abort the process on macOS.
+
         Args:
             dt: The step length in seconds, 0 or more.
             flow: A ``FlowField`` that carries the field: smoke in the wind, paint in the
@@ -583,7 +592,9 @@ class Field(_Grid):
             float(dt),
             keep,
         )
-        if nx * ny >= 2500:  # large: all cores, one launch at a time in the process
+        if (
+            nx * ny * self._channels >= 6400
+        ):  # large: all cores (a parallel launch costs ~250 us), one at a time
             from kiln.agents._cores import _ALL_CORES
 
             with _ALL_CORES:
