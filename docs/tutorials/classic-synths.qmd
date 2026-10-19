@@ -388,8 +388,9 @@ class Panel(kiln.App):
 show(Panel(), size=(1100, 520), with_gui=True)
 ```
 
-`model` picks the layout, and there are five: `"all"` (every control), and the four
-classics, `"moog"`, `"juno"`, `"prophet"` and `"obx"`, each laid out after its front panel.
+`model` picks the layout, and there are six: `"all"` (every control), the four
+classics, `"moog"`, `"juno"`, `"prophet"` and `"obx"`, each laid out after its front panel,
+and `"sfc60"`, the replica of a controller, described below.
 Switch while it runs and the panels rebuild around the same sound:
 
 ```python
@@ -424,6 +425,66 @@ knobs would stay where they were, showing a setting that is no longer heard. `pa
 moves the knob and the sound together. Keys play the same way as anywhere:
 `synth.play(kiln.MidiInput("Keyboard"))`. Example 37 puts it together, with the number
 keys switching the model.
+
+### The SFC-60 faceplate
+
+The fifth model is a replica rather than a layout. `model="sfc60"` draws the SoundForce
+SFC-60, a controller shaped like a Juno-60, as its front plate: 53 faders, buttons and lamps
+in the hardware's places. `scale` multiplies the size of the whole plate, so it fits any
+window:
+
+```python
+panel = kiln.SynthPanel(synth, model="sfc60", scale=0.9)
+```
+
+![`model="sfc60"`](media/synth-panel-sfc60.png)
+
+What follows the hardware: a fader moves relative to the pointer (Shift for fine, double-click
+to reset, the wheel to nudge), a button toggles, cycles or holds as on the SFC-60, and
+`panel.map(kiln.MidiInput("SFC-60"))` uses the controller's own CC map, so each real fader
+moves its twin on screen. Keys play without velocity, as on the Juno-60, and pressing both
+chorus buttons gives I+II.
+
+The Juno-specific parts all work: the DCO LFO, PWM and its mode, SUB, NOISE, the HPF in four
+steps, the VCF with its env polarity and the LFO's INV, the VCA's ENV or GATE, the LFO's mode
+and delay, portamento, OCT, TUNE, the bender depths and the arpeggiator. They run on `Synth`
+settings you can also set yourself (below). Still greyed out, with the tip "not in Kiln yet":
+the LFO's SYNC and MAN, POLY, the arpeggiator's SYNC, KEEP, EXT 16, MIDI CLK and HOST, and
+USER and SHIFT, which have nothing to switch.
+
+The faceplate needs no hardware to run. Example 38 shows it at the largest size the display
+allows.
+
+#### Settings for a Juno
+
+Six `Synth` settings came with it. They are ordinary attributes, so they work with or
+without a panel:
+
+```python
+synth.transpose = 12            # semitones: every note, held or new, plays an octave up
+synth.tune = -0.3               # -1 to +1 semitone: fine tuning, held notes move with it
+synth.bend_range = 7            # the pitch wheel's reach, 0 to 48 semitones; the default is 2
+synth.velocity_sensitivity = 0  # 0 to 1: at 0 every key plays at full velocity, 1 is as played
+synth.lfo_mode = "free"         # "key": each note restarts the LFO; "free": one LFO under all notes
+synth.lfo_delay = 0.8           # seconds, up to 5: the LFO fades in after each note-on
+```
+
+`transpose` and `tune` differ in kind. `transpose` shifts which note is played, so a
+`note_off` finds the note it began with even if `transpose` changed in between; `tune` bends
+the pitch, and notes already sounding move with it. `bend_range` is how far `Synth.play`
+turns the pitch wheel's full travel. Every default keeps the old behaviour, so existing
+sounds render the same. The sfc60 faceplate sets `velocity_sensitivity` to 0 while it is on
+screen and puts it back when it goes.
+
+#### The arpeggiator
+
+The faceplate's arpeggiator (ON/OFF, MODE, RANGE, TEMPO and HOLD) is
+`kiln.sound.arpeggiator.Arpeggiator`, and it stays out of the public API for now. Its only
+use so far is behind the panel's buttons, its settings are the Juno's (three modes, three
+octave ranges), and a name in `kiln.__all__` is a promise. It is a small class,
+`Arpeggiator(synth, bpm=120, mode="up", octaves=2)` with `on`, `note_on` and `note_off`, and
+it can be exported unchanged once a sketch needs it without a panel. Until then, use the
+panel's buttons; `panel["arp_hold"].value = True` is HOLD, which has no button on the plate.
 
 ## The voice budget
 

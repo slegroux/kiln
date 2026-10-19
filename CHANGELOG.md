@@ -12,6 +12,17 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 
 ### Added
 
+- SFC-60 faceplate: `kiln.SynthPanel(synth, model="sfc60", scale=...)` draws the SoundForce
+  SFC-60 as its front plate, 53 faders, buttons and lamps, bound to a Juno-style `Synth`;
+  `panel.faceplate` is the plate. `panel.map(kiln.MidiInput("SFC-60"))` uses its own CC map.
+  The LFO SYNC and MAN, POLY and some arpeggiator buttons are greyed out. The Classic synths
+  tutorial has a section, and example 38 shows it at the screen's size.
+- Synth: `transpose` (semitones), `tune` (+-1 semitone), `bend_range` (0 to 48 semitones, the
+  default stays 2), `velocity_sensitivity` (0 to 1, default 1), `lfo_mode` (`"key"` or
+  `"free"`: one LFO under all notes) and `lfo_delay` (0 to 5 s fade-in). Every default keeps
+  the old sound bit-identical. `Synth.play`'s `bend_range` now defaults to the Synth's own.
+  The chorus has an I+II setting. A sound-side `Arpeggiator` (`kiln.sound.arpeggiator`) drives
+  the plate's buttons; it is not in the public API yet.
 - Synth panel: `kiln.SynthPanel(synth, model="juno")` puts a whole `Synth` on screen as knobs,
   choices and toggles, each bound to the sound, with a preset button per `kiln.sound.PRESETS`
   entry, a keyboard, and a scope and spectrum. `model` picks the layout: `"all"`, `"moog"`,

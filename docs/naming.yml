@@ -451,6 +451,7 @@
 "SynthPanel": "SynthPanel"
 "SynthPanel.model": "SynthPanel.model"
 "SynthPanel.map": "SynthPanel.map"
+"SynthPanel.faceplate": "SynthPanel.faceplate"
 
 # --- math/random
 "clamp": "clamp"
@@ -661,6 +662,12 @@
 "Synth.lfo_to_cutoff": "Synth.lfo_to_cutoff"
 "Synth.lfo_to_pwm": "Synth.lfo_to_pwm"
 "Synth.glide": "Synth.glide"
+"Synth.transpose": "Synth.transpose"
+"Synth.tune": "Synth.tune"
+"Synth.bend_range": "Synth.bend_range"
+"Synth.velocity_sensitivity": "Synth.velocity_sensitivity"
+"Synth.lfo_mode": "Synth.lfo_mode"
+"Synth.lfo_delay": "Synth.lfo_delay"
 "Master.gain": "Master.gain"
 "Sequencer.ramp(at_bar=)": "Sequencer.ramp(at_bar=)"
 "Instrument.volume": "Instrument.volume"
