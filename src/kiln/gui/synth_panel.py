@@ -1,17 +1,24 @@
 """kiln.SynthPanel: a whole ``kiln.Synth`` on screen, built from a layout in ``synth_layouts``."""
 
+import math
 from typing import Any
 
 from kiln.gui import faceplate, faceplate_layouts, synth_layouts
 from kiln.gui.panel import Gui
 from kiln.gui.parameter import Parameter, choice_kind
 from kiln.sound import _shared, effects, instrument, note_to_freq, presets
+from kiln.sound.arpeggiator import Arpeggiator
 from kiln.sound.instrument import Synth
 
 _GAP = 12  # points between two columns
 _GAP_TIP = "not in Kiln yet"
 _BARS = {"red": faceplate.RED, "blue": faceplate.BLUE, "grey": (205, 212, 222)}
 _INKS = {"white": faceplate.INK, "dark": (52, 55, 62)}
+_OCTAVES = {"+1": 12.0, "0": 0.0, "-1": -12.0}  # the OCT button's transpose, semitones
+_ARP_MODES = {"UP": "up", "U&D": "up_down", "DOWN": "down"}
+_BEND_DCO = 12.0  # semitones of bend at the top of the bender's DCO fader
+_BEND_VCF = 4.0  # octaves of cutoff a full bend moves at the top of its VCF fader
+_ARP_BPM = (30.0, 3.0)  # the arpeggiator's TEMPO fader: 30 bpm times 2 ** (3 * value)
 
 
 class SynthPanel:
@@ -69,6 +76,9 @@ class SynthPanel:
         self._learning: list | None = None  # map's learn: [input, control name, CC]
         self._quiet = False  # the knobs are moving from a CC or a preset: not a touch
         self._chorus: Any = None  # the chorus the last preset put in the Synth's effects
+        self._bend = 0.0  # the latest pitch bend, -1 to 1, for the bender's VCF/ENV/VOL
+        self._keys: dict[int, float] = {}  # the panel keyboard's held notes: {note: id}
+        self.arp: Arpeggiator | None = None  # a faceplate's arpeggiator, if it has one
         self.model = model
         if midi is not None:
             self.map(midi)
@@ -201,6 +211,11 @@ class SynthPanel:
             self.faceplate = None
         self._params = {}
         self._layout_controls = {}
+        if self.arp is not None:
+            self.arp.on = False
+            if self.synth._arp is self.arp:
+                self.synth._arp = None
+            self.arp = None
 
     # -- MIDI ---------------------------------------------------------------------------
 
@@ -319,6 +334,8 @@ class SynthPanel:
         )
         plate.extent = (left * width, top * height, (right - left) * width, (bottom - top) * height)
         self.faceplate = plate
+        self.arp = Arpeggiator(self.synth)
+        self.synth._arp = self.arp
 
         def at(point):
             return point[0] * width, point[1] * height
@@ -412,6 +429,22 @@ class SynthPanel:
             return self._chorus_label() == control["label"]
         if write == "glide":
             return synth.glide if kind == "fader" else ("I" if synth.glide > 0 else "OFF")
+        if write == "lfo":
+            return self._lfo_start(control)
+        if write == "polarity":
+            if kind == "fader":
+                return abs(synth.filter_env_amount)
+            return "-" if synth.filter_env_amount < 0 else "+"
+        if write == "tune":
+            return synth.tune
+        if write == "octave":
+            return min(_OCTAVES, key=lambda label: abs(_OCTAVES[label] - synth.transpose))
+        if write == "bend":
+            if control["id"] == "bend_dco":
+                return min(synth.bend_range / _BEND_DCO, 1.0)
+            return 0.0
+        if write == "arp":
+            return self._arp_start(control)
         if "values" in control:  # a cycle showing labels for Synth values
             value = getattr(synth, setting)
             values = control["values"]
@@ -454,10 +487,111 @@ class SynthPanel:
                 i = names.index(current) if current in names else -1
                 self._preset = names[(i + control["step"]) % len(names)]
                 self._load_plate_preset(self._preset)
+        elif write == "lfo":
+            self._write_lfo()
+        elif write == "polarity":
+            amount, sign = params.get("filter_env_amount"), params.get("env_polarity")
+            if amount is not None and sign is not None:
+                synth.filter_env_amount = float(amount.value) * (-1 if sign.value == "-" else 1)
+                self._bent(self._bend)
+        elif write == "tune":
+            synth.tune = float(value)
+        elif write == "octave":
+            synth.transpose = _OCTAVES[value]
+        elif write == "bend":
+            if control["id"] == "bend_dco":
+                synth.bend_range = float(value) * _BEND_DCO
+            else:
+                self._bent(self._bend)
+        elif write == "arp":
+            self._write_arp(control, value)
         elif "values" in control:
             setattr(synth, control["setting"], control["values"][control["leds"].index(value)])
         else:
             setattr(synth, control["setting"], value)
+            if control["setting"] in ("cutoff", "volume"):
+                self._bent(self._bend)
+
+    def _lfo_start(self, control: dict):
+        """An LFO depth's size, the PWM mode or INV, read from the Synth."""
+        synth, cid = self.synth, control["id"]
+        if cid == "pwm_mode":
+            if synth.filter_env_to_pwm > 0:
+                return "ENV"
+            return "MAN" if synth.pulse_width > 0.5 and not synth.lfo_to_pwm else "LFO"
+        if cid == "lfo_invert":
+            return synth.lfo_to_pitch < 0 or synth.lfo_to_cutoff < 0
+        if cid == "lfo_to_pwm":
+            return max(abs(synth.lfo_to_pwm), synth.filter_env_to_pwm, synth.pulse_width - 0.5)
+        return abs(getattr(synth, control["setting"]))
+
+    def _write_lfo(self) -> None:
+        """The LFO depths, inverted by INV; the PWM fader goes where the PWM mode says.
+
+        LFO: the LFO's depth on the pulse width. MAN: a fixed pulse width, 0.5 up to 0.95.
+        ENV: the filter envelope's depth on it.
+        """
+        p, synth = self._params, self.synth
+        names = ("lfo_to_pitch", "lfo_to_cutoff", "lfo_to_pwm", "pwm_mode", "lfo_invert")
+        if any(n not in p for n in names):  # still building
+            return
+        sign = -1.0 if p["lfo_invert"].value else 1.0
+        synth.lfo_to_pitch = sign * float(p["lfo_to_pitch"].value)
+        synth.lfo_to_cutoff = sign * float(p["lfo_to_cutoff"].value)
+        depth, mode = float(p["lfo_to_pwm"].value), p["pwm_mode"].value
+        synth.lfo_to_pwm = sign * depth if mode == "LFO" else 0.0
+        synth.pulse_width = 0.5 + depth if mode == "MAN" else 0.5
+        synth.filter_env_to_pwm = depth if mode == "ENV" else 0.0
+
+    def _bent(self, value: float) -> None:
+        """A pitch bend, -1 to 1 (``Synth.play`` calls it on the main thread).
+
+        The bender's VCF fader moves the cutoff, up to ``_BEND_VCF`` octaves for a full
+        bend; ENV scales the filter envelope's amount and VOL the level, by up to the
+        bend (a full bend down at the top of VOL is silence). The faders keep showing the
+        unbent values.
+        """
+        self._bend = float(value)
+        p, synth = self._params, self.synth
+        names = ("bend_vcf", "bend_env", "bend_vol", "cutoff", "volume", "filter_env_amount")
+        if any(n not in p for n in names) or "env_polarity" not in p:  # still building
+            return
+        b = self._bend
+        synth.cutoff = float(p["cutoff"].value) * 2.0 ** (_BEND_VCF * p["bend_vcf"].value * b)
+        sign = -1.0 if p["env_polarity"].value == "-" else 1.0
+        amount = sign * float(p["filter_env_amount"].value)
+        synth.filter_env_amount = amount * (1.0 + float(p["bend_env"].value) * b)
+        synth.volume = float(p["volume"].value) * (1.0 + float(p["bend_vol"].value) * b)
+
+    def _arp_start(self, control: dict):
+        arp, cid = self.arp, control["id"]
+        assert arp is not None  # made before the controls
+        if cid == "arp_on":
+            return arp.on
+        if cid == "arp_hold":
+            return arp.hold
+        if cid == "arp_mode":
+            return next(k for k, v in _ARP_MODES.items() if v == arp.mode)
+        if cid == "arp_range":
+            return str(arp.octaves)
+        low, octaves = _ARP_BPM  # arp_tempo
+        return min(max(math.log2(arp.bpm / low) / octaves, 0.0), 1.0)
+
+    def _write_arp(self, control: dict, value) -> None:
+        arp, cid = self.arp, control["id"]
+        if arp is None:
+            return
+        if cid == "arp_on":
+            arp.on = bool(value)
+        elif cid == "arp_hold":
+            arp.hold = bool(value)
+        elif cid == "arp_mode":
+            arp.mode = _ARP_MODES[value]
+        elif cid == "arp_range":
+            arp.octaves = int(value)
+        else:
+            low, octaves = _ARP_BPM
+            arp.bpm = low * 2.0 ** (octaves * float(value))
 
     def _load_plate_preset(self, name: str) -> None:
         """Loads preset ``name`` into the Synth, then moves the faceplate to match it."""
@@ -623,10 +757,20 @@ class SynthPanel:
             setattr(self.synth, name, value)  # the model stays itself
 
     def _note_on(self, note: int, velocity: float) -> None:
-        self.synth.note_on(note_to_freq(note), velocity)
+        if self.arp is not None and self.arp.on:
+            self.arp.note_on(note, velocity)
+            return
+        old = self._keys.pop(note, None)
+        if old is not None:
+            self.synth._note_off_at(0.0, note_to_freq(note), old)
+        self._keys[note] = self.synth._note_on_at(0.0, note_to_freq(note), velocity)
 
     def _note_off(self, note: int) -> None:
-        self.synth.note_off(note_to_freq(note))
+        if self.arp is not None and self.arp.on:
+            self.arp.note_off(note)
+        old = self._keys.pop(note, None)
+        if old is not None:  # the note it started, whatever the transpose is now
+            self.synth._note_off_at(0.0, note_to_freq(note), old)
 
 
 def _default(synth: Synth, name: str) -> Any:

@@ -124,6 +124,7 @@ SFC60 = {
             "DCO LFO amount",
             "lfo_to_pitch",
             (0.0, 12.0),
+            write="lfo",
         ),
         _fader(
             "lfo_to_pwm",
@@ -136,6 +137,7 @@ SFC60 = {
             "DCO PWM",
             "lfo_to_pwm",
             (0.0, 0.45),
+            write="lfo",
         ),
         _button(
             "pwm_mode",
@@ -146,9 +148,10 @@ SFC60 = {
             55,
             "PWM source LFO/MAN/ENV",
             "DCO PWM mode MAN/LFO",
-            "gap: PWM mode (MAN, ENV)",
+            "lfo_to_pwm",
             ("LFO", "MAN", "ENV"),
             (558, 521, 27),
+            write="lfo",
         ),
         _button(
             "dco_pulse",
@@ -242,9 +245,10 @@ SFC60 = {
             43,
             "VCF envelope polarity +/-",
             "VCF env polarity (TAL filterenvelopemode)",
-            "gap: VCF env polarity",
+            "filter_env_amount",
             ("+", "-"),
             (1345, 548, 27),
+            write="polarity",
         ),
         _fader(
             "filter_env_amount",
@@ -257,6 +261,7 @@ SFC60 = {
             "VCF ENV amount",
             "filter_env_amount",
             (0.0, 8.0),
+            write="polarity",
         ),
         _fader(
             "lfo_to_cutoff",
@@ -269,6 +274,7 @@ SFC60 = {
             "VCF LFO amount",
             "lfo_to_cutoff",
             (0.0, 8.0),
+            write="lfo",
         ),
         _fader(
             "keytrack",
@@ -302,9 +308,10 @@ SFC60 = {
             8,
             "Master tune",
             "Master (fine) tune",
-            "gap: master tune",
+            "tune",
             (-1.0, 1.0),
             marks=TUNE_MARKS,
+            write="tune",
         ),
         _button(
             "octave",
@@ -315,9 +322,10 @@ SFC60 = {
             54,
             "Octave transpose +1/0/-1",
             "DCO RANGE / octave transpose (TAL octavetranspose)",
-            "gap: OCT transpose",
+            "transpose",
             ("+1", "0", "-1"),
             (575, 826, 27),
+            write="octave",
         ),
         _button(
             "amp_source",
@@ -430,9 +438,10 @@ SFC60 = {
             None,
             "LFO invert",
             "LFO invert (not in the preset files)",
-            "gap: LFO invert",
+            "lfo_to_pitch",
             ("",),
             (1436, 803, 0),
+            write="lfo",
         ),
         _button(
             "lfo_manual",
@@ -525,7 +534,8 @@ SFC60 = {
             59,
             "Bender to DCO pitch",
             "BENDER DCO (TAL controlbenderdco)",
-            "gap: bender depths",
+            "bender",
+            write="bend",
         ),
         _fader(
             "bend_vcf",
@@ -536,7 +546,8 @@ SFC60 = {
             2,
             "Bender to VCF",
             "BENDER VCF (TAL controlbenderfilter)",
-            "gap: bender depths",
+            "bender",
+            write="bend",
         ),
         _fader(
             "bend_env",
@@ -547,7 +558,8 @@ SFC60 = {
             3,
             "Velocity to envelope",
             "TAL controlvelocityenvelope; Arturia LFO MOD DCO",
-            "gap: bender depths",
+            "bender",
+            write="bend",
         ),
         _fader(
             "bend_vol",
@@ -558,7 +570,8 @@ SFC60 = {
             4,
             "Velocity to volume",
             "TAL controlvelocityvolume; Arturia LFO MOD VCF",
-            "gap: bender depths",
+            "bender",
+            write="bend",
         ),
         _fader(
             "user",
@@ -581,8 +594,9 @@ SFC60 = {
                 cc=None,
                 juno=f"Arpeggiator {name} status",
                 orig="controller status LED",
-                setting="gap: arpeggiator",
+                setting="arpeggiator" if name == "HOLD" else "gap: arpeggiator",
                 leds=(),
+                **({"write": "arp"} if name == "HOLD" else {}),
             )
             for name, y in (
                 ("KEEP", 1096),
@@ -601,9 +615,10 @@ SFC60 = {
             30,
             "Arpeggiator on",
             "Arp on/mode (TAL arpenabled)",
-            "gap: arpeggiator",
+            "arpeggiator",
             ("",),
             (1110, 1107, 0),
+            write="arp",
         ),
         _button(
             "arp_sync",
@@ -627,9 +642,10 @@ SFC60 = {
             51,
             "Arpeggiator UP/U&D/DOWN",
             "Arp pattern/mode",
-            "gap: arpeggiator",
+            "arpeggiator",
             ("UP", "U&D", "DOWN"),
             (1166, 1129, 27),
+            write="arp",
         ),
         _button(
             "arp_range",
@@ -640,9 +656,10 @@ SFC60 = {
             50,
             "Arpeggiator range 3/2/1",
             "Arp range / octave repeat",
-            "gap: arpeggiator",
+            "arpeggiator",
             ("3", "2", "1"),
             (1296, 1129, 27),
+            write="arp",
         ),
         _fader(
             "arp_tempo",
@@ -653,7 +670,8 @@ SFC60 = {
             60,
             "Arpeggiator tempo",
             "Arp rate",
-            "gap: arpeggiator",
+            "arpeggiator",
+            write="arp",
         ),
         _button(
             "shift",

@@ -6,6 +6,7 @@ the same capture rules as on screen; nothing is drawn.
 
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 import kiln
@@ -19,6 +20,8 @@ from kiln.gui.layer import GuiLayer
 from kiln.gui.parameter import Parameter, choice_kind
 from kiln.gui.synth_panel import SynthPanel
 from kiln.midi import MidiInput
+from kiln.sound import offline
+from kiln.sound.arpeggiator import Arpeggiator
 
 LEFT = MouseButton.LEFT
 SCALE = 2.0
@@ -299,7 +302,8 @@ def test_gap_controls_are_greyed_out_with_a_tip(window):
         gap = c["setting"].startswith("gap") or c["setting"] == "none"
         assert widget.disabled is gap, c["id"]
         assert (widget.tip or "").endswith("not in Kiln yet") is gap, c["id"]
-    assert controls["lfo_delay"].disabled and controls["arp_tempo"].disabled
+    assert controls["lfo_delay"].disabled and controls["arp_sync"].disabled
+    assert not controls["arp_tempo"].disabled and not controls["octave"].disabled
 
 
 def test_a_cc_moves_the_faceplate_control(window, fake):
@@ -330,3 +334,174 @@ def test_a_cc_moves_the_faceplate_control(window, fake):
         assert panel["lfo_mode"].value == "FREE"
         cc(14, 127)  # DELAY: a gap, but its fader still follows the hardware
         assert panel["lfo_delay"].value == 1.0
+
+
+# --- item 6: the gaps built outside the kernel
+
+
+def _sine_panel():
+    synth = kiln.Synth(polyphony=4)
+    panel = SynthPanel(synth, model="sfc60")
+    panel["dco_pulse"].value = False
+    panel["dco_saw"].value = True
+    synth.osc1_wave = "sine"
+    synth.drift = 0.0
+    synth.drive = 0.0
+    panel["cutoff"].value = 12000.0
+    return synth, panel
+
+
+def _pitch(seconds=1.0):
+    """The rendered note's pitch, Hz, from its upward zero crossings."""
+    mono = offline.render(seconds)[:, 0].astype(np.float64)
+    return np.count_nonzero((mono[:-1] < 0) & (mono[1:] >= 0)) / seconds
+
+
+def test_the_pwm_mode_routes_the_pwm_fader(window):
+    synth = kiln.Synth()
+    panel = SynthPanel(synth, model="sfc60")
+    panel["lfo_to_pwm"].value = 0.3
+    assert panel["pwm_mode"].value == "LFO"
+    assert synth.lfo_to_pwm == pytest.approx(0.3) and synth.pulse_width == 0.5
+    panel["pwm_mode"].value = "MAN"
+    assert synth.lfo_to_pwm == 0.0 and synth.pulse_width == pytest.approx(0.8)
+    panel["pwm_mode"].value = "ENV"
+    assert synth.filter_env_to_pwm == pytest.approx(0.3)
+    assert synth.lfo_to_pwm == 0.0 and synth.pulse_width == 0.5
+
+
+def test_the_env_polarity_flips_the_envelopes_sign(window):
+    synth = kiln.Synth()
+    panel = SynthPanel(synth, model="sfc60")
+    panel["filter_env_amount"].value = 4.0
+    assert synth.filter_env_amount == 4.0
+    panel["env_polarity"].value = "-"
+    assert synth.filter_env_amount == -4.0
+    panel["filter_env_amount"].value = 2.0
+    assert synth.filter_env_amount == -2.0 and panel["filter_env_amount"].value == 2.0
+
+
+def test_lfo_inv_inverts_the_lfo_depths(window):
+    synth = kiln.Synth()
+    panel = SynthPanel(synth, model="sfc60")
+    panel["lfo_to_pitch"].value = 3.0
+    panel["lfo_to_cutoff"].value = 2.0
+    panel["lfo_invert"].value = True
+    assert synth.lfo_to_pitch == -3.0 and synth.lfo_to_cutoff == -2.0
+    panel["lfo_invert"].value = False
+    assert synth.lfo_to_pitch == 3.0 and synth.lfo_to_cutoff == 2.0
+
+
+def test_oct_plus_one_doubles_the_frequency(window):
+    synth, panel = _sine_panel()
+    offline._reset()
+    synth.note_on(220.0)
+    offline.render(0.1)
+    assert _pitch() == pytest.approx(220.0, abs=2.0)
+    synth.note_off()
+    offline.render(0.5)
+    panel["octave"].value = "+1"
+    assert synth.transpose == 12.0
+    synth.note_on(220.0)
+    offline.render(0.1)
+    assert _pitch() == pytest.approx(440.0, abs=2.0)
+    synth.note_off(220.0)  # releases the transposed note
+    offline.render(0.5)
+    assert np.abs(offline.render(0.1)).max() < 1e-3
+    offline._reset()
+
+
+def test_master_tune_shifts_the_pitch_by_its_cents(window):
+    synth, panel = _sine_panel()
+    offline._reset()
+    synth.note_on(440.0)
+    offline.render(0.1)
+    panel["master_tune"].value = 0.5  # 50 cents up, held note too
+    offline.render(0.05)
+    assert _pitch() == pytest.approx(440.0 * 2.0 ** (50 / 1200), abs=2.0)
+    panel["master_tune"].value = -1.0
+    offline.render(0.05)
+    assert _pitch() == pytest.approx(440.0 * 2.0 ** (-100 / 1200), abs=2.0)
+    synth.note_off()
+    offline._reset()
+
+
+def test_the_bender_vcf_depth_moves_the_cutoff_on_a_bend(window, fake):
+    synth = kiln.Synth()
+    panel = SynthPanel(synth, model="sfc60")
+    panel["cutoff"].value = 1000.0
+    panel["bend_vcf"].value = 0.25  # a full bend: 1 octave
+    panel["bend_dco"].value = 0.5
+    assert synth.bend_range == 6.0
+    with MidiInput("IAC Driver Bus 1") as keys:
+        synth.play(keys)  # keeps the DCO fader's range
+        assert synth.bend_range == 6.0
+        synth.play(keys, bend_range=2.0)  # play's own range, until the fader moves
+        assert synth.bend_range == 2.0
+        panel["bend_dco"].value = 0.75
+        assert synth.bend_range == 9.0
+        fake.inject([0xE0, 127, 127], 0)  # bent all the way up
+        kiln.testing.drain_calls()
+        assert synth.cutoff == pytest.approx(2000.0)
+        assert panel["cutoff"].value == 1000.0  # the fader shows the unbent cutoff
+        fake.inject([0xE0, 0, 64], 0)  # back to the middle
+        kiln.testing.drain_calls()
+        assert synth.cutoff == pytest.approx(1000.0)
+
+
+def _arp_calls(monkeypatch, synth):
+    calls = []
+    note_on = synth._note_on_at
+
+    def spy(at, freq, velocity):
+        calls.append((at, freq))
+        return note_on(at, freq, velocity)
+
+    monkeypatch.setattr(synth, "_note_on_at", spy)
+    return calls
+
+
+def test_the_arpeggiator_plays_up_at_its_tempo(window, monkeypatch):
+    synth, panel = _sine_panel()
+    arp = panel.arp
+    assert arp is not None and synth._arp is arp
+    panel["arp_range"].value = "1"
+    panel["arp_mode"].value = "UP"
+    panel["arp_tempo"].value = 2 / 3  # 30 * 2 ** 2: 120 bpm, a sixteenth every 0.125 s
+    assert arp.bpm == pytest.approx(120.0) and arp.octaves == 1 and arp.mode == "up"
+    calls = _arp_calls(monkeypatch, synth)
+    offline._reset()
+    panel["arp_on"].value = True
+    for note in (67, 60, 64):  # the keys go to the arpeggiator while it is on
+        panel._note_on(note, 1.0)
+    audio = offline.render(1.0)
+    panel["arp_on"].value = False
+    offline._reset()
+    sr = audio.shape[0]  # one second
+    step = sr * 60.0 / (120.0 * 4)
+    starts = [at for at, _ in calls]
+    assert np.diff(starts) == pytest.approx(step, abs=1.0)
+    notes = [round(69 + 12 * np.log2(f / 440.0)) for _, f in calls]
+    assert notes[:6] == [60, 64, 67, 60, 64, 67]
+    for at, freq in calls[:6]:  # each step sounds its note, measured in the audio
+        segment = audio[int(at) : int(at + step / 2), 0].astype(np.float64)
+        spectrum = np.abs(np.fft.rfft(segment * np.hanning(len(segment)), 1 << 16))
+        peak = np.argmax(spectrum) * sr / (1 << 16)
+        assert peak == pytest.approx(freq, rel=0.03)
+
+
+def test_arpeggiator_hold_keeps_playing_after_release(window, monkeypatch):
+    synth = kiln.Synth()
+    arp = Arpeggiator(synth, bpm=240.0, mode="up", octaves=2, hold=True)
+    calls = _arp_calls(monkeypatch, synth)
+    offline._reset()
+    arp.on = True
+    arp.note_on(60)
+    arp.note_off(60)  # released: held on
+    offline.render(1.0)
+    arp.on = False
+    offline._reset()
+    notes = [round(69 + 12 * np.log2(f / 440.0)) for _, f in calls]
+    assert len(notes) >= 15 and notes[:4] == [60, 72, 60, 72]
+    arp.hold = False  # nothing is pressed: it drops the held key
+    assert arp.order() == []
