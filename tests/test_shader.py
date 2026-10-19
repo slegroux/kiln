@@ -2417,3 +2417,101 @@ def test_a_failed_old_style_shader_says_kiln_compiles_as_330_core():
     assert "`in`/`out`" in errors["old"] and "attribute" in errors["old"]
     assert "compiles as #version 330 core" not in errors["new"]
     assert "compiles as #version 330 core" not in errors["none"]
+
+
+ARRAYS = "uniform float arr[8]; uniform vec3 v3; uniform int n; uniform float f;"
+ARRAYS += " vec4 shade(Material m) { return vec4(f + v3.x + float(n) + arr[1], 0.0, 0.0, 1.0); }"
+
+
+@pytest.mark.gpu
+def test_numpy_uniform_values_equal_the_same_numbers_as_a_tuple():
+    def setup(app):
+        s = kiln.Shader(ARRAYS)
+        numbers = (0.25, 0.5, 0.75, 1.5)
+        for name, values in (("arr", numbers), ("v3", numbers[:3])):
+            s[name] = values
+            from_tuple = s._state.values[name]
+            s[name] = tuple(v + 1 for v in values)  # something else in between
+            s[name] = np.array(values, np.float32)
+            assert s._state.values[name] == from_tuple, name
+            s[name] = np.array(values, np.float64)  # another dtype takes the general path
+            assert s._state.values[name] == from_tuple, name
+            assert s[name] == values
+        app.ok = True
+
+    _, app = render(lambda app: None, setup)
+    assert app.ok
+
+
+@pytest.mark.gpu
+def test_an_unchanged_value_is_not_stored_again_and_a_changed_one_is(monkeypatch):
+    changes = []
+    write = kiln.Shader._writable_state
+
+    def counting(self):
+        changes.append(1)
+        return write(self)
+
+    monkeypatch.setattr(kiln.Shader, "_writable_state", counting)
+
+    def setup(app):
+        s = kiln.Shader(ARRAYS)
+        s["v3"] = (0.1, 0.2, 0.3)
+        s["arr"] = (1.0, 2.0)
+        s["n"] = 3
+        assert len(changes) == 3
+        packed = s._state.values["v3"]
+        for _ in range(3):
+            s["v3"] = (0.1, 0.2, 0.3)
+            s["arr"] = (1.0, 2.0)
+            s["n"] = 3
+        assert len(changes) == 3 and s._state.values["v3"] is packed
+        s["v3"] = (0.1, 0.2, 0.4)
+        s["arr"] = (1.0, 2.5)
+        s["n"] = 4
+        assert len(changes) == 6
+        assert s["v3"] == pytest.approx((0.1, 0.2, 0.4)) and s["n"] == 4
+        s["f"] = 0.0  # a zero is always packed: -0.0 == 0.0 but differs on the GPU
+        s["f"] = -0.0
+        assert s._state.values["f"] == np.float32(-0.0).tobytes()
+        app.ok = True
+
+    _, app = render(lambda app: None, setup)
+    assert app.ok
+
+
+@pytest.mark.gpu
+@pytest.mark.kiln_messages
+def test_bad_values_still_raise_after_good_ones_were_set():
+    def setup(app):
+        s = kiln.Shader(ARRAYS)
+        s["v3"] = (0.1, 0.2, 0.3)
+        s["n"] = 3
+        with pytest.raises(ValueError, match="v3 is a vec3, so it needs 3 values, got 2"):
+            s["v3"] = (0.1, 0.2)
+        with pytest.raises(ValueError, match="v3 is a vec3, so it needs 3 values, got 2"):
+            s["v3"] = np.zeros(2, np.float32)
+        with pytest.raises(TypeError, match="n is a int; it needs whole numbers"):
+            s["n"] = 1.5
+        with pytest.raises(ValueError, match="n is a int, -2147483648 to 2147483647"):
+            s["n"] = 2**40
+        s["n"] = 3.0  # a whole float is fine for an int
+        assert s["n"] == 3 and s["v3"] == pytest.approx((0.1, 0.2, 0.3))
+        app.ok = True
+
+    _, app = render(lambda app: None, setup)
+    assert app.ok
+
+
+@pytest.mark.gpu
+def test_a_tuple_with_a_numpy_scalar_changed_in_place_is_sent_again():
+    def setup(app):
+        s = kiln.Shader(PROBE)
+        a = np.array(2.0)
+        s["v2"] = (1.0, a)
+        a[...] = 3.0
+        s["v2"] = (1.0, a)  # the same tuple, its scalar changed: not skipped as unchanged
+        app.got = s["v2"]
+
+    _, app = render(lambda app: None, setup)
+    assert app.got == pytest.approx((1.0, 3.0))

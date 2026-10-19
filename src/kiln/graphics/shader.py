@@ -22,6 +22,7 @@ and sets a few named uniforms (the tables are in the Shader docstring); see
 """
 
 import re
+import struct
 import warnings
 from array import array
 from collections.abc import Sequence
@@ -80,6 +81,10 @@ _TYPES = {
     "mat4": ("f", 16),
 }
 _MATRIX_SIDE = {"mat2": 2, "mat3": 3, "mat4": 4}
+# What Shader.__setitem__ takes by the fast path, and the elements it trusts to struct.
+_FAST_KINDS = (float, int, tuple, np.ndarray)
+_NUMBERS = (float, int)
+_F4 = np.dtype("<f4")
 
 _COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
 _UNIFORM = re.compile(r"\buniform\s+(?:(?:lowp|mediump|highp)\s+)?(\w+)\s+([^;]+);")
@@ -1010,6 +1015,8 @@ class Shader:
         # The renderer whose pipeline cache holds this shader's programs, if any.
         self._renderer = None
         self._warned = set()
+        # name -> what a repeat set of that uniform reuses (see __setitem__).
+        self._fast = {}
         raw = vertex is not None or fragment is not None
         if material is not None and raw:
             raise TypeError(
@@ -1318,6 +1325,10 @@ class Shader:
         data = _pack(name, declared, values)
         if self._state.values.get(name) != data:
             self._writable_state().values[name] = data
+        entry = self._fast.get(name)
+        if entry is None or entry[0] is not program:
+            fmt, items = _TYPES[declared[0]]
+            self._fast[name] = [program, fmt, items, declared[1], None, None, {}]
 
     def _set_uniform_texture(self, name: str, texture: "Texture | Image | Fbo") -> None:
         """``shader[name] = texture``: binds a texture to a sampler2D uniform.
@@ -1372,12 +1383,75 @@ class Shader:
         See ``_set_uniform`` and ``_set_uniform_texture`` for the values each takes. A
         tuple is the uniform's values (``shader["offset"] = (dx, dy)``).
         """
-        if _is_texture(value):
+        kind = type(value)
+        if kind in _FAST_KINDS:
+            entry = self._fast.get(name)
+            if entry is not None and entry[0] is self._program and self._state is not None:
+                if self._set_fast(name, value, kind, entry):
+                    return
+            if kind is tuple:
+                self._set_uniform(name, *value)
+            else:
+                self._set_uniform(name, value)
+        elif _is_texture(value):
             self._set_uniform_texture(name, value)
         elif isinstance(value, tuple):
             self._set_uniform(name, *value)
         else:
             self._set_uniform(name, value)
+
+    def _set_fast(self, name: str, value, kind: type, entry: list) -> bool:
+        """Sets a declared uniform from numbers or a flat float32 array without ``_pack``.
+
+        Returns False, having changed nothing, when ``_set_uniform`` has to take the
+        value (a bad one among them, so it raises the same errors). A value equal to the
+        one last set is not packed again. A zero is always packed, as -0.0 == 0.0.
+        """
+        _, fmt, items, length, raw, data, packers = entry
+        values = self._state.values
+        if kind is np.ndarray:
+            n = value.size
+            if (
+                fmt != "f"
+                or value.dtype != _F4
+                or value.ndim != 1
+                or not value.flags.c_contiguous
+                or not n
+                or n % items
+                or n // items > length
+            ):
+                return False
+            packed = value.tobytes()
+            raw = None
+        else:
+            numbers = value if kind is tuple else (value,)
+            n = len(numbers)
+            if not n or n % items or n // items > length or type(numbers[0]) not in _NUMBERS:
+                return False
+            if (
+                raw == value
+                and type(raw) is kind
+                and values.get(name) is data
+                and (fmt != "f" or 0 not in numbers)
+            ):
+                return True
+            pack = packers.get(n)
+            if pack is None:
+                pack = packers[n] = struct.Struct(f"<{n}{fmt}").pack
+            try:
+                packed = pack(*numbers)
+            except (struct.error, OverflowError, TypeError):
+                return False  # a float for an int, out of range, not a number: _pack says
+            # Kept to compare only when it is plain numbers: a numpy scalar in a tuple can
+            # change in place, and the same tuple would then compare equal.
+            raw = value if all(type(x) in _NUMBERS for x in numbers) else None
+        current = values.get(name)
+        if current == packed:
+            packed = current
+        else:
+            self._writable_state().values[name] = packed
+        entry[4], entry[5] = raw, packed
+        return True
 
     def __getitem__(self, name: str):
         """``shader[name]``: the value last set, as a float, int or tuple, or a texture.

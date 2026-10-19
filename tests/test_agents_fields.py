@@ -1298,3 +1298,39 @@ def test_the_compiled_current_is_the_numpy_one_to_rounding(edge, shape, extent):
             np.testing.assert_allclose(
                 flow.vectors, expected, rtol=0, atol=1e-9 * np.abs(expected).max()
             )
+
+
+@pytest.mark.parametrize("shape", [(12, 8), (60, 50)])
+def test_a_many_channel_field_steps_as_its_channels_stepped_apart(shape):
+    # (60, 50) is large enough to run on all cores; both carry and fade in one pass.
+    rng = np.random.default_rng(3)
+    flow = agents.FlowField(shape, extent=(120.0, 80.0))
+    flow.fill_noise(30.0)
+    many = agents.Field(shape, extent=(120.0, 80.0), channels=5, decay=0.4)
+    many.values[:] = rng.random(many.values.shape)
+    apart = []
+    for k in range(5):
+        one = agents.Field(shape, extent=(120.0, 80.0), decay=0.4)
+        one.values[:] = many.values[..., k]
+        apart.append(one)
+    for _ in range(6):
+        many.step(0.1, flow=flow)
+        for one in apart:
+            one.step(0.1, flow=flow)
+    for k, one in enumerate(apart):
+        np.testing.assert_allclose(many.values[..., k], one.values, rtol=1e-12, atol=1e-14)
+
+
+def test_a_deposit_across_channels_matches_one_channel_at_a_time():
+    rng = np.random.default_rng(4)
+    pos = rng.uniform(-10, 50, (200, 2))
+    amount = rng.random((200, 4))
+    many = agents.Field((10, 8), extent=(40.0, 30.0), channels=4, cap=1.5)
+    many.values[:] = rng.random(many.values.shape)
+    start = many.values.copy()
+    many.deposit(pos, amount)
+    for k in range(4):
+        one = agents.Field((10, 8), extent=(40.0, 30.0), cap=1.5)
+        one.values[:] = start[..., k]
+        one.deposit(pos, amount[:, k])
+        np.testing.assert_allclose(many.values[..., k], one.values, rtol=1e-12, atol=1e-14)

@@ -30,8 +30,8 @@ Both grids are 2D. What happens at their edges is their ``edge``, a ``FieldEdge`
 ``pop.sense`` doesn't wrap, whatever the edge: in a wrapping world, agents on either
 side of the seam share the field there but don't sense each other.
 
-The maths is numpy on the CPU, and carrying a field on a flow is compiled with numba at
-its first use; only ``Field.draw`` needs a window.
+The maths is numpy on the CPU, and depositing and carrying a field on a flow are compiled
+with numba at their first use; only ``Field.draw`` needs a window.
 """
 
 from __future__ import annotations
@@ -431,15 +431,14 @@ class Field(_Grid):
         pos = self._points(pos)
         index, weight = self._corners(pos)
         amounts = self._asked(amount, len(pos), "deposit")
-        flat = self._flat()
-        for k in range(self._channels):
-            added = weight * amounts[:, k]
-            column = flat[:, k]
-            column += np.bincount(index.ravel(), added.ravel(), len(column))
-            if self._cap is not None:
-                touched = index.ravel()[added.ravel() > 0]
-                cap = self._cap if np.ndim(self._cap) == 0 else np.reshape(self._cap, -1)[touched]
-                column[touched] = np.minimum(column[touched], cap)
+        from kiln.agents import _splat  # numba loads here, not when kiln.agents does
+
+        cap = (
+            np.empty(0)
+            if self._cap is None
+            else np.asarray(self._cap, dtype=np.float64).reshape(-1)
+        )
+        _splat.splat(self._flat(), index, weight, amounts, cap)
 
     def sample(self, pos: ArrayLike) -> np.ndarray:
         """The field at each position, interpolated bilinearly between cell centres.
@@ -525,6 +524,11 @@ class Field(_Grid):
     def step(self, dt: float, *, flow: FlowField | None = None) -> None:
         """Advances the field by ``dt`` seconds: advection, diffusion, decay, regrowth.
 
+        A large field (6,400 cells times channels or more) is advected on all cores.
+        Kiln's own parallel kernels take turns, so a step may run on a worker thread
+        beside an ``Agent`` step; your own ``numba.njit(parallel=True)`` code on another
+        thread can still abort the process on macOS.
+
         Args:
             dt: The step length in seconds, 0 or more and finite.
             flow: A ``FlowField`` that carries the field: smoke in the wind, paint in the
@@ -541,18 +545,21 @@ class Field(_Grid):
         """
         _check_dt(dt)
         v = self._values
+        carried = False
         if flow is not None:
             if not isinstance(flow, FlowField):
                 raise TypeError(f"flow must be a FlowField or None, got {type(flow).__name__}")
             if dt > 0:
-                self._carry(flow, dt)
+                # With no regrowth, decay is a plain fade and rides along in the pass.
+                carried = not self._regrow
+                self._carry(flow, dt, math.exp(-self._decay * dt) if carried else 1.0)
         if self._diffuse > 0 and dt > 0:
             self._spread(v, self._diffuse, dt)
         # dv/dt = regrowth * (cap - v) - decay * v, solved exactly: v relaxes toward
         # cap * regrowth / (regrowth + decay) at the rate regrowth + decay.
         # A cap per cell gives each cell its own settling point.
         relax = self._regrow + self._decay
-        if relax > 0:
+        if relax > 0 and not carried:
             keep = math.exp(-relax * dt)
             if self._regrow:
                 assert self._cap is not None  # regrowth needs a cap (see the setter)
@@ -566,8 +573,8 @@ class Field(_Grid):
             else:
                 v *= keep
 
-    def _carry(self, flow: FlowField, dt: float) -> None:
-        """Advects the values ``dt`` seconds on ``flow`` (``_advect``, compiled at first use)."""
+    def _carry(self, flow: FlowField, dt: float, keep: float) -> None:
+        """Advects the values ``dt`` seconds on ``flow``, times ``keep``."""
         from kiln.agents import _advect  # numba loads here, not when kiln.agents does
 
         velocity = flow._total()
@@ -579,7 +586,7 @@ class Field(_Grid):
             self._spare = np.empty_like(self._values)
         np.copyto(self._spare, self._values)
         nx, ny = self.shape
-        _advect.advect(
+        args = (
             self._spare.reshape(nx, ny, -1),
             self._values.reshape(nx, ny, -1),
             velocity,
@@ -588,7 +595,17 @@ class Field(_Grid):
             self.cell,
             self._edge is FieldEdge.WRAP,
             float(dt),
+            keep,
         )
+        if (
+            nx * ny * self._channels >= 6400
+        ):  # large: all cores (a parallel launch costs ~250 us), one at a time
+            from kiln.agents._cores import _ALL_CORES
+
+            with _ALL_CORES:
+                _advect.advect_parallel(*args)
+        else:
+            _advect.advect(*args)
 
     def draw(
         self,
