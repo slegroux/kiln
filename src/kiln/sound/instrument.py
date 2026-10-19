@@ -178,8 +178,8 @@ class _Wave(_Choice):
 
     One shape is stored as its index, as a ``_Choice`` stores it; a mix as ``WAVE_MIX``
     plus a bitmask of its shapes. A mix reads back with its shapes in ``WAVES`` order
-    (``"pulse+saw"`` reads ``"saw+pulse"``). A ``choice`` Parameter can bind it to the
-    single shapes.
+    (``"pulse+saw"`` reads ``"saw+pulse"``). A ``choice`` Parameter can bind it to
+    shapes and mixes.
     """
 
     def __init__(self, index: int, default: str, doc: str) -> None:
@@ -574,6 +574,16 @@ class Instrument(Bindable):
         control = self._control(name)
         assert isinstance(control, _Choice)  # asked only of a choice control (_bound_form)
         return control.choices
+
+    def _bound_accepts(self, name: str, option: str) -> bool:
+        control = self._control(name)
+        if not isinstance(control, _Wave):
+            return super()._bound_accepts(name, option)
+        try:  # a shape or a valid mix of shapes
+            control.number(option)
+        except ValueError:
+            return False
+        return True
 
     def _bound_write(self, name: str, value) -> None:
         self.control_change(name, value)

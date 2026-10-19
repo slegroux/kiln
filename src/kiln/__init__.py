@@ -293,6 +293,11 @@ if TYPE_CHECKING:
         MidiOutput,  # noqa: F401
     )
 
+# SynthPanel resolves through __getattr__ too: it edits a kiln.Synth, so it loads kiln.sound.
+if TYPE_CHECKING:
+    from kiln.gui.synth_panel import SynthPanel  # noqa: F401
+
+_GUI_NAMES = ("SynthPanel",)
 _MIDI_NAMES = ("MidiClock", "MidiInput", "MidiMessage", "MidiOutput")
 _SOUND_NAMES = (
     "Clap",
@@ -338,8 +343,12 @@ def __getattr__(name: str):
         from kiln import midi
 
         return getattr(midi, name)
+    if name in _GUI_NAMES:
+        from kiln.gui import synth_panel
+
+        return getattr(synth_panel, name)
     raise AttributeError(f"module 'kiln' has no attribute {name!r}")
 
 
 def __dir__() -> list[str]:
-    return sorted({*globals(), *_MIDI_NAMES, *_SOUND_NAMES, *_EFFECT_NAMES, "sound"})
+    return sorted({*globals(), *_GUI_NAMES, *_MIDI_NAMES, *_SOUND_NAMES, *_EFFECT_NAMES, "sound"})

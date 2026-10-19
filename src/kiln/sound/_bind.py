@@ -14,6 +14,7 @@ class Bindable:
 
         def _bound_form(self, name: str) -> str: ...
         def _bound_options(self, name: str) -> tuple: ...
+        def _bound_accepts(self, name: str, option: str) -> bool: ...
         def _bound_write(self, name: str, value: Any) -> None: ...
 
     def bind(self, name: str, param) -> None:
@@ -23,9 +24,9 @@ class Bindable:
         move, and every preset load, reaches the sound through the control's usual
         write, so it glides over the same few milliseconds as a write from code.
         A ``choice`` Parameter drives a control that picks an option (a ``Synth``'s
-        ``osc1_wave`` or ``filter_type``); a number Parameter (a slider or a knob)
-        drives a numeric control, clamped to the control's range. Binding a control
-        again replaces its earlier binding.
+        ``osc1_wave``, mixes such as ``"saw+pulse"`` included, or ``filter_type``); a
+        number Parameter (a slider or a knob) drives a numeric control, clamped to the
+        control's range. Binding a control again replaces its earlier binding.
 
         Bind once, for example in ``setup()``, not every frame. Binding again, or
         ``unbind``, removes the earlier listener from the Parameter, so none pile up.
@@ -53,7 +54,7 @@ class Bindable:
                 f" got {kind or type(param).__name__!r}"
             )
         if form == "choice":
-            lacking = [o for o in param.options if o not in self._bound_options(name)]
+            lacking = [o for o in param.options if not self._bound_accepts(name, o)]
             if lacking:
                 raise ValueError(
                     f"{type(self).__name__}.{name} has no option {', '.join(map(repr, lacking))}"
@@ -77,6 +78,10 @@ class Bindable:
 
         off = param.on_change(listener)
         bindings[name] = (token, off)
+
+    def _bound_accepts(self, name: str, option: str) -> bool:
+        """Whether choice control ``name`` takes ``option``: one of its options by default."""
+        return option in self._bound_options(name)
 
     def unbind(self, name: str) -> None:
         """Stops a control following its Parameter; it keeps its last value (no-op if unbound)."""
