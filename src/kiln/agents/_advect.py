@@ -21,7 +21,7 @@ import numba
 def _corners(u, v, nx, ny, wrap):
     """The cells round grid coordinates ``(u, v)`` and the weights toward the second ones."""
     if wrap:
-        u, v = u % nx, v % ny  # in range before it is an index, however far upstream
+        u, v = u - nx * math.floor(u / nx), v - ny * math.floor(v / ny)  # in range, however far
         fu, fv = math.floor(u), math.floor(v)
         i0, j0 = int(fu) % nx, int(fv) % ny
         return i0, (i0 + 1) % nx, j0, (j0 + 1) % ny, u - fu, v - fv
@@ -34,38 +34,57 @@ def _corners(u, v, nx, ny, wrap):
 
 
 @numba.njit(cache=True)
-def advect(values, out, flow, flow_cell, flow_wrap, cell, wrap, dt):
-    """Writes into ``out`` the (nx, ny, c) ``values`` carried ``dt`` seconds on ``flow``.
+def _column(i, values, out, flow, flow_cell, flow_wrap, cell, wrap, dt, keep):
+    """Writes into ``out`` the column ``i`` of cells: one backtrace and one set of
+    weights per cell, applied to all the channels."""
+    nx, ny, nc = values.shape
+    fnx, fny = flow.shape[0], flow.shape[1]
+    x = (i + 0.5) * cell[0]
+    for j in range(ny):
+        y = (j + 0.5) * cell[1]
+        a0, a1, b0, b1, fx, fy = _corners(
+            x / flow_cell[0] - 0.5, y / flow_cell[1] - 0.5, fnx, fny, flow_wrap
+        )
+        w00, w10 = (1 - fx) * (1 - fy), fx * (1 - fy)
+        w01, w11 = (1 - fx) * fy, fx * fy
+        vx = flow[a0, b0, 0] * w00 + flow[a1, b0, 0] * w10
+        vx += flow[a0, b1, 0] * w01 + flow[a1, b1, 0] * w11
+        vy = flow[a0, b0, 1] * w00 + flow[a1, b0, 1] * w10
+        vy += flow[a0, b1, 1] * w01 + flow[a1, b1, 1] * w11
+        # Where this cell's contents were dt seconds ago, in this grid's coordinates.
+        i0, i1, j0, j1, fx, fy = _corners(
+            i - vx * dt / cell[0], j - vy * dt / cell[1], nx, ny, wrap
+        )
+        a00, a10 = (1 - fx) * (1 - fy) * keep, fx * (1 - fy) * keep
+        a01, a11 = (1 - fx) * fy * keep, fx * fy * keep
+        for k in range(nc):
+            out[i, j, k] = (
+                values[i0, j0, k] * a00
+                + values[i1, j0, k] * a10
+                + values[i0, j1, k] * a01
+                + values[i1, j1, k] * a11
+            )
+
+
+@numba.njit(cache=True)
+def advect(values, out, flow, flow_cell, flow_wrap, cell, wrap, dt, keep):
+    """Writes into ``out`` the (nx, ny, c) ``values`` carried ``dt`` seconds on ``flow``,
+    times ``keep``, serial.
 
     ``flow`` is the (fx, fy, 2) velocity on its own grid of ``flow_cell`` cells, read
     with its own edge (``flow_wrap``); ``values`` has ``cell`` cells and ``wrap``.
     """
-    nx, ny, nc = values.shape
-    fnx, fny = flow.shape[0], flow.shape[1]
-    for i in range(nx):
-        x = (i + 0.5) * cell[0]
-        for j in range(ny):
-            y = (j + 0.5) * cell[1]
-            a0, a1, b0, b1, fx, fy = _corners(
-                x / flow_cell[0] - 0.5, y / flow_cell[1] - 0.5, fnx, fny, flow_wrap
-            )
-            w00, w10 = (1 - fx) * (1 - fy), fx * (1 - fy)
-            w01, w11 = (1 - fx) * fy, fx * fy
-            vx = flow[a0, b0, 0] * w00 + flow[a1, b0, 0] * w10
-            vx += flow[a0, b1, 0] * w01 + flow[a1, b1, 0] * w11
-            vy = flow[a0, b0, 1] * w00 + flow[a1, b0, 1] * w10
-            vy += flow[a0, b1, 1] * w01 + flow[a1, b1, 1] * w11
-            # Where this cell's contents were dt seconds ago, in this grid's coordinates.
-            i0, i1, j0, j1, fx, fy = _corners(
-                i - vx * dt / cell[0], j - vy * dt / cell[1], nx, ny, wrap
-            )
-            w00, w10 = (1 - fx) * (1 - fy), fx * (1 - fy)
-            w01, w11 = (1 - fx) * fy, fx * fy
-            for k in range(nc):
-                out[i, j, k] = (
-                    values[i0, j0, k] * w00
-                    + values[i1, j0, k] * w10
-                    + values[i0, j1, k] * w01
-                    + values[i1, j1, k] * w11
-                )
+    for i in range(values.shape[0]):
+        _column(i, values, out, flow, flow_cell, flow_wrap, cell, wrap, dt, keep)
+    return out
+
+
+@numba.njit(cache=True, parallel=True)
+def advect_parallel(values, out, flow, flow_cell, flow_wrap, cell, wrap, dt, keep):
+    """``advect`` on all cores, a column of cells each: the same values.
+
+    Not for two Python threads at once: macOS's workqueue layer aborts the process.
+    """
+    for i in numba.prange(values.shape[0]):
+        _column(i, values, out, flow, flow_cell, flow_wrap, cell, wrap, dt, keep)
     return out
