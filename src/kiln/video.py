@@ -16,6 +16,7 @@ them again.
 import math
 import os
 import re
+import stat
 import threading
 import time
 import warnings
@@ -50,13 +51,16 @@ _PERMISSION = (
 )
 
 _live: weakref.WeakSet = weakref.WeakSet()  # every Video and Webcam, for the hooks
-_logging = threading.Lock()  # one FFmpeg log capture at a time (the log level is global)
+_logging = threading.Lock()  # guards _levels and the (global) log level, not held across opens
+_levels: list[int] = []  # the levels of the captures running, one each
+_level_before: int | None = None  # the log level before the first of them
+_listing = threading.Lock()  # one camera listing at a time (see _camera_names)
 
 
 def _av() -> Any:
     """The ``av`` module; ImportError naming the install line without the extra."""
     try:
-        import av
+        import av  # pyright: ignore[reportMissingImports]
     except ImportError:
         raise ImportError(EXTRA_MESSAGE) from None
     return av
@@ -99,21 +103,29 @@ def _join(thread: threading.Thread) -> None:
 
 def _ffmpeg_log(level: int) -> Any:
     """A context manager collecting FFmpeg's log lines, ``(level, name, text)``, from this
-    thread at ``level`` or more urgent (PyAV drops them otherwise)."""
+    thread at ``level`` or more urgent (PyAV drops them otherwise); while another capture
+    runs at a more verbose level, less urgent lines come too, so filter by level."""
     from contextlib import contextmanager
 
-    from av import logging as avlog
+    from av import logging as avlog  # pyright: ignore[reportMissingImports]
 
     @contextmanager
     def capture() -> Any:
+        # The lock covers only the level: a camera open can hang, and a lock held
+        # across it would stall the other captures (``list_devices()``) with it.
+        global _level_before
         with _logging:
-            before = avlog.get_level()
-            avlog.set_level(level)
-            try:
-                with avlog.Capture() as logs:
-                    yield logs
-            finally:
-                avlog.set_level(before)
+            if not _levels:
+                _level_before = avlog.get_level()
+            _levels.append(level)
+            avlog.set_level(max(_levels))
+        try:
+            with avlog.Capture() as logs:
+                yield logs
+        finally:
+            with _logging:
+                _levels.remove(level)
+                avlog.set_level(max(_levels) if _levels else _level_before)
 
     return capture()
 
@@ -212,6 +224,14 @@ class _Frames:
             self._finalizer = None
 
 
+def _is_file(path: str) -> bool:
+    """Whether ``path`` is a regular file: one that opens again at its start."""
+    try:
+        return stat.S_ISREG(os.stat(path).st_mode)
+    except OSError:
+        return False
+
+
 class _Decoder:
     """A Video's worker thread: decodes ahead into ``ring``, from ``at`` seconds on.
 
@@ -225,7 +245,8 @@ class _Decoder:
     when looping, so looped frames keep their order. It never touches the Video.
 
     ``start`` is ``(frames, first)``: a frame iterator already at the file's start and
-    the frame taken from it, if any, for a decoder starting at 0 without a seek.
+    the frame taken from it, if any, for a decoder starting at 0 without a seek. ``path``
+    is the file, opened again where it can't seek.
     """
 
     def __init__(
@@ -236,6 +257,7 @@ class _Decoder:
         at: float,
         loop: bool,
         start: tuple[Any, Any] | None = None,
+        path: str | None = None,
     ):
         self.cond = threading.Condition()
         self.ring: deque = deque()
@@ -249,6 +271,7 @@ class _Decoder:
         self.loop = loop
         self._container, self._stream, self._info = container, stream, info
         self._start = start
+        self._path = path if path is not None and _is_file(path) else None
         self.thread = threading.Thread(target=self._run, name="kiln-video", daemon=True)
         self.thread.start()
 
@@ -262,17 +285,23 @@ class _Decoder:
         if wait:
             _join(self.thread)
 
-    def _seek(self, at: float) -> Any:
-        """Seeks to the keyframe at or before ``at`` and returns a new frame iterator."""
+    def _seek(self, at: float, reopen: bool = True) -> Any:
+        """Seeks to the keyframe at or before ``at`` and returns a new frame iterator.
+
+        A regular file that can't seek (a raw .h264) is opened again and read from the
+        start, for the caller to decode on to ``at``. A pipe has no start to read from
+        again, and with ``reopen`` off any file, this raises RuntimeError instead.
+        """
         info, stream = self._info, self._stream
         offset = int((at + info.start) / info.time_base) if info.time_base else 0
         try:
             self._container.seek(max(offset, 0), stream=stream, backward=True, any_frame=False)
         except OSError as error:  # a raw stream (.h264), a pipe
-            raise RuntimeError(
-                f"the file can't seek ({error}), so it plays once, from the start"
-            ) from error
-        return self._container.decode(stream)
+            if not reopen or self._path is None:
+                raise RuntimeError(f"the file can't seek ({error})") from error
+            self._container.close()
+            self._container, self._stream = _open_video(self._path)
+        return self._container.decode(self._stream)
 
     def _push(self, position: float, frame: Any, lands: float | None = None) -> tuple[float, Any]:
         """Converts ``frame`` to read-only RGBA, upright, adds it to the ring (see ``_put``)
@@ -413,7 +442,7 @@ class _Decoder:
                 ):
                     to_lap = int(wanted // info.duration) if self.loop and info.duration > 0 else 0
                     try:
-                        frames = self._seek(wanted - to_lap * info.duration)
+                        frames = self._seek(wanted - to_lap * info.duration, reopen=False)
                     except RuntimeError:
                         catch_up = False  # it can't seek: decode on
                         continue
@@ -462,7 +491,7 @@ def _open_video(path: str) -> tuple[Any, Any]:
     """Opens ``path`` for decoding, on VideoToolbox if it opens, in software if not."""
     av = _av()
     try:
-        from av.codec.hwaccel import HWAccel
+        from av.codec.hwaccel import HWAccel  # pyright: ignore[reportMissingImports]
 
         container = av.open(path, hwaccel=HWAccel(device_type="videotoolbox"))
     except Exception:
@@ -509,6 +538,10 @@ class Video(_Frames):
 
     Rotation metadata is honoured: a phone's portrait video shows upright, and
     ``width`` and ``height`` are its upright size.
+
+    A raw stream such as ``.h264`` has no index to seek in. It loops, seeks and replays
+    after ``stop()`` by decoding from the start, which is slow on a long file. A pipe or
+    a URL that can't seek plays once; looping, seeking or replaying it raises.
 
     Args:
         path: The video file.
@@ -568,7 +601,7 @@ class Video(_Frames):
         self._reach = self._time
         if start is None and self._time <= 0.0:
             start = (container.decode(stream), None)  # at the start already: no seek
-        decoder = _Decoder(container, stream, self._info, self._time, self._loop, start)
+        decoder = _Decoder(container, stream, self._info, self._time, self._loop, start, self._path)
         self._decoder = decoder
         self._finalizer = weakref.finalize(self, decoder.stop)
         return decoder
@@ -602,10 +635,9 @@ class Video(_Frames):
         if d <= 0 or self._time < d - eps:  # an unknown duration ends with the decoder
             return
         if self._loop and d > 0:
-            while self._time >= d - eps:
-                self._time -= d
-                self._lap += 1
-            self._time = max(self._time, 0.0)
+            laps, self._time = divmod(self._time + eps, d)
+            self._time = max(self._time - eps, 0.0)
+            self._lap += int(laps)
             decoder = self._decoder
             if decoder is not None and decoder.done:  # it reached the end before loop was set
                 self._seek(self._time)
@@ -794,6 +826,9 @@ class Video(_Frames):
         Under ``kiln.testing.pinned_clock`` any other new time (a step back) is a seek,
         and reading waits for the exact frame, so a render shows the same frames on every
         run.
+
+        Raises:
+            ValueError: If the time set is inf or nan.
         """
         self._advance()
         return self._time
@@ -801,8 +836,8 @@ class Video(_Frames):
     @time.setter
     def time(self, seconds: float) -> None:
         seconds = float(seconds)
-        if math.isnan(seconds):
-            raise ValueError("Video.time cannot be NaN")
+        if not math.isfinite(seconds):
+            raise ValueError(f"Video.time needs a finite number, got {seconds}")
         self._advance()  # this frame's step is taken, so it doesn't move the new time on
         d = self._info.duration
         at = min(max(seconds, 0.0), d) if d > 0 else max(seconds, 0.0)
@@ -936,7 +971,9 @@ def _camera_names() -> list[str]:
     if os.environ.get("KILN_CAMERA") == "none":
         return []
     av = _av()
-    with _ffmpeg_log(av.logging.INFO) as logs:
+    # PyAV drops a log line equal to the one before it, from any thread: two listings
+    # at once would lose lines to each other. (Not held by camera opens, which can hang.)
+    with _listing, _ffmpeg_log(av.logging.INFO) as logs:
         try:
             av.open("", format="avfoundation", options={"list_devices": "true"}).close()
         except OSError:
@@ -990,7 +1027,11 @@ def _open_camera(device: str | int | None, size: tuple[int, int], fps: float) ->
         try:
             container = av.open(name, format="avfoundation", options=options)
         except OSError as error:
-            said = "\n".join(text.rstrip() for _, _, text in logs if text.strip())
+            said = "\n".join(
+                text.rstrip()
+                for level, _, text in logs
+                if level <= av.logging.ERROR and text.strip()
+            )
             if not said:
                 raise
             raise RuntimeError(

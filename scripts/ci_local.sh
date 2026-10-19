@@ -71,6 +71,12 @@ done
 
 sha=$(git -C "$root" rev-parse --verify "$rev^{commit}")
 short=${sha[1,7]}
+if (( post )); then  # the statuses API answers 422 for a commit GitHub doesn't have: say so first
+  repo=$(cd "$root" && gh repo view --json nameWithOwner -q .nameWithOwner) \
+    || { print -u2 -- "--post: can't ask GitHub which repo this is (gh failed)"; exit 1; }
+  gh api "repos/$repo/commits/$sha" >/dev/null \
+    || { print -u2 -- "--post: GitHub can't show commit $short in $repo (gh's reason above); push it first, or leave out --post"; exit 1; }
+fi
 logs=${KILN_CI_LOGS:-$HOME/.cache/kiln-ci}/$short
 mkdir -p "$logs"
 # One checkout, kept at a fixed path and reset to the commit each run, not a new one per run:
@@ -192,7 +198,8 @@ if (( tests )); then
   # ci-agents-slow.yml ran these nightly and when the agents changed; here, when the commit
   # changes them against main (or with --all). --full runs them with the rest of the slow tests.
   base=$(git merge-base "$sha" origin/main 2>/dev/null || print "$sha")
-  if (( all )) || git diff --name-only "$base" "$sha" | grep -qE '^(src/kiln/agents/|tests/test_agents_class|tests/_class_helpers.py|tests/conftest.py|pyproject.toml|uv.lock)'; then
+  changed=$(git diff --name-only "$base" "$sha" || true)  # a variable, not a pipe: grep -q's early exit gives pipefail a 141
+  if (( all )) || grep -qE '^(src/kiln/agents/|tests/test_agents_class|tests/_class_helpers.py|tests/conftest.py|pyproject.toml|uv.lock)' <<<"$changed"; then
     # On 3.13, as ci-agents-slow.yml ran them (the loop above ends on 3.11).
     (( full )) || step agents-slow env UV_PYTHON=3.13 UV_PROJECT_ENVIRONMENT="$work/.venv-3.13" \
       NUMBA_CACHE_DIR="${KILN_CI_LOGS:-$HOME/.cache/kiln-ci}/numba-3.13" \
@@ -207,7 +214,7 @@ fi
 # again rewrites its _freeze, which CI's runners couldn't have done: that fails here.
 if (( docs )); then
   export UV_PYTHON=3.11 UV_PROJECT_ENVIRONMENT="$work/.venv-docs"
-  step docs-install uv sync --locked --extra sound --group docs
+  step docs-install uv sync --locked --extra sound --extra video --group docs
   step docs-reference zsh -c 'cd docs && rm -f reference/*.qmd(N) && uv run --no-sync quartodoc build'
   step docs-render zsh -c 'cd docs && KILN_BACKGROUND=1 KILN_CAMERA=none uv run --no-sync quarto render'
   missing=()
@@ -230,8 +237,8 @@ if (( docs )); then
     exit 1
   fi
   print "ok    docs-freeze (every page rendered from its frozen output)"
-  step docs-media zsh -c 'cd docs && for d in media tutorials/media assets; do
-      mkdir -p "_site/$d" && cp -R "$d/." "_site/$d/"; done'
+  step docs-media zsh -c 'set -e; cd docs && for d in media tutorials/media assets; do
+      mkdir -p "_site/$d"; cp -R "$d/." "_site/$d/"; done'
   step docs-gallery uv run --no-sync pytest -q tests/test_docs_gallery.py
 fi
 
@@ -245,8 +252,9 @@ if (( full )); then
   # The gpu_heavy tests (every-example renders, doc still frames, texture churn) cost most of
   # the gpu minutes: they run when the commit touches graphics code, as agents-slow does for agents.
   base=$(git merge-base "$sha" origin/main 2>/dev/null || print "$sha")
+  changed=$(git diff --name-only "$base" "$sha" || true)
   gpu_mark="(gpu or slow) and not audio"
-  if (( all )) || git diff --name-only "$base" "$sha" | grep -qE '^(src/kiln/graphics/|src/kiln/gui/|src/kiln/_window\.py|src/kiln/video\.py|tests/test_image\.py|tests/test_examples\.py|examples/|tests/conftest\.py|pyproject\.toml|uv\.lock)|\.(glsl|vert|frag)$'; then
+  if (( all )) || grep -qE '^(src/kiln/graphics/|src/kiln/gui/|src/kiln/_window\.py|src/kiln/video\.py|tests/test_image\.py|tests/test_examples\.py|examples/|tests/conftest\.py|pyproject\.toml|uv\.lock)|\.(glsl|vert|frag)$' <<<"$changed"; then
     print "run   gpu-heavy"
   else
     gpu_mark+=" and not gpu_heavy"

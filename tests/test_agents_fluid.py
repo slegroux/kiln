@@ -394,7 +394,7 @@ def test_wrap_a_flow_that_is_not_finite_or_too_fast_is_refused_and_nothing_chang
         assert absurd._t == 0.0 and not absurd._wakes.any()
     with pytest.raises(ValueError, match="dt"):
         agents.Fluid((8, 8), WORLD).step(-1.0)
-    with pytest.raises(ValueError, match="dt must be finite"):
+    with pytest.raises(ValueError, match="dt must be 0 or more and finite"):
         agents.Fluid((8, 8), WORLD).step(math.inf)
 
 

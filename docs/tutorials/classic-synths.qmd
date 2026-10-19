@@ -366,6 +366,65 @@ with record(stereo=True):
     wait(0.5)
 ```
 
+## Synth panel
+
+You can turn the knobs on screen instead of typing the settings. `kiln.SynthPanel` draws a
+whole synth as panels of knobs, choices and toggles, with a button per preset, a keyboard
+and a scope. Make it in `setup`; every control is bound to the sound, so a turn changes
+what you hear and the knob shows what is heard:
+
+```{python}
+import kiln
+from _render import show
+
+class Panel(kiln.App):
+    def setup(self):
+        self.synth = kiln.Synth(preset="chorus_pad")
+        self.panel = kiln.SynthPanel(self.synth, model="juno")
+
+    def draw(self):
+        kiln.background(11, 11, 16)
+
+show(Panel(), size=(1100, 520), with_gui=True)
+```
+
+`model` picks the layout, and there are five: `"all"` (every control), and the four
+classics, `"moog"`, `"juno"`, `"prophet"` and `"obx"`, each laid out after its front panel.
+Switch while it runs and the panels rebuild around the same sound:
+
+```python
+panel.model = "moog"
+```
+
+::: {layout-ncol=2}
+![`model="moog"`](media/synth-panel-moog.png)
+
+![`model="juno"`](media/synth-panel-juno.png)
+
+![`model="prophet"`](media/synth-panel-prophet.png)
+
+![`model="obx"`](media/synth-panel-obx.png)
+:::
+
+A MIDI controller moves the knobs through `panel.map`. This is shown, not run, since it
+needs the hardware:
+
+```python
+panel.map(kiln.MidiInput("SFC-60"))     # the SFC-60's built-in map
+panel.map(kiln.MidiInput("My Knobs"))   # any other: learn
+```
+
+With a controller that has no built-in map, `map` learns. Touch a knob on screen, then move
+a slider or knob on the controller, and that pair is kept; call `map` again to learn another.
+On SoundForce controllers, set the pickup mode to Jump, so a slider takes over at once
+instead of waiting to cross the knob's value.
+
+Use `panel.map`, not `synth.map`, with a panel. `synth.map` turns the sound, but the panel
+knobs would stay where they were, showing a setting that is no longer heard. `panel.map`
+moves the knob and the sound together. Keys play the same way as anywhere:
+`synth.play(kiln.MidiInput("Keyboard"))`. Example 37 puts it together, with the number
+keys switching the model.
+
 ## The voice budget
 
 All this has a price. Each synth sounds at most 16 voices' worth of work, and a

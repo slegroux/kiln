@@ -1222,6 +1222,116 @@ def test_a_raw_stream_with_no_duration_plays_to_its_end(tmp_path):
     assert seen[-1] == (19, True)
 
 
+@pytest.fixture(scope="module")
+def raw_clip(tmp_path_factory):
+    return write_clip(tmp_path_factory.mktemp("raw") / "raw.h264", frames=20, format="h264")
+
+
+def test_a_raw_stream_that_cannot_seek_loops_by_reading_again_from_the_start(raw_clip):
+    seen = play(raw_clip, 45, setup=lambda v: setattr(v, "loop", True))
+    assert seen == [n % 20 for n in range(45)]
+
+
+def test_a_raw_stream_seeks_by_reading_forward(raw_clip):
+    def each(video, frame):
+        if frame == 10:
+            video.time = 0.2  # frame 6
+        return shown(video)
+
+    assert play(raw_clip, 14, each=each)[10:] == [6, 7, 8, 9]
+
+
+def test_a_raw_stream_stops_to_its_first_frame_and_plays_again_after_its_end(raw_clip):
+    def each(video, frame):
+        if frame == 10:
+            video.stop()
+        return shown(video)
+
+    assert play(raw_clip, 14, each=each)[10:] == [0, 0, 0, 0]
+
+    def again(video, frame):
+        if frame == 24:
+            video.play()
+        return shown(video)
+
+    seen = play(raw_clip, 28, each=again)
+    assert seen[19:24] == [19] * 5
+    assert seen[24:] == [0, 1, 2, 3]
+
+
+def test_a_raw_stream_reads_again_after_release_at_a_later_time(raw_clip):
+    with pinned_clock(30):
+        _state.frame_num, _state.last_frame_time = 0, 0.0
+        video = kiln.Video(raw_clip)
+        try:
+            video.time = 0.2
+            video.release()
+            assert shown(video) == 6
+        finally:
+            video.release()
+
+
+def test_time_rejects_infinity_like_nan(clip):
+    video = kiln.Video(clip)
+    try:
+        for bad in (math.inf, -math.inf, math.nan):
+            with pytest.raises(ValueError, match="Video.time"):
+                video.time = bad
+    finally:
+        video.release()
+
+
+def test_a_huge_speed_wraps_the_loop_at_once(clip):
+    with pinned_clock(30):
+        _state.frame_num, _state.last_frame_time = 0, 0.0
+        video = kiln.Video(clip)
+        try:
+            video.loop = True
+            video.speed = 1e12
+            video.play()
+            _state.frame_num, _state.last_frame_time = 1, 1 / 30
+            start = time.perf_counter()
+            video_module._advance_all()
+            assert time.perf_counter() - start < 0.5  # the old loop took minutes
+            # 1e12 / 30 s into a 1 s clip: 33333333333 laps and a third of a second.
+            assert video._lap == 33333333333
+            assert video._time == pytest.approx(1 / 3, abs=2e-3)
+        finally:
+            video.release()
+
+
+@pytest.mark.timeout(30)
+def test_a_stream_that_is_not_a_file_raises_instead_of_opening_again(raw_clip, tmp_path):
+    """A pipe has no start to read from again: reopening it would wait for a new writer."""
+    import os
+
+    fifo = tmp_path / "pipe.h264"
+    os.mkfifo(fifo)
+    data = raw_clip.read_bytes()
+
+    def write():
+        with open(fifo, "wb") as pipe:
+            pipe.write(data)
+
+    writer = threading.Thread(target=write, daemon=True)
+    writer.start()
+    with pinned_clock(30):
+        _state.frame_num, _state.last_frame_time = 0, 0.0
+        video = kiln.Video(fifo)
+        try:
+            video.loop = True
+            video.play()
+            with pytest.raises(RuntimeError, match="can't seek"):
+                for n in range(1, 60):
+                    _state.frame_num, _state.last_frame_time = n, 1 / 30
+                    video_module._advance_all()
+                    _ = video.pixels
+                    time.sleep(0.02)
+        finally:
+            video.release()
+    writer.join(5)
+
+
 def test_a_file_with_no_duration_plays_to_its_end_and_loops(tmp_path):
     """A Matroska file written live, as a browser's MediaRecorder writes WebM. At 25 fps,
     as its timestamps are in milliseconds."""

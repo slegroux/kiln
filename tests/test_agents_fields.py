@@ -577,6 +577,65 @@ def test_drag_by_a_crowd_in_one_cell_never_overshoots(dt):
     np.testing.assert_allclose(flow.sample(np.array([[45.0, 45.0]])), [vel], rtol=0.02)
 
 
+def test_drag_never_pushes_a_cell_past_the_swimmer_it_is_pulled_by():
+    flow = agents.FlowField((2, 1), extent=(2.0, 1.0), wake_decay=0.0)
+    flow.stir(np.array([[0.5, 0.5]]), (10.0, 0.0))  # cell 0 already at the swimmer's speed
+    for _ in range(200):
+        flow.drag(np.array([[1.0, 0.5]]), (10.0, 0.0), 1 / 60)  # halfway between the cells
+    assert wakes(flow)[..., 0].max() <= 10.0 + 1e-9
+    assert wakes(flow)[..., 0].min() > 9.0  # and the pull gets there
+
+
+def test_a_non_finite_step_raises_and_leaves_the_flows_clock_alone():
+    for kwargs in ({}, {"wake_decay": 0.5}):
+        flow = agents.FlowField((4, 4), extent=(4.0, 4.0), **kwargs)
+        flow.current()
+        flow.stir(centres(flow), (1.0, 0.0))
+        flow.step(0.5)
+        before = flow.sample(centres(flow)).copy()
+        with pytest.raises(ValueError, match="dt"):
+            flow.step(np.inf)
+        np.testing.assert_array_equal(flow.sample(centres(flow)), before)
+        flow.step(0.0)
+        np.testing.assert_array_equal(flow.sample(centres(flow)), before)
+    with pytest.raises(ValueError, match="dt"):
+        agents.Field((4, 4), extent=(4.0, 4.0)).step(np.inf)
+
+
+@pytest.mark.parametrize("axis, sign", [(0, 1), (0, -1), (1, 1), (1, -1)])
+def test_a_fast_flow_against_a_closed_wall_brings_nothing_in(axis, sign):
+    shape = (6, 1) if axis == 0 else (1, 6)
+    flow = agents.FlowField(shape, extent=(6.0, 1.0) if axis == 0 else (1.0, 6.0), edge="closed")
+    flow.vectors[..., axis] = 2.3 * sign  # cells a step, so the upstream point is out of range
+    food = agents.Field(shape, extent=flow.extent, edge="closed")
+    line = food.values.reshape(6)
+    line[0 if sign > 0 else -1] = 1.0  # against the wall the flow runs into
+    food.step(1.0, flow=flow)
+    expected = np.array([0.0, 0.0, 0.7, 0.3, 0.0, 0.0])
+    np.testing.assert_allclose(line, expected if sign > 0 else expected[::-1], atol=1e-12)
+
+
+def test_a_step_too_long_to_carry_a_field_raises():
+    flow = agents.FlowField((4, 4), extent=(4.0, 4.0))
+    flow.vectors[:] = (1e3, 0.0)
+    with pytest.raises(ValueError, match="dt must be finite to carry a field"):
+        agents.Field((4, 4), extent=(4.0, 4.0)).step(1e308, flow=flow)
+
+
+def test_nothing_flows_in_through_a_closed_wall_but_wrapped_fields_carry_on():
+    flow = agents.FlowField((8, 4), extent=(8.0, 4.0), edge="closed")
+    flow.vectors[..., 0] = 1.0
+    for edge in ("closed", "wrap"):
+        food = agents.Field((8, 4), extent=(8.0, 4.0), edge=edge)
+        food.values[0] = 1.0  # a column against the left wall
+        for _ in range(120):
+            food.step(1 / 60, flow=flow)
+        if edge == "closed":
+            assert food.values.sum() <= 4.0 + 1e-9
+        else:
+            assert food.values.sum() == pytest.approx(4.0)
+
+
 def test_drag_by_a_lone_swimmer_splits_its_pull_bilinearly_and_smoothly():
     pull = -np.expm1(-1.6 / 60)
     before = None
@@ -812,6 +871,19 @@ def test_advect_takes_each_cell_from_upstream_as_sample_reads_it(edge):
     field.values[:] = rng.uniform(0, 1, (64, 40))
     upstream = centres(field) - flow.sample(centres(field)) * 0.4
     expected = field.sample(upstream).reshape(64, 40)
+    if edge == "closed":
+        # Beyond the outermost centres the field reads 0, as if a ring of empty cells lay there.
+        ring = np.pad(field.values, 1)
+        g = np.clip(upstream / field.cell + 0.5, 0.0, np.array(ring.shape) - 1.0)
+        i0 = np.minimum(np.floor(g[:, 0]).astype(int), ring.shape[0] - 2)
+        j0 = np.minimum(np.floor(g[:, 1]).astype(int), ring.shape[1] - 2)
+        fx, fy = g[:, 0] - i0, g[:, 1] - j0
+        expected = (
+            ring[i0, j0] * (1 - fx) * (1 - fy)
+            + ring[i0 + 1, j0] * fx * (1 - fy)
+            + ring[i0, j0 + 1] * (1 - fx) * fy
+            + ring[i0 + 1, j0 + 1] * fx * fy
+        ).reshape(64, 40)
     field.step(0.4, flow=flow)
     np.testing.assert_allclose(field.values, expected, rtol=1e-12, atol=1e-15)
 
@@ -876,7 +948,7 @@ def test_advect_comes_before_decay_and_needs_a_flow_field():
     with pytest.raises(ValueError, match="finite everywhere"):
         smell.step(0.1, flow=flow)
     flow.vectors[2, 0] = (1.0, 0.0)
-    with pytest.raises(ValueError, match="dt must be finite to carry a field"):
+    with pytest.raises(ValueError, match="dt must be 0 or more and finite"):
         smell.step(np.inf, flow=flow)
     np.testing.assert_allclose(smell.values[:, 0], [0.0, math.exp(-0.5), 0.0, 0.0])
     # However far upstream a cell looks, it reads the field, wrapped round it.
@@ -905,7 +977,7 @@ def test_a_field_with_channels_holds_one_amount_per_channel():
     np.testing.assert_allclose(got, [[1.0, 0.0, 0.6], [1.0, 0.0, 2.6]])
     np.testing.assert_allclose(paint.values[5, 2], [0.4, 0.9, 0.0])
     assert paint.gradient(at).shape == (2, 3, 2)
-    with pytest.raises(ValueError, match=r"broadcast to \(2, 3\), got shape \(2,\)"):
+    with pytest.raises(ValueError, match=r"broadcast to \(2, 3\), got shape \(2,\).*\(n, 1\)"):
         paint.deposit(at, [1.0, 2.0])
     with pytest.raises(ValueError, match="0 or more"):
         paint.deposit(at, [1.0, -2.0, 0.0])

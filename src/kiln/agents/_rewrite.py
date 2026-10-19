@@ -45,6 +45,15 @@ LISTS = (START, NEIGHBOUR, DISTANCE)
 REACH = "_kiln_reach"  # the radius of the last pop.sense, for separate, align and cohere
 KEY = "_kiln_key"  # the run's key for the agents' random draws, taken from run's rng
 DRAW = "_kiln_draws"  # (n,): how many draws each agent's step has made so far
+DONE = "_kiln_done"  # (n,) int8: each agent's marks, which the loop sets (_compile)
+# The mark a compiled step sets at a line of its own that stores into a field or into an
+# array passed to run: the agent's row may no longer be as the run found it, which the
+# replay that finds an error's line checks (_compile.replay). WROTE says the step may have
+# written any of them; WROTE + 1 + k, that the last mark it set was the k-th (Step.taints).
+# No mark is set inside a loop, only before it: a field a loop stores into counts as
+# written from there to the end of the step, so a later error whose replay reads it is
+# said without its line.
+WROTE = 3
 # The closure variables a tree's leaf returns through: its status, or a condition's bool,
 # checked (_tree.status, _tree.test) and turned into 0, 1 or 2.
 STATUS = "_kiln_status_of"
@@ -137,8 +146,9 @@ class Step:
         olds: The fields it reads through a neighbour, ``other.<field>``, likewise.
         neighbours: Whether it loops over ``self.neighbours``.
         lines: Each field's first line through ``self``, for messages.
-        passed: The parameters after the row: the columns, the neighbours' copies, the
-            neighbour lists if it loops over them, then the step's own.
+        passed: The parameters after the row: ``DONE`` if it stores (``stored``), the
+            columns, the neighbours' copies, the neighbour lists if it loops over them, then
+            the step's own.
         params: The step's own parameters after ``self``, which ``run`` passes.
         me: What the step calls the agent (``self``).
         where: The step's name and file, for messages.
@@ -192,6 +202,12 @@ class Step:
             runs as its own body (``_compile.loop_source``).
         body: The rewritten step's lines, with the file's line numbers, which the compiled
             loop runs as its own body when that keeps their meaning (``_compile.spliced``).
+        stored: The parameters, by their names in ``passed``, whose arrays the step's own
+            lines store into. A compiled step that has any takes ``DONE`` first, after the
+            row, and marks the agent ``WROTE`` before it stores.
+        taints: For a step's mark ``WROTE + 1 + k``, the parameters of ``stored`` it may
+            have written by the time of an error: those the lines up to its k-th mark
+            store into, and those the lines it didn't mark store into.
     """
 
     one: Callable
@@ -237,6 +253,8 @@ class Step:
     digest: str = ""
     tick: tuple[str, ...] = ()
     body: tuple[ast.stmt, ...] = ()
+    stored: tuple[str, ...] = ()
+    taints: tuple[frozenset[str], ...] = ()
 
 
 class _Rows(ast.NodeTransformer):
@@ -586,6 +604,80 @@ def _nests(fn: ast.FunctionDef) -> bool:
     )
 
 
+def _root(target: ast.expr) -> str | None:
+    """The name a store writes into: ``arr`` for ``arr[i]``, ``arr[0][i]`` or ``arr.real[i]``."""
+    while isinstance(target, (ast.Subscript, ast.Attribute, ast.Starred)):
+        target = target.value
+    return target.id if isinstance(target, ast.Name) else None
+
+
+def _writes(node: ast.AST, tables: set) -> set:
+    """The ``tables`` that ``node``'s lines store into through a subscript (``col_x[i] = 1``)."""
+    return {
+        name
+        for n in ast.walk(node)
+        if isinstance(n, ast.Subscript)
+        and isinstance(n.ctx, ast.Store)
+        and (name := _root(n)) in tables
+    }
+
+
+def _mark(body: list, tables: set, units: list, marked: bool, numbered: bool) -> bool:
+    """Sets the ``WROTE`` mark at each line of ``body`` that stores into ``tables``.
+
+    Just after a line that stores once, which stores nothing if it raises (``self.x +=
+    arr[i]``), so an agent whose error is in it is replayed as it started; just before a
+    line that stores more than once, or holds a loop, so no mark is set in a loop. Not
+    where a mark is set on every path already: a step that writes five fields marks once.
+    An ``if`` gets a mark in each branch that stores. ``units`` gets, in the order of the
+    lines, each storing line's tables and its mark's number, or None if it has none (or
+    only ``WROTE``), for ``Step.taints``.
+
+    Returns:
+        Whether a mark is set on every path through ``body``.
+    """
+    out = []
+    for line in body:
+        names = _writes(line, tables)
+        if not names:
+            out.append(line)
+        elif marked:
+            units.append((names, None))
+            out.append(line)
+        elif isinstance(line, ast.If):  # the test can't store: marks in the branches
+            in_body = _mark(line.body, tables, units, False, numbered)
+            marked = _mark(line.orelse, tables, units, False, numbered) and in_body
+            out.append(line)
+        else:
+            k = sum(site is not None for _, site in units)
+            value = WROTE + 1 + k if numbered and WROTE + 1 + k <= 127 else WROTE  # int8
+            mine = ast.Subscript(ast.Name(DONE, ast.Load()), ast.Name(ROW, ast.Load()), ast.Store())
+            mark = ast.copy_location(ast.Assign([mine], ast.Constant(value)), line)
+            stores = [n for n in ast.walk(line) if isinstance(n, ast.Subscript)
+                      and isinstance(n.ctx, ast.Store)]  # fmt: skip
+            once = (  # not `a[i] = b, c = v`, whose second target may raise after a[i] stored
+                isinstance(line, (ast.Assign, ast.AugAssign, ast.AnnAssign))
+                and len(getattr(line, "targets", [line])) == 1
+                and len(stores) == 1
+            )
+            out += [line, mark] if once else [mark, line]
+            ast.fix_missing_locations(mark)
+            units.append((names, k if value > WROTE else None))
+            marked = True
+    body[:] = out
+    return marked
+
+
+def _taints(units: list) -> tuple[frozenset[str], ...]:
+    """For each numbered mark, what the step may have written once it is the last one set."""
+    out = []
+    for at, (_, site) in enumerate(units):
+        if site is not None:  # the lines up to it, and those after it that set no mark
+            names = [n for n, _ in units[: at + 1]] + [n for n, s in units[at + 1 :] if s is None]
+            out.append(frozenset().union(*names))
+    return tuple(out)
+
+
 NO_SOURCE = (
     "{where}: Kiln compiles a step from its source, and this class has no source file Kiln "
     "can read (typed at `python -c`, read from stdin or the REPL, or built with exec); put "
@@ -661,7 +753,13 @@ def rewrite(
     _checks.forces(fn, where, me, step.__globals__)
     rows = _Rows(me, where, fn, step.__globals__, role)
     rows.visit(fn)
+    units: list = []  # plain Python stops at its error, with the line: no marks in debug
+    if not debug:
+        tables = {*(column(f) for f in rows.fields), *extra}
+        _mark(fn.body, tables, units, False, role == "step" and alone)
+    stored = tuple(sorted(set().union(*(names for names, _ in units))))
     passed = [
+        *((DONE,) if stored else ()),
         *(column(f) for f in rows.fields),
         *(old(f) for f in rows.olds),
         *(age(f) for f in rows.ages),
@@ -735,4 +833,6 @@ def rewrite(
         age_lines=rows.age_lines,
         nests=_nests(written),
         body=tuple(fn.body),
+        stored=stored,
+        taints=_taints(units),
     )
