@@ -180,12 +180,121 @@ def test_remove_takes_the_panels_off_and_unbinds(layer):
 def test_unknown_model_raises(layer):
     synth = kiln.Synth()
     with pytest.raises(ValueError, match="'all'"):
-        SynthPanel(synth, model="juno")
+        SynthPanel(synth, model="juno-60")
     assert layer.panels == []
     panel = SynthPanel(synth)
     with pytest.raises(ValueError):
-        panel.model = "moog"
+        panel.model = "minimoog"
     assert panel.model == "all" and len(layer.panels) == 3
+
+
+# --- models
+
+MODELS = ("moog", "juno", "prophet", "obx")
+
+
+def visible(panel):
+    """The names of the controls on the panel's rows (not the presets, keys or scopes)."""
+    return set(panel._params)
+
+
+@pytest.mark.parametrize("model", MODELS)
+def test_each_model_shows_exactly_its_layout(layer, model):
+    panel = SynthPanel(kiln.Synth(), model=model)
+    names = [c["name"] for c in synth_layouts.controls(model)]
+    assert len(names) == len(set(names))
+    assert visible(panel) == set(names)
+    assert len(layer.panels) == len(synth_layouts.LAYOUTS[model]["columns"])
+
+
+@pytest.mark.parametrize("model", MODELS)
+def test_every_mapped_control_is_a_real_synth_control(model):
+    own = kiln.Synth._controls()
+    layout = synth_layouts.LAYOUTS[model]
+    for control in synth_layouts.controls(model):
+        if control["kind"] == "chorus":  # the chorus effect, not a Synth control
+            assert set(control["options"]) == {"off", *synth_layouts.CHORUS}
+            continue
+        assert control["name"] in own, (model, control["name"])
+        for other in control.get("also", ()):
+            assert other in own, (model, other)
+        if control["kind"] == "knob":
+            low, high = control["range"]
+            assert own[control["name"]].low <= low < high <= own[control["name"]].high
+        for value in control.get("values", ()):
+            kiln.Synth().control_change(control["name"], value)  # raises if not a value
+    shown = {c["name"] for c in synth_layouts.controls(model)}
+    assert not shown & set(layout["pins"]), "a model pins only what it doesn't show"
+    synth = kiln.Synth()
+    for name, value in layout["pins"].items():
+        setattr(synth, name, value)
+
+
+def test_switching_models_keeps_cutoff_and_the_midi_map(layer, fake):
+    synth = kiln.Synth()
+    panel = SynthPanel(synth)
+    sfc = MidiInput("SFC-60")
+    panel.map(sfc)
+    panel["cutoff"].value = 777.0
+    for model in (*MODELS, "all"):
+        panel.model = model
+        assert panel["cutoff"].value == pytest.approx(777.0), model
+        assert synth.cutoff == pytest.approx(777.0), model
+        assert panel._midi_maps[sfc] == synth_layouts.SFC_60, model
+    panel.model = "juno"
+    cc(fake, 21, 127)  # the SFC-60's cutoff slider still turns the knob
+    assert panel["cutoff"].value == pytest.approx(12000.0) == synth.cutoff
+    panel.model = "all"
+    assert visible(panel) == {c["name"] for c in synth_layouts.controls("all")}
+
+
+def test_choosing_a_model_applies_its_pins(layer):
+    synth = kiln.Synth(preset="brass_stack")
+    panel = SynthPanel(synth, model="juno")
+    assert synth.osc2_level == 0.0 and synth.filter_type == "lp24"
+    assert synth.unison == 1 and synth.polyphony == 6
+    panel.model = "moog"
+    assert synth.filter_type == "ladder" and synth.polyphony == 1 and synth.highpass is None
+    panel._load_preset("chorus_pad")  # a preset can't undo the model
+    assert synth.filter_type == "ladder" and synth.polyphony == 1
+    for model in MODELS:
+        panel.model = model
+        for name, value in synth_layouts.LAYOUTS[model]["pins"].items():
+            assert getattr(synth, name) == value, (model, name)
+
+
+def test_footage_and_hpf_positions_round_trip(layer):
+    synth = kiln.Synth()
+    panel = SynthPanel(synth, model="moog")
+    for label, octave in synth_layouts.FEET:
+        panel["osc1_octave"].value = label
+        assert synth.osc1_octave == octave
+        assert synth_layouts.to_label(panel._layout_controls["osc1_octave"], octave) == label
+    assert panel["osc1_octave"].options == ("32'", "16'", "8'", "4'", "2'")
+    panel["filter_decay"].value = 2.5  # a Minimoog contour's decay is its release too
+    assert synth.filter_release == pytest.approx(2.5)
+    panel.model = "juno"
+    hpf = panel._layout_controls["highpass"]
+    assert panel["highpass"].options == ("0", "1", "2", "3")
+    for label, hz in zip(hpf["options"], hpf["values"], strict=True):
+        panel["highpass"].value = label
+        assert (synth.highpass or 0.0) == pytest.approx(hz)
+        assert synth_layouts.to_label(hpf, synth.highpass) == label
+    synth.highpass = 300.0  # between positions: the nearest
+    assert synth_layouts.to_label(hpf, synth.highpass) == "2"
+
+
+def test_juno_chorus_modes_set_the_chorus_effect(layer):
+    synth = kiln.Synth()
+    panel = SynthPanel(synth, model="juno")
+    assert panel["chorus"].value == "off" and synth.fx == []
+    panel["chorus"].value = "II"
+    (chorus,) = synth.fx
+    assert chorus.rate == pytest.approx(synth_layouts.CHORUS["II"]["rate"])
+    panel._load_preset("pwm_strings")  # chorus I
+    assert panel["chorus"].value == "I" and len(synth.fx) == 1
+    panel["chorus"].value = "off"
+    assert synth.fx == []
 
 
 # --- labels

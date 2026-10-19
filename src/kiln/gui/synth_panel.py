@@ -50,6 +50,7 @@ class SynthPanel:
         self._guis: list[Gui] = []
         self._params: dict[str, Parameter] = {}
         self._layout_controls: dict[str, dict] = {}  # the layout's control dicts, by name
+        self._offs: list = []  # listeners the panel added itself (not binds), to remove
         self._midi_maps: dict = {}  # map's {input: {CC: control name}}
         self._learning: list | None = None  # map's learn: [input, control name, CC]
         self._quiet = False  # the knobs are moving from a CC or a preset: not a touch
@@ -62,7 +63,10 @@ class SynthPanel:
     def model(self) -> str:
         """The layout shown, a name in ``synth_layouts.LAYOUTS``. Setting it rebuilds the panel.
 
-        The Synth keeps its settings, so the controls two layouts share keep their values.
+        The Synth keeps its settings, so the controls two layouts share keep their values,
+        and the MIDI maps stay. A model then sets its ``"pins"``: what it lacks is set
+        so the Synth behaves like it (the Juno's ``osc2_level`` 0 and ``"lp24"`` filter).
+        A choice showing the original's labels snaps the Synth to the nearest one.
 
         Raises:
             ValueError: An unknown model.
@@ -76,7 +80,10 @@ class SynthPanel:
             raise ValueError(f"SynthPanel model is one of {known}; got {value!r}")
         self._unbuild()
         self._model = value
-        self._build(synth_layouts.LAYOUTS[value])
+        layout = synth_layouts.LAYOUTS[value]
+        for name, pinned in layout.get("pins", {}).items():
+            setattr(self.synth, name, pinned)
+        self._build(layout)
 
     @property
     def panels(self) -> tuple[Gui, ...]:
@@ -151,6 +158,9 @@ class SynthPanel:
     def _unbuild(self) -> None:
         for name in self._params:
             self.synth.unbind(name)
+        for off in self._offs:
+            off()
+        self._offs = []
         for gui in self._guis:
             gui.remove()
         self._guis = []
@@ -205,7 +215,7 @@ class SynthPanel:
         control = self._layout_controls[name]
         if control["kind"] == "toggle":
             number = instrument.controller_value(value, name, choices=(False, True))
-        elif control["kind"] == "choice":
+        elif control["kind"] in ("choice", "chorus"):
             number = instrument.controller_value(value, name, choices=param.options or ())
         else:
             low, high = control["range"]
@@ -235,7 +245,15 @@ class SynthPanel:
                 for row in section["rows"]:
                     self._row(gui, row)
         for name, param in self._params.items():
-            self.synth.bind(name, param)
+            control = self._layout_controls[name]
+            if "values" in control:  # the original's labels: write the value each stands for
+                self._follow(param, lambda label, c=control: self._write_mapped(c, label))
+            elif control["kind"] == "chorus":
+                self._follow(param, self._set_chorus)
+            else:
+                self.synth.bind(name, param)
+            for other in control.get("also", ()):  # a Minimoog decay is its release too
+                self._follow(param, lambda value, o=other: setattr(self.synth, o, value))
             param.on_change(lambda _value, n=name: self._touched(n))
         self.synth._panel = self
         self._guis[layout["scope"]].scope("scope", lambda: effects.master.waveform(512))
@@ -256,12 +274,45 @@ class SynthPanel:
             name, label = control["name"], control["label"]
             if control["kind"] == "toggle":
                 self._params[name] = gui.toggle(label, bool(getattr(self.synth, name)))
+            elif control["kind"] == "chorus":
+                self._params[name] = gui.choice(label, control["options"], self._chorus_label())
+            elif "values" in control:
+                value = synth_layouts.to_label(control, getattr(self.synth, name))
+                self._params[name] = gui.choice(label, control["options"], value)
             elif control["kind"] == "choice":
                 options = self._options(control)
                 value = getattr(self.synth, name)
                 if value not in options:  # a mix the layout doesn't list
                     options = (*options, value)
                 self._params[name] = gui.choice(label, options, value)
+
+    def _follow(self, param: Parameter, write) -> None:
+        """Writes ``param``'s value now and on every change, until the panel is rebuilt."""
+        write(param.value)
+        self._offs.append(param.on_change(write))
+
+    def _write_mapped(self, control: dict, label: str) -> None:
+        setattr(self.synth, control["name"], synth_layouts.to_value(control, label))
+
+    def _chorus_label(self) -> str:
+        """The chorus mode in the Synth's effects: the panel's chorus, or one already there."""
+        if self._chorus is None:
+            self._chorus = next((e for e in self.synth.fx if isinstance(e, effects.Chorus)), None)
+        if self._chorus is None:
+            return "off"
+        rate = self._chorus.rate
+        return min(synth_layouts.CHORUS, key=lambda m: abs(synth_layouts.CHORUS[m]["rate"] - rate))
+
+    def _set_chorus(self, label: str) -> None:
+        """Puts chorus mode ``label`` first in the Synth's effects ("off": none)."""
+        if label == self._chorus_label():
+            return
+        fx = [e for e in self.synth.fx if e is not self._chorus]
+        self._chorus = None
+        if label != "off":
+            self._chorus = effects.Chorus(**synth_layouts.CHORUS[label])
+            fx = [self._chorus, *fx]
+        self.synth.fx = fx
 
     def _options(self, control: dict) -> tuple[str, ...]:
         own = self.synth._control(control["name"])
@@ -287,7 +338,7 @@ class SynthPanel:
         """Sets every control to preset ``name``, or to its default where the preset has none.
 
         The knobs move and the Synth follows them; the preset's polyphony and chorus go
-        straight to the Synth.
+        straight to the Synth. The model's pins then hold (a Juno keeps its one DCO).
         """
         self._quiet = True  # a preset moves the knobs: not a touch to learn
         try:
@@ -304,12 +355,21 @@ class SynthPanel:
         self.synth.fx = [self._chorus, *fx] if self._chorus is not None else fx
         for control in synth_layouts.controls(self._model):
             name = control["name"]
+            if control["kind"] == "chorus":
+                self._params[name].value = self._chorus_label()
+                continue
             value = settings.pop(name, _default(self.synth, name))
-            if control["kind"] == "knob":
+            if "values" in control:
+                value = synth_layouts.to_label(control, value)
+            elif control["kind"] == "knob":
                 value = self._clamped(control, value)
+            for other in control.get("also", ()):  # the knob writes it
+                settings.pop(other, None)
             self._params[name].value = value
         for name, value in settings.items():  # settings this layout has no control for
             self.synth.control_change(name, value)
+        for name, value in synth_layouts.LAYOUTS[self._model].get("pins", {}).items():
+            setattr(self.synth, name, value)  # the model stays itself
 
     def _note_on(self, note: int, velocity: float) -> None:
         self.synth.note_on(note_to_freq(note), velocity)
