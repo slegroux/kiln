@@ -306,9 +306,7 @@ def test_gap_controls_are_greyed_out_with_a_tip(window):
     assert not controls["arp_tempo"].disabled and not controls["octave"].disabled
 
 
-def test_a_cc_moves_the_faceplate_control(window, fake, monkeypatch):
-    clock = [100.0]
-    monkeypatch.setattr(kiln.gui.synth_panel.time, "monotonic", lambda: clock[0])
+def test_a_cc_moves_the_faceplate_control(window, fake):
     synth = kiln.Synth()
     panel = SynthPanel(synth, model="sfc60")
     with MidiInput("SFC-60") as sfc:
@@ -316,33 +314,27 @@ def test_a_cc_moves_the_faceplate_control(window, fake, monkeypatch):
         mapped = panel._midi_maps[sfc]
         assert set(mapped.values()) == {c["id"] for c in SFC if c["cc"] is not None}
 
-        def cc(control, value, later=1.0):
-            clock[0] += later
+        def cc(control, value):
             fake.inject([0xB0, control, value], 0)
             kiln.testing.drain_calls()
 
         cc(21, 127)  # FREQ slider to the top
         assert panel["cutoff"].value == pytest.approx(12000.0) == synth.cutoff
-        # The SFC-60's switches latch: each press sends the other of 127 and 0.
-        cc(42, 127)  # ENV/GATE: a press steps
+        # A switch sends its position, spread over 0..127 (SoundForce's Jun-6 V map).
+        cc(42, 127)  # ENV/GATE, two-way: 127 is the second
         assert panel["amp_source"].value == "GATE" and synth.amp_source == "gate"
-        cc(42, 0)  # the next press sends 0: it steps too (it used to be dropped)
-        assert panel["amp_source"].value == "ENV"
-        cc(42, 127)
-        cc(42, 0, later=0.05)  # a 0 right after a press is a release: nothing
-        assert panel["amp_source"].value == "GATE"
-        cc(34, 127)  # PULSE: a latching toggle takes the value as its state
+        cc(42, 0)
+        assert panel["amp_source"].value == "ENV" and synth.amp_source == "filter"
+        cc(34, 127)  # PULSE: a toggle is on above the middle
         assert panel["dco_pulse"].value is True
         cc(34, 0)
         assert panel["dco_pulse"].value is False
-        cc(34, 127)
-        assert panel["dco_pulse"].value is True
-        cc(53, 64)  # LFO MODE: a stepped value is a position
-        assert panel["lfo_mode"].value == "FREE" and synth.lfo_mode == "free"
-        cc(53, 127)  # a press steps: KEY and FREE (SYNC is not in Kiln yet)
-        assert panel["lfo_mode"].value == "KEY" and synth.lfo_mode == "key"
-        cc(53, 0)  # and so does the next press, which sends 0
-        assert panel["lfo_mode"].value == "FREE"
+        cc(55, 64)  # PWM MODE, three-way: 0, 64, 127 are LFO, MAN, ENV
+        assert panel["pwm_mode"].value == "MAN"
+        cc(55, 127)
+        assert panel["pwm_mode"].value == "ENV"
+        cc(55, 0)
+        assert panel["pwm_mode"].value == "LFO"
         cc(14, 127)  # DELAY
         assert panel["lfo_delay"].value == 1.0 and synth.lfo_delay == pytest.approx(5.0)
 

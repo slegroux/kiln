@@ -1,7 +1,6 @@
 """kiln.SynthPanel: a whole ``kiln.Synth`` on screen, built from a layout in ``synth_layouts``."""
 
 import math
-import time
 from typing import Any
 
 from kiln.gui import faceplate, faceplate_layouts, synth_layouts
@@ -297,39 +296,27 @@ class SynthPanel:
         finally:
             self._quiet = False
 
-    RELEASE_S = 0.25  # a 0 this soon after a press is that button's release, not a press
-
     def _press_button(self, name: str, control: dict, param: Parameter, value: float) -> None:
-        """A controller's button. Every message is a press, except a quick release.
+        """A controller's button: the value it sends is its position.
 
-        The SFC-60's switches latch: each press sends the other of 0 and 127, so a 0 is a
-        press too (dropping it lost every second press). A 0 within ``RELEASE_S`` of a
-        press is the release of a button that sends press and release, and is ignored.
-        A toggle takes the value as its state when the panel latches (0 off, 127 on), so
-        the screen and the hardware agree; a cycle steps on each press; a cycle value
-        strictly between 0 and 1 is read as a position (0, 64, 127 for three); a
-        momentary button presses and lets go.
+        The SFC-60 keeps each switch's state itself and sends the new position on every
+        press, spread over 0..127 (SoundForce's Jun-6 V map scales each switch's CC onto
+        the plugin's 0..1): a two-way switch sends 0 or 127, a three-way one about 0, 64
+        and 127. So a toggle is on above the middle, a cycle shows position
+        ``round(value * (n - 1))`` of its n options, and screen and hardware agree after
+        every press. A momentary button presses and lets go on any value above 0.
         """
-        now = time.monotonic()
-        pressed = getattr(self, "_pressed", None)
-        if pressed is None:
-            pressed = self._pressed = {}
-        if value <= 0 and now - pressed.get(name, -1e9) < self.RELEASE_S:
-            return  # the release of a press-and-release button
-        if value > 0:
-            pressed[name] = now
         kind = control["kind"]
         if kind == "toggle":
-            param.value = value > 0 if value in (0.0, 1.0) else not param.value
+            param.value = value >= 0.5
         elif kind == "momentary":
-            param.value = True
-            param.value = False
+            if value > 0:
+                param.value = True
+                param.value = False
         else:
             options = param.options or ()
-            if 0 < value < 1:
+            if options:
                 param.value = options[min(round(value * (len(options) - 1)), len(options) - 1)]
-            else:
-                param.value = options[(options.index(param.value) + 1) % len(options)]
 
     # -- a hardware faceplate -------------------------------------------------------------
 
