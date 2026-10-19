@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from conftest import _forget_beartype_memo
 
 import kiln
 import kiln.testing
@@ -711,3 +712,130 @@ def test_lfo_mode_and_delay_write_the_synth(window):
     synth.lfo_delay = 5.0
     panel.model = "sfc60"  # rebuilt: the fader reads the Synth back
     assert panel["lfo_delay"].value == pytest.approx(1.0)
+
+
+# --- item 13: the controller's last values, remembered
+
+
+@pytest.fixture
+def state_dir(monkeypatch, tmp_path):
+    from kiln.gui import synth_panel
+
+    monkeypatch.setattr(synth_panel, "_controller_dir", lambda: tmp_path)
+    return tmp_path
+
+
+_SHARED: list = []  # one Synth for the memory tests (see below)
+
+
+@pytest.fixture
+def shared_synth():
+    """One Synth the memory tests share, back at its cutoff and amp source each time.
+
+    Within a test, beartype's memo (cleared after each, in conftest) keeps the panels'
+    listeners and so their Synths; sharing one keeps these tests to a single slot.
+    """
+    if not _SHARED:
+        _SHARED.append(kiln.Synth())
+    synth = _SHARED[0]
+    synth.cutoff, synth.amp_source = 1000.0, "filter"
+    return synth
+
+
+def _cc(fake, control, value):
+    fake.inject([0xB0, control, value], 0)
+    kiln.testing.drain_calls()
+
+
+def test_a_new_panel_starts_where_the_controller_was(window, fake, state_dir, shared_synth):
+    synth = shared_synth
+    panel = SynthPanel(synth, model="sfc60")
+    with MidiInput("SFC-60") as sfc:
+        panel.map(sfc)
+        _cc(fake, 21, 127)  # FREQ to the top
+        _cc(fake, 42, 0)  # VCA: GATE
+        _cc(fake, 106, 127)  # NEXT preset: acts, not kept
+        panel.remove()  # writes the file
+        assert (state_dir / "SFC-60.json").exists()
+        synth.cutoff, synth.amp_source = 1000.0, "filter"  # moved since
+        other = synth
+        again = SynthPanel(other, model="sfc60")
+        assert other.cutoff != pytest.approx(12000.0)
+        again.map(sfc)  # restored before live MIDI
+        assert again["cutoff"].value == pytest.approx(12000.0) == other.cutoff
+        assert again["amp_source"].value == "GATE" and other.amp_source == "gate"
+        assert not hasattr(again, "_preset")
+        again.remove()
+
+
+def test_the_state_file_is_written_at_most_once_a_second(
+    window, fake, state_dir, monkeypatch, shared_synth
+):
+    from kiln.gui import synth_panel
+
+    writes = []
+    monkeypatch.setattr(synth_panel, "_write_state", lambda port, values: writes.append(values))
+    clock = [100.0]
+    monkeypatch.setattr(synth_panel.time, "monotonic", lambda: clock[0])
+    panel = SynthPanel(shared_synth, model="sfc60")
+    with MidiInput("SFC-60") as sfc:
+        panel.map(sfc)
+        for value in range(0, 128, 8):  # a fast sweep
+            _cc(fake, 21, value)
+        assert len(writes) == 1  # the first, at once; the rest wait
+        clock[0] += 0.5
+        panel._save_states()
+        assert len(writes) == 1
+        clock[0] += 0.6
+        panel._save_states()  # a frame, a second on
+        assert len(writes) == 2 and writes[-1][21] == 120
+        panel._save_states()
+        assert len(writes) == 2  # nothing new
+        _cc(fake, 21, 127)
+        panel.remove()  # and once more on remove
+        assert len(writes) == 3 and writes[-1][21] == 127
+
+
+def test_a_corrupt_state_file_is_ignored(window, fake, state_dir, shared_synth):
+    synth = shared_synth
+    panel = SynthPanel(synth, model="sfc60")
+    cutoff = synth.cutoff
+    for text in ("{not json", '{"cc": {"21": 999}}', '{"cc": [1, 2]}', '"cc"'):
+        (state_dir / "SFC-60.json").write_text(text)
+        with MidiInput("SFC-60") as sfc:
+            panel.map(sfc)
+            assert synth.cutoff == cutoff, text
+    panel.remove()
+
+
+def test_remember_false_neither_reads_nor_writes(window, fake, state_dir, shared_synth):
+    (state_dir / "SFC-60.json").write_text('{"cc": {"21": 127}}')
+    synth = shared_synth
+    panel = SynthPanel(synth, model="sfc60")
+    cutoff = synth.cutoff
+    with MidiInput("SFC-60") as sfc:
+        panel.map(sfc, remember=False)
+        assert synth.cutoff == cutoff
+        _cc(fake, 21, 0)
+        panel.remove()
+    assert (state_dir / "SFC-60.json").read_text() == '{"cc": {"21": 127}}'
+    assert [p.name for p in state_dir.iterdir()] == ["SFC-60.json"]
+
+
+def test_a_removed_panels_synth_can_be_collected(window, fake, state_dir):
+    import gc
+    import weakref
+
+    synth = kiln.Synth()
+    panel = SynthPanel(synth, model="sfc60")
+    sfc = MidiInput("SFC-60")
+    panel.map(sfc)  # remembered: the frame hook too
+    _cc(fake, 21, 127)
+    panel.model = "sfc60"  # a rebuild
+    panel["cutoff"].value = 2000.0
+    panel.remove()  # the input stays open
+    gone = weakref.ref(synth)
+    del synth, panel
+    _forget_beartype_memo()  # the type checker's memo, not Kiln's (see conftest)
+    gc.collect()
+    assert gone() is None  # nothing the panel made keeps it (or its slot)

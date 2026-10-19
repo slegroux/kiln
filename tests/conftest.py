@@ -271,6 +271,32 @@ def pinned_clock():
         yield PINNED_FPS
 
 
+def _forget_beartype_memo() -> None:
+    """Empties beartype's memo of the objects it checked against its blacklist.
+
+    ``is_object_blacklisted`` is memoized on the object itself, so every callable passed
+    through a checked parameter (a listener, a bind) stays alive for the run with all it
+    closes over: each panel's Synth, and its instrument slot, of which there are 64.
+    """
+    try:
+        from beartype._util.bear.utilbearblack import is_object_blacklisted
+    except ImportError:  # KILN_TYPECHECK=0 without beartype, or another beartype
+        return
+    for cell in is_object_blacklisted.__closure__ or ():
+        if isinstance(cell.cell_contents, dict):
+            cell.cell_contents.clear()
+
+
+@pytest.fixture(autouse=True)
+def _controllers_dir(monkeypatch, tmp_path_factory, request):
+    """A panel's controller memory goes to a folder of the test's own, never the user's."""
+    name = "".join(c if c.isalnum() else "_" for c in request.node.nodeid)[-120:]
+    base = tmp_path_factory.getbasetemp() / "controllers"
+    monkeypatch.setenv("KILN_CONTROLLERS_DIR", str(base / name))
+    yield
+    _forget_beartype_memo()
+
+
 @pytest.fixture(autouse=True)
 def empty_inbox():
     """Writes that a test leaves queued must not land in a later test's first frame."""

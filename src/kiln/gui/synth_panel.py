@@ -1,8 +1,16 @@
 """kiln.SynthPanel: a whole ``kiln.Synth`` on screen, built from a layout in ``synth_layouts``."""
 
+import json
 import math
+import os
+import re
+import sys
+import time
+import weakref
+from pathlib import Path
 from typing import Any
 
+from kiln import _state
 from kiln.gui import faceplate, faceplate_layouts, synth_layouts
 from kiln.gui.panel import Gui
 from kiln.gui.parameter import Parameter, choice_kind
@@ -20,6 +28,53 @@ _BEND_DCO = 12.0  # semitones of bend at the top of the bender's DCO fader
 _BEND_VCF = 4.0  # octaves of cutoff a full bend moves at the top of its VCF fader
 _ARP_BPM = (30.0, 3.0)  # the arpeggiator's TEMPO fader: 30 bpm times 2 ** (3 * value)
 _LFO_DELAY_MAX = 5.0  # seconds of LFO delay at the top of the DELAY fader (Synth's max)
+_STATE_WRITE_S = 1.0  # a controller's state file is written at most this often, seconds
+_SYNC_HINT = "Double-press SHIFT on the SFC-60 to sync every control"
+_hinted = False  # the sync hint was printed, once a run
+
+
+def _controller_dir() -> Path:
+    """The folder of the controllers' state files, in the user's config folder.
+
+    ``KILN_CONTROLLERS_DIR`` puts it elsewhere (the tests point it at a temporary folder).
+    """
+    if os.environ.get("KILN_CONTROLLERS_DIR"):
+        return Path(os.environ["KILN_CONTROLLERS_DIR"])
+    if sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support"
+    elif sys.platform == "win32":
+        base = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
+    else:
+        base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    return base / "kiln" / "controllers"
+
+
+def _state_path(port: str) -> Path:
+    name = re.sub(r"[^A-Za-z0-9._-]+", "_", port).strip("._") or "controller"
+    return _controller_dir() / f"{name}.json"
+
+
+def _read_state(port: str) -> dict[int, int]:
+    """The last value of each controller ``port`` sent, 0 to 127; {} if none or unreadable."""
+    try:
+        found = json.loads(_state_path(port).read_text())["cc"]
+        values = {int(cc): value for cc, value in found.items()}
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return {}
+    ok = all(0 <= cc <= 127 and type(v) is int and 0 <= v <= 127 for cc, v in values.items())
+    return values if ok else {}
+
+
+def _write_state(port: str, values: dict[int, int]) -> None:
+    """Saves ``values``; a folder it can't write to is ignored."""
+    path = _state_path(port)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        part = path.with_suffix(".part")
+        part.write_text(json.dumps({"cc": {str(cc): v for cc, v in sorted(values.items())}}))
+        part.replace(path)
+    except OSError:
+        pass
 
 
 class SynthPanel:
@@ -83,6 +138,15 @@ class SynthPanel:
         self._saved: dict[str, float] = {}  # the Synth's settings a faceplate changes
         self._keys: dict[int, float] = {}  # the panel keyboard's held notes: {note: id}
         self.arp: Arpeggiator | None = None  # a faceplate's arpeggiator, if it has one
+        self._states: dict = {}  # map's remembered inputs: {input: [{CC: 0..127}, dirty, at]}
+        panel = weakref.ref(self)  # the frame hook doesn't keep the panel (and Synth) alive
+
+        def save_hook() -> None:
+            alive = panel()
+            if alive is not None:
+                alive._save_states()
+
+        self._save_hook = save_hook
         self.model = model
         if midi is not None:
             self.map(midi)
@@ -135,7 +199,9 @@ class SynthPanel:
         """
         return self._params[name]
 
-    def map(self, midi_input, cc_map: "dict[int, str] | None" = None) -> None:
+    def map(
+        self, midi_input, cc_map: "dict[int, str] | None" = None, remember: bool | None = None
+    ) -> None:
         """Lets a MIDI controller's knobs and sliders turn the panel's knobs.
 
         A controller's move sets the knob (``panel[name].value``), and the knob drives the
@@ -157,6 +223,13 @@ class SynthPanel:
         (given or built in) replaces the input's earlier map. ``remove``, or closing the
         input, lets it go.
 
+        With ``remember``, the last value each mapped controller sent is kept in a file
+        per input (``kiln/controllers/<input>.json`` in the user's config folder, written
+        at most once a second and on ``remove`` or the input's close), and mapping that
+        input again first sets the controls to it, so the screen and the Synth start
+        where the hardware was (buttons that only act, such as preset < >, aren't kept).
+        Double-press SHIFT on the SFC-60 to have it send every control.
+
         Use this, not ``Synth.map``, for a Synth with a panel: ``Synth.map`` writes the
         Synth directly, so the knobs would not follow.
 
@@ -164,14 +237,19 @@ class SynthPanel:
             midi_input: A ``kiln.MidiInput``.
             cc_map: ``{controller: Synth control}``, controllers 0 to 127; None for the
                 built-in map or learning; ``{}`` to learn.
+            remember: Keep and restore the controllers' values. None: on for a faceplate's
+                built-in map (the SFC-60), off for any other map and for learning.
 
         Raises:
             ValueError: A control the Synth doesn't have, or a controller not 0 to 127.
         """
+        built_in = False
         if cc_map is None:
             cc_map = synth_layouts.cc_map(midi_input.name)
             if cc_map is not None and self._model in faceplate_layouts.FACEPLATES:
                 cc_map = faceplate_layouts.cc_map(self._model)  # buttons too
+                built_in = True
+        remember = built_in if remember is None else bool(remember)
         if not cc_map:  # learn, adding to what the input has
             self._learning = [midi_input, None, None]
             self._listen(midi_input, self._midi_maps.get(midi_input, {}))
@@ -183,7 +261,11 @@ class SynthPanel:
                 self.synth._control(name)  # raises ValueError for a control it doesn't have
         if self._learning is not None and self._learning[0] is midi_input:
             self._learning = None
-        self._listen(midi_input, dict(cc_map))
+        self._listen(midi_input, dict(cc_map), remember)
+        global _hinted
+        if built_in and not _hinted:
+            _hinted = True
+            print(_SYNC_HINT)
 
     def remove(self) -> None:
         """Takes the panels off the window and lets the Synth go its own way (keeps its values).
@@ -191,6 +273,10 @@ class SynthPanel:
         It also lets go of the MIDI inputs ``map`` mapped. Removing it again does nothing.
         """
         self._unbuild()
+        self._save_states(force=True)
+        self._states = {}
+        if self._save_hook in _state.frame_hooks:
+            _state.frame_hooks.remove(self._save_hook)
         for midi_input in self._midi_maps:
             midi_input._unlisten((id(self), "panel"))
         self._midi_maps = {}
@@ -231,9 +317,25 @@ class SynthPanel:
 
     # -- MIDI ---------------------------------------------------------------------------
 
-    def _listen(self, midi_input, mapped: dict) -> None:
-        """Turns the knobs from ``midi_input`` with ``mapped``, replacing its earlier map."""
+    def _listen(self, midi_input, mapped: dict, remember: bool = False) -> None:
+        """Turns the knobs from ``midi_input`` with ``mapped``, replacing its earlier map.
+
+        With ``remember``, first sets the controls to the values the input last sent, and
+        keeps the values it sends from now on.
+        """
         self._midi_maps[midi_input] = mapped
+        self._states.pop(midi_input, None)
+        if remember:
+            saved = _read_state(midi_input.name)
+            state = self._states[midi_input] = [saved, False, -math.inf]
+            for cc, raw in saved.items():  # as the controller sent them
+                name = mapped.get(cc)
+                control = self._layout_controls.get(name or "")
+                if name is not None and (control or {}).get("kind") != "momentary":
+                    self._turn(name, raw / 127)
+            state[0] = {cc: raw for cc, raw in saved.items() if cc in mapped}
+            if self._save_hook not in _state.frame_hooks:
+                _state.frame_hooks.append(self._save_hook)
 
         def on_message(message) -> None:  # the main thread, just before midi_received
             if message.type != "control_change":
@@ -246,13 +348,28 @@ class SynthPanel:
             name = mapped.get(cc)
             if name is not None:
                 self._turn(name, message.value)
+                state = self._states.get(midi_input)
+                control = self._layout_controls.get(name)
+                if state is not None and (control or {}).get("kind") != "momentary":
+                    state[0][cc], state[1] = message.raw[-1], True
+                    self._save_states()
 
         def on_close() -> None:  # the main thread, the input closed
+            self._save_states(force=True)
+            self._states.pop(midi_input, None)
             self._midi_maps.pop(midi_input, None)
             if self._learning is not None and self._learning[0] is midi_input:
                 self._learning = None
 
         midi_input._listen((id(self), "panel"), on_message, thread=False, on_close=on_close)
+
+    def _save_states(self, force: bool = False) -> None:
+        """Writes the remembered inputs' changed values, each at most once a second."""
+        now = time.monotonic()
+        for midi_input, state in self._states.items():
+            if state[1] and (force or now - state[2] >= _STATE_WRITE_S):
+                _write_state(midi_input.name, state[0])
+                state[1], state[2] = False, now
 
     def _learn(self) -> None:
         """Pairs the knob touched and the controller moved, once both are known."""
