@@ -45,9 +45,9 @@ def _osc(i: int) -> dict:
         [knob(f"osc{i}_octave", "octave", -2, 2)],
     ]
     if i == 2:
-        rows[1].append(knob("detune", "detune ¢", -1200.0, 1200.0))
+        rows[1].append(knob("detune", "detune ct", -1200.0, 1200.0))
     if i == 3:
-        rows[1].append(knob("osc3_detune", "detune ¢", -1200.0, 1200.0))
+        rows[1].append(knob("osc3_detune", "detune ct", -1200.0, 1200.0))
         rows.append([toggle("osc3_track", "keyboard track")])
     return {"folder": f"Osc {i}", "column": 0, "rows": rows}
 
@@ -71,7 +71,7 @@ ALL = {
                     knob("sub_level", "sub", 0.0, 1.0),
                     knob("noise_level", "noise", 0.0, 1.0),
                     knob("pulse_width", "width", 0.05, 0.95),
-                    knob("drift", "drift ¢", 0.0, 50.0),
+                    knob("drift", "drift ct", 0.0, 50.0),
                 ],
                 [choice("noise_color", "noise color")],
             ],
@@ -80,19 +80,19 @@ ALL = {
             "folder": "Sync & Poly-Mod",
             "column": 1,
             "rows": [
-                [toggle("sync", "sync osc1 → osc2")],
+                [toggle("sync", "sync osc1 > osc2")],
                 [
-                    knob("osc2_to_osc1", "osc2→osc1", -48.0, 48.0),
-                    knob("osc2_to_pwm", "osc2→pw", -0.45, 0.45),
-                    knob("osc2_to_cutoff", "osc2→cut", -8.0, 8.0),
+                    knob("osc2_to_osc1", "osc2>osc1", -48.0, 48.0),
+                    knob("osc2_to_pwm", "osc2>pw", -0.45, 0.45),
+                    knob("osc2_to_cutoff", "osc2>cut", -8.0, 8.0),
                 ],
                 [
-                    knob("filter_env_to_osc1", "fenv→osc1", -48.0, 48.0),
-                    knob("filter_env_to_pwm", "fenv→pw", -0.45, 0.45),
+                    knob("filter_env_to_osc1", "fenv>osc1", -48.0, 48.0),
+                    knob("filter_env_to_pwm", "fenv>pw", -0.45, 0.45),
                 ],
                 [
-                    knob("osc3_to_pitch", "osc3→pitch", -24.0, 24.0),
-                    knob("osc3_to_cutoff", "osc3→cut", -8.0, 8.0),
+                    knob("osc3_to_pitch", "osc3>pitch", -24.0, 24.0),
+                    knob("osc3_to_cutoff", "osc3>cut", -8.0, 8.0),
                 ],
             ],
         },
@@ -103,9 +103,9 @@ ALL = {
                 [choice("lfo_shape", "shape")],
                 [
                     knob("lfo_rate", "rate Hz", 0.01, 50.0),
-                    knob("lfo_to_pitch", "→pitch", -24.0, 24.0),
-                    knob("lfo_to_cutoff", "→cutoff", -8.0, 8.0),
-                    knob("lfo_to_pwm", "→pw", -0.45, 0.45),
+                    knob("lfo_to_pitch", "lfo>pitch", -24.0, 24.0),
+                    knob("lfo_to_cutoff", "lfo>cutoff", -8.0, 8.0),
+                    knob("lfo_to_pwm", "lfo>pw", -0.45, 0.45),
                 ],
             ],
         },
@@ -120,7 +120,7 @@ ALL = {
                 ],
                 [
                     knob("unison", "unison", 1, 8),
-                    knob("unison_detune", "spread ¢", 0.0, 100.0),
+                    knob("unison_detune", "spread ct", 0.0, 100.0),
                     knob("unison_spread", "stereo", 0.0, 1.0),
                     knob("tolerance", "tolerance", 0.0, 1.0),
                 ],
@@ -182,3 +182,38 @@ def controls(model: str) -> list[dict]:
     """Every control of layout ``model``, in panel order."""
     layout = LAYOUTS[model]
     return [c for section in layout["sections"] for row in section["rows"] for c in row]
+
+
+# Built-in controller maps for ``SynthPanel.map``: {name in the input's name: {CC: control}}.
+# The SoundForce SFC-60 V3's sliders (CCs from SoundForce's own mapped presets; set its
+# takeover to Jump, or a slider does nothing until it crosses the knob's value).
+SFC_60 = {
+    27: "glide",
+    13: "lfo_rate",
+    16: "lfo_to_pitch",
+    17: "pulse_width",
+    18: "sub_level",
+    19: "noise_level",
+    26: "highpass",
+    21: "cutoff",
+    22: "resonance",
+    23: "filter_env_amount",
+    24: "lfo_to_cutoff",
+    25: "keytrack",
+    70: "volume",
+    90: "attack",
+    100: "decay",
+    11: "sustain",
+    12: "release",
+    5: "detune",
+}
+
+CC_MAPS = {"SFC-60": SFC_60}
+
+
+def cc_map(input_name: str) -> dict[int, str] | None:
+    """The built-in map of the controller named in ``input_name``, or None for none."""
+    for name, mapping in CC_MAPS.items():
+        if name in input_name:
+            return mapping
+    return None

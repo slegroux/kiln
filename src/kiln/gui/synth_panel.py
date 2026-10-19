@@ -49,6 +49,10 @@ class SynthPanel:
         self.y = float(y)
         self._guis: list[Gui] = []
         self._params: dict[str, Parameter] = {}
+        self._layout_controls: dict[str, dict] = {}  # the layout's control dicts, by name
+        self._midi_maps: dict = {}  # map's {input: {CC: control name}}
+        self._learning: list | None = None  # map's learn: [input, control name, CC]
+        self._quiet = False  # the knobs are moving from a CC or a preset: not a touch
         self._chorus: Any = None  # the chorus the last preset put in the Synth's effects
         self.model = model
         if midi is not None:
@@ -70,7 +74,7 @@ class SynthPanel:
         if value not in synth_layouts.LAYOUTS:
             known = ", ".join(map(repr, synth_layouts.LAYOUTS))
             raise ValueError(f"SynthPanel model is one of {known}; got {value!r}")
-        self.remove()
+        self._unbuild()
         self._model = value
         self._build(synth_layouts.LAYOUTS[value])
 
@@ -87,29 +91,133 @@ class SynthPanel:
         """
         return self._params[name]
 
-    def map(self, midi_input, cc_map: dict | None = None) -> None:
-        """Maps a MIDI controller's knobs and sliders onto the panel's knobs (not yet).
+    def map(self, midi_input, cc_map: "dict[int, str] | None" = None) -> None:
+        """Lets a MIDI controller's knobs and sliders turn the panel's knobs.
 
-        The knobs will move with the controller and drive the Synth, so the screen,
-        the controller and the sound agree. With ``cc_map`` None, a known controller
-        uses its built-in map.
+        A controller's move sets the knob (``panel[name].value``), and the knob drives the
+        Synth, so the screen, the controller and the sound agree. The move is spread over
+        the knob's range as ``Synth.map`` spreads it (the same tapers), on the main thread
+        just before ``App.midi_received``. Controls the layout doesn't show are skipped.
+
+            panel.map(sfc, {74: "cutoff", 71: "resonance"})
+            panel.map(kiln.MidiInput("SFC-60"))  # the SFC-60's built-in map
+            panel.map(keys)                       # learn: touch a knob, then move a CC
+
+        With ``cc_map`` None, an input whose name holds a controller in
+        ``synth_layouts.CC_MAPS`` (the SFC-60) uses its built-in map. Any other input
+        learns: the next knob touched on screen pairs with the next controller moved, in
+        either order, and that pair joins the input's map; ``map`` again learns another.
+        A ``cc_map`` (given or built in) replaces the input's earlier map. ``remove``, or
+        closing the input, lets it go.
+
+        Use this, not ``Synth.map``, for a Synth with a panel: ``Synth.map`` writes the
+        Synth directly, so the knobs would not follow.
+
+        Args:
+            midi_input: A ``kiln.MidiInput``.
+            cc_map: ``{controller: Synth control}``, controllers 0 to 127; None for the
+                built-in map or learning.
 
         Raises:
-            NotImplementedError: Always, for now.
+            ValueError: A control the Synth doesn't have, or a controller not 0 to 127.
         """
-        raise NotImplementedError("SynthPanel.map is not implemented yet")
+        if cc_map is None:
+            cc_map = synth_layouts.cc_map(midi_input.name)
+            if cc_map is None:  # learn, adding to what the input has
+                self._learning = [midi_input, None, None]
+                self._listen(midi_input, self._midi_maps.get(midi_input, {}))
+                return
+        for cc, name in cc_map.items():
+            if not (isinstance(cc, int) and 0 <= cc <= 127):
+                raise ValueError(f"a controller is 0 to 127, got {cc!r}")
+            self.synth._control(name)  # raises ValueError for a control it doesn't have
+        if self._learning is not None and self._learning[0] is midi_input:
+            self._learning = None
+        self._listen(midi_input, dict(cc_map))
 
     def remove(self) -> None:
         """Takes the panels off the window and lets the Synth go its own way (keeps its values).
 
-        Removing it again does nothing.
+        It also lets go of the MIDI inputs ``map`` mapped. Removing it again does nothing.
         """
+        self._unbuild()
+        for midi_input in self._midi_maps:
+            midi_input._unlisten((id(self), "panel"))
+        self._midi_maps = {}
+        self._learning = None
+        if self.synth._panel is self:
+            self.synth._panel = None
+
+    def _unbuild(self) -> None:
         for name in self._params:
             self.synth.unbind(name)
         for gui in self._guis:
             gui.remove()
         self._guis = []
         self._params = {}
+        self._layout_controls = {}
+
+    # -- MIDI ---------------------------------------------------------------------------
+
+    def _listen(self, midi_input, mapped: dict) -> None:
+        """Turns the knobs from ``midi_input`` with ``mapped``, replacing its earlier map."""
+        self._midi_maps[midi_input] = mapped
+
+        def on_message(message) -> None:  # the main thread, just before midi_received
+            if message.type != "control_change":
+                return
+            cc = message.control
+            learning = self._learning
+            if learning is not None and learning[0] is midi_input and cc not in mapped:
+                learning[2] = cc
+                self._learn()
+            name = mapped.get(cc)
+            if name is not None:
+                self._turn(name, message.value)
+
+        def on_close() -> None:  # the main thread, the input closed
+            self._midi_maps.pop(midi_input, None)
+            if self._learning is not None and self._learning[0] is midi_input:
+                self._learning = None
+
+        midi_input._listen((id(self), "panel"), on_message, thread=False, on_close=on_close)
+
+    def _learn(self) -> None:
+        """Pairs the knob touched and the controller moved, once both are known."""
+        learning = self._learning
+        if learning is None or learning[1] is None or learning[2] is None:
+            return
+        self._learning = None
+        midi_input, name, cc = learning
+        self._midi_maps[midi_input][cc] = name  # the controller's move writes it, below
+
+    def _touched(self, name: str) -> None:
+        """A knob changed: when learning, it is the knob to pair (unless a CC moved it)."""
+        if self._learning is not None and not self._quiet:
+            self._learning[1] = name
+            self._learn()
+
+    def _turn(self, name: str, value: float) -> None:
+        """Sets knob ``name`` from a controller's 0..1, spread as ``Synth.map`` spreads it."""
+        param = self._params.get(name)
+        if param is None:  # not on this layout
+            return
+        control = self._layout_controls[name]
+        if control["kind"] == "toggle":
+            number = instrument.controller_value(value, name, choices=(False, True))
+        elif control["kind"] == "choice":
+            number = instrument.controller_value(value, name, choices=param.options or ())
+        else:
+            low, high = control["range"]
+            if isinstance(low, int) and isinstance(high, int):  # octaves, copies: in steps
+                number = instrument.controller_value(value, name, choices=range(low, high + 1))
+            else:
+                number = instrument.controller_value(value, name, low, high)
+        self._quiet = True
+        try:
+            param.value = number
+        finally:
+            self._quiet = False
 
     # -- building -----------------------------------------------------------------------
 
@@ -128,6 +236,8 @@ class SynthPanel:
                     self._row(gui, row)
         for name, param in self._params.items():
             self.synth.bind(name, param)
+            param.on_change(lambda _value, n=name: self._touched(n))
+        self.synth._panel = self
         self._guis[layout["scope"]].scope("scope", lambda: effects.master.waveform(512))
         self._guis[layout["spectrum"]].spectrum("spectrum", lambda: effects.master.spectrum(64))
         self._guis[layout["keyboard"]].keyboard(
@@ -135,6 +245,8 @@ class SynthPanel:
         )
 
     def _row(self, gui: Gui, row: list[dict]) -> None:
+        for control in row:
+            self._layout_controls[control["name"]] = control
         knobs = [c for c in row if c["kind"] == "knob"]
         if knobs:
             specs = [(c["label"], self._start(c), *c["range"]) for c in knobs]
@@ -177,6 +289,13 @@ class SynthPanel:
         The knobs move and the Synth follows them; the preset's polyphony and chorus go
         straight to the Synth.
         """
+        self._quiet = True  # a preset moves the knobs: not a touch to learn
+        try:
+            self._set_preset(name)
+        finally:
+            self._quiet = False
+
+    def _set_preset(self, name: str) -> None:
         settings = presets.settings(name)
         self.synth.polyphony = settings.pop("polyphony", _shared.DEFAULT_POLYPHONY)
         chorus = settings.pop("chorus", None)

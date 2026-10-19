@@ -3,7 +3,9 @@
 import itertools
 import math
 import time
+import warnings
 import weakref
+from collections.abc import Sequence
 from typing import Any
 
 from kiln import _state
@@ -840,6 +842,8 @@ class Synth(Instrument):
 
     _midi_maps: dict | None = None  # Synth.map's {input: {controller: setting}}
     _midi_played: dict | None = None  # Synth.play's {input: (held notes, [latest bend])}
+    _panel: Any = None  # the kiln.SynthPanel bound to it, if any
+    _panel_warned = False  # Synth.map warned once that the panel's knobs won't follow
 
     def __init__(self, polyphony: int | None = None, preset: str | None = None) -> None:
         """A Synth at its defaults, or set up as ``preset`` (a name in ``kiln.sound.PRESETS``).
@@ -976,6 +980,12 @@ class Synth(Instrument):
         Raises:
             ValueError: A setting this synth doesn't have, or a controller not 0 to 127.
         """
+        if self._panel is not None and not self._panel_warned:
+            self._panel_warned = True
+            warnings.warn(
+                "this Synth has a SynthPanel: the panel's knobs won't follow; use panel.map",
+                stacklevel=2,
+            )
         if isinstance(mapping, str) or mapping is None:
             if mapping is not None:
                 self._control(mapping)
@@ -1040,9 +1050,23 @@ _TAPERED = frozenset(
 def _from_controller(control: _Control, value: float):
     """A controller's ``value``, 0 to 1, spread over ``control``'s range (its options, in steps)."""
     if isinstance(control, _Choice):
-        return control.choices[min(int(value * len(control.choices)), len(control.choices) - 1)]
-    low, high = control.low, control.high
-    if control.name in _TAPERED:  # times from 0, detune about 0: a cubic taper
+        return controller_value(value, control.name, choices=control.choices)
+    return controller_value(value, control.name, control.low, control.high)
+
+
+def controller_value(
+    value: float, name: str, low: float = 0.0, high: float = 1.0, choices: Sequence = ()
+):
+    """A controller's ``value``, 0 to 1, spread over ``low`` to ``high`` as ``Synth.map`` does.
+
+    With ``choices``, it picks one in even steps. Otherwise ``name`` picks the spread: a
+    cubic taper for the times and ``detune`` (cubic about 0 when ``low`` isn't 0), even in
+    octaves for a range spanning a thousandfold (``cutoff``, ``lfo_rate``), else even.
+    ``Synth.map`` and ``kiln.SynthPanel.map`` both scale with it.
+    """
+    if choices:
+        return choices[min(int(value * len(choices)), len(choices) - 1)]
+    if name in _TAPERED:  # times from 0, detune about 0: a cubic taper
         return high * (value**3 if low == 0.0 else (2.0 * value - 1.0) ** 3)
     if low > 0.0 and high >= 1000.0 * low:  # cutoff, lfo_rate: even in octaves
         return low * (high / low) ** value

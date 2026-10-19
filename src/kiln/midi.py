@@ -481,6 +481,12 @@ class MidiInput:
         if on_close is not None:
             self._on_close = {**self._on_close, key: on_close}
 
+    def _unlisten(self, key: object) -> None:
+        """Stops ``key``'s listeners, on either thread, and drops its ``on_close``."""
+        self._on_thread = {k: f for k, f in self._on_thread.items() if k != key}
+        self._on_main = {k: f for k, f in self._on_main.items() if k != key}
+        self._on_close = {k: f for k, f in self._on_close.items() if k != key}
+
     def _on_bytes(self, data: "bytes | list[int]") -> None:
         # The backend's thread: parse, run the thread's listeners, queue; nothing else.
         if self.closed:

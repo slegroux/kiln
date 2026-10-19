@@ -4,16 +4,20 @@ The panels register with a stand-in for the window's Gui layer, so they are buil
 bound as in a sketch but never drawn.
 """
 
+import warnings
 from types import SimpleNamespace
 
 import pytest
 
 import kiln
-from kiln import _state
+import kiln.testing
+from kiln import _state, midi
+from kiln._midi_fake import FakeBackend
 from kiln.gui import synth_layouts
 from kiln.gui.synth_panel import SynthPanel
 from kiln.gui.widgets import Button
-from kiln.sound import PRESETS, effects
+from kiln.midi import MidiInput
+from kiln.sound import PRESETS, effects, instrument
 from kiln.sound.presets import settings
 
 # Every Synth control the classic-synths playground had on its panels.
@@ -173,7 +177,7 @@ def test_remove_takes_the_panels_off_and_unbinds(layer):
         panel["cutoff"]
 
 
-def test_unknown_model_raises_and_map_is_not_there_yet(layer):
+def test_unknown_model_raises(layer):
     synth = kiln.Synth()
     with pytest.raises(ValueError, match="'all'"):
         SynthPanel(synth, model="juno")
@@ -182,5 +186,133 @@ def test_unknown_model_raises_and_map_is_not_there_yet(layer):
     with pytest.raises(ValueError):
         panel.model = "moog"
     assert panel.model == "all" and len(layer.panels) == 3
-    with pytest.raises(NotImplementedError):
-        panel.map(object())
+
+
+# --- labels
+
+
+def test_every_layout_label_is_ascii_for_the_gui_font():
+    # The Gui font has ASCII glyphs only: an arrow or a cent sign draws as "?".
+    for model, layout in synth_layouts.LAYOUTS.items():
+        texts = [title for title, _width in layout["columns"]]
+        texts += [section["folder"] for section in layout["sections"]]
+        texts += [c["label"] for c in synth_layouts.controls(model)]
+        texts += [o for c in synth_layouts.controls(model) for o in c.get("options", ())]
+        for text in texts:
+            assert text.isascii() and text.isprintable(), (model, text)
+
+
+# --- MIDI (the fake backend: no hardware)
+
+
+@pytest.fixture
+def fake(monkeypatch):
+    backend = FakeBackend(["SFC-60", "IAC Driver Bus 1"], [])
+    monkeypatch.setattr(midi, "_backend", backend)
+    yield backend
+    midi._close_all()
+    _state.inbox.clear()
+
+
+def cc(fake, control, value, port=0):
+    fake.inject([0xB0, control, value], port)
+    kiln.testing.drain_calls()  # the main thread delivers it
+
+
+def test_a_cc_moves_the_knob_and_the_synth_to_the_same_value(layer, fake):
+    synth = kiln.Synth()
+    panel = SynthPanel(synth)
+    with MidiInput("IAC Driver Bus 1") as keys:
+        panel.map(keys, {74: "cutoff", 73: "attack", 75: "filter_type", 76: "sync"})
+        for value in (0, 40, 127):
+            cc(fake, 74, value)
+            cc(fake, 73, value)
+            assert panel["cutoff"].value == pytest.approx(synth.cutoff)
+            assert panel["attack"].value == pytest.approx(synth.attack)
+        low, high = next(c["range"] for c in synth_layouts.controls("all") if c["name"] == "cutoff")
+        assert synth.cutoff == pytest.approx(high)
+        cc(fake, 74, 0)
+        assert synth.cutoff == pytest.approx(low)  # the knob's range, even in octaves
+        cc(fake, 73, 64)  # the same cubic taper as Synth.map
+        assert synth.attack == pytest.approx(instrument.controller_value(64 / 127, "attack", 0, 10))
+        cc(fake, 75, 127)
+        assert panel["filter_type"].value == synth.filter_type == panel["filter_type"].options[-1]
+        cc(fake, 76, 127)
+        assert panel["sync"].value is True and synth.sync is True
+
+
+def test_the_sfc60_gets_its_built_in_map(layer, fake):
+    synth = kiln.Synth()
+    with MidiInput("SFC-60") as sfc:
+        panel = SynthPanel(synth, midi=sfc)
+        assert panel._midi_maps[sfc] == synth_layouts.SFC_60
+        cc(fake, 21, 127)  # VCF FREQ
+        cc(fake, 22, 127)  # VCF RES
+        assert panel["cutoff"].value == pytest.approx(synth.cutoff)
+        assert panel["resonance"].value == pytest.approx(synth.resonance) == 1.0
+
+
+def test_learn_pairs_the_next_knob_touched_and_the_next_cc_moved(layer, fake):
+    synth = kiln.Synth()
+    panel = SynthPanel(synth)
+    with MidiInput("IAC Driver Bus 1") as keys:
+        panel.map(keys)  # not a known controller: learn
+        panel["resonance"].value = 0.3  # the knob touched on screen
+        cc(fake, 17, 127)  # then the controller moved: paired, and it writes
+        assert panel["resonance"].value == synth.resonance == 1.0
+        panel["cutoff"].value = 500.0  # learning has ended: no pairing
+        cc(fake, 18, 0)
+        assert panel["cutoff"].value == 500.0
+        panel.map(keys)  # another: the controller first, this time
+        cc(fake, 19, 0)
+        panel["drive"].value = 0.5
+        cc(fake, 19, 127)
+        assert panel["drive"].value == pytest.approx(synth.drive) == 1.0
+        cc(fake, 17, 0)  # the first pair still holds
+        assert synth.resonance == 0.0
+
+
+def test_mapping_again_replaces_the_old_mapping(layer, fake):
+    synth = kiln.Synth()
+    panel = SynthPanel(synth)
+    with MidiInput("IAC Driver Bus 1") as keys:
+        panel.map(keys, {20: "resonance"})
+        with pytest.raises(ValueError):
+            panel.map(keys, {22: "no_such_control"})
+        with pytest.raises(ValueError):
+            panel.map(keys, {128: "drive"})
+        panel.map(keys, {21: "drive"})
+        cc(fake, 20, 127)
+        cc(fake, 21, 127)
+        assert synth.resonance == panel["resonance"].value != 1.0
+        assert synth.drive == 1.0
+
+
+def test_remove_and_closing_the_input_detach_it(layer, fake):
+    synth = kiln.Synth()
+    panel = SynthPanel(synth)
+    with MidiInput("IAC Driver Bus 1") as keys:
+        panel.map(keys, {20: "resonance"})
+        panel.remove()
+        cc(fake, 20, 127)
+        assert synth.resonance != 1.0 and keys._on_main == {}
+    panel = SynthPanel(synth)
+    keys = MidiInput("IAC Driver Bus 1")
+    panel.map(keys, {20: "resonance"})
+    keys.close()
+    assert panel._midi_maps == {}
+
+
+def test_synth_map_warns_once_when_a_panel_is_attached(layer, fake):
+    synth = kiln.Synth()
+    with MidiInput("IAC Driver Bus 1") as keys:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            synth.map(keys, {20: "resonance"})  # no panel: no warning
+        panel = SynthPanel(synth)
+        with pytest.warns(UserWarning, match="use panel.map"):
+            synth.map(keys, {20: "resonance"})
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            synth.map(keys, {21: "drive"})  # once per synth
+        panel.remove()
