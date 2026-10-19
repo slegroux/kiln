@@ -2424,7 +2424,7 @@ ARRAYS += " vec4 shade(Material m) { return vec4(f + v3.x + float(n) + arr[1], 0
 
 
 @pytest.mark.gpu
-def test_numpy_uniform_values_equal_the_same_numbers_as_a_tuple(monkeypatch):
+def test_numpy_uniform_values_equal_the_same_numbers_as_a_tuple():
     def setup(app):
         s = kiln.Shader(ARRAYS)
         numbers = (0.25, 0.5, 0.75, 1.5)
