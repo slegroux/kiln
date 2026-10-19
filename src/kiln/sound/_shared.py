@@ -410,7 +410,7 @@ FX_MEMORY = {
     FX_DRIVE: 0,
     FX_BITCRUSH: 0,
 }
-FX_MEM_LEN = 2**22  # 32 MB: about 16 delays, or 40 reverbs
+FX_MEM_LEN = 2**23  # 64 MB: about 32 delays, or 80 reverbs
 MAX_CHAIN = 8  # effects in one fx list
 CHAIN_SLOTS = 16  # entries in a chain row: an fx list plus the effects still fading out of it
 CHAIN_W = 1 + 2 * (1 + CHAIN_SLOTS)  # [version | count, slots | count, slots]
@@ -741,7 +741,7 @@ STALE_MESSAGE = (
 )
 
 # Every page is touched now, at import, so the audio thread never takes a page fault on
-# first use (44 MB; effect memory is the bulk of it, voice memory 8 MB).
+# first use (76 MB; effect memory is the bulk of it, voice memory 8 MB).
 block = np.empty(BLOCK_LEN, dtype=np.float64)
 block.fill(0.0)
 block[H_SR] = DEFAULT_SAMPLE_RATE

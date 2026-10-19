@@ -136,7 +136,7 @@ class Effect(Bindable):
     ringing, a reverb tail) while it stays in a list; a new effect starts silent.
 
     Effects share one budget for the whole process: 64 at once, and memory for
-    about 16 delays or 40 reverbs (a flanger or a chorus takes a little; a phaser,
+    about 32 delays or 80 reverbs (a flanger or a chorus takes a little; a phaser,
     a drive or a bitcrush takes none). An effect gives its slot and memory back
     when nothing refers to it any more, not when it leaves its list: one kept on
     ``self``, in a list of your own, or by an app a test keeps after its run
