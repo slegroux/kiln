@@ -8,12 +8,17 @@ from types import SimpleNamespace
 
 import pytest
 
-from kiln import _state
+import kiln
+import kiln.testing
+from kiln import _state, midi
+from kiln._midi_fake import FakeBackend
 from kiln.events import Key, MouseButton
-from kiln.gui import theme
+from kiln.gui import faceplate, faceplate_layouts, theme
 from kiln.gui.faceplate import TRAVEL, Button, Faceplate, Fader, Section
 from kiln.gui.layer import GuiLayer
 from kiln.gui.parameter import Parameter, choice_kind
+from kiln.gui.synth_panel import SynthPanel
+from kiln.midi import MidiInput
 
 LEFT = MouseButton.LEFT
 SCALE = 2.0
@@ -209,3 +214,119 @@ def test_remove_takes_the_plate_off_the_layer(window, plate):
     release(window, x, y)
     plate.remove()  # again: nothing
     assert level.value == value
+
+
+# --- the SFC-60 faceplate: SynthPanel(model="sfc60") ------------------------------------
+
+
+SFC = faceplate_layouts.SFC60["controls"]
+SUPPORTED = [c for c in SFC if not c["setting"].startswith("gap") and c["setting"] != "none"]
+# Every control in the photo, by section: the three rows and the SHIFT/USER block.
+PHOTO = {
+    "DCO": 8, "HPF": 1, "VCF": 6, "MASTER": 3, "VCA": 1, "ADSR": 4, "LFO": 6, "CHORUS": 2,
+    "PORTAMENTO": 3, "BENDER / CONTROL": 5, "ARPEGGIATOR": 10, "": 4,
+}  # fmt: skip
+
+
+@pytest.fixture
+def fake(monkeypatch):
+    backend = FakeBackend(["SFC-60", "IAC Driver Bus 1"], [])
+    monkeypatch.setattr(midi, "_backend", backend)
+    yield backend
+    midi._close_all()
+    _state.inbox.clear()
+
+
+def test_every_photo_control_is_on_the_faceplate(window):
+    counts = {}
+    for c in SFC:
+        counts[c["section"]] = counts.get(c["section"], 0) + 1
+        x, y = c["at"]
+        assert -0.01 <= x <= 1.01 and -0.01 <= y <= 1.01, c["id"]
+    assert counts == PHOTO
+    panel = SynthPanel(kiln.Synth(), model="sfc60")
+    plate = panel.faceplate
+    assert plate is not None and plate in window.gui_layer.panels and panel.panels == ()
+    on_plate = [c for c in plate.controls if getattr(c, "param", None) is not None]
+    assert [c.param.name for c in on_plate] == [c["id"] for c in SFC]
+    titles = [c.title for c in plate.controls if isinstance(c, faceplate.Section)]
+    assert titles[:3] == ["DCO", "HPF", "VCF"] and "BENDER / CONTROL" in titles
+    printed = {c.text for c in plate.controls if isinstance(c, faceplate.Print)}
+    assert {"soundforce", "SFC - 60"} <= printed
+    panel.remove()
+    assert plate not in window.gui_layer.panels and panel.faceplate is None
+
+
+def test_supported_controls_write_their_synth_setting(window):
+    synth = kiln.Synth()
+    panel = SynthPanel(synth, model="sfc60")
+    for c in SUPPORTED:
+        if c["kind"] == "fader" and "write" not in c:
+            low, high = c["range"]
+            panel[c["id"]].value = high
+            assert getattr(synth, c["setting"]) == pytest.approx(high), c["id"]
+    panel["highpass"].value = 1.0
+    assert synth.highpass == 720.0
+    panel["amp_source"].value = "GATE"
+    assert synth.amp_source == "gate"
+    panel["lfo_shape"].value = "REC"
+    assert synth.lfo_shape == "square"
+    panel["dco_pulse"].value, panel["dco_saw"].value = True, True
+    assert synth.osc1_wave == "saw+pulse" and synth.osc1_level == 1.0
+    panel["sub_level"].value = 0.6
+    panel["sub_on"].value = False
+    assert synth.sub_level == 0.0
+    panel["sub_on"].value = True
+    assert synth.sub_level == pytest.approx(0.6)
+    panel["chorus_1"].value = True
+    panel["chorus_2"].value = True  # II turns I off, as on the Juno
+    assert not panel["chorus_1"].value
+    assert [type(e).__name__ for e in synth.fx][:1] == ["Chorus"]
+    panel["glide"].value = 1.0
+    panel["porta_mode"].value = "I"
+    assert synth.glide == pytest.approx(1.0)
+    panel["porta_mode"].value = "OFF"
+    assert synth.glide == 0.0
+    assert synth.osc2_level == 0.0 and synth.filter_type == "lp24"  # the Juno pins
+
+
+def test_gap_controls_are_greyed_out_with_a_tip(window):
+    panel = SynthPanel(kiln.Synth(), model="sfc60")
+    assert panel.faceplate is not None
+    controls = {c.param.name: c for c in panel.faceplate.controls if hasattr(c, "param")}
+    for c in SFC:
+        widget = controls[c["id"]]
+        gap = c["setting"].startswith("gap") or c["setting"] == "none"
+        assert widget.disabled is gap, c["id"]
+        assert (widget.tip or "").endswith("not in Kiln yet") is gap, c["id"]
+    assert controls["lfo_delay"].disabled and controls["arp_tempo"].disabled
+
+
+def test_a_cc_moves_the_faceplate_control(window, fake):
+    synth = kiln.Synth()
+    panel = SynthPanel(synth, model="sfc60")
+    with MidiInput("SFC-60") as sfc:
+        panel.map(sfc)
+        mapped = panel._midi_maps[sfc]
+        assert set(mapped.values()) == {c["id"] for c in SFC if c["cc"] is not None}
+
+        def cc(control, value):
+            fake.inject([0xB0, control, value], 0)
+            kiln.testing.drain_calls()
+
+        cc(21, 127)  # FREQ slider to the top
+        assert panel["cutoff"].value == pytest.approx(12000.0) == synth.cutoff
+        cc(42, 127)  # ENV/GATE: any press steps
+        assert panel["amp_source"].value == "GATE" and synth.amp_source == "gate"
+        cc(42, 0)  # its release: nothing
+        cc(42, 127)
+        assert panel["amp_source"].value == "ENV"
+        before = panel["dco_pulse"].value
+        cc(34, 127)  # PULSE: a toggle flips on each press
+        cc(34, 127)
+        cc(34, 127)
+        assert panel["dco_pulse"].value is (not before)
+        cc(53, 64)  # LFO MODE: a stepped value is a position
+        assert panel["lfo_mode"].value == "FREE"
+        cc(14, 127)  # DELAY: a gap, but its fader still follows the hardware
+        assert panel["lfo_delay"].value == 1.0

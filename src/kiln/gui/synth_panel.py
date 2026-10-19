@@ -2,13 +2,16 @@
 
 from typing import Any
 
-from kiln.gui import synth_layouts
+from kiln.gui import faceplate, faceplate_layouts, synth_layouts
 from kiln.gui.panel import Gui
-from kiln.gui.parameter import Parameter
+from kiln.gui.parameter import Parameter, choice_kind
 from kiln.sound import _shared, effects, instrument, note_to_freq, presets
 from kiln.sound.instrument import Synth
 
 _GAP = 12  # points between two columns
+_GAP_TIP = "not in Kiln yet"
+_BARS = {"red": faceplate.RED, "blue": faceplate.BLUE, "grey": (205, 212, 222)}
+_INKS = {"white": faceplate.INK, "dark": (52, 55, 62)}
 
 
 class SynthPanel:
@@ -31,10 +34,12 @@ class SynthPanel:
     Args:
         synth: The Synth to edit.
         model: The layout, a name in ``kiln.gui.synth_layouts.LAYOUTS`` ("all": every
-            control).
+            control), or a hardware replica in ``kiln.gui.faceplate_layouts.FACEPLATES``
+            ("sfc60": the SoundForce SFC-60, drawn as its faceplate).
         x: The first panel's left edge, in window points; the others follow to its right.
         y: The panels' top edge, in window points.
         midi: A MIDI controller to map onto the knobs (``map``); None for none.
+        scale: A faceplate's window points per panel unit (Gui panels ignore it).
 
     Raises:
         ValueError: An unknown model.
@@ -42,12 +47,20 @@ class SynthPanel:
     """
 
     def __init__(
-        self, synth: Synth, model: str = "all", x: float = 16, y: float = 16, midi=None
+        self,
+        synth: Synth,
+        model: str = "all",
+        x: float = 16,
+        y: float = 16,
+        midi=None,
+        scale: float = 1.0,
     ) -> None:
         self.synth = synth
         self.x = float(x)
         self.y = float(y)
+        self.scale = float(scale)
         self._guis: list[Gui] = []
+        self.faceplate: faceplate.Faceplate | None = None  # a hardware model's plate
         self._params: dict[str, Parameter] = {}
         self._layout_controls: dict[str, dict] = {}  # the layout's control dicts, by name
         self._tokens: dict = {}  # the binds this panel made: {control: bind token}
@@ -76,15 +89,24 @@ class SynthPanel:
 
     @model.setter
     def model(self, value: str) -> None:
-        if value not in synth_layouts.LAYOUTS:
-            known = ", ".join(map(repr, synth_layouts.LAYOUTS))
+        plates = faceplate_layouts.FACEPLATES
+        if value not in synth_layouts.LAYOUTS and value not in plates:
+            known = ", ".join(map(repr, [*synth_layouts.LAYOUTS, *plates]))
             raise ValueError(f"SynthPanel model is one of {known}; got {value!r}")
         self._unbuild()
         self._model = value
-        layout = synth_layouts.LAYOUTS[value]
-        for name, pinned in layout.get("pins", {}).items():
+        for name, pinned in self._pins().items():
             setattr(self.synth, name, pinned)
-        self._build(layout)
+        if value in plates:
+            self._build_plate(plates[value])
+        else:
+            self._build(synth_layouts.LAYOUTS[value])
+
+    def _pins(self) -> dict:
+        """The model's pins: a faceplate replica of a Juno takes the Juno layout's."""
+        if self._model in faceplate_layouts.FACEPLATES:
+            return synth_layouts.JUNO["pins"]
+        return synth_layouts.LAYOUTS[self._model].get("pins", {})
 
     @property
     def panels(self) -> tuple[Gui, ...]:
@@ -134,6 +156,8 @@ class SynthPanel:
         """
         if cc_map is None:
             cc_map = synth_layouts.cc_map(midi_input.name)
+            if cc_map is not None and self._model in faceplate_layouts.FACEPLATES:
+                cc_map = faceplate_layouts.cc_map(self._model)  # buttons too
         if not cc_map:  # learn, adding to what the input has
             self._learning = [midi_input, None, None]
             self._listen(midi_input, self._midi_maps.get(midi_input, {}))
@@ -141,7 +165,8 @@ class SynthPanel:
         for cc, name in cc_map.items():
             if not (isinstance(cc, int) and 0 <= cc <= 127):
                 raise ValueError(f"a controller is 0 to 127, got {cc!r}")
-            self.synth._control(name)  # raises ValueError for a control it doesn't have
+            if name not in self._params:  # a faceplate's own control (a button) is fine
+                self.synth._control(name)  # raises ValueError for a control it doesn't have
         if self._learning is not None and self._learning[0] is midi_input:
             self._learning = None
         self._listen(midi_input, dict(cc_map))
@@ -171,6 +196,9 @@ class SynthPanel:
         for gui in self._guis:
             gui.remove()
         self._guis = []
+        if self.faceplate is not None:
+            self.faceplate.remove()
+            self.faceplate = None
         self._params = {}
         self._layout_controls = {}
 
@@ -220,6 +248,21 @@ class SynthPanel:
         if param is None:  # not on this layout
             return
         control = self._layout_controls[name]
+        if control["kind"] in faceplate.KINDS:
+            self._quiet = True
+            try:
+                self._press_button(control, param, value)
+            finally:
+                self._quiet = False
+            return
+        if control["kind"] == "fader":
+            low, high = control["range"]
+            self._quiet = True
+            try:
+                param.value = instrument._controller_value(value, control["setting"], low, high)
+            finally:
+                self._quiet = False
+            return
         if control["kind"] == "toggle":
             number = instrument._controller_value(value, name, choices=(False, True))
         elif control["kind"] in ("choice", "chorus"):
@@ -233,6 +276,206 @@ class SynthPanel:
         self._quiet = True
         try:
             param.value = number
+        finally:
+            self._quiet = False
+
+    @staticmethod
+    def _press_button(control: dict, param: Parameter, value: float) -> None:
+        """A controller's button: any press (value above 0) acts; a stepped value is a position.
+
+        A toggle flips and a cycle steps on each press, whatever the value pressed, so the
+        screen follows a panel that only says "pressed". A cycle value strictly between 0
+        and 1 is read as a position (0, 64, 127 for three). A momentary button presses and
+        lets go. A release (0) does nothing.
+        """
+        if value <= 0:
+            return
+        kind = control["kind"]
+        if kind == "toggle":
+            param.value = not param.value
+        elif kind == "momentary":
+            param.value = True
+            param.value = False
+        else:
+            options = param.options or ()
+            if value < 1:
+                param.value = options[min(round(value * (len(options) - 1)), len(options) - 1)]
+            else:
+                param.value = options[(options.index(param.value) + 1) % len(options)]
+
+    # -- a hardware faceplate -------------------------------------------------------------
+
+    def _build_plate(self, layout: dict) -> None:
+        """Draws ``layout`` as a faceplate and binds its supported controls to the Synth."""
+        width, height = layout["plate"]
+        left, top, right, bottom = layout["extent"]
+        s = self.scale
+        plate = faceplate.Faceplate(
+            self.x - left * width * s,
+            self.y - top * height * s,
+            scale=s,
+            width=width,
+            height=height,
+        )
+        plate.extent = (left * width, top * height, (right - left) * width, (bottom - top) * height)
+        self.faceplate = plate
+
+        def at(point):
+            return point[0] * width, point[1] * height
+
+        for title, x0, x1, y0, foot, colour, ink in layout["sections"]:
+            (nx0, ny0), (nx1, nfoot) = faceplate_layouts._n(x0, y0), faceplate_layouts._n(x1, foot)
+            bar_w, frame = (nx1 - nx0) * width, (nfoot - ny0) * height - faceplate.BAR
+            bottom_rule = faceplate.RED if foot > 1300 else None
+            section = faceplate.Section(
+                title, bar_w, frame, color=_BARS[colour], ink=_INKS[ink], bottom=bottom_rule
+            )
+            plate.add(section, *at((nx0, ny0)))
+        for text, px, py, size, align, face, caps in layout["prints"]:
+            slant = face != "Inter"
+            mark = faceplate.Print(text, size, align, face, slant=slant, caps=caps)
+            plate.add(mark, *at(faceplate_layouts._n(px, py)))
+        for control in layout["controls"]:
+            self._plate_control(plate, control, at)
+        faders = [c for c in plate.controls if isinstance(c, faceplate.Fader)]
+        reach = 2 * faceplate.SCALE_HALF + 2  # a neighbour this close shares the scale
+        for f in faders:
+            near = [g.pos[0] - f.pos[0] for g in faders if g is not f and g.pos[1] == f.pos[1]]
+            f.sides = tuple(
+                side for side in (-1, 1) if not any(0 < d * side <= reach for d in near)
+            )
+        for name, param in self._params.items():
+            self._offs.append(param.on_change(lambda _value, n=name: self._touched(n)))
+        self.synth._panel = self
+
+    def _plate_control(self, plate, control: dict, at) -> None:
+        cid, kind, setting = control["id"], control["kind"], control["setting"]
+        self._layout_controls[cid] = control
+        supported = not setting.startswith("gap") and setting != "none"
+        tip = control["juno"] if supported else f"{control['juno']}: {_GAP_TIP}"
+        labels = tuple(t for t in control.get("leds", ()) if t)
+        if kind == "fader":
+            low, high = control["range"]
+            start = self._plate_start(control)
+            param = Parameter(cid, min(max(start, low), high), low, high)
+            widget = faceplate.Fader(
+                param, control["label"], control.get("marks", ("0", "5", "10")), tip
+            )
+        elif kind == "lamp":
+            param = Parameter(cid, False)
+            widget = faceplate.Lamp(param, tip)
+        else:
+            if kind == "cycle":
+                options = labels
+                param = Parameter(cid, self._plate_start(control), kind=choice_kind(options))
+            else:
+                param = Parameter(cid, bool(self._plate_start(control)))
+            leds_at = None
+            if "leds_at" in control:
+                (lx, ly), (bx, by) = at(control["leds_at"]), at(control["at"])
+                leds_at = (lx - bx, ly - by)
+            widget = faceplate.Button(
+                param,
+                kind,
+                leds=len(control["leds"]),
+                labels=labels,
+                leds_at=leds_at,
+                pitch=control.get("pitch", 0.0) * plate.height or faceplate.LED_PITCH,
+                tip=tip,
+            )
+        widget.disabled = not supported
+        plate.add(widget, *at(control["at"]))
+        self._params[cid] = param
+        if supported:
+            self._follow(param, lambda value, c=control: self._write_plate(c, value))
+
+    def _plate_start(self, control: dict):
+        """A faceplate control's value now, from the Synth (its default for a gap)."""
+        synth, write, kind = self.synth, control.get("write"), control["kind"]
+        setting = control["setting"]
+        if setting.startswith("gap") or setting in ("none",) or write == "preset":
+            if kind == "fader":
+                low, high = control["range"]
+                return 0.0 if low <= 0.0 <= high else low
+            return control["leds"][0] if kind == "cycle" else False
+        if write == "wave":
+            wave = str(synth.osc1_wave)
+            return synth.osc1_level > 0 and control["label"].lower() in wave
+        if write == "sub":
+            return synth.sub_level if kind == "fader" else synth.sub_level > 0
+        if write == "positions":
+            values = control["values"]
+            hp = synth.highpass or 0.0
+            index = min(range(len(values)), key=lambda i: abs(values[i] - hp))
+            return index / (len(values) - 1)
+        if write == "chorus":
+            return self._chorus_label() == control["label"]
+        if write == "glide":
+            return synth.glide if kind == "fader" else ("I" if synth.glide > 0 else "OFF")
+        if "values" in control:  # a cycle showing labels for Synth values
+            value = getattr(synth, setting)
+            values = control["values"]
+            return control["leds"][values.index(value)] if value in values else control["leds"][0]
+        return getattr(synth, setting)
+
+    def _write_plate(self, control: dict, value) -> None:
+        """Writes faceplate control ``control``'s new ``value`` to the Synth."""
+        synth, write, params = self.synth, control.get("write"), self._params
+        if write == "wave":
+            pulse, saw = params.get("dco_pulse"), params.get("dco_saw")
+            if pulse is None or saw is None:  # still building
+                return
+            waves = [w for w, on in (("saw", saw.value), ("pulse", pulse.value)) if on]
+            synth.osc1_level = 1.0 if waves else 0.0
+            if waves:
+                synth.osc1_wave = "+".join(waves)
+        elif write == "sub":
+            on, level = params.get("sub_on"), params.get("sub_level")
+            if on is not None and level is not None:
+                synth.sub_level = float(level.value) if on.value else 0.0
+        elif write == "positions":
+            values = control["values"]
+            synth.highpass = values[round(float(value) * (len(values) - 1))]
+        elif write == "chorus":
+            one, two = params.get("chorus_1"), params.get("chorus_2")
+            if one is None or two is None:
+                return
+            if value:  # I and II exclude each other, as on the Juno
+                (two if control["id"] == "chorus_1" else one).value = False
+            self._set_chorus("I" if one.value else "II" if two.value else "off")
+        elif write == "glide":
+            mode, time = params.get("porta_mode"), params.get("glide")
+            if mode is not None and time is not None:
+                synth.glide = 0.0 if mode.value == "OFF" else float(time.value)
+        elif write == "preset":
+            if value:
+                names = list(presets.PRESETS)
+                current = getattr(self, "_preset", None)
+                i = names.index(current) if current in names else -1
+                self._preset = names[(i + control["step"]) % len(names)]
+                self._load_plate_preset(self._preset)
+        elif "values" in control:
+            setattr(synth, control["setting"], control["values"][control["leds"].index(value)])
+        else:
+            setattr(synth, control["setting"], value)
+
+    def _load_plate_preset(self, name: str) -> None:
+        """Loads preset ``name`` into the Synth, then moves the faceplate to match it."""
+        self._quiet = True
+        try:
+            settings = presets.settings(name)
+            self.synth.polyphony = settings.pop("polyphony", _shared.DEFAULT_POLYPHONY)
+            settings.pop("chorus", None)
+            for setting, value in settings.items():
+                self.synth.control_change(setting, value)
+            for setting, value in self._pins().items():
+                setattr(self.synth, setting, value)
+            for control in faceplate_layouts.FACEPLATES[self._model]["controls"]:
+                if control.get("write") in ("preset", "chorus") or control["kind"] == "lamp":
+                    continue
+                if control["setting"].startswith("gap") or control["setting"] == "none":
+                    continue
+                self._params[control["id"]].value = self._plate_start(control)
         finally:
             self._quiet = False
 

@@ -55,7 +55,7 @@ LABEL_FONT = ("Inter SemiBold", 15)
 SCALE_FONT = ("Inter SemiBold", 9)
 
 TRAVEL = 114  # a fader's 0 to 10 tick, centre to centre
-SCALE_HALF = 20  # a fader's centre to the outer end of its ticks
+SCALE_HALF = 23  # a fader's centre to the outer end of its ticks: neighbours' scales meet
 SLOT = (6, TRAVEL + 14)  # the slot's width and height
 SLOT_FILL = (6, 6, 7, 255)
 SLOT_EDGE = (70, 70, 74, 255)
@@ -77,6 +77,7 @@ LED_OFF = (112, 116, 108, 255)
 LED_ON = (255, 70, 46, 255)
 LED_GLOW = (255, 70, 46, 70)
 LED_LABEL_X = 11  # an LED's centre to its label
+DIM = 0.35  # a greyed-out control's LEDs and handle, of their alpha
 
 KINDS = ("toggle", "cycle", "momentary")
 
@@ -99,6 +100,7 @@ class Control(Widget):
         super().__init__(tip)
         self.pos = (0.0, 0.0)
         self.plate: Faceplate | None = None
+        self.disabled = False  # greyed out: a feature Kiln lacks (it still follows its Parameter)
 
     def _at(self, dx: float = 0.0, dy: float = 0.0) -> tuple[float, float]:
         """The window point ``(dx, dy)`` panel units from ``pos``."""
@@ -152,6 +154,8 @@ class Fader(Control):
         self.marks = tuple(_caps(m) for m in marks)
         if len(self.marks) != 3:
             raise ValueError("a Fader's marks are three numerals: bottom, middle, top")
+        # The sides that print numerals: a group of faders prints outside only.
+        self.sides: tuple[int, ...] = (-1, 1)
         self.dragging = False
         self._anchor = (0.0, 0.0, False)  # (y, fraction, shift) the drag measures from
         self._last_y = 0.0
@@ -240,11 +244,13 @@ class Fader(Control):
         rect(cx - sw / 2, cy - sh / 2, sw, sh, radius=sw / 2)
         hw, hh = HANDLE[0] * s, HANDLE[1] * s
         hy = self.handle_y()
-        fill(HANDLE_LIT if self.dragging else HANDLE_EDGE)
+        dim = DIM if self.disabled else 1.0
+        edge = HANDLE_LIT if self.dragging else HANDLE_EDGE
+        fill(*edge[:3], edge[3] * dim)
         rect(cx - hw / 2 - s, hy - hh / 2 - s, hw + 2 * s, hh + 2 * s, radius=3 * s)
         fill(HANDLE_FILL)
         rect(cx - hw / 2, hy - hh / 2, hw, hh, radius=2.5 * s)
-        fill(INK)
+        fill(*INK[:3], INK[3] * dim)
         rect(cx - hw / 2 + 2 * s, hy - 0.75 * s, hw - 4 * s, 1.5 * s)
         for dx in (-2.0, 2.0):  # the grip marks at the cap's foot
             rect(cx + (dx - 0.6) * s, hy + hh / 2 - 6 * s, 1.2 * s, 4 * s)
@@ -255,7 +261,7 @@ class Fader(Control):
         font = plate._font(*SCALE_FONT)
         for i, mark in enumerate(self.marks):
             dy = TRAVEL / 2 - i * TRAVEL / 2 - 6
-            for side in (-1, 1):
+            for side in self.sides:
                 x, y = self._at(side * (SCALE_HALF - 1), dy)
                 plate._text(font, mark, x, y, INK, align=-side)
         if self.label:
@@ -278,6 +284,7 @@ class Button(Control):
         labels: The LEDs' labels, top first (default: a cycle's options; none otherwise).
         label: A caption above the column ("" for none).
         leds_at: The top LED's offset from the button's centre, in panel units.
+        pitch: The LEDs' spacing, in panel units.
         tip: A tooltip.
 
     Raises:
@@ -295,6 +302,7 @@ class Button(Control):
         labels: Sequence[str] = (),
         label: str = "",
         leds_at: tuple[float, float] | None = None,
+        pitch: float = LED_PITCH,
         tip: str | None = None,
     ) -> None:
         if kind not in KINDS:
@@ -323,6 +331,7 @@ class Button(Control):
             dx = -8.0 if self.labels else 0.0
             leds_at = (dx, -(LED_ABOVE + LED_PITCH * (leds - 1)))
         self.leds_at = leds_at
+        self.pitch = float(pitch)
         self.down = False
 
     def _values(self) -> tuple:
@@ -377,19 +386,14 @@ class Button(Control):
     # --- drawing ----------------------------------------------------------------------------
 
     def _led(self, i: int) -> tuple[float, float]:
-        return self._at(self.leds_at[0], self.leds_at[1] + i * LED_PITCH)
+        return self._at(self.leds_at[0], self.leds_at[1] + i * self.pitch)
 
     def shapes(self) -> None:
         assert self.plate is not None
         s = self.plate.scale
         stroke(None)
         for i, on in enumerate(self.lit()):
-            x, y = self._led(i)
-            if on:
-                fill(LED_GLOW)
-                circle(x, y, (LED_RADIUS + 3) * s)
-            fill(LED_ON if on else LED_OFF)
-            circle(x, y, LED_RADIUS * s)
+            _led(*self._led(i), s, on, self.disabled)
         cx, cy = self._at()
         fill(BUTTON_RING)
         circle(cx, cy + s, (BUTTON_RADIUS + 1.5) * s)
@@ -406,6 +410,73 @@ class Button(Control):
         if self.label:
             x, y = self._at(0, self.leds_at[1] - 24 if self.leds else -BUTTON_RADIUS - 24)
             plate._text(font, self.label, x, y, INK, align=0, slant=True)
+
+
+def _led(x: float, y: float, s: float, on: bool, disabled: bool) -> None:
+    """An LED at (x, y), lit or not; a greyed-out one is dim either way."""
+    dim = DIM if disabled else 1.0
+    if on and not disabled:
+        fill(LED_GLOW)
+        circle(x, y, (LED_RADIUS + 3) * s)
+    rgba = LED_ON if on else LED_OFF
+    fill(*rgba[:3], rgba[3] * dim)
+    circle(x, y, LED_RADIUS * s)
+
+
+class Lamp(Control):
+    """A status LED with no button, lit while its bool Parameter is True. Placed by its centre."""
+
+    def __init__(self, param: Parameter, tip: str | None = None) -> None:
+        super().__init__(tip)
+        self.param = param
+
+    def box(self) -> tuple[float, float, float, float]:
+        s = self.plate.scale if self.plate is not None else 1.0
+        x, y = self._at(-LED_RADIUS, -LED_RADIUS)
+        return x, y, 2 * LED_RADIUS * s, 2 * LED_RADIUS * s
+
+    def shapes(self) -> None:
+        assert self.plate is not None
+        _led(*self._at(), self.plate.scale, bool(self.param.value), self.disabled)
+
+
+class Print(Control):
+    """Lettering printed on the panel, centred on its position (or starting or ending there).
+
+    Args:
+        text: The text (ASCII; upper case unless ``caps`` is False).
+        size: The font size, in panel units.
+        align: 1 starts at the position, 0 centres on it, -1 ends there.
+        face: A bundled Gui typeface.
+        slant: Whether it leans, as the panel's italic lettering does.
+        color: Its colour.
+        caps: Whether it is set in capitals.
+    """
+
+    def __init__(
+        self,
+        text: str,
+        size: float = LABEL_FONT[1],
+        align: int = 0,
+        face: str = LABEL_FONT[0],
+        slant: bool = True,
+        color: Sequence[float] = INK,
+        caps: bool = True,
+    ) -> None:
+        super().__init__(None)
+        self.text = _caps(text) if caps else text.encode("ascii", "replace").decode("ascii")
+        self.size, self.align, self.face = float(size), int(align), face
+        self.slant, self.color = slant, tuple(color)
+
+    def contains(self, x: float, y: float) -> bool:
+        return False
+
+    def lettering(self) -> None:
+        plate = self.plate
+        assert plate is not None
+        x, y = self._at()
+        font = plate._font(self.face, self.size)
+        plate._text(font, self.text, x, y, self.color, align=self.align, slant=self.slant)
 
 
 class Section(Control):
@@ -505,6 +576,8 @@ class Faceplate:
         self._active: Control | None = None  # the control pressed, until the release
         self._visible = True
         self._fonts: dict = {}  # (face, size, scale) -> (Font, half cap height)
+        # The part drawn black, (left, top, width, height) in panel units: the whole plate.
+        self.extent = (0.0, 0.0, self.width, self.height)
         self._layer = _state.window.gui_layer
         self._layer.add(self)
 
@@ -539,11 +612,9 @@ class Faceplate:
 
     def _contains(self, x: float, y: float) -> bool:
         s = self.scale
-        return (
-            self._visible
-            and self.x <= x <= self.x + self.width * s
-            and self.y <= y <= self.y + self.height * s
-        )
+        left, top, w, h = self.extent
+        x0, y0 = self.x + left * s, self.y + top * s
+        return self._visible and x0 <= x <= x0 + w * s and y0 <= y <= y0 + h * s
 
     def _row_at(self, x: float, y: float) -> Control | None:
         for control in reversed(self._rows):
@@ -622,7 +693,8 @@ class Faceplate:
         s = self.scale
         stroke(None)
         fill(PANEL)
-        rect(self.x, self.y, self.width * s, self.height * s)
+        left, top, w, h = self.extent
+        rect(self.x + left * s, self.y + top * s, w * s, h * s)
         for control in self._rows:
             control.shapes()
         stroke(None)
@@ -630,4 +702,4 @@ class Faceplate:
             control.lettering()
 
 
-__all__ = ["BLUE", "RED", "Button", "Control", "Faceplate", "Fader", "Section"]
+__all__ = ["BLUE", "RED", "Button", "Control", "Faceplate", "Fader", "Lamp", "Print", "Section"]
