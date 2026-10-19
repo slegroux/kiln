@@ -94,8 +94,8 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   A closed wall lets nothing in. `dt` must be finite: `Field.step`, `FlowField.step`,
   `FlowField.drag` and `Fluid.step` raise `ValueError` for inf or nan, and change nothing.
 - Fields with channels: `agents.Field(..., channels=3)` holds three amounts per cell
-  (`values` is `(nx, ny, 3)`); `deposit` and `take` take an amount per channel (a 1-D amount is one per channel;
-  an `(n,)` amount for `n` agents needs `(n, 1)`), `sample`
+  (`values` is `(nx, ny, 3)`); `deposit` and `take` take an amount per channel (a 1-D
+  amount is one per channel; an `(n,)` amount for `n` agents needs `(n, 1)`), `sample`
   and `gradient` give one, and each channel steps as a field of its own. `draw` shows three
   channels as colour light, tone-mapped (`1 - exp(-amount / scale)`) and added to the scene
   (`Blend.ADD`). A field's `draw` now uploads 8-bit pixels to one of two textures in turn,
@@ -108,7 +108,7 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   honoured, and a slow `draw` skips video frames instead of slowing the video. It decodes on
   a worker thread, on VideoToolbox where it can. The sound track isn't played. A raw stream
   such as `.h264` loops, seeks and replays after `stop()` by decoding from the start; a pipe
-  or URL that can't seek raises.
+  or URL that can't seek plays once, and looping, seeking or replaying it raises.
 - `kiln.Webcam` draws the live camera the same way (macOS, by name: `Webcam.list_devices()`).
   It opens on a worker thread with a timeout, and `list_devices()` doesn't wait for a hung
   open. It shows the newest frame, and warns, saying where

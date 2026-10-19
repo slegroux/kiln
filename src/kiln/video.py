@@ -541,7 +541,7 @@ class Video(_Frames):
 
     A raw stream such as ``.h264`` has no index to seek in. It loops, seeks and replays
     after ``stop()`` by decoding from the start, which is slow on a long file. A pipe or
-    a URL that can't seek raises.
+    a URL that can't seek plays once; looping, seeking or replaying it raises.
 
     Args:
         path: The video file.
