@@ -846,6 +846,7 @@ class Synth(Instrument):
     _panel_warned = False  # Synth.map warned once that the panel's knobs won't follow
     _arp: Any = None  # the arpeggiator its played keys go to while it is on, if any
     _transpose = 0.0  # Synth.transpose, semitones
+    _velocity_sensitivity = 1.0  # Synth.velocity_sensitivity
     _tune = 0.0  # Synth.tune, semitones, added to the pitch bend
     _bend_range = 2.0  # Synth.bend_range: Synth.play's latest
     _bend = 0.0  # the latest pitch bend Synth.play received, -1 to 1
@@ -890,6 +891,25 @@ class Synth(Instrument):
         if not math.isfinite(value):
             raise ValueError(f"transpose is a number of semitones, got {value}")
         self._transpose = value
+
+    @property
+    def velocity_sensitivity(self) -> float:
+        """How much a note's velocity sets its loudness, 0 to 1 (clamped; default 1).
+
+        At 1 a note plays at its velocity; at 0 every note plays at full velocity, as on
+        an instrument whose keys don't sense it (a Juno-60); between, partly.
+
+        Raises:
+            ValueError: Not a finite number.
+        """
+        return self._velocity_sensitivity
+
+    @velocity_sensitivity.setter
+    def velocity_sensitivity(self, value: float) -> None:
+        value = float(value)
+        if not math.isfinite(value):
+            raise ValueError(f"velocity_sensitivity is 0 to 1, got {value}")
+        self._velocity_sensitivity = min(max(value, 0.0), 1.0)
 
     @property
     def tune(self) -> float:
@@ -941,6 +961,8 @@ class Synth(Instrument):
     def _note_on_at(self, at: float, freq: float, velocity: float) -> float:
         if self._transpose:
             freq = float(freq) * 2.0 ** (self._transpose / 12.0)
+        if self._velocity_sensitivity != 1.0:  # at 1, the velocity as given, bit for bit
+            velocity = 1.0 + self._velocity_sensitivity * (float(velocity) - 1.0)
         return super()._note_on_at(at, freq, velocity)
 
     def _note_off_at(self, at: float, freq: float | None, note: float = 0.0) -> None:

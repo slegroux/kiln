@@ -211,7 +211,8 @@ class SynthPanel:
             self.faceplate = None
         self._params = {}
         self._layout_controls = {}
-        if self.arp is not None:
+        if self.arp is not None:  # leaving a faceplate: the velocity back, the arp off
+            self.synth.velocity_sensitivity = 1.0
             self.arp.on = False
             if self.synth._arp is self.arp:
                 self.synth._arp = None
@@ -334,6 +335,7 @@ class SynthPanel:
         )
         plate.extent = (left * width, top * height, (right - left) * width, (bottom - top) * height)
         self.faceplate = plate
+        self.synth.velocity_sensitivity = 0.0  # a Juno-60's keys have no velocity
         self.arp = Arpeggiator(self.synth)
         self.synth._arp = self.arp
 
@@ -426,7 +428,7 @@ class SynthPanel:
             index = min(range(len(values)), key=lambda i: abs(values[i] - hp))
             return index / (len(values) - 1)
         if write == "chorus":
-            return self._chorus_label() == control["label"]
+            return self._chorus_label() in (control["label"], "I+II")
         if write == "glide":
             return synth.glide if kind == "fader" else ("I" if synth.glide > 0 else "OFF")
         if write == "lfo":
@@ -473,9 +475,8 @@ class SynthPanel:
             one, two = params.get("chorus_1"), params.get("chorus_2")
             if one is None or two is None:
                 return
-            if value:  # I and II exclude each other, as on the Juno
-                (two if control["id"] == "chorus_1" else one).value = False
-            self._set_chorus("I" if one.value else "II" if two.value else "off")
+            both = one.value and two.value  # both buttons: the Juno's I+II
+            self._set_chorus("I+II" if both else "I" if one.value else "II" if two.value else "off")
         elif write == "glide":
             mode, time = params.get("porta_mode"), params.get("glide")
             if mode is not None and time is not None:

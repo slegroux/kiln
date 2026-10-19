@@ -14,7 +14,7 @@ import kiln.testing
 from kiln import _state, midi
 from kiln._midi_fake import FakeBackend
 from kiln.events import Key, MouseButton
-from kiln.gui import faceplate, faceplate_layouts, theme
+from kiln.gui import faceplate, faceplate_layouts, synth_layouts, theme
 from kiln.gui.faceplate import TRAVEL, Button, Faceplate, Fader, Section
 from kiln.gui.layer import GuiLayer
 from kiln.gui.parameter import Parameter, choice_kind
@@ -282,8 +282,7 @@ def test_supported_controls_write_their_synth_setting(window):
     panel["sub_on"].value = True
     assert synth.sub_level == pytest.approx(0.6)
     panel["chorus_1"].value = True
-    panel["chorus_2"].value = True  # II turns I off, as on the Juno
-    assert not panel["chorus_1"].value
+    panel["chorus_2"].value = False
     assert [type(e).__name__ for e in synth.fx][:1] == ["Chorus"]
     panel["glide"].value = 1.0
     panel["porta_mode"].value = "I"
@@ -505,3 +504,39 @@ def test_arpeggiator_hold_keeps_playing_after_release(window, monkeypatch):
     assert len(notes) >= 15 and notes[:4] == [60, 72, 60, 72]
     arp.hold = False  # nothing is pressed: it drops the held key
     assert arp.order() == []
+
+
+# --- item 11: chorus I+II, no velocity
+
+
+def test_both_chorus_buttons_give_the_i_plus_ii_mode(window):
+    synth = kiln.Synth()
+    panel = SynthPanel(synth, model="sfc60")
+    panel["chorus_1"].value = True
+    assert synth.fx[0].rate == pytest.approx(synth_layouts.CHORUS["I"]["rate"])
+    panel["chorus_2"].value = True  # both: I+II, not II alone
+    assert panel["chorus_1"].value and panel["chorus_2"].value
+    chorus = synth.fx[0]
+    assert [type(e).__name__ for e in synth.fx].count("Chorus") == 1
+    for name, value in synth_layouts.CHORUS["I+II"].items():
+        assert getattr(chorus, name) == pytest.approx(value), name
+    panel["chorus_1"].value = False
+    assert synth.fx[0].rate == pytest.approx(synth_layouts.CHORUS["II"]["rate"])
+
+
+def test_the_sfc60_plays_every_velocity_at_the_same_level(window):
+    synth = kiln.Synth()
+    assert synth.velocity_sensitivity == 1.0  # other models: velocity as played
+    panel = SynthPanel(synth, model="sfc60")
+    assert synth.velocity_sensitivity == 0.0
+    levels = []
+    for velocity in (0.2, 1.0):
+        offline._reset()
+        synth.note_on(220.0, velocity)
+        levels.append(offline.render(0.3))
+        synth.note_off()
+    offline._reset()
+    assert np.abs(levels[1]).max() > 0.01
+    np.testing.assert_array_equal(levels[0], levels[1])
+    panel.remove()  # off the faceplate: velocity as played again
+    assert synth.velocity_sensitivity == 1.0
