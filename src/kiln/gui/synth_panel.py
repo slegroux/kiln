@@ -19,6 +19,7 @@ _ARP_MODES = {"UP": "up", "U&D": "up_down", "DOWN": "down"}
 _BEND_DCO = 12.0  # semitones of bend at the top of the bender's DCO fader
 _BEND_VCF = 4.0  # octaves of cutoff a full bend moves at the top of its VCF fader
 _ARP_BPM = (30.0, 3.0)  # the arpeggiator's TEMPO fader: 30 bpm times 2 ** (3 * value)
+_LFO_DELAY_MAX = 5.0  # seconds of LFO delay at the top of the DELAY fader (Synth's max)
 
 
 class SynthPanel:
@@ -385,7 +386,7 @@ class SynthPanel:
             widget = faceplate.Lamp(param, tip)
         else:
             if kind == "cycle":
-                options = labels
+                options = tuple(control.get("options", labels))
                 param = Parameter(cid, self._plate_start(control), kind=choice_kind(options))
             else:
                 param = Parameter(cid, bool(self._plate_start(control)))
@@ -439,6 +440,8 @@ class SynthPanel:
             return "-" if synth.filter_env_amount < 0 else "+"
         if write == "tune":
             return synth.tune
+        if write == "delay":
+            return math.sqrt(synth.lfo_delay / _LFO_DELAY_MAX)
         if write == "octave":
             return min(_OCTAVES, key=lambda label: abs(_OCTAVES[label] - synth.transpose))
         if write == "bend":
@@ -497,6 +500,8 @@ class SynthPanel:
                 self._bent(self._bend)
         elif write == "tune":
             synth.tune = float(value)
+        elif write == "delay":  # a square taper: the short delays get most of the travel
+            synth.lfo_delay = _LFO_DELAY_MAX * float(value) ** 2
         elif write == "octave":
             synth.transpose = _OCTAVES[value]
         elif write == "bend":

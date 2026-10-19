@@ -301,7 +301,8 @@ def test_gap_controls_are_greyed_out_with_a_tip(window):
         gap = c["setting"].startswith("gap") or c["setting"] == "none"
         assert widget.disabled is gap, c["id"]
         assert (widget.tip or "").endswith("not in Kiln yet") is gap, c["id"]
-    assert controls["lfo_delay"].disabled and controls["arp_sync"].disabled
+    assert controls["lfo_manual"].disabled and controls["arp_sync"].disabled
+    assert not controls["lfo_delay"].disabled and not controls["lfo_mode"].disabled
     assert not controls["arp_tempo"].disabled and not controls["octave"].disabled
 
 
@@ -330,9 +331,11 @@ def test_a_cc_moves_the_faceplate_control(window, fake):
         cc(34, 127)
         assert panel["dco_pulse"].value is (not before)
         cc(53, 64)  # LFO MODE: a stepped value is a position
-        assert panel["lfo_mode"].value == "FREE"
-        cc(14, 127)  # DELAY: a gap, but its fader still follows the hardware
-        assert panel["lfo_delay"].value == 1.0
+        assert panel["lfo_mode"].value == "FREE" and synth.lfo_mode == "free"
+        cc(53, 127)  # a press steps: KEY and FREE (SYNC is not in Kiln yet)
+        assert panel["lfo_mode"].value == "KEY" and synth.lfo_mode == "key"
+        cc(14, 127)  # DELAY
+        assert panel["lfo_delay"].value == 1.0 and synth.lfo_delay == pytest.approx(5.0)
 
 
 # --- item 6: the gaps built outside the kernel
@@ -540,3 +543,28 @@ def test_the_sfc60_plays_every_velocity_at_the_same_level(window):
     np.testing.assert_array_equal(levels[0], levels[1])
     panel.remove()  # off the faceplate: velocity as played again
     assert synth.velocity_sensitivity == 1.0
+
+
+# --- item 7: the Juno LFO's MODE and DELAY ----------------------------------------------
+
+
+def test_lfo_mode_and_delay_write_the_synth(window):
+    synth = kiln.Synth()
+    panel = SynthPanel(synth, model="sfc60")
+    assert synth.lfo_mode == "free" and panel["lfo_mode"].value == "FREE"  # a Juno's LFO
+    assert panel.faceplate is not None
+    mode = next(
+        c for c in panel.faceplate.controls if getattr(c, "param", None) is panel["lfo_mode"]
+    )
+    assert mode.values == ("KEY", "FREE") and mode.labels == ("KEY", "FREE", "SYNC")
+    mode.press(0.0, 0.0, False)  # a click steps to KEY, the next back to FREE: SYNC stays dark
+    assert synth.lfo_mode == "key" and mode.lit() == [True, False, False]
+    mode.press(0.0, 0.0, False)
+    assert synth.lfo_mode == "free" and mode.lit() == [False, True, False]
+    panel["lfo_delay"].value = 0.5  # a square taper: half way is a quarter of 5 s
+    assert synth.lfo_delay == pytest.approx(1.25)
+    panel["lfo_delay"].value = 0.0
+    assert synth.lfo_delay == 0.0
+    synth.lfo_delay = 5.0
+    panel.model = "sfc60"  # rebuilt: the fader reads the Synth back
+    assert panel["lfo_delay"].value == pytest.approx(1.0)

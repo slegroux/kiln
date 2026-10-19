@@ -1721,3 +1721,105 @@ def test_every_preset_constructs_and_renders_finite_sound(name):
     assert set(kiln.sound.PRESETS) == set(kiln.sound.presets.SETTINGS)
     assert np.isfinite(audio).all()
     assert np.abs(audio).max() > 1e-3  # sound, not silence
+
+
+# --- The Juno's LFO: free-running and shared (lfo_mode), and its delay (lfo_delay) ------
+
+
+def _lfo_states(synth) -> list[tuple[float, float]]:
+    """Each of ``synth``'s sounding voices' LFO (phase, held value), in voice-row order."""
+    from kiln.sound import _shared
+    from kiln.sound._kernel import S_LFO
+
+    rows = []
+    for k in range(_shared.MAX_VOICES):
+        v = _shared.VOICE_OFF + k * _shared.VOICE_W
+        b = _shared.block
+        if b[v + _shared.V_ACTIVE] != 0.0 and int(b[v + _shared.V_INSTR]) == synth._slot:
+            s = v + _shared.V_STATE + S_LFO
+            rows.append((float(b[s]), float(b[s + 1])))
+    return rows
+
+
+@pytest.mark.parametrize("shape", ["sine", "sample_hold"])
+def test_free_lfo_is_one_lfo_every_voice_of_a_chord_reads(shape):
+    _reset(collect=True)
+    synth = kiln.Synth()
+    synth.lfo_mode, synth.lfo_rate, synth.lfo_shape = "free", 3.0, shape
+    synth.note_on(220.0)
+    render(0.13)
+    synth.note_on(330.0)  # struck later, yet in step with the first
+    for _ in range(3):  # across chunks and several sample-and-hold steps
+        render(0.37)
+        (a, held_a), (b, held_b) = _lfo_states(synth)
+        assert a == b and held_a == held_b  # bit-identical: the same LFO
+    synth.note_off()
+    render(0.3)
+    del synth
+    _reset(collect=True)
+
+
+def test_key_lfo_restarts_at_each_note():
+    _reset(collect=True)
+    synth = kiln.Synth()
+    assert synth.lfo_mode == "key" and synth.lfo_delay == 0.0  # the defaults: as before
+    synth.lfo_rate = 3.0
+    synth.note_on(220.0)
+    render(0.125)
+    synth.note_on(330.0)
+    render(0.25)
+    (a, _), (b, _) = _lfo_states(synth)
+    assert a == pytest.approx(3.0 * 0.375 % 1.0, abs=1e-3)  # from its own note-on
+    assert b == pytest.approx(3.0 * 0.25, abs=1e-3)
+    synth.note_off()
+    render(0.3)
+    del synth
+    _reset(collect=True)
+
+
+def test_free_lfo_keeps_running_between_notes():
+    _reset(collect=True)
+    synth = kiln.Synth()
+    synth.lfo_mode, synth.lfo_rate = "free", 2.5
+    synth.attack = synth.release = 0.0
+    synth.note_on(220.0)
+    render(0.1)
+    ((first, _),) = _lfo_states(synth)
+    synth.note_off()
+    render(0.77)  # silence: no voice renders, the LFO still moves on
+    assert _lfo_states(synth) == []
+    synth.note_on(220.0)
+    render(0.1)
+    ((second, _),) = _lfo_states(synth)
+    assert (second - first) % 1.0 == pytest.approx(2.5 * 0.87 % 1.0, abs=1e-3)
+    synth.note_off()
+    render(0.1)
+    del synth
+    _reset(collect=True)
+
+
+@pytest.mark.parametrize("mode", ["key", "free"])
+def test_lfo_delay_fades_the_vibrato_in_over_its_time(bare, mode):
+    bare.lfo_mode, bare.lfo_rate, bare.lfo_to_pitch = mode, 6.0, 1.0
+    full = 1.0 / 12.0  # octaves
+    bare.lfo_delay = 1.0
+    bare.note_on(220.0)
+    x = render(1.5)[:, 0].astype(np.float64)
+    bare.note_off()
+    render(0.05)
+    # Over the first half second the ramp averages a quarter of the depth; after the
+    # delay it is whole.
+    assert _log2_hz_swing(x[: SR // 2], 6.0) == pytest.approx(0.25 * full, rel=0.15)
+    assert _log2_hz_swing(x[int(1.05 * SR) :], 6.0) == pytest.approx(full, rel=DEPTH_REL)
+    bare.lfo_delay = 0.0  # none: whole from the note-on
+    bare.note_on(220.0)
+    x = render(0.5)[:, 0].astype(np.float64)
+    assert _log2_hz_swing(x, 6.0) == pytest.approx(full, rel=DEPTH_REL)
+
+
+def test_lfo_mode_and_delay_validation():
+    synth = kiln.Synth()
+    with pytest.raises(ValueError, match="lfo_mode"):
+        synth.lfo_mode = "sync"
+    synth.lfo_delay = 9.0
+    assert synth.lfo_delay == 5.0

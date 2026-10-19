@@ -26,6 +26,8 @@ in the same normalized units.
   - ``"range"``: a fader's (low, high) in the Synth's units; ``"marks"`` its numerals.
   - ``"values"``: Synth values for a fader's positions (the HPF) or a cycle's labels.
   - ``"write"``: how the panel writes it, when it isn't a plain ``setattr``.
+  - ``"options"``: the positions a cycle steps through, when fewer than its LEDs (the
+    LFO MODE's SYNC is not in Kiln yet: it stays dark).
 """
 
 # The photo's plate, in its pixels: what the positions are normalized to.
@@ -400,7 +402,8 @@ SFC60 = {
             14,
             "LFO delay (fade-in)",
             "LFO DELAY TIME (Arturia JunoLFO_Man)",
-            "gap: LFO delay",
+            "lfo_delay",
+            write="delay",
         ),
         _button(
             "lfo_mode",
@@ -411,9 +414,11 @@ SFC60 = {
             53,
             "LFO trigger KEY/FREE/SYNC",
             "TAL lfotriggermode; Arturia JunoLFO_MidiSync",
-            "gap: LFO key/sync mode",
+            "lfo_mode",
             ("KEY", "FREE", "SYNC"),
             (1232, 828, 27),
+            values=("key", "free"),
+            options=("KEY", "FREE"),
         ),
         _button(
             "lfo_shape",

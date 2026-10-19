@@ -31,6 +31,8 @@ from kiln.sound._shared import (
     A_GLIDE,
     A_HIGHPASS,
     A_KEYTRACK,
+    A_LFO_DELAY,
+    A_LFO_MODE,
     A_LFO_RATE,
     A_LFO_SHAPE,
     A_LFO_TO_CUTOFF,
@@ -120,6 +122,7 @@ WAVE_MIX = 64  # dsp.osc.MIX: a mixed wave is stored as WAVE_MIX + a bitmask of 
 FILTERS = ("lp", "bp", "hp", "ladder", "notch", "lp24")
 AMP_SOURCES = ("amp", "filter", "gate")  # _kernel's amp_source numbering
 LFO_SHAPES = ("sine", "triangle", "saw", "square", "sample_hold")
+LFO_MODES = ("key", "free")  # _kernel's lfo_mode numbering
 SFX_WAVES = ("square", "saw", "sine", "noise")  # dsp.sfxr's numbering
 
 
@@ -716,6 +719,13 @@ class Synth(Instrument):
         lfo_to_pitch: Vibrato depth, semitones, -24 to 24 (default 0).
         lfo_to_cutoff: Wah depth, octaves, -8 to 8 (default 0).
         lfo_to_pwm: Pulse-width modulation depth, -0.45 to 0.45 (default 0).
+        lfo_mode: "key" (default): each note restarts its own LFO at its note-on. "free":
+            the Juno's one LFO, running whether notes play or not, which every voice
+            reads in step (a chord's notes wobble together; with "sample_hold", one
+            random value for all of them).
+        lfo_delay: How long each note's LFO depth takes to fade in after its note-on,
+            seconds, 0 to 5 (default 0: at full depth from the start), as the Juno's
+            DELAY. Applies to the depths on pitch, cutoff and pulse width.
         glide: Portamento with ``polyphony=1``: how long the pitch takes to slide to a
             note played while another is held, seconds, 0 to 10 (a time constant;
             default 0, with a 5 ms minimum).
@@ -816,6 +826,8 @@ class Synth(Instrument):
     lfo_to_pitch = _Control(P_CTRL + A_LFO_TO_PITCH, 0.0, -24.0, 24.0, "Vibrato, semitones.")
     lfo_to_cutoff = _Control(P_CTRL + A_LFO_TO_CUTOFF, 0.0, -8.0, 8.0, "Wah, octaves.")
     lfo_to_pwm = _Control(P_CTRL + A_LFO_TO_PWM, 0.0, -0.45, 0.45, "Pulse-width modulation.")
+    lfo_mode = _Choice(P_CTRL + A_LFO_MODE, LFO_MODES, "key", "LFO per note, or one free LFO.")
+    lfo_delay = _Control(P_CTRL + A_LFO_DELAY, 0.0, 0.0, 5.0, "LFO fade-in after a note-on, s.")
     glide = _Control(P_CTRL + A_GLIDE, 0.0, 0.0, 10.0, "Portamento time, seconds.")
     sync = _Switch(P_CTRL + A_SYNC, 0.0, 0.0, 1.0, "Osc1 restarts with osc2's cycle.")
     osc2_to_osc1 = _Control(

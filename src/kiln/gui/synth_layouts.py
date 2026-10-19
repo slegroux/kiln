@@ -158,9 +158,10 @@ ALL = {
             "folder": "LFO",
             "column": 1,
             "rows": [
-                [choice("lfo_shape", "shape")],
+                [choice("lfo_shape", "shape"), choice("lfo_mode", "mode")],
                 [
                     knob("lfo_rate", "rate Hz", 0.01, 50.0),
+                    knob("lfo_delay", "delay s", 0.0, 5.0),
                     knob("lfo_to_pitch", "lfo>pitch", -24.0, 24.0),
                     knob("lfo_to_cutoff", "lfo>cutoff", -8.0, 8.0),
                     knob("lfo_to_pwm", "lfo>pw", -0.45, 0.45),
@@ -434,6 +435,7 @@ JUNO = {
         osc3_level=0.0,
         filter_type="lp24",
         lfo_shape="triangle",
+        lfo_mode="free",  # one LFO for every voice, running between notes
         sync=False,
         glide=0.0,
         unison=1,
