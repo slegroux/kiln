@@ -320,21 +320,36 @@ def test_a_cc_moves_the_faceplate_control(window, fake):
 
         cc(21, 127)  # FREQ slider to the top
         assert panel["cutoff"].value == pytest.approx(12000.0) == synth.cutoff
-        # A switch sends its position, spread over 0..127 (SoundForce's Jun-6 V map).
-        cc(42, 127)  # ENV/GATE, two-way: 127 is the second
-        assert panel["amp_source"].value == "GATE" and synth.amp_source == "gate"
-        cc(42, 0)
+        # A switch sends its position over 0..127, top LED 127 and bottom 0 (measured on
+        # the user's SFC-60, 2026-10-19), the LFO SHAPE counting the other way.
+        cc(42, 127)  # VCA: ENV (top) / GATE
         assert panel["amp_source"].value == "ENV" and synth.amp_source == "filter"
+        cc(42, 0)
+        assert panel["amp_source"].value == "GATE" and synth.amp_source == "gate"
         cc(34, 127)  # PULSE: a toggle is on above the middle
         assert panel["dco_pulse"].value is True
         cc(34, 0)
         assert panel["dco_pulse"].value is False
-        cc(55, 64)  # PWM MODE, three-way: 0, 64, 127 are LFO, MAN, ENV
-        assert panel["pwm_mode"].value == "MAN"
-        cc(55, 127)
-        assert panel["pwm_mode"].value == "ENV"
-        cc(55, 0)
+        cc(55, 127)  # PWM MODE: 127 LFO, 63 MAN, 0 ENV (the user saw LFO lit after 127)
         assert panel["pwm_mode"].value == "LFO"
+        cc(55, 63)
+        assert panel["pwm_mode"].value == "MAN"
+        cc(55, 0)
+        assert panel["pwm_mode"].value == "ENV"
+        cc(54, 127)  # OCT: +1 at 127
+        assert panel["octave"].value == "+1"
+        cc(15, 127)  # LFO SHAPE counts up: RND at 127, SINE at 0
+        assert panel["lfo_shape"].value == "RND"
+        cc(15, 0)
+        assert panel["lfo_shape"].value == "SINE"
+        cc(52, 0)  # PORTAMENTO: OFF at 0
+        assert panel["porta_mode"].value == "OFF"
+        cc(53, 63)  # LFO MODE: KEY 127, FREE 63, SYNC 0
+        assert panel["lfo_mode"].value == "FREE" and synth.lfo_mode == "free"
+        cc(53, 127)
+        assert panel["lfo_mode"].value == "KEY" and synth.lfo_mode == "key"
+        cc(53, 0)  # SYNC, which Kiln can't follow: left as it was
+        assert panel["lfo_mode"].value == "KEY"
         cc(14, 127)  # DELAY
         assert panel["lfo_delay"].value == 1.0 and synth.lfo_delay == pytest.approx(5.0)
 

@@ -265,7 +265,7 @@ class SynthPanel:
         if param is None:  # not on this layout
             return
         control = self._layout_controls[name]
-        if control["kind"] in faceplate.KINDS:
+        if control["kind"] in faceplate.KINDS or control["kind"] == "lamp":
             self._quiet = True
             try:
                 self._press_button(name, control, param, value)
@@ -300,23 +300,31 @@ class SynthPanel:
         """A controller's button: the value it sends is its position.
 
         The SFC-60 keeps each switch's state itself and sends the new position on every
-        press, spread over 0..127 (SoundForce's Jun-6 V map scales each switch's CC onto
-        the plugin's 0..1): a two-way switch sends 0 or 127, a three-way one about 0, 64
-        and 127. So a toggle is on above the middle, a cycle shows position
-        ``round(value * (n - 1))`` of its n options, and screen and hardware agree after
-        every press. A momentary button presses and lets go on any value above 0.
+        press, spread over 0..127: a two-way switch sends 0 or 127, a three-way one 0, 63
+        and 127, the five-way LFO SHAPE 0, 31, 63, 94 and 127 (measured 2026-10-19; each
+        press sends a value one off first, then the final one). The top LED is 127 and
+        the bottom one 0, except on switches marked ``ascending`` (LFO SHAPE: SINE is 0).
+        A toggle is on above the middle. A position whose LED the Synth can't follow
+        (LFO SYNC) leaves the control as it is. A momentary button acts on any value
+        above 0.
         """
         kind = control["kind"]
-        if kind == "toggle":
+        if kind in ("toggle", "lamp"):
             param.value = value >= 0.5
         elif kind == "momentary":
             if value > 0:
                 param.value = True
                 param.value = False
         else:
-            options = param.options or ()
-            if options:
-                param.value = options[min(round(value * (len(options) - 1)), len(options) - 1)]
+            options = tuple(param.options or ())
+            leds = tuple(control.get("leds") or ()) or options
+            if not leds:
+                return
+            n = len(leds)
+            step = value if control.get("ascending") else 1.0 - value
+            label = leds[min(max(round(step * (n - 1)), 0), n - 1)]
+            if label in options:
+                param.value = label
 
     # -- a hardware faceplate -------------------------------------------------------------
 
