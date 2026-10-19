@@ -980,7 +980,7 @@ class Synth(Instrument):
         Raises:
             ValueError: A setting this synth doesn't have, or a controller not 0 to 127.
         """
-        if self._panel is not None and not self._panel_warned:
+        if self._panel is not None and mapping is not None and not self._panel_warned:
             self._panel_warned = True
             warnings.warn(
                 "this Synth has a SynthPanel: the panel's knobs won't follow; use panel.map",
@@ -1050,11 +1050,11 @@ _TAPERED = frozenset(
 def _from_controller(control: _Control, value: float):
     """A controller's ``value``, 0 to 1, spread over ``control``'s range (its options, in steps)."""
     if isinstance(control, _Choice):
-        return controller_value(value, control.name, choices=control.choices)
-    return controller_value(value, control.name, control.low, control.high)
+        return _controller_value(value, control.name, choices=control.choices)
+    return _controller_value(value, control.name, control.low, control.high)
 
 
-def controller_value(
+def _controller_value(
     value: float, name: str, low: float = 0.0, high: float = 1.0, choices: Sequence = ()
 ):
     """A controller's ``value``, 0 to 1, spread over ``low`` to ``high`` as ``Synth.map`` does.

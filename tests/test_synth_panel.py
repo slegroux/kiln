@@ -14,6 +14,7 @@ import kiln.testing
 from kiln import _state, midi
 from kiln._midi_fake import FakeBackend
 from kiln.gui import synth_layouts
+from kiln.gui.parameter import Parameter
 from kiln.gui.synth_panel import SynthPanel
 from kiln.gui.widgets import Button
 from kiln.midi import MidiInput
@@ -343,7 +344,9 @@ def test_a_cc_moves_the_knob_and_the_synth_to_the_same_value(layer, fake):
         cc(fake, 74, 0)
         assert synth.cutoff == pytest.approx(low)  # the knob's range, even in octaves
         cc(fake, 73, 64)  # the same cubic taper as Synth.map
-        assert synth.attack == pytest.approx(instrument.controller_value(64 / 127, "attack", 0, 10))
+        assert synth.attack == pytest.approx(
+            instrument._controller_value(64 / 127, "attack", 0, 10)
+        )
         cc(fake, 75, 127)
         assert panel["filter_type"].value == synth.filter_type == panel["filter_type"].options[-1]
         cc(fake, 76, 127)
@@ -425,3 +428,38 @@ def test_synth_map_warns_once_when_a_panel_is_attached(layer, fake):
             warnings.simplefilter("error")
             synth.map(keys, {21: "drive"})  # once per synth
         panel.remove()
+
+
+def test_a_panel_unbinds_only_its_own_binds(layer):
+    synth = kiln.Synth()
+    first = SynthPanel(synth)
+    second = SynthPanel(synth)  # rebinds every control to its own knobs
+    first.remove()
+    second["cutoff"].value = 900.0
+    assert synth.cutoff == pytest.approx(900.0)  # still bound to the second panel
+    mine = Parameter("reso", 0.2, 0.0, 1.0)
+    synth.bind("resonance", mine)  # the user's own bind
+    second.remove()
+    mine.value = 0.7
+    assert synth.resonance == pytest.approx(0.7)
+    synth.unbind("resonance")
+
+
+def test_learn_with_an_empty_map_moves_a_mapped_cc_to_the_new_knob(layer, fake):
+    synth = kiln.Synth()
+    with MidiInput("SFC-60") as sfc:
+        panel = SynthPanel(synth, midi=sfc)
+        panel.map(sfc, {})  # the SFC-60 learns too
+        panel["drive"].value = 0.5
+        cc(fake, 21, 127)  # VCF FREQ, mapped to cutoff: now drive
+        assert panel._midi_maps[sfc][21] == "drive" and synth.drive == 1.0
+        assert panel._midi_maps[sfc][22] == "resonance"  # the rest of the map stays
+
+
+def test_synth_map_learning_does_not_warn(layer, fake):
+    synth = kiln.Synth()
+    panel = SynthPanel(synth)
+    with MidiInput("IAC Driver Bus 1") as keys, warnings.catch_warnings():
+        warnings.simplefilter("error")
+        synth.map(keys, None)
+    panel.remove()

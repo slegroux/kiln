@@ -33,7 +33,7 @@ class SynthPanelExample(kiln.App):
         except Exception:  # no midi extra: the panel works with the mouse
             available = []
         for name in available:
-            if name == SFC:
+            if SFC in name:
                 self.panel.map(kiln.MidiInput(name))
             elif "SFC" not in name and "IAC" not in name:
                 self.synth.play(kiln.MidiInput(name), channel=None)

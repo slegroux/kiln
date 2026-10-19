@@ -50,6 +50,7 @@ class SynthPanel:
         self._guis: list[Gui] = []
         self._params: dict[str, Parameter] = {}
         self._layout_controls: dict[str, dict] = {}  # the layout's control dicts, by name
+        self._tokens: dict = {}  # the binds this panel made: {control: bind token}
         self._offs: list = []  # listeners the panel added itself (not binds), to remove
         self._midi_maps: dict = {}  # map's {input: {CC: control name}}
         self._learning: list | None = None  # map's learn: [input, control name, CC]
@@ -111,11 +112,14 @@ class SynthPanel:
             panel.map(keys)                       # learn: touch a knob, then move a CC
 
         With ``cc_map`` None, an input whose name holds a controller in
-        ``synth_layouts.CC_MAPS`` (the SFC-60) uses its built-in map. Any other input
-        learns: the next knob touched on screen pairs with the next controller moved, in
-        either order, and that pair joins the input's map; ``map`` again learns another.
-        A ``cc_map`` (given or built in) replaces the input's earlier map. ``remove``, or
-        closing the input, lets it go.
+        ``synth_layouts.CC_MAPS`` (the SFC-60) uses its built-in map. Any other input,
+        or ``cc_map={}``, learns: the next knob change pairs with the next controller
+        moved, in either order, and that pair joins the input's map (a controller mapped
+        already moves to the new knob); ``map`` again learns another. A knob change is
+        any write to its Parameter: a turn on screen, or ``panel[name].value = ...`` from
+        code (but not a controller's move or a preset load). A non-empty ``cc_map``
+        (given or built in) replaces the input's earlier map. ``remove``, or closing the
+        input, lets it go.
 
         Use this, not ``Synth.map``, for a Synth with a panel: ``Synth.map`` writes the
         Synth directly, so the knobs would not follow.
@@ -123,17 +127,17 @@ class SynthPanel:
         Args:
             midi_input: A ``kiln.MidiInput``.
             cc_map: ``{controller: Synth control}``, controllers 0 to 127; None for the
-                built-in map or learning.
+                built-in map or learning; ``{}`` to learn.
 
         Raises:
             ValueError: A control the Synth doesn't have, or a controller not 0 to 127.
         """
         if cc_map is None:
             cc_map = synth_layouts.cc_map(midi_input.name)
-            if cc_map is None:  # learn, adding to what the input has
-                self._learning = [midi_input, None, None]
-                self._listen(midi_input, self._midi_maps.get(midi_input, {}))
-                return
+        if not cc_map:  # learn, adding to what the input has
+            self._learning = [midi_input, None, None]
+            self._listen(midi_input, self._midi_maps.get(midi_input, {}))
+            return
         for cc, name in cc_map.items():
             if not (isinstance(cc, int) and 0 <= cc <= 127):
                 raise ValueError(f"a controller is 0 to 127, got {cc!r}")
@@ -156,8 +160,11 @@ class SynthPanel:
             self.synth._panel = None
 
     def _unbuild(self) -> None:
-        for name in self._params:
-            self.synth.unbind(name)
+        bindings = self.synth.__dict__.get("_bindings", {})
+        for name, token in self._tokens.items():  # only this panel's binds, still in place
+            if bindings.get(name, (None,))[0] is token:
+                self.synth.unbind(name)
+        self._tokens = {}
         for off in self._offs:
             off()
         self._offs = []
@@ -178,7 +185,7 @@ class SynthPanel:
                 return
             cc = message.control
             learning = self._learning
-            if learning is not None and learning[0] is midi_input and cc not in mapped:
+            if learning is not None and learning[0] is midi_input:
                 learning[2] = cc
                 self._learn()
             name = mapped.get(cc)
@@ -214,15 +221,15 @@ class SynthPanel:
             return
         control = self._layout_controls[name]
         if control["kind"] == "toggle":
-            number = instrument.controller_value(value, name, choices=(False, True))
+            number = instrument._controller_value(value, name, choices=(False, True))
         elif control["kind"] in ("choice", "chorus"):
-            number = instrument.controller_value(value, name, choices=param.options or ())
+            number = instrument._controller_value(value, name, choices=param.options or ())
         else:
             low, high = control["range"]
             if isinstance(low, int) and isinstance(high, int):  # octaves, copies: in steps
-                number = instrument.controller_value(value, name, choices=range(low, high + 1))
+                number = instrument._controller_value(value, name, choices=range(low, high + 1))
             else:
-                number = instrument.controller_value(value, name, low, high)
+                number = instrument._controller_value(value, name, low, high)
         self._quiet = True
         try:
             param.value = number
@@ -252,9 +259,10 @@ class SynthPanel:
                 self._follow(param, self._set_chorus)
             else:
                 self.synth.bind(name, param)
+                self._tokens[name] = self.synth.__dict__["_bindings"][name][0]
             for other in control.get("also", ()):  # a Minimoog decay is its release too
                 self._follow(param, lambda value, o=other: setattr(self.synth, o, value))
-            param.on_change(lambda _value, n=name: self._touched(n))
+            self._offs.append(param.on_change(lambda _value, n=name: self._touched(n)))
         self.synth._panel = self
         self._guis[layout["scope"]].scope("scope", lambda: effects.master.waveform(512))
         self._guis[layout["spectrum"]].spectrum("spectrum", lambda: effects.master.spectrum(64))
