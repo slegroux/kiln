@@ -127,6 +127,7 @@ def _reset(collect: bool = True) -> None:
     effects and their settings stay, so they can play on. Call it before a cell's
     first engine call. A ``Sequencer`` is stopped (its notes released first); one
     started again afterwards runs on the new clock.
+    The ``heard()`` hits a ``Sequencer`` has not yet returned are dropped.
 
     Everything a render hears is as just imported. Not reset: ``H_CALLS``, the stats
     counters (steals, budget fades, admit waits, underflows), ``H_CTRL_SEQ`` and

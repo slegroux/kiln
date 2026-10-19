@@ -526,7 +526,7 @@ class Field(_Grid):
         """Advances the field by ``dt`` seconds: advection, diffusion, decay, regrowth.
 
         Args:
-            dt: The step length in seconds, 0 or more.
+            dt: The step length in seconds, 0 or more and finite.
             flow: A ``FlowField`` that carries the field: smoke in the wind, paint in the
                 water. Its ``vectors`` plus its wakes, in world units per second, as they
                 are when ``step`` is called. It is read in world units at the field's cell
@@ -820,7 +820,7 @@ class FlowField(_Grid):
                 where the swimmers go over the ground. For agents that also ``drift``, a
                 swimmer going with the flow leaves no wake only if its drift is included;
                 passing the velocity it swims with alone drags the water the way it swims.
-            dt: The step length in seconds, 0 or more.
+            dt: The step length in seconds, 0 or more and finite.
             rate: How fast the flow round a swimmer takes its velocity, per second.
 
         Raises:
@@ -961,7 +961,7 @@ class FlowField(_Grid):
         dt)``, so a wake left alone falls to ``1 / e`` in ``1 / wake_decay`` seconds.
 
         Args:
-            dt: The step length in seconds, 0 or more.
+            dt: The step length in seconds, 0 or more and finite.
             t: The time to step to, in seconds; None, the default, for the flow's own
                 clock: the sum of its steps, from 0 or from the last ``t`` given.
 

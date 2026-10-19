@@ -539,6 +539,10 @@ class Video(_Frames):
     Rotation metadata is honoured: a phone's portrait video shows upright, and
     ``width`` and ``height`` are its upright size.
 
+    A raw stream such as ``.h264`` has no index to seek in. It loops, seeks and replays
+    after ``stop()`` by decoding from the start, which is slow on a long file. A pipe or
+    a URL that can't seek raises.
+
     Args:
         path: The video file.
 
@@ -822,6 +826,9 @@ class Video(_Frames):
         Under ``kiln.testing.pinned_clock`` any other new time (a step back) is a seek,
         and reading waits for the exact frame, so a render shows the same frames on every
         run.
+
+        Raises:
+            ValueError: If the time set is inf or nan.
         """
         self._advance()
         return self._time

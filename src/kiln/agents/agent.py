@@ -173,7 +173,10 @@ class Agent:
     (longer for a large tree); the compiled step is kept on disk, so the next run of
     the sketch starts at once.
     An index out of range, such as ``self.pos[2]`` in a 2D world, raises ``IndexError``
-    on its line, compiled or not, rather than reaching another agent's row. Dividing by
+    on its line, compiled or not, rather than reaching another agent's row. Where Kiln
+    can't be sure which line the run met (the agent had already written its fields, or
+    the step draws from Python's or numpy's generators), it raises without a line and
+    points to ``debug=True``. Dividing by
     zero gives what numpy's arrays give, at any number of agents: ``x / 0`` is inf, or
     nan for ``0 / 0``, and ``n // 0`` and ``n % 0`` on whole numbers are 0; there is no
     ``ZeroDivisionError``. With ``debug=True`` the step is plain Python, which raises
@@ -468,6 +471,9 @@ class Agent:
                 said on the step's line (the class with ``debug=True`` runs it as plain
                 Python, with Python's errors).
             IndexError: If the step indexes an array out of its range, said on its line.
+                Where Kiln can't be sure which line the run met (the agent had already
+                written its fields, or the step draws from Python's or numpy's
+                generators), it says so without a line and points to ``debug=True``.
             ValueError: If a steering function's argument is out of its range, such as a
                 negative ``max_speed`` or a radius beyond the last ``pop.sense``'s, or a
                 ``sigma`` is below 0, said on its line; or the tree's ``is_kind`` names a

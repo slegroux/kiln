@@ -41,8 +41,11 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   fields, and `Cls.run(pop, ...)` runs every agent's step, compiled with numba and kept on
   disk, on all cores from about 5,000 agents (uncached where numba has nowhere to keep it, as
   for a marimo cell; a cache set up wrong, such as a bad `NUMBA_CACHE_LOCATOR_CLASSES`, is
-  raised). Mistakes are reported on the step's own line; `debug=True` runs the step as
-  plain Python. A local that an `if` sets on some of its paths only, read after it, is
+  raised). Mistakes are reported on the step's own line where Kiln is sure which line the
+  run met; after the agent has written its fields, or in a step that draws from Python's or
+  numpy's generators, the error comes without a line and points to `debug=True`, which runs
+  the step as plain Python. A local that is set under an `if`, `while` or `for` that depends
+  on the agent, or left unset by a constant test, and read after it, is
   refused on that line, compiled or not, since an agent's step there would read the agent
   before's value. `for other in self.neighbours` loops over the neighbours `pop.sense` found.
   The step, a tree's leaves and their halt hooks are written in the class's body.
@@ -62,11 +65,13 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   `self.intent_age("goal_x")` reads an agent's age of the last write.
 - `Sequencer.heard()`: the hits heard since the last call, each a `sound.Hit(instrument, step,
   accent, note, time)`, on the swung grid and in the frame the sound reaches the speakers, so
-  a sketch draws what the sequencer played without a copy of its patterns. Examples 18 and 19
-  use it.
+  a sketch draws what the sequencer played without a copy of its patterns. Call it in
+  `draw()`; hits not yet read are dropped when a run ends or the offline renderer resets.
+  Examples 18 and 19 use it.
 - Wakes in a `FlowField`: `flow.stir(pos, dv)` adds velocity at points and
   `flow.drag(pos, vel, dt, rate=1.6)` pulls the flow round swimmers toward their velocity
-  (per cell, so a crowd never overshoots);
+  (each cell is pulled by its own difference from the swimmers' velocity, so a crowd never
+  overshoots);
   `flow.step(dt)` spreads the wakes (`wake_diffusion`) and fades them (`wake_decay`).
   `sample`, `follow` and a class step's `follow` read `vectors` plus the wakes.
 - Currents: `flow.current(scale=480, speed=4.5, cap=16, wall=320, drift=5,
@@ -86,20 +91,27 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 - Fields carried by a flow: `field.step(dt, flow=flow)` advects the field on a `FlowField`
   (its vectors plus its wakes) before diffusion, decay and regrowth: semi-Lagrangian,
   compiled with numba at the first step with a flow, about 0.2 ms a step at 160 x 100 cells.
+  A closed wall lets nothing in. `dt` must be finite: `Field.step`, `FlowField.step`,
+  `FlowField.drag` and `Fluid.step` raise `ValueError` for inf or nan, and change nothing.
 - Fields with channels: `agents.Field(..., channels=3)` holds three amounts per cell
-  (`values` is `(nx, ny, 3)`); `deposit` and `take` take an amount per channel, `sample`
+  (`values` is `(nx, ny, 3)`); `deposit` and `take` take an amount per channel (a 1-D amount is one per channel;
+  an `(n,)` amount for `n` agents needs `(n, 1)`), `sample`
   and `gradient` give one, and each channel steps as a field of its own. `draw` shows three
   channels as colour light, tone-mapped (`1 - exp(-amount / scale)`) and added to the scene
   (`Blend.ADD`). A field's `draw` now uploads 8-bit pixels to one of two textures in turn,
   so drawing it once a frame doesn't wait for the GPU to finish the last frame's draw.
 - `kiln.Video` plays a movie file (MP4, MOV, MKV, WebM; H.264, HEVC, ProRes, VP9, AV1) on
   Kiln's clock and draws like an `Image`: `draw`, `texture`, and `pixels` as a read-only
-  RGBA numpy array. `play`, `pause`, `stop`, `time` (set it to seek), `speed`, `loop`,
+  RGBA numpy array. `play`, `pause`, `stop`, `time` (set it to seek; inf or nan is a
+  `ValueError`), `speed`, `loop`,
   `duration`, `playing`, `ended` and `new_frame` control it; a phone's rotation flag is
   honoured, and a slow `draw` skips video frames instead of slowing the video. It decodes on
-  a worker thread, on VideoToolbox where it can. The sound track isn't played.
+  a worker thread, on VideoToolbox where it can. The sound track isn't played. A raw stream
+  such as `.h264` loops, seeks and replays after `stop()` by decoding from the start; a pipe
+  or URL that can't seek raises.
 - `kiln.Webcam` draws the live camera the same way (macOS, by name: `Webcam.list_devices()`).
-  It opens on a worker thread with a timeout, shows the newest frame, and warns, saying where
+  It opens on a worker thread with a timeout, and `list_devices()` doesn't wait for a hung
+  open. It shows the newest frame, and warns, saying where
   to allow it, when a camera sends only black frames.
 - The `video` extra, `pip install "kiln-gl[video]"`, brings PyAV; its wheels need macOS 14 or
   later on Apple Silicon. `import kiln` stays free of it. Examples `29_video.py` and
