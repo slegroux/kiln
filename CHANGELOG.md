@@ -143,11 +143,31 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   camera. Example 33, the ripple pool, is made with it.
 - `Webcam.blind` is True when the camera's first 60 frames were all black (a denied permission,
   a closed shutter): the check behind the warning, for a sketch to fall back on.
-
+- Controller memory: `panel.map(..., remember=True)` keeps the last value each mapped controller
+  sent in `kiln/controllers/<input>.json` in the user's config folder (`KILN_CONTROLLERS_DIR`
+  moves it), and mapping that input again sets the controls to it, so the screen and the sound
+  start where the hardware was. It is on by default for the SFC-60's built-in map, off for
+  other maps and for learning. Double-press SHIFT on the SFC-60 to make it send every control
+  again after faders moved while Kiln was closed.
 ### Changed
 
 - numba is a core dependency, no longer only in the `sound` extra. It is imported at a
   class's first run: `import kiln` and `from kiln import agents` stay numba-free.
+
+### Fixed
+
+- Sound: a device that can't open in stereo (AirPods in hands-free mode) now plays in mono with
+  a one-line notice, instead of failing with `Invalid number of channels` (#84). `highpass`
+  glides over 5 ms and crossfades on and off, so toggling or sweeping it on a low note no
+  longer clicks. A stopping voice whose output hasn't decayed ramps to 0 over 2 ms before it is
+  freed, which removes the jump at the end of a low note. The goldens are bit-identical.
+- SFC-60 review fixes: a key released while the arpeggiator is on also releases the note it
+  started before the arpeggiator, and a release by frequency alone (`note_off(freq)`, the
+  Sequencer) ends the note at the pitch it sounds at, even if `transpose` changed since. The
+  arpeggiator forgets its keys when it turns off. A momentary button acts once per press (126
+  then 127 steps once). The faceplate restores `velocity_sensitivity`, `transpose`, `tune` and
+  `bend_range` when it is removed or the model switches, and the bender puts the Synth's values
+  back when it lets go.
 
 ### Removed
 
