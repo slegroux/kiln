@@ -29,6 +29,10 @@ A layout is plain data, one dict per model in ``LAYOUTS``:
 The presets folder always opens the first column.
 """
 
+import math
+
+from kiln.gui.faceplate_layouts import ATTACK_S, DR_S
+
 # Mixed waves offered next to the single shapes (any "+"-joined mix is valid).
 WAVE_MIXES = ("saw+pulse", "triangle+saw", "triangle+pulse")
 
@@ -36,6 +40,24 @@ WAVE_MIXES = ("saw+pulse", "triangle+saw", "triangle+pulse")
 def knob(name: str, label: str, low: float, high: float) -> dict:
     """A knob row entry for control ``name``, turning from ``low`` to ``high``."""
     return {"name": name, "label": label, "kind": "knob", "range": (low, high)}
+
+
+def time_knob(name: str, label: str, times: tuple[float, float]) -> dict:
+    """A knob for envelope time ``name`` over ``times`` (seconds at 0 and at 1), growing
+    exponentially between them as the Juno-60's faders do (the sfc60 faceplate's taper)."""
+    return {**knob(name, label, 0.0, 1.0), "times": times}
+
+
+def time_position(times: tuple[float, float], seconds: float) -> float:
+    """Where ``seconds`` sits on a ``time_knob`` over ``times``, 0 to 1."""
+    low, high = times
+    return min(max(math.log(max(seconds, low) / low) / math.log(high / low), 0.0), 1.0)
+
+
+def time_seconds(times: tuple[float, float], position: float) -> float:
+    """The time a ``time_knob`` over ``times`` stands for at ``position``."""
+    low, high = times
+    return low * (high / low) ** float(position)
 
 
 def choice(name: str, label: str, options: tuple[str, ...] = ()) -> dict:
@@ -421,10 +443,10 @@ JUNO = {
             "column": 2,
             "rows": [
                 [
-                    knob("filter_attack", "A", 0.0, 3.0),  # the Juno-60's 1 ms to 3 s
-                    knob("filter_decay", "D", 0.0, 12.0),  # and 2 ms to 12 s
+                    time_knob("filter_attack", "A", ATTACK_S),  # the Juno-60's 1 ms to 3 s
+                    time_knob("filter_decay", "D", DR_S),  # and 2 ms to 12 s
                     knob("filter_sustain", "S", 0.0, 1.0),
-                    knob("filter_release", "R", 0.0, 12.0),
+                    time_knob("filter_release", "R", DR_S),
                 ],
             ],
         },

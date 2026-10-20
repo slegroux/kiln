@@ -459,12 +459,16 @@ def chorus(st, p, s, bl, br, n, sr):
     the Juno's wide shimmer. ``depth`` scales the swing (1 is the Juno's).
     """
     mode = st[p + FXP_PARAM + CH_MODE]
+    ps = s + FXS_PRIV
+    if st[ps + 23] != mode:  # a new mode starts its BBD filters from rest (no click)
+        for i in range(8, 23):
+            st[ps + i] = 0.0
+        st[ps + 23] = mode
     if mode >= 0.5:
         chorus_juno(st, p, s, bl, br, n, sr, mode >= 2.5)
         return
     mem = int(st[p + FXP_MEM])
     mask = CHORUS_LINE - 1
-    ps = s + FXS_PRIV
     w = int(st[ps])
     phase = st[ps + 1]
     r0, dr = _ramp(st, s, CH_RATE, n)
@@ -548,23 +552,36 @@ def _lowpass1(st, o, x, g):
 
 
 @njit(**_JIT)
-def bbd_filter(st, o, x, sr, pole, pairs):
+def bbd_coefficients(pole, pairs, sr):
+    """``bbd_filter``'s coefficients at ``sr``: the one-pole's gain, then each pole pair's
+    SVF gain and damping. Computed once per buffer, out of the sample loop."""
+    w0a = math.hypot(pairs[0][0], pairs[0][1])
+    w0b = math.hypot(pairs[1][0], pairs[1][1])
+    return (
+        flt.prewarp(pole / (2.0 * math.pi), sr),
+        flt.prewarp(w0a / (2.0 * math.pi), sr),
+        pairs[0][0] / w0a,
+        flt.prewarp(w0b / (2.0 * math.pi), sr),
+        pairs[1][0] / w0b,
+    )
+
+
+@njit(**_JIT)
+def bbd_filter(st, o, x, c):
     """A Juno-60 BBD filter: the 5th-order all-pole low-pass, unity at DC. Five slots.
 
-    A one-pole for the real pole and a TPT SVF low-pass per pole pair, each prewarped
-    at its own natural frequency. Of the bilinear transform's choices this keeps the
-    whole curve closest to the analog one at 48 kHz: the input and output filters in
-    cascade stay within 0.5 dB of it up to 10 kHz, each filter's -3 dB point 2 to 4%
-    above the analog's; prewarping each filter at its corner instead puts the corners
-    exactly but loses 3 dB at 10 kHz.
+    ``c`` comes from ``bbd_coefficients``. A one-pole for the real pole and a TPT SVF
+    low-pass per pole pair, each prewarped at its own natural frequency. Of the bilinear
+    transform's choices this keeps the whole curve closest to the analog one at 48 kHz:
+    the input and output filters in cascade stay within 0.5 dB of it up to 10 kHz, each
+    filter's -3 dB point 2 to 4% above the analog's; prewarping each filter at its corner
+    instead puts the corners exactly but loses 3 dB at 10 kHz. ``flt.prewarp`` clamps
+    every frequency below 0.49 * sr, so at 44.1 and 48 kHz the output filter's 28 kHz
+    real pole sits at 0.49 * sr instead.
     """
-    y = _lowpass1(st, o, x, flt.prewarp(pole / (2.0 * math.pi), sr))
-    for i in range(2):
-        sigma = pairs[i][0]
-        w0 = math.hypot(sigma, pairs[i][1])
-        g = flt.prewarp(w0 / (2.0 * math.pi), sr)
-        y = flt.svf_linear(st, o + 1 + 2 * i, y, g, sigma / w0, flt.LOWPASS)
-    return y
+    y = _lowpass1(st, o, x, c[0])
+    y = flt.svf_linear(st, o + 1, y, c[1], c[2], flt.LOWPASS)
+    return flt.svf_linear(st, o + 3, y, c[3], c[4], flt.LOWPASS)
 
 
 @njit(**_JIT)
@@ -584,7 +601,9 @@ def _read_cubic(st, base, mask, write, d):
 
 @njit(**_JIT)
 def chorus_juno(st, p, s, bl, br, n, sr, sine):
-    """The Juno-60 chorus's modes. State: write index, LFO phase, three BBD filters.
+    """The Juno-60 chorus's modes. State: write index, LFO phase, three BBD filters
+    (``ps + 8`` to ``ps + 22``, cleared by ``chorus`` when the mode changes, which keeps
+    the mode last run in ``ps + 23``).
 
     The input, summed to mono, goes through the input filter into one line (the two
     BBDs share their input); two taps read it in antiphase over 1.5 to 4.9 ms, each
@@ -600,11 +619,13 @@ def chorus_juno(st, p, s, bl, br, n, sr, sine):
     d0, dd = _ramp(st, s, CH_DEPTH, n)
     m0, dm = _mix_ramp(st, s, p, CH_MIX, n, sr)
     longest = CHORUS_LINE - 4.0
+    cin = bbd_coefficients(JUNO_IN_POLE, JUNO_IN_PAIRS, sr)
+    cout = bbd_coefficients(JUNO_OUT_POLE, JUNO_OUT_PAIRS, sr)
     for j in range(n):
         x = j + 1.0
         il = st[bl + j]
         ir = st[br + j]
-        into = bbd_filter(st, ps + 8, 0.5 * (il + ir), sr, JUNO_IN_POLE, JUNO_IN_PAIRS)
+        into = bbd_filter(st, ps + 8, 0.5 * (il + ir), cin)
         w = (w + 1) & mask
         st[mem + w] = _finite(into)
         depth = d0 + dd * x
@@ -612,8 +633,8 @@ def chorus_juno(st, p, s, bl, br, n, sr, sine):
         dr_ = min(juno_chorus_delay(phase, depth, True, sine) * sr, longest)
         yl = _read_cubic(st, mem, mask, w, dl)
         yr = _read_cubic(st, mem, mask, w, dr_)
-        yl = bbd_filter(st, ps + 13, yl, sr, JUNO_OUT_POLE, JUNO_OUT_PAIRS)
-        yr = bbd_filter(st, ps + 18, yr, sr, JUNO_OUT_POLE, JUNO_OUT_PAIRS)
+        yl = bbd_filter(st, ps + 13, yl, cout)
+        yr = bbd_filter(st, ps + 18, yr, cout)
         phase += (r0 + dr * x) / sr
         if phase >= 1.0:
             phase -= math.floor(phase)

@@ -10,6 +10,7 @@ import ctypes
 import gc
 import inspect
 import sys
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -1085,18 +1086,20 @@ def test_juno_chorus_wet_path_matches_the_bbd_filters():
     assert at[1000] > -0.3 and at[10000] == pytest.approx(-12.7, abs=0.6)
 
 
-def test_juno_chorus_filters_have_the_papers_corners():
+@pytest.mark.parametrize("sr", [44100, 48000, 96000])
+def test_juno_chorus_filters_have_the_papers_corners(sr):
     # Each filter alone, through dsp.fx.bbd_filter: -3 dB at 6.53 kHz (input) and
     # 8.77 kHz (output), the corners of Holters & Parker's poles, within 6% (at 48 kHz
     # the bilinear transform lifts them 2 to 4%: dsp.fx.bbd_filter says why).
     @njit
     def response(pole, pairs, f, sr):
         st = np.zeros(5)
+        c = fx.bbd_coefficients(pole, pairs, sr)
         n = 1 << 14
         y = np.zeros(n)
         for i in range(n):
             x = np.sin(2 * np.pi * f * i / sr)
-            y[i] = fx.bbd_filter(st, 0, x, sr, pole, pairs)
+            y[i] = fx.bbd_filter(st, 0, x, c)
         return np.abs(y[n // 2 :]).max()
 
     for pole, pairs, corner in (
@@ -1104,9 +1107,9 @@ def test_juno_chorus_filters_have_the_papers_corners():
         (fx.JUNO_OUT_POLE, fx.JUNO_OUT_PAIRS, fx.JUNO_OUT_HZ),
     ):
         fs = np.arange(5000.0, 11000.0, 25.0)
-        db = np.array([20 * np.log10(response(pole, pairs, f, float(SR))) for f in fs])
+        db = np.array([20 * np.log10(response(pole, pairs, f, float(sr))) for f in fs])
         measured = fs[np.argmax(db < -3.0)]
-        print(f"\nBBD filter -3 dB: {measured:.0f} Hz (analog {corner:.0f})")
+        print(f"\nBBD filter -3 dB at {sr} Hz: {measured:.0f} Hz (analog {corner:.0f})")
         assert measured == pytest.approx(corner, rel=0.06)
 
 
@@ -1139,13 +1142,25 @@ def test_juno_chorus_modes_sweep_their_range_at_their_rate(mode, rate):
 
 
 def test_free_chorus_is_unchanged_by_the_modes():
-    # The default mode runs the chorus as before: bit for bit, mode "free" or not given.
+    # The default mode runs the chorus as before the modes: bit for bit against
+    # tests/data/free_chorus_before_modes.npy, rendered by this same call at 825ab85f~1.
+    rng = np.random.default_rng(11)
+    left, right = rng.standard_normal(4096), rng.standard_normal(4096)
+    before = np.load(Path(__file__).parent / "data" / "free_chorus_before_modes.npy")
+    assert np.array_equal(run_effect(kiln.Chorus, left, right), before)
+    assert np.array_equal(run_effect(kiln.Chorus, left, right, mode="free"), before)
     x = np.random.default_rng(1).standard_normal(SR // 2)
     a = run_effect(kiln.Chorus, x, mix=1.0)
-    b = run_effect(kiln.Chorus, x, mix=1.0, mode="free")
-    assert np.array_equal(a, b)
     juno = run_effect(kiln.Chorus, x, mix=1.0, mode="II")
     assert not np.allclose(a, juno)
+
+
+def test_binding_chorus_mode_is_refused_with_a_message():
+    # mode is a choice of names; a number Parameter would raise in the setter later.
+    chorus = kiln.Chorus()
+    with pytest.raises(ValueError, match=r"Chorus\.mode is a choice \(free, I, II, I\+II\)"):
+        chorus.bind("mode", kiln.gui.Parameter("mode", 0.0, 0.0, 3.0))
+    chorus.bind("rate", kiln.gui.Parameter("rate", 0.5, 0.05, 10.0))  # numbers still bind
 
 
 def test_a_juno_mode_sets_rate_and_depth():

@@ -226,6 +226,11 @@ class Effect(Bindable):
                 sorted(k for k, v in vars(type(self)).items() if isinstance(v, _Param))
             )
             raise ValueError(f"{type(self).__name__} has no parameter {name!r}; it has {known}")
+        if isinstance(param, _ChorusMode):
+            raise ValueError(
+                f"{type(self).__name__}.{name} is a choice ({', '.join(param.choices)}), "
+                f"not a number: set it, it can't be bound to a Parameter"
+            )
         return "switch" if isinstance(param, _Switch) else "number"
 
     def _bound_write(self, name: str, value) -> None:
