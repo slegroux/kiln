@@ -42,6 +42,7 @@ from kiln.sound._shared import (
     A_NOISE_COLOR,
     A_NOISE_LEVEL,
     A_OSC1_LEVEL,
+    A_OSC1_MODEL,
     A_OSC1_OCTAVE,
     A_OSC1_WAVE,
     A_OSC2_LEVEL,
@@ -125,6 +126,7 @@ FILTERS = ("lp", "bp", "hp", "ladder", "notch", "lp24", "ir3109")
 AMP_SOURCES = ("amp", "filter", "gate")  # _kernel's amp_source numbering
 LFO_SHAPES = ("sine", "triangle", "saw", "square", "sample_hold")
 LFO_MODES = ("key", "free")  # _kernel's lfo_mode numbering
+OSC1_MODELS = ("vco", "dco")  # _kernel's osc1_model numbering
 SFX_WAVES = ("square", "saw", "sine", "noise")  # dsp.sfxr's numbering
 
 
@@ -725,6 +727,11 @@ class Synth(Instrument):
         lfo_to_pitch: Vibrato depth, semitones, -24 to 24 (default 0).
         lfo_to_cutoff: Wah depth, octaves, -8 to 8 (default 0).
         lfo_to_pwm: Pulse-width modulation depth, -0.45 to 0.45 (default 0).
+        osc1_model: "vco" (default: a free-running oscillator that drifts) or "dco" (the
+            Juno-60's digitally controlled oscillator: a divided clock, so no drift on any
+            oscillator; a falling ramp, its pulse a comparator on it; the pulse width from
+            a square, 0.5, to 0.95, an estimate; the sub a flip-flop on the ramp's resets,
+            about +2.5 dB over the saw at full level, an estimate).
         lfo_mode: "key" (default): each note restarts its own LFO at its note-on. "free":
             the Juno's one LFO, running whether notes play or not, which every voice
             reads in step (a chord's notes wobble together; with "sample_hold", one
@@ -833,6 +840,7 @@ class Synth(Instrument):
     lfo_to_cutoff = _Control(P_CTRL + A_LFO_TO_CUTOFF, 0.0, -8.0, 8.0, "Wah, octaves.")
     lfo_to_pwm = _Control(P_CTRL + A_LFO_TO_PWM, 0.0, -0.45, 0.45, "Pulse-width modulation.")
     lfo_mode = _Choice(P_CTRL + A_LFO_MODE, LFO_MODES, "key", "LFO per note, or one free LFO.")
+    osc1_model = _Choice(P_CTRL + A_OSC1_MODEL, OSC1_MODELS, "vco", "Osc1: a VCO or the Juno DCO.")
     lfo_delay = _Control(P_CTRL + A_LFO_DELAY, 0.0, 0.0, 5.0, "LFO fade-in after a note-on, s.")
     glide = _Control(P_CTRL + A_GLIDE, 0.0, 0.0, 10.0, "Portamento time, seconds.")
     sync = _Switch(P_CTRL + A_SYNC, 0.0, 0.0, 1.0, "Osc1 restarts with osc2's cycle.")

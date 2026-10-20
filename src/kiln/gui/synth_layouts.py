@@ -131,7 +131,7 @@ ALL = {
                     knob("pulse_width", "width", 0.05, 0.95),
                     knob("drift", "drift ct", 0.0, 50.0),
                 ],
-                [choice("noise_color", "noise color")],
+                [choice("noise_color", "noise color"), choice("osc1_model", "osc 1 model")],
             ],
         },
         {
@@ -434,6 +434,7 @@ JUNO = {
         osc2_level=0.0,
         osc3_level=0.0,
         filter_type="ir3109",
+        osc1_model="dco",
         lfo_shape="triangle",
         lfo_mode="free",  # one LFO for every voice, running between notes
         sync=False,

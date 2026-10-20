@@ -663,7 +663,9 @@ A_BEND = 59
 # lfo_delay fades each voice's LFO depth in over that many seconds after its note-on.
 A_LFO_MODE = 60
 A_LFO_DELAY = 61
-assert A_LFO_DELAY < PARAM_W - P_CTRL  # 62 of the 80 control slots
+# osc1_model: 0 "vco" (free-running, drifting), 1 "dco" (the Juno-60's DCO: _kernel).
+A_OSC1_MODEL = 62
+assert A_OSC1_MODEL < PARAM_W - P_CTRL  # 63 of the 80 control slots
 
 # The sfx kind's controls (kiln.Sfx), at P_CTRL + SFX_*: sfxr's parameter set, in seconds,
 # Hz and octaves (dsp.sfxr documents each one). The kernel reads them all at each hit.

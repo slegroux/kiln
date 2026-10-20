@@ -167,3 +167,122 @@ def test_juno_models_pin_the_ir3109():
     from kiln.gui import synth_layouts
 
     assert synth_layouts.JUNO["pins"]["filter_type"] == "ir3109"
+
+
+# --- The DCO (osc1_model="dco") ----------------------------------------------------------
+
+
+def _dco_note(freq: float, seconds: float = 1.0, **controls) -> np.ndarray:
+    """One note through an open filter, from sample 0 (the same start phase every time)."""
+    _reset(collect=True)
+    s = kiln.Synth()
+    s.osc2_level, s.drive, s.attack, s.drift = 0.0, 0.0, 0.0, 0.0
+    s.filter_type, s.cutoff = "lp", 20000.0
+    for name, value in controls.items():
+        setattr(s, name, value)
+    s.note_on(freq)
+    x = render(seconds)[SR // 10 :, 0].astype(np.float64)
+    s.note_off()
+    del s
+    _reset(collect=True)
+    return x
+
+
+def _harmonics_db(x: np.ndarray, f0: float, k: np.ndarray) -> np.ndarray:
+    """Each harmonic's level in dB relative to the fundamental (Blackman-Harris, peak bin)."""
+    w = np.blackman(len(x))
+    spectrum = np.abs(np.fft.rfft(x * w))
+    bins = np.round(k * f0 * len(x) / SR).astype(int)
+    peaks = np.array([spectrum[b - 2 : b + 3].max() for b in bins])
+    return 20 * np.log10(peaks / peaks[0])
+
+
+def test_dco_saw_and_pulse_match_their_fourier_series():
+    # The falling ramp: harmonics 1/k; the pulse at width w: |sin(pi k w)| / k. 110 Hz,
+    # harmonics up to 4 kHz (the open SVF and the decimators are flat there within 0.1 dB).
+    f0 = 110.0
+    k = np.arange(1, 37)
+    saw = _harmonics_db(_dco_note(f0, osc1_wave="saw", osc1_model="dco"), f0, k)
+    err_saw = np.abs(saw - 20 * np.log10(1.0 / k)).max()
+    width = 0.7
+    pulse = _dco_note(f0, osc1_wave="pulse", pulse_width=width, osc1_model="dco")
+    kp = k[np.abs(np.sin(np.pi * k * width)) > 0.3]  # away from the nulls
+    expected = np.abs(np.sin(np.pi * kp * width)) / kp
+    err_pulse = np.abs(_harmonics_db(pulse, f0, kp) - 20 * np.log10(expected / expected[0])).max()
+    print(f"\n  dco worst harmonic error: saw {err_saw:.3f} dB, pulse 0.7 {err_pulse:.3f} dB")
+    assert err_saw < 0.5
+    assert err_pulse < 0.5
+
+
+def test_dco_ramp_falls_and_does_not_drift():
+    # The same note as the VCO without drift, upside down (to the voice's -80 dB hiss).
+    vco = _dco_note(220.0, 0.5, osc1_wave="saw+pulse")
+    dco = _dco_note(220.0, 0.5, osc1_wave="saw+pulse", osc1_model="dco")
+    corr = float(np.dot(vco, dco) / np.sqrt(np.dot(vco, vco) * np.dot(dco, dco)))
+    print(f"\n  dco against the vco: correlation {corr:.6f}")
+    assert corr < -0.999
+    drifty = _dco_note(220.0, 0.5, osc1_wave="saw", osc1_model="dco", drift=50.0)
+    plain = _dco_note(220.0, 0.5, osc1_wave="saw", osc1_model="dco")
+    assert np.abs(drifty - plain).max() < 1e-3  # drift has no effect on the DCO
+
+
+def test_dco_pulse_width_runs_from_square_to_095():
+    # Estimates: the Juno-60's range is not published (juno-60-numbers.md section 1).
+    narrow = _dco_note(110.0, 0.5, osc1_wave="pulse", osc1_model="dco", pulse_width=0.1)
+    square = _dco_note(110.0, 0.5, osc1_wave="pulse", osc1_model="dco", pulse_width=0.5)
+    assert np.abs(narrow - square).max() < 1e-3  # 0.1 clamps to the square
+    k = np.array([1, 2])
+    h2 = _harmonics_db(square, 110.0, k)[1]
+    print(f"\n  dco pulse 0.1 -> square: 2nd harmonic {h2:.1f} dB")
+    assert h2 < -40.0
+
+
+def test_dco_aliases_below_minus_80_db_at_c7():
+    f0 = 2093.0
+    x = _dco_note(f0, osc1_wave="saw", osc1_model="dco")
+    w = np.blackman(len(x))
+    power = np.abs(np.fft.rfft(x * w)) ** 2
+    freqs = np.fft.rfftfreq(len(x), 1 / SR)
+    near = np.abs(freqs / f0 - np.round(freqs / f0)) * f0 < 15.0
+    # The strongest alias against the fundamental, per bin: the voice's -80 dB hiss,
+    # summed over the band, would sit above -80 dB on its own, but spreads thin.
+    fundamental = power[np.abs(freqs - f0) < 15.0].max()
+    alias = power[~near & (freqs > 50) & (freqs < 20000)].max()
+    floor = 10 * np.log10(alias / fundamental)
+    print(f"\n  dco saw at C7: alias floor {floor:.1f} dB")
+    assert floor <= -80.0
+
+
+def test_dco_sub_toggles_on_the_ramp_resets():
+    # osc1 alone, then the sub alone, from the same start phase: every sub edge falls
+    # within a sample of a reset (the falling ramp's upward jump).
+    f0 = 196.0
+    ramp = _dco_note(f0, 0.5, osc1_wave="saw", osc1_model="dco")
+    sub = _dco_note(f0, 0.5, osc1_level=0.0, sub_level=1.0, osc1_model="dco")
+    steep = np.flatnonzero(np.diff(ramp) > 0.2 * np.ptp(ramp))
+    resets = steep[np.r_[True, np.diff(steep) > 2]]
+    steep = np.flatnonzero(np.abs(np.diff(sub)) > 0.2 * np.ptp(sub))
+    edges = steep[np.r_[True, np.diff(steep) > 2]]  # an edge's first steep sample
+    distance = np.abs(edges[:, None] - resets[None, :]).min(axis=1)
+    rate = len(edges) / (len(sub) / SR) / 2  # two edges a cycle
+    print(f"\n  dco sub: {rate:.1f} Hz, {len(edges)} edges, worst {distance.max()} samples off")
+    assert rate == pytest.approx(f0 / 2, rel=0.01)
+    assert distance.max() <= 2
+
+
+def test_dco_sub_level_is_25_db_over_the_saw():
+    # Quiet (volume 0.2), so the VCA's soft knee stays out of it.
+    saw = _dco_note(110.0, 0.5, osc1_wave="saw", osc1_model="dco", volume=0.2)
+    sub = _dco_note(110.0, 0.5, osc1_level=0.0, sub_level=1.0, osc1_model="dco", volume=0.2)
+    vco_sub = _dco_note(110.0, 0.5, osc1_level=0.0, sub_level=1.0, volume=0.2)
+    ratio = 20 * np.log10(np.abs(sub).max() / np.abs(vco_sub).max())
+    print(f"\n  dco sub: {ratio:+.2f} dB over the vco's; saw peak {np.abs(saw).max():.3f}")
+    # +2.5 dB (DCO_SUB 1.33, an estimate) into the drive's tanh at gain 0.5: +2.0 dB out.
+    expected = 20 * np.log10(np.tanh(0.5 * 1.33) / np.tanh(0.5))
+    assert ratio == pytest.approx(expected, abs=0.05)
+
+
+def test_juno_models_pin_the_dco():
+    from kiln.gui import synth_layouts
+
+    assert synth_layouts.JUNO["pins"]["osc1_model"] == "dco"
