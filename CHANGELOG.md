@@ -149,12 +149,6 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   start where the hardware was. It is on by default for the SFC-60's built-in map, off for
   other maps and for learning. Double-press SHIFT on the SFC-60 to make it send every control
   again after faders moved while Kiln was closed.
-- Sound: a device that can't open in stereo (AirPods in hands-free mode) now plays in mono with
-  a one-line notice, instead of failing with `Invalid number of channels` (#84). `highpass`
-  glides over 5 ms and crossfades on and off, so toggling or sweeping it on a low note no
-  longer clicks. A stopping voice whose output hasn't decayed ramps to 0 over 2 ms before it is
-  freed, which removes the jump at the end of a low note. The goldens are bit-identical.
-
 ### Changed
 
 - numba is a core dependency, no longer only in the `sound` extra. It is imported at a
@@ -162,6 +156,11 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 
 ### Fixed
 
+- Sound: a device that can't open in stereo (AirPods in hands-free mode) now plays in mono with
+  a one-line notice, instead of failing with `Invalid number of channels` (#84). `highpass`
+  glides over 5 ms and crossfades on and off, so toggling or sweeping it on a low note no
+  longer clicks. A stopping voice whose output hasn't decayed ramps to 0 over 2 ms before it is
+  freed, which removes the jump at the end of a low note. The goldens are bit-identical.
 - SFC-60 review fixes: a key released while the arpeggiator is on also releases the note it
   started before the arpeggiator, and a release by frequency alone (`note_off(freq)`, the
   Sequencer) ends the note at the pitch it sounds at, even if `transpose` changed since. The
