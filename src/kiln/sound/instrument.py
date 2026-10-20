@@ -121,7 +121,7 @@ _STARTED_CAP = 256  # the started notes a Synth remembers for a freq-only releas
 # Synth's named options, in the kernel's numbering (dsp.osc, dsp.filter, dsp.lfo).
 WAVES = ("sine", "triangle", "saw", "pulse", "tri_saw", "reverse_saw")
 WAVE_MIX = 64  # dsp.osc.MIX: a mixed wave is stored as WAVE_MIX + a bitmask of its shapes
-FILTERS = ("lp", "bp", "hp", "ladder", "notch", "lp24")
+FILTERS = ("lp", "bp", "hp", "ladder", "notch", "lp24", "ir3109")
 AMP_SOURCES = ("amp", "filter", "gate")  # _kernel's amp_source numbering
 LFO_SHAPES = ("sine", "triangle", "saw", "square", "sample_hold")
 LFO_MODES = ("key", "free")  # _kernel's lfo_mode numbering
@@ -684,6 +684,9 @@ class Synth(Instrument):
         filter_type: "ladder" (default; the Minimoog's 24 dB low-pass, saturating at
             its input), "lp24" (the 24 dB low-pass of the Prophet-5 and Juno-60, OTA
             cascades: the same slope, clean at the input, its resonance limited instead),
+            "ir3109" (the Juno-60's VCF: four saturating OTA stages and the BA662
+            resonance, whose compensation keeps the bass at full level at every
+            resonance; it self-oscillates above about 0.89),
             or the 12 dB state-variable "lp", "bp", "hp" or "notch" (the Oberheim SEM's
             and OB-Xa's modes). Changing it clears the filter's memory.
         highpass: A one-pole (6 dB per octave) high-pass before the filter, cutoff in

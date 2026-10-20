@@ -252,7 +252,7 @@ def test_switching_models_keeps_cutoff_and_the_midi_map(layer, fake):
 def test_choosing_a_model_applies_its_pins(layer):
     synth = kiln.Synth(preset="brass_stack")
     panel = SynthPanel(synth, model="juno")
-    assert synth.osc2_level == 0.0 and synth.filter_type == "lp24"
+    assert synth.osc2_level == 0.0 and synth.filter_type == "ir3109"
     assert synth.unison == 1 and synth.polyphony == 6
     panel.model = "moog"
     assert synth.filter_type == "ladder" and synth.polyphony == 1 and synth.highpass is None

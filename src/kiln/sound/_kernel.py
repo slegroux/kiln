@@ -100,7 +100,9 @@ A virtual-analog subtractive voice, built from ``kiln.sound.dsp``::
   (24 dB, saturating at its input) and ``lp24``, the OTA cascade of the Prophet-5 and
   Juno-60 (``flt.ota_lowpass``: the ladder's linear response, clean at the input, its
   resonance limited in the feedback; it self-oscillates above resonance 0.95, as the
-  ladder does). Before the filter, an optional one-pole high-pass (``A_HIGHPASS``, the
+  ladder does); and ``ir3109``, the Juno-60's VCF (``flt.ir3109``: four saturating
+  OTA stages and the BA662 resonance, unity passband at every resonance, singing above
+  0.89). Before the filter, an optional one-pole high-pass (``A_HIGHPASS``, the
   Juno's HPF, at 4x). Its cutoff glides like the filter's; turning it on or off
   crossfades between the dry and high-passed signal over ``GLIDE_S``, and once off it
   is skipped whole and costs nothing.
@@ -607,6 +609,7 @@ MODS = (
 )
 LADDER = 3  # filter_type 3; 0 to 2 and 4 are the SVF outputs (dsp.filter.LOWPASS ...)
 LP24 = 5  # filter_type 5: the OTA cascade (dsp.filter.ota_lowpass)
+IR3109 = 6  # filter_type 6: the Juno-60's VCF (dsp.filter.ir3109)
 # amp_source: what drives the VCA.
 AMP_FILTER = 1  # the filter ADSR (the Juno's shared envelope)
 AMP_GATE = 2  # the gate, opening and closing over GATE_S (organ-style)
@@ -676,6 +679,9 @@ W_FM = 0.2  # exponential FM: osc2_to_osc1, osc3_to_pitch
 # filter_type "lp24": 98.4 against the ladder's 89.1 (1.10; 2026-10-18, load 7 to 8, min
 # of 10 rounds). The notch, highpass and amp_source cost nothing measurable (within 1%).
 W_LP24 = 0.1
+# filter_type "ir3109": 131.8 against the ladder's 85.2 and lp24's 95.5 (1.55; 2026-10-19,
+# load 5 to 7, min of 10 rounds, 8 notes at resonance 0.5): five tanh and two loop solves.
+W_IR3109 = 0.55
 W_ROUTES = 0.32  # pulse-width and cutoff routes (per-sample widths, a cutoff per 4x sample)
 # Tolerance at 1: each voice row's fixed offsets reach these (uniform, either way).
 TOL_CENTS = 10.0
@@ -1316,6 +1322,8 @@ def _render_analog(block, v, n, sr, k_glide, t0):
                 )
             elif ftype == LP24:
                 y = flt.ota_lowpass(block, s + S_FILT, x, gh, flt.LADDER_K_MAX * res)
+            elif ftype == IR3109:
+                y = flt.ir3109(block, s + S_FILT, x, gh, flt.IR3109_K_MAX * res)
             else:
                 y = flt.svf(block, s + S_FILT, x, gh, flt.svf_damping(res), ftype)
             y = flt.knee_adaa(block, s + S_VCA, y * gain_out * amp, VCA_KNEE, VCA_LEVEL)
@@ -1716,8 +1724,11 @@ def _analog_weight(block, p):
         w += W_FM
     if routes:
         w += W_ROUTES
-    if int(block[c + A_FILTER_TYPE]) == LP24:
+    ftype = int(block[c + A_FILTER_TYPE])
+    if ftype == LP24:
         w += W_LP24
+    elif ftype == IR3109:
+        w += W_IR3109
     return w
 
 

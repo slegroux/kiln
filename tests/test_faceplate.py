@@ -290,7 +290,7 @@ def test_supported_controls_write_their_synth_setting(window):
     assert synth.glide == pytest.approx(1.0)
     panel["porta_mode"].value = "OFF"
     assert synth.glide == 0.0
-    assert synth.osc2_level == 0.0 and synth.filter_type == "lp24"  # the Juno pins
+    assert synth.osc2_level == 0.0 and synth.filter_type == "ir3109"  # the Juno pins
 
 
 def test_gap_controls_are_greyed_out_with_a_tip(window):

@@ -157,7 +157,7 @@ class SynthPanel:
 
         The Synth keeps its settings, so the controls two layouts share keep their values,
         and the MIDI maps stay. A model then sets its ``"pins"``: what it lacks is set
-        so the Synth behaves like it (the Juno's ``osc2_level`` 0 and ``"lp24"`` filter).
+        so the Synth behaves like it (the Juno's ``osc2_level`` 0 and ``"ir3109"`` filter).
         A choice showing the original's labels snaps the Synth to the nearest one.
 
         Raises:
