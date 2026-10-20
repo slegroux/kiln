@@ -97,8 +97,8 @@ A virtual-analog subtractive voice, built from ``kiln.sound.dsp``::
   in-loop ``tanh`` stays gentle until the resonance builds up; it has no ADAA,
   whose half-sample delay would detune the resonance.
 - Filters (``filter_type``): the SVF's four outputs (``flt.svf``, 12 dB), the ladder
-  (24 dB, saturating at its input) and ``lp24``, the OTA cascade of the Prophet-5 and
-  Juno-60 (``flt.ota_lowpass``: the ladder's linear response, clean at the input, its
+  (24 dB, saturating at its input), ``lp24``, a generic OTA cascade in the manner of the
+  Prophet-5 (``flt.ota_lowpass``: the ladder's linear response, clean at the input, its
   resonance limited in the feedback; it self-oscillates above resonance 0.95, as the
   ladder does); and ``ir3109``, the Juno-60's VCF (``flt.ir3109``: four saturating
   OTA stages and the BA662 resonance, unity passband at every resonance, singing above

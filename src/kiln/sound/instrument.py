@@ -682,8 +682,8 @@ class Synth(Instrument):
         noise_level: Noise in the mixer, 0 to 1 (default 0).
         noise_color: "white" (default, hiss) or "pink" (rumble, -3 dB per octave).
         filter_type: "ladder" (default; the Minimoog's 24 dB low-pass, saturating at
-            its input), "lp24" (the 24 dB low-pass of the Prophet-5 and Juno-60, OTA
-            cascades: the same slope, clean at the input, its resonance limited instead),
+            its input), "lp24" (a generic OTA-cascade 24 dB low-pass, as in the
+            Prophet-5: the same slope, clean at the input, its resonance limited instead),
             "ir3109" (the Juno-60's VCF: four saturating OTA stages and the BA662
             resonance, whose compensation keeps the bass at full level at every
             resonance; it self-oscillates above about 0.89),
@@ -695,8 +695,9 @@ class Synth(Instrument):
             like ``cutoff``; turning it on or off crossfades over 5 ms.
         cutoff: Filter cutoff, Hz, 20 to 20000 (default 2000).
         resonance: Emphasis at the cutoff, 0 to 1 (default 0). The ladder and
-            "lp24" whistle on their own (self-oscillate) above about 0.95: at resonance 1,
-            a sine at the cutoff, about -22 dBFS at the default volume for both.
+            "lp24" whistle on their own (self-oscillate) above about 0.95, "ir3109" above
+            about 0.89: at resonance 1, a sine at the cutoff (3% flat for "ir3109"), about
+            -22 dBFS at the default volume for all three.
         keytrack: How much the cutoff follows the note, 0 to 1 (default 0; at 1 a note
             an octave up gets a cutoff an octave up, around middle C).
         drive: Filter input level, 0 to 1 (default 0.2): from warm to fuzzy.

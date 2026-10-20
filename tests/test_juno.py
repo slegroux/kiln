@@ -44,7 +44,7 @@ def test_ir3109_small_signal_matches_the_four_pole(cutoff, res):
     band = (f > 10.0) & (f <= 0.4 * FILTER_SR / 2) & (expected > -40.0)
     error = np.abs(measured - expected)[band].max()
     print(f"\n  ir3109 {cutoff:.0f} Hz, resonance {res}: max error {error:.2e} dB")
-    assert error < 0.5
+    assert error < 0.02  # measured: at most 1.2e-3 dB
 
 
 def _gain_db(y: np.ndarray, x: np.ndarray, hz: float) -> float:
@@ -54,24 +54,31 @@ def _gain_db(y: np.ndarray, x: np.ndarray, hz: float) -> float:
     return float(20 * np.log10(abs(np.sum(y * w)) / abs(np.sum(x * w))))
 
 
-@pytest.mark.parametrize("level", [0.01, 0.5])
+@pytest.mark.parametrize("level", [0.01, 0.5, 50.0])
 def test_ir3109_passband_stays_at_unity_at_every_resonance(level):
     # The BA662 adds k (x - y) to x: DC gain (1 + k) / (1 + k) = 1, no bass drop
     # (juno-60-numbers.md, section 2). 100 Hz under a 2 kHz cutoff; at 0.9 the filter
-    # also sings at 2 kHz, which the single bin leaves out.
+    # also sings at 2 kHz, which the single bin leaves out. At 50 the stages saturate
+    # (distortion about 6e-4 of the power): the passband still holds within 0.06 dB.
     n = FILTER_SR // 2
     x = level * np.sin(2 * np.pi * 100.0 * np.arange(2 * n) / FILTER_SR)
     g = flt.prewarp(2000.0, FILTER_SR)
     gains = {}
+    distortion = {}
     for res in (0.0, 0.5, 0.9):
-        y = _ir3109_run(x, g, flt.IR3109_K_MAX * res)
-        gains[res] = _gain_db(y[n:], x[n:], 100.0)
+        y = _ir3109_run(x, g, flt.IR3109_K_MAX * res)[n:]
+        gains[res] = _gain_db(y, x[n:], 100.0)
+        power = np.abs(np.fft.rfft(y * np.hanning(n))) ** 2
+        i = int(round(100.0 * n / FILTER_SR))
+        distortion[res] = 1.0 - power[i - 3 : i + 4].sum() / power.sum()
     print(
         f"\n  ir3109 passband at 100 Hz, input {level}: "
         + ", ".join(f"res {r} {db:+.3f} dB" for r, db in gains.items())
     )
     for db in gains.values():
-        assert abs(db) < 0.5
+        assert abs(db) < 0.1  # measured: at most 0.058 dB
+    if level == 50.0:
+        assert min(distortion[r] for r in (0.0, 0.5)) > 5e-5  # the stages do saturate
 
 
 def _sings(res: float) -> float:
@@ -86,7 +93,8 @@ def _sings(res: float) -> float:
 def test_ir3109_self_oscillation_starts_near_089():
     # Four equal poles sing at k = 4: resonance 4 / 4.5 = 0.889 (SoundForce: about 90%).
     steps = np.round(np.arange(0.85, 0.95, 0.005), 3)
-    threshold = next(float(r) for r in steps if _sings(r) > 1e-3)
+    threshold = next((float(r) for r in steps if _sings(r) > 1e-3), None)
+    assert threshold is not None, "no self-oscillation below resonance 0.95"
     print(f"\n  ir3109 self-oscillation threshold: resonance {threshold}")
     assert 0.875 <= threshold <= 0.905
 
@@ -141,7 +149,9 @@ def test_ir3109_stays_finite_and_bounded_at_the_extremes(sr):
                 x = level * rng.standard_normal(1 << 15)
                 y = _ir3109_run(x, g, flt.IR3109_K_MAX * res)
                 assert np.isfinite(y).all(), (cutoff, res, level)
-                assert np.abs(y).max() <= 2.0 * np.abs(x).max() + 1.0, (cutoff, res, level)
+                # measured: at most 1.35 times the input peak (white noise near Nyquist),
+                # plus a self-oscillation under 0.84
+                assert np.abs(y).max() <= 1.2 * np.abs(x).max() + 1.0, (cutoff, res, level)
 
 
 def test_ir3109_costs_its_budget_weight():

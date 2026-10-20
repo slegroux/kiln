@@ -16,10 +16,10 @@ Art of VA Filter Design*, rev. 2.1, chapters 3 to 6):
   Moog ladder filter", DAFx 2004), which saturates every stage. Loud input and
   high resonance compress, and at maximum resonance it self-oscillates as a
   sine at the cutoff, with bounded output.
-- ``ota_lowpass``: the four-pole (24 dB per octave) low-pass of the OTA-cascade
-  polysynths (Prophet-5, Juno-60): the ladder's linear response, but clean at the
-  input, with a soft limiter in the resonance feedback instead, so loud notes
-  keep their shape and the resonance, not the signal, compresses. It
+- ``ota_lowpass``: a generic four-pole (24 dB per octave) OTA-cascade low-pass, in
+  the manner of the Prophet-5 (the Juno-60's is ``ir3109``): the ladder's linear
+  response, but clean at the input, with a soft limiter in the resonance feedback
+  instead, so loud notes keep their shape and the resonance, not the signal, compresses. It
   self-oscillates above the same feedback (resonance about 0.95), as a sine
   bounded by ``OTA_LIMIT``.
 - ``ir3109``: the Juno-60's VCF, Roland's IR3109 (four OTA one-pole stages, each
@@ -313,20 +313,25 @@ def ir3109(st, o, x, g, k):
     Each stage is a TPT one-pole (Zavalishin, *The Art of VA Filter Design*, rev. 2.1,
     ch. 3 and 5; Urs Heckmann, "One Pole Unlimited") whose OTA integrates
     ``L tanh((in - out) / L)`` of its input difference, ``L = IR3109_LEVEL``: the
-    differential pair's ``tanh(Vdiff / 2 Vt)``. The zero-delay loop is solved once
-    with the stages linear; each stage's ``tanh`` is then linearised at that estimate
-    of its difference, as a conductance ``tanh(d / L) / (d / L)`` that scales its
-    integrator gain, and the loop is solved again with those gains (the ``svf``
-    limiter's method), so every sample is a stable linear TPT step. Small signals see
-    the linear filter; loud ones slew-limit stage by stage, and the self-oscillation
-    settles where the stages' compression brings the loop gain back to 1: a near-sine.
+    differential pair's ``tanh(Vdiff / 2 Vt)``. The BA662 is an OTA too: its output is
+    ``k F tanh((x - y) / F)``, ``F = IR3109_FB_LEVEL``. The zero-delay loop is solved
+    once with everything linear. The BA662's ``tanh`` is linearised at that estimate of
+    ``x - y``, as an effective feedback ``k tanh(e) / e`` (``e = (x - y) / F``), and
+    each stage's at its estimated difference ``d``, as a conductance
+    ``tanh(d / L) / (d / L)`` that scales its integrator gain; the loop is solved again
+    with those gains (the ``svf`` limiter's method), so every sample is a stable linear
+    TPT step. Small signals see the linear filter; loud ones slew-limit stage by stage.
+    The BA662's saturation bounds the self-oscillation, settling where its effective
+    feedback is 4: a near-sine, as loud as ``ota_lowpass``'s. (Squeezing the four stages
+    alike would only lower the frequency where the loop gain is ``k / 4``; their
+    compression flattens the sine a little, -3% at ``IR3109_LEVEL`` 4.)
     The voice runs it at four times the stream rate.
 
     Args:
         st, o: State (four slots, one per stage).
         x: Input sample.
         g: ``prewarp(cutoff, sr)``.
-        k: The BA662 feedback (resonance), 0 to ``IR3109_K_MAX``.
+        k: The BA662 feedback (resonance), 0 to ``IR3109_K_MAX``, before its saturation.
 
     Returns:
         The low-pass output sample.
