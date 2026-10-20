@@ -340,6 +340,11 @@ uv run pytest -m sim
 docs-helper tests use (`ipython` and `imageio-ffmpeg`). Building the docs site needs the
 `docs` group as well (see [Documentation](#documentation)).
 
+The GPU tests come in two tiers. `gpu` is the smoke set; `gpu_heavy` marks the costly ones.
+`scripts/ci_local.sh --full` runs the smoke set by default and the heavy tests only when the
+commit changes graphics paths against main; `--all` forces them (and the slow agent tests)
+whatever changed.
+
 Tests open hidden (and a few visible) windows. They run as a background app, so they never
 take focus from your terminal or editor. To run examples or the benchmark the same way,
 set `KILN_BACKGROUND=1`:

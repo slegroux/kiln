@@ -455,6 +455,30 @@ USER and SHIFT, which have nothing to switch.
 The faceplate needs no hardware to run. Example 38 shows it at the largest size the display
 allows.
 
+#### Remembering the controller
+
+`panel.map` can keep what the hardware sent. With `remember=True` (the default for the
+SFC-60's built-in map, off for any other map and for learning), the last value of each mapped
+controller is saved in `kiln/controllers/<input>.json` in your config folder, and mapping the
+same input again sets the controls to it first, so the screen and the sound start where the
+faders are. Set `KILN_CONTROLLERS_DIR` to keep the files elsewhere. Faders moved while Kiln
+was closed disagree with the file: double-press SHIFT on the SFC-60 and it sends every control.
+Buttons that only act, such as preset < >, aren't kept.
+
+#### How the buttons send
+
+A note for anyone mapping another latching controller. The SFC-60 keeps each switch's state
+itself and sends its new position on every press, spread over 0 to 127:
+
+| Switch | Values sent |
+|--------|-------------|
+| Two-way | 0, 127 |
+| Three-way | 0, 63, 127 |
+| LFO SHAPE (five-way) | 0, 31, 63, 94, 127 |
+
+The top LED is 127 and the bottom one 0, except on LFO SHAPE, where SINE is 0. A toggle is on
+above the middle, and a momentary button acts once, on the first value above 0 after a 0.
+
 #### Settings for a Juno
 
 Six `Synth` settings came with it. They are ordinary attributes, so they work with or
