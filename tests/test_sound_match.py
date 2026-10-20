@@ -214,3 +214,47 @@ def test_analyse_estimates(guesses, name, ok, measured):
     got = _passes(guesses, ok)
     print(f"\n  {name}: {got} of {len(guesses)}")
     assert got >= measured  # not yet 8 of 8 for every estimate: the report names what is left
+
+
+# --- cmaes: the joint search ---------------------------------------------------------------
+
+from kiln.sound.match import cmaes  # noqa: E402
+
+
+def test_cmaes_converges_on_a_sphere():
+    target = np.array([1.0, -2.0, 0.5, 3.0, -1.0])
+    x, fx, evals = cmaes(lambda v: float(np.sum((v - target) ** 2)), np.zeros(5), 0.3,
+                         [(-5.0, 5.0)] * 5, 1500, seed=1)  # fmt: skip
+    assert evals <= 1500 and fx < 1e-8 and np.allclose(x, target, atol=1e-4)
+
+
+def test_cmaes_converges_on_a_rotated_ellipsoid_with_log_bounds():
+    n = 4
+    q = np.linalg.qr(np.random.default_rng(0).standard_normal((n, n)))[0]
+    scale = 1e3 ** (np.arange(n) / (n - 1))  # condition 1e6
+    centre = np.array([0.01, 0.3, 2.0, 50.0])
+
+    def ellipsoid(v):
+        r = q @ (np.log(v) - np.log(centre))
+        return float(np.sum((scale * r) ** 2))
+
+    x, fx, _ = cmaes(ellipsoid, np.ones(n), 0.3, [(1e-3, 1e3)] * n, 3000, seed=2,
+                     log=[True] * n)  # fmt: skip
+    assert fx < 1e-6 and np.allclose(np.log(x), np.log(centre), atol=1e-3)
+
+
+def test_cmaes_is_deterministic_for_a_seed_and_stays_in_bounds():
+    seen = []
+
+    def f(v):
+        seen.append(v.copy())
+        return float(np.sum(v**2))
+
+    first = cmaes(f, [0.9, 0.9], 0.5, [(0.2, 1.0), (0.1, 1.0)], 120, seed=7)
+    again = cmaes(
+        lambda v: float(np.sum(v**2)), [0.9, 0.9], 0.5, [(0.2, 1.0), (0.1, 1.0)], 120, seed=7
+    )
+    assert np.array_equal(first[0], again[0]) and first[1] == again[1]
+    lo, hi = np.array([0.2, 0.1]), np.array([1.0, 1.0])
+    assert all(((v >= lo) & (v <= hi)).all() for v in seen)
+    assert np.allclose(first[0], lo, atol=0.01)  # the optimum on the corner, 120 evaluations

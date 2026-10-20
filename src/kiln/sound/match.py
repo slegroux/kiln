@@ -677,6 +677,104 @@ def _golden(f, lo: float, hi: float, n: int) -> float:
     return c if fc < fd else d
 
 
+def cmaes(
+    f,
+    x0,
+    sigma0: float,
+    bounds,
+    budget: int,
+    seed: int = 0,
+    log=None,
+) -> tuple[np.ndarray, float, int]:
+    """Minimise ``f`` over a box by CMA-ES: Hansen's (mu/mu_w, lambda) form with rank-one
+    and rank-mu updates and cumulative step-size adaptation (arXiv:1604.00772, fig. 6).
+
+    The search runs in ``[0, 1]^n``: each parameter is mapped linearly (or by its log,
+    where ``log`` is true) from ``bounds``, and a sample outside the unit box is reflected
+    back into it, so ``f`` only ever sees values within the bounds.
+
+    Args:
+        f: ``f(x) -> float`` with ``x`` a parameter vector in the original units.
+        x0: The start, within ``bounds``.
+        sigma0: The initial step, as a fraction of the (transformed) unit box.
+        bounds: ``(n, 2)`` lower and upper bounds.
+        budget: The most evaluations of ``f``.
+        seed: The sampler's seed: one seed, one result.
+        log: ``(n,)`` booleans: search those parameters on a log scale (bounds > 0).
+
+    Returns:
+        ``(best x, f(best x), evaluations)``.
+    """
+    box = np.asarray(bounds, float)
+    n = len(box)
+    lo, hi = box[:, 0], box[:, 1]
+    lg = np.zeros(n, bool) if log is None else np.asarray(log, bool)
+    tlo = np.where(lg, np.log(np.where(lg, lo, 1.0)), lo)
+    thi = np.where(lg, np.log(np.where(lg, hi, 1.0)), hi)
+
+    def to_unit(x: np.ndarray) -> np.ndarray:
+        t = np.where(lg, np.log(np.where(lg, np.maximum(x, 1e-300), 1.0)), x)
+        return np.clip((t - tlo) / (thi - tlo), 0.0, 1.0)
+
+    def from_unit(u: np.ndarray) -> np.ndarray:
+        t = tlo + u * (thi - tlo)
+        return np.clip(np.where(lg, np.exp(t), t), lo, hi)
+
+    def reflect(u: np.ndarray) -> np.ndarray:
+        u = np.mod(u, 2.0)
+        return np.where(u > 1.0, 2.0 - u, u)
+
+    rng = np.random.default_rng(seed)
+    lam = 4 + int(3 * np.log(n))
+    mu = lam // 2
+    w = np.log(mu + 0.5) - np.log(np.arange(1, mu + 1))
+    w /= w.sum()
+    mueff = 1.0 / float(np.sum(w**2))
+    cc = (4 + mueff / n) / (n + 4 + 2 * mueff / n)
+    cs = (mueff + 2) / (n + mueff + 5)
+    c1 = 2 / ((n + 1.3) ** 2 + mueff)
+    cmu = min(1 - c1, 2 * (mueff - 2 + 1 / mueff) / ((n + 2) ** 2 + mueff))
+    damps = 1 + 2 * max(0.0, float(np.sqrt((mueff - 1) / (n + 1))) - 1) + cs
+    chin = np.sqrt(n) * (1 - 1 / (4 * n) + 1 / (21 * n**2))
+
+    m = to_unit(np.asarray(x0, float))
+    sigma = float(sigma0)
+    pc, ps = np.zeros(n), np.zeros(n)
+    b, d, c = np.eye(n), np.ones(n), np.eye(n)
+    best_x = from_unit(m)
+    best_f = float(f(best_x))
+    evals, gen = 1, 0
+    while evals + lam <= budget:
+        z = rng.standard_normal((lam, n))
+        u = reflect(m + sigma * (z * d) @ b.T)
+        fx = np.array([float(f(from_unit(ui))) for ui in u])
+        evals += lam
+        order = np.argsort(fx)
+        if fx[order[0]] < best_f:
+            best_f, best_x = float(fx[order[0]]), from_unit(u[order[0]])
+        y = (u[order[:mu]] - m) / sigma
+        yw = w @ y
+        m = m + sigma * yw
+        ps = (1 - cs) * ps + np.sqrt(cs * (2 - cs) * mueff) * (b @ ((b.T @ yw) / d))
+        gen += 1
+        hsig = float(
+            np.linalg.norm(ps) / np.sqrt(1 - (1 - cs) ** (2 * gen)) / chin < 1.4 + 2 / (n + 1)
+        )
+        pc = (1 - cc) * pc + hsig * np.sqrt(cc * (2 - cc) * mueff) * yw
+        c = (
+            (1 - c1 - cmu) * c
+            + c1 * (np.outer(pc, pc) + (1 - hsig) * cc * (2 - cc) * c)
+            + cmu * (y.T * w) @ y
+        )
+        sigma = min(1.0, sigma * float(np.exp((cs / damps) * (np.linalg.norm(ps) / chin - 1))))
+        c = (c + c.T) / 2
+        eig, b = np.linalg.eigh(c)
+        d = np.sqrt(np.maximum(eig, 1e-20))
+        if sigma * d.max() < 1e-12:
+            break
+    return best_x, best_f, evals
+
+
 def _refine(
     guess: dict,
     audio: np.ndarray,
