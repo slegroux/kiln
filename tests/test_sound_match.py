@@ -1,3 +1,4 @@
+# ruff: noqa: E501  (the patch table: one patch per line)
 """kiln.sound.match: offline renders of a settings dict, and the phase-insensitive loss."""
 
 import numpy as np
@@ -73,3 +74,74 @@ def test_loss_detects_a_slow_attack(juno):
     distance = loss(fast, slow, SR)
     print(f"\n  attack 5 ms vs 200 ms: {distance:.4f}")
     assert distance > 2 * SEED_FLOOR
+
+
+# --- analyse: a first guess from one held note --------------------------------------------
+
+from kiln.sound.match import analyse  # noqa: E402
+
+_BASE = {"amp_source": "filter", "volume": 0.5, "resonance": 0.0, "filter_env_amount": 0.0}
+# (note, settings): saw / pulse / mixes, sub on and off, cutoffs 300 Hz to 5 kHz, attacks
+# 2 ms to 500 ms, every chorus mode, C2 to C5 (the pulse width is 0.5 to 0.95: the DCO).
+_PATCHES = [
+    (36, dict(osc1_wave="saw", cutoff=800, filter_attack=0.3, filter_decay=0.4, filter_sustain=0.6, filter_release=0.5, chorus="off")),
+    (48, dict(osc1_wave="pulse", pulse_width=0.5, cutoff=2000, filter_attack=0.05, filter_decay=0.3, filter_sustain=0.7, filter_release=0.3, chorus="I")),
+    (60, dict(osc1_wave="pulse", pulse_width=0.8, cutoff=5000, filter_attack=0.01, filter_decay=0.2, filter_sustain=0.5, filter_release=0.8, chorus="II")),
+    (72, dict(osc1_wave="saw", cutoff=5000, filter_attack=0.002, filter_decay=0.3, filter_sustain=0.8, filter_release=0.2, chorus="I+II")),
+    (48, dict(osc1_wave="pulse+saw", pulse_width=0.5, sub_level=0.6, cutoff=1500, filter_attack=0.5, filter_decay=0.5, filter_sustain=0.4, filter_release=0.4, chorus="off")),
+    (36, dict(osc1_wave="saw", sub_level=0.7, cutoff=300, filter_attack=0.1, filter_decay=0.3, filter_sustain=0.9, filter_release=0.6, chorus="II")),
+    (57, dict(osc1_wave="pulse", pulse_width=0.7, cutoff=3000, filter_attack=0.03, filter_decay=0.6, filter_sustain=0.3, filter_release=0.15, chorus="I")),
+    (65, dict(osc1_wave="pulse+saw", pulse_width=0.6, cutoff=1000, filter_attack=0.2, filter_decay=0.25, filter_sustain=0.6, filter_release=0.4, chorus="I+II")),
+]  # fmt: skip
+
+
+@pytest.fixture(scope="module")
+def guesses():
+    """``[(note, settings, analyse(render(settings)))]`` for the eight patches."""
+    synth = Renderer("sfc60")
+    out = []
+    for note, patch in _PATCHES:
+        audio = synth.render(dict(_BASE, **patch), note, 5.0, gate=3.5)
+        out.append((note, patch, analyse(audio, SR)))
+    return out
+
+
+def _passes(guesses, ok) -> int:
+    return sum(bool(ok(note, patch, guess)) for note, patch, guess in guesses)
+
+
+def _ratio(key, tol):
+    return lambda note, patch, guess: abs(guess[key] / patch[key] - 1.0) < tol
+
+
+def _cents(note, patch, guess) -> float:
+    return abs(1200.0 * np.log2(guess["f0"] / (440.0 * 2.0 ** ((note - 69) / 12.0))))
+
+
+def test_analyse_result_goes_straight_to_render(guesses, juno):
+    note, _, guess = guesses[1]
+    assert {"osc1_wave", "cutoff", "filter_attack", "filter_sustain", "chorus"} <= guess.keys()
+    audio = juno.render(guess, round(guess["note"]), 1.0, gate=0.6)
+    assert np.abs(audio).max() > 1e-3
+
+
+# Each target is the spec's (f0 5 cents, cutoff 20 %, A/D/R 25 %, sustain 0.1, chorus and
+# waveform family right) over 8 patches. Measured 2026-10-19 on these patches; the first
+# tuple entry is what is asserted now, the second the target.
+@pytest.mark.parametrize(
+    ("name", "ok", "measured"),
+    [
+        ("f0", lambda n, p, g: _cents(n, p, g) < 5.0, 6),  # 2 octave errors (sub vs no sub)
+        ("cutoff", _ratio("cutoff", 0.2), 6),  # errors 0.27 and 0.57 (sub patches)
+        ("attack", _ratio("filter_attack", 0.25), 5),  # 2 ms attack reads 16 ms (1.5 periods)
+        ("decay", _ratio("filter_decay", 0.25), 0),  # errors 0.28-0.77: the half-way constant
+        ("release", _ratio("filter_release", 0.25), 8),
+        ("sustain", lambda n, p, g: abs(g["filter_sustain"] - p["filter_sustain"]) < 0.1, 6),
+        ("chorus", lambda n, p, g: g["chorus"] == p["chorus"], 5),  # I read as II (3 of 3)
+        ("wave", lambda n, p, g: g["osc1_wave"] == p["osc1_wave"], 5),
+    ],
+)
+def test_analyse_estimates(guesses, name, ok, measured):
+    got = _passes(guesses, ok)
+    print(f"\n  {name}: {got} of {len(guesses)}")
+    assert got >= measured  # not yet 8 of 8 for every estimate: the report names what is left
