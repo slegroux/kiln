@@ -216,8 +216,8 @@ Controls, at ``P_CTRL + A_*`` (``_shared``; ``Synth`` documents units and ranges
     48 osc2_to_cutoff, 49 filter_env_to_osc1, 50 filter_env_to_pwm, 51 osc3_to_pitch,
     52 osc3_to_cutoff, 53 unison, 54 unison_detune, 55 unison_spread, 56 tolerance,
     57 highpass (0: off), 58 amp_source, 59 the pitch bend (semitones; ``Synth.play``
-    writes it), 60 lfo_mode (0 key, 1 free), 61 lfo_delay (seconds) and 62 osc1_model
-    (0 vco, 1 dco)
+    writes it), 60 lfo_mode (0 key, 1 free), 61 lfo_delay (seconds), 62 osc1_model
+    (0 vco, 1 dco) and 63 env_model (0 analog, 1 juno)
 
 State slots, from ``V_STATE`` (126 of the 127):
 
@@ -295,6 +295,7 @@ from kiln.sound._shared import (
     A_DETUNE,
     A_DRIFT,
     A_DRIVE,
+    A_ENV_MODEL,
     A_FILTER_ATTACK,
     A_FILTER_DECAY,
     A_FILTER_ENV_AMOUNT,
@@ -899,6 +900,14 @@ def _render_analog(block, v, n, sr, k_glide, t0):
     dco = block[c + A_OSC1_MODEL] > 0.5
     if dco:
         drift_c = 0.0  # a divided master clock: no drift
+    # env_model "juno": the Juno-60's RC envelope (dsp.env.JUNO_*), on both ADSRs.
+    e_ar = env.ATTACK_RATIO
+    e_dr = env.DECAY_RATIO
+    e_rr = env.RELEASE_RATIO
+    if block[c + A_ENV_MODEL] > 0.5:
+        e_ar = env.JUNO_ATTACK_RATIO
+        e_dr = env.JUNO_DR_RATIO
+        e_rr = env.JUNO_DR_RATIO
     # Events split a buffer into chunks; the transcendental coefficients are worked out
     # on the voice's first chunk of each buffer and reused for the rest.
     cf = s + S_COEF
@@ -906,12 +915,12 @@ def _render_analog(block, v, n, sr, k_glide, t0):
         block[s + S_COEF_CALL] = block[H_CALLS]
         block[cf] = env.glide_coef(max(glide_s, GLIDE_S), sr)
         et = 2.0 ** block[s + S_TOL + 2]  # the tolerance's envelope times (1.0: exact)
-        block[cf + 1] = env.rc_coef(block[c + A_ATTACK] * et, sr, env.ATTACK_RATIO)
-        block[cf + 2] = env.rc_coef(block[c + A_DECAY] * et, sr, env.DECAY_RATIO)
-        block[cf + 3] = env.rc_coef(block[c + A_RELEASE] * et, sr, env.RELEASE_RATIO)
-        block[cf + 4] = env.rc_coef(block[c + A_FILTER_ATTACK] * et, sr, env.ATTACK_RATIO)
-        block[cf + 5] = env.rc_coef(block[c + A_FILTER_DECAY] * et, sr, env.DECAY_RATIO)
-        block[cf + 6] = env.rc_coef(block[c + A_FILTER_RELEASE] * et, sr, env.RELEASE_RATIO)
+        block[cf + 1] = env.rc_coef(block[c + A_ATTACK] * et, sr, e_ar)
+        block[cf + 2] = env.rc_coef(block[c + A_DECAY] * et, sr, e_dr)
+        block[cf + 3] = env.rc_coef(block[c + A_RELEASE] * et, sr, e_rr)
+        block[cf + 4] = env.rc_coef(block[c + A_FILTER_ATTACK] * et, sr, e_ar)
+        block[cf + 5] = env.rc_coef(block[c + A_FILTER_DECAY] * et, sr, e_dr)
+        block[cf + 6] = env.rc_coef(block[c + A_FILTER_RELEASE] * et, sr, e_rr)
         drift_a, drift_scale = osc.drift_coefs(sr)
         block[cf + 7] = drift_a
         block[cf + 8] = drift_scale
@@ -932,7 +941,13 @@ def _render_analog(block, v, n, sr, k_glide, t0):
         d_c = fd_c
         sus = fsus
         r_c = fr_c
-    elif amp_source == AMP_GATE:  # on and off, with no click
+    a_ar = e_ar  # the amp ADSR's ratios
+    a_dr = e_dr
+    a_rr = e_rr
+    if amp_source == AMP_GATE:  # on and off, with no click
+        a_ar = env.ATTACK_RATIO
+        a_dr = env.DECAY_RATIO
+        a_rr = env.RELEASE_RATIO
         a_c = env.rc_coef(GATE_S, sr, env.ATTACK_RATIO)
         d_c = a_c
         sus = 1.0
@@ -993,8 +1008,8 @@ def _render_analog(block, v, n, sr, k_glide, t0):
         if glide_s <= 0.0:
             logf = t_logf
     elif gate == 0.0 and prev_gate > 0.0:
-        env.adsr_gate(block, s + S_AMP, False)
-        env.adsr_gate(block, s + S_FENV, False)
+        env.adsr_gate(block, s + S_AMP, False, a_rr)
+        env.adsr_gate(block, s + S_FENV, False, e_rr)
     block[s + S_GATE] = gate
     if block[c + A_LFO_MODE] > 0.5:  # free: a copy of the instrument's one LFO, in step
         lf = _free_lfo(block, int(block[v + V_INSTR]), lfo_inc, lfo_shape, t0)
@@ -1146,7 +1161,7 @@ def _render_analog(block, v, n, sr, k_glide, t0):
             if r_ph >= 1.0:
                 r_ph -= 1.0
 
-        amp = env.adsr(block, s + S_AMP, a_c, d_c, sus, r_c)
+        amp = env.adsr(block, s + S_AMP, a_c, d_c, sus, r_c, a_ar, a_dr)
         if amp * vel * vol * VOICE_GAIN < SILENT and (
             gate == 0.0 or (sus == 0.0 and block[s + S_AMP + 1] == env.SUSTAIN)
         ):
@@ -1162,7 +1177,7 @@ def _render_analog(block, v, n, sr, k_glide, t0):
                 break
             fade_gain = 0.5 + 0.5 * math.cos(math.pi * x)  # raised cosine: no click
             fade += 1.0
-        fenv = env.adsr(block, s + S_FENV, fa_c, fd_c, fsus, fr_c)
+        fenv = env.adsr(block, s + S_FENV, fa_c, fd_c, fsus, fr_c, e_ar, e_dr)
         mod = lfo.lfo(block, s + S_LFO, lfo_inc, lfo_shape, lfo_rng)
         if lfo_in_step != 0.0:  # the delay: the depth fades in after the note-on
             lfo_in = min(lfo_in + lfo_in_step, 1.0)

@@ -21,6 +21,7 @@ from kiln.sound._shared import (
     A_DETUNE,
     A_DRIFT,
     A_DRIVE,
+    A_ENV_MODEL,
     A_FILTER_ATTACK,
     A_FILTER_DECAY,
     A_FILTER_ENV_AMOUNT,
@@ -127,6 +128,7 @@ AMP_SOURCES = ("amp", "filter", "gate")  # _kernel's amp_source numbering
 LFO_SHAPES = ("sine", "triangle", "saw", "square", "sample_hold")
 LFO_MODES = ("key", "free")  # _kernel's lfo_mode numbering
 OSC1_MODELS = ("vco", "dco")  # _kernel's osc1_model numbering
+ENV_MODELS = ("analog", "juno")  # _kernel's env_model numbering
 SFX_WAVES = ("square", "saw", "sine", "noise")  # dsp.sfxr's numbering
 
 
@@ -732,6 +734,10 @@ class Synth(Instrument):
             oscillator; a falling ramp, its pulse a comparator on it; the pulse width from
             a square, 0.5, to 0.95, an estimate; the sub a flip-flop on the ramp's resets,
             about +2.5 dB over the saw at full level, an estimate).
+        env_model: "analog" (default: dsp.env's RC curves) or "juno" (the Juno-60's
+            IR3R01 envelope, on both ADSRs: the attack charges toward 4/3 of its peak,
+            so at half its time it is 2/3 of the way up; decay and release are RC
+            curves whose time is three time constants; dsp.env cites the sources).
         lfo_mode: "key" (default): each note restarts its own LFO at its note-on. "free":
             the Juno's one LFO, running whether notes play or not, which every voice
             reads in step (a chord's notes wobble together; with "sample_hold", one
@@ -841,6 +847,7 @@ class Synth(Instrument):
     lfo_to_pwm = _Control(P_CTRL + A_LFO_TO_PWM, 0.0, -0.45, 0.45, "Pulse-width modulation.")
     lfo_mode = _Choice(P_CTRL + A_LFO_MODE, LFO_MODES, "key", "LFO per note, or one free LFO.")
     osc1_model = _Choice(P_CTRL + A_OSC1_MODEL, OSC1_MODELS, "vco", "Osc1: a VCO or the Juno DCO.")
+    env_model = _Choice(P_CTRL + A_ENV_MODEL, ENV_MODELS, "analog", "The ADSRs' curves.")
     lfo_delay = _Control(P_CTRL + A_LFO_DELAY, 0.0, 0.0, 5.0, "LFO fade-in after a note-on, s.")
     glide = _Control(P_CTRL + A_GLIDE, 0.0, 0.0, 10.0, "Portamento time, seconds.")
     sync = _Switch(P_CTRL + A_SYNC, 0.0, 0.0, 1.0, "Osc1 restarts with osc2's cycle.")

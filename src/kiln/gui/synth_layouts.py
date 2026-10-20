@@ -220,6 +220,7 @@ ALL = {
             "column": 2,
             "rows": [
                 [choice("amp_source", "source")],
+                [choice("env_model", "curves")],
                 [
                     knob("attack", "A", 0.0, 10.0),
                     knob("decay", "D", 0.0, 10.0),
@@ -417,10 +418,10 @@ JUNO = {
             "column": 2,
             "rows": [
                 [
-                    knob("filter_attack", "A", 0.0, 3.0),
-                    knob("filter_decay", "D", 0.0, 10.0),
+                    knob("filter_attack", "A", 0.0, 3.0),  # the Juno-60's 1 ms to 3 s
+                    knob("filter_decay", "D", 0.0, 12.0),  # and 2 ms to 12 s
                     knob("filter_sustain", "S", 0.0, 1.0),
-                    knob("filter_release", "R", 0.0, 10.0),
+                    knob("filter_release", "R", 0.0, 12.0),
                 ],
             ],
         },
@@ -435,6 +436,7 @@ JUNO = {
         osc3_level=0.0,
         filter_type="ir3109",
         osc1_model="dco",
+        env_model="juno",
         lfo_shape="triangle",
         lfo_mode="free",  # one LFO for every voice, running between notes
         sync=False,

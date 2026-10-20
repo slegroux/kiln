@@ -665,7 +665,9 @@ A_LFO_MODE = 60
 A_LFO_DELAY = 61
 # osc1_model: 0 "vco" (free-running, drifting), 1 "dco" (the Juno-60's DCO: _kernel).
 A_OSC1_MODEL = 62
-assert A_OSC1_MODEL < PARAM_W - P_CTRL  # 63 of the 80 control slots
+# env_model: 0 "analog" (dsp.env's ratios), 1 "juno" (the Juno-60's IR3R01 RC envelope).
+A_ENV_MODEL = 63
+assert A_ENV_MODEL < PARAM_W - P_CTRL  # 64 of the 80 control slots
 
 # The sfx kind's controls (kiln.Sfx), at P_CTRL + SFX_*: sfxr's parameter set, in seconds,
 # Hz and octaves (dsp.sfxr documents each one). The kernel reads them all at each hit.

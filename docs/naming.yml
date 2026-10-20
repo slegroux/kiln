@@ -669,6 +669,7 @@
 "Synth.lfo_mode": "Synth.lfo_mode"
 "Synth.lfo_delay": "Synth.lfo_delay"
 "Synth.osc1_model": "Synth.osc1_model"
+"Synth.env_model": "Synth.env_model"
 "Master.gain": "Master.gain"
 "Sequencer.ramp(at_bar=)": "Sequencer.ramp(at_bar=)"
 "Instrument.volume": "Instrument.volume"

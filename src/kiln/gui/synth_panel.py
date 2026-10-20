@@ -403,7 +403,10 @@ class SynthPanel:
             low, high = control["range"]
             self._quiet = True
             try:
-                param.value = instrument._controller_value(value, control["setting"], low, high)
+                if control.get("write") == "time":  # its position: the write tapers it
+                    param.value = float(value)
+                else:
+                    param.value = instrument._controller_value(value, control["setting"], low, high)
             finally:
                 self._quiet = False
             return
@@ -578,6 +581,10 @@ class SynthPanel:
             return synth.tune
         if write == "delay":
             return math.sqrt(synth.lfo_delay / _LFO_DELAY_MAX)
+        if write == "time":  # the Juno's exponential envelope times
+            low, high = control["times"]
+            t = getattr(synth, setting)
+            return min(max(math.log(max(t, low) / low) / math.log(high / low), 0.0), 1.0)
         if write == "octave":
             return min(_OCTAVES, key=lambda label: abs(_OCTAVES[label] - synth.transpose))
         if write == "bend":
@@ -638,6 +645,9 @@ class SynthPanel:
             synth.tune = float(value)
         elif write == "delay":  # a square taper: the short delays get most of the travel
             synth.lfo_delay = _LFO_DELAY_MAX * float(value) ** 2
+        elif write == "time":
+            low, high = control["times"]
+            setattr(synth, control["setting"], low * (high / low) ** float(value))
         elif write == "octave":
             synth.transpose = _OCTAVES[value]
         elif write == "bend":

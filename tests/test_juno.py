@@ -11,6 +11,7 @@ import pytest
 from numba import njit
 
 import kiln
+from kiln.sound.dsp import env
 from kiln.sound.dsp import filter as flt
 from kiln.sound.offline import _reset, render
 
@@ -286,3 +287,97 @@ def test_juno_models_pin_the_dco():
     from kiln.gui import synth_layouts
 
     assert synth_layouts.JUNO["pins"]["osc1_model"] == "dco"
+
+
+# --- The envelope (env_model="juno") -----------------------------------------------------
+
+# The pack's times at fader 0, 5 and 10 (juno-60-numbers.md section 4): Roland's ranges,
+# and the exponential law's midpoint between them.
+JUNO_ATTACK_S = (0.001, 0.0548, 3.0)
+JUNO_DR_S = (0.002, 0.155, 12.0)
+
+
+@njit(cache=True)
+def _env_run(n, a_c, d_c, sus, r_c, ar, dr, rr, gate_n):
+    """The ADSR's levels, gate on for ``gate_n`` samples, then off."""
+    st = np.zeros(3)
+    y = np.empty(n)
+    env.adsr_gate(st, 0, True)
+    for i in range(n):
+        if i == gate_n:
+            env.adsr_gate(st, 0, False, rr)
+        y[i] = env.adsr(st, 0, a_c, d_c, sus, r_c, ar, dr)
+    return y
+
+
+def _juno_env(attack, decay, sustain, release, gate_s):
+    ar, dr = env.JUNO_ATTACK_RATIO, env.JUNO_DR_RATIO
+    gate_n = int(gate_s * SR)
+    n = gate_n + int(release * SR) + SR // 10
+    coefs = (env.rc_coef(attack, SR, ar), env.rc_coef(decay, SR, dr))
+    return _env_run(n, *coefs, sustain, env.rc_coef(release, SR, dr), ar, dr, dr, gate_n)
+
+
+@pytest.mark.parametrize("i", [0, 1, 2])
+def test_juno_envelope_times_match_the_pack(i):
+    # Measured: the samples to the peak, from the peak to the sustain, and to silence.
+    a, d = JUNO_ATTACK_S[i], JUNO_DR_S[i]
+    y = _juno_env(a, d, 0.5, d, a + d + 0.05)
+    peak = int(np.argmax(y >= 1.0))
+    to_sus = int(np.argmax(y[peak:] <= 0.5))
+    gate_n = int((a + d + 0.05) * SR)
+    to_zero = int(np.argmax(y[gate_n:] <= 0.0))
+    assert (peak + 1) / SR == pytest.approx(a, rel=0.1, abs=1.5 / SR)
+    assert to_sus / SR == pytest.approx(d, rel=0.1, abs=1.5 / SR)
+    assert (to_zero + 1) / SR == pytest.approx(d, rel=0.1, abs=1.5 / SR)
+
+
+def test_juno_envelope_segments_are_rc_curves():
+    # The attack: 4/3 (1 - e^(-t/tau)), 2/3 up at half its time; the decay and release:
+    # e^(-t/tau) toward their ends, 3 tau long (within 1e-6 of the analytic curves).
+    a, d, sus = 0.1, 0.3, 0.25
+    y = _juno_env(a, d, sus, d, 1.0)
+    t = np.arange(int(a * SR) - 1) / SR
+    tau_a = a / np.log(4.0)
+    np.testing.assert_allclose(y[: len(t)], 4 / 3 * (1 - np.exp(-(t + 1 / SR) / tau_a)), atol=1e-6)
+    assert y[int(a * SR / 2) - 1] == pytest.approx(2 / 3, abs=1e-3)
+    peak = int(np.argmax(y >= 1.0))
+    tau_d = d / 3.0
+    k = np.arange(1, int(d * SR) - 1)
+    target = sus - env.JUNO_DR_RATIO * (1 - sus)
+    np.testing.assert_allclose(
+        y[peak + k], target + (1 - target) * np.exp(-k / SR / tau_d), atol=1e-6
+    )
+    gate_n = SR
+    rel = y[gate_n : gate_n + int(d * SR) - 1]
+    start = y[gate_n - 1]
+    stop = -env.JUNO_DR_RATIO * start
+    k = np.arange(1, len(rel) + 1)
+    np.testing.assert_allclose(rel, stop + (start - stop) * np.exp(-k / SR / tau_d), atol=1e-6)
+
+
+def test_juno_env_model_shapes_the_voice():
+    # In the voice, half way through a 200 ms decay to 0: "juno" (3 tau) is still at
+    # about 0.18 of the peak, the default "analog" curve (9.2 tau) about 0.01.
+    def level_at_half(model):
+        _reset(collect=True)
+        s = kiln.Synth()
+        s.osc1_wave, s.osc2_level, s.drift = "triangle", 0.0, 0.0
+        s.filter_type, s.cutoff, s.env_model = "lp", 20000.0, model
+        s.attack, s.decay, s.sustain = 0.0, 0.2, 0.0
+        s.note_on(1000.0)
+        x = np.abs(render(0.3)[:, 0].astype(np.float64))
+        s.note_off()
+        del s
+        _reset(collect=True)
+        i = int(np.argmax(x > 1e-4))  # the note's start
+        return x[i + SR // 10 - 48 : i + SR // 10 + 48].max() / x[i : i + 96].max()
+
+    assert 0.15 < level_at_half("juno") < 0.25
+    assert level_at_half("analog") < 0.03
+
+
+def test_juno_models_pin_the_juno_envelope():
+    from kiln.gui import synth_layouts
+
+    assert synth_layouts.JUNO["pins"]["env_model"] == "juno"
