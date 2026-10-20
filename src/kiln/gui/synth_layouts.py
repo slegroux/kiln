@@ -71,14 +71,14 @@ def to_value(control: dict, label: str):
     return control["values"][control["options"].index(label)]
 
 
-# The chorus modes of a "chorus" control, as ``kiln.Chorus`` arguments (the Juno's I and II).
-CHORUS = {
-    "I": dict(rate=0.513, depth=1.0, mix=0.5),
-    "II": dict(rate=0.863, depth=1.0, mix=0.5),
-    # Both buttons: the Juno-60's fast, shallow vibrato-like mode. An estimate, not a
-    # measurement: about 9.75 Hz and a sweep a tenth as deep (the original's is mono,
-    # which kiln.Chorus's two opposite taps can't be).
-    "I+II": dict(rate=9.75, depth=0.1, mix=0.5),
+# The chorus modes of a "chorus" control, as ``kiln.Chorus`` arguments: the Juno-60's own
+# modes (its BBD and filters), I, II and both buttons together, I+II, the fast shallow
+# 8 Hz sine (Chorus's docstring; stereo like I and II: the pack's sources disagree on
+# whether the original's I+II is mono).
+CHORUS: dict[str, dict] = {
+    "I": dict(mode="I", rate=0.5, depth=1.0, mix=0.5),
+    "II": dict(mode="II", rate=0.8, depth=1.0, mix=0.5),
+    "I+II": dict(mode="I+II", rate=8.0, depth=0.13, mix=0.5),
 }
 
 

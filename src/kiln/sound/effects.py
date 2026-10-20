@@ -28,6 +28,7 @@ from kiln.sound._shared import (
     BC_RATE,
     CH_DEPTH,
     CH_MIX,
+    CH_MODE,
     CH_RATE,
     CHAIN_SLOTS,
     CTRL_LOG_LEN,
@@ -121,6 +122,27 @@ class _Switch(_Param):
 
     def __set__(self, effect, value: bool) -> None:
         super().__set__(effect, 1.0 if value else 0.0)
+
+
+class _ChorusMode(_Param):
+    """``Chorus.mode``: one of ``choices``, stored as its index; a Juno-60 mode also sets
+    the chorus's rate and depth to its own (``Chorus.JUNO``)."""
+
+    def __init__(self, index: int, choices: tuple[str, ...], doc: str) -> None:
+        super().__init__(index, 0.0, len(choices) - 1.0, doc)
+        self.choices = choices
+
+    def __get__(self, effect, owner=None) -> Any:  # the parameter, or its value
+        if effect is None:
+            return self
+        return self.choices[int(super().__get__(effect, owner))]
+
+    def __set__(self, effect, value: str) -> None:
+        if value not in self.choices:
+            raise ValueError(f"{self.name} {value!r}: one of {', '.join(self.choices)}")
+        if value in effect.JUNO:
+            effect.rate, effect.depth = effect.JUNO[value]
+        super().__set__(effect, float(self.choices.index(value)))
 
 
 class Effect(Bindable):
@@ -296,20 +318,38 @@ class Chorus(Effect):
     A bucket-brigade-style delay swept by a triangle, read in opposite phase on
     left and right.
 
+    ``mode`` picks the Juno-60's own buttons, modelled on its circuit: "I" (a 0.5 Hz
+    triangle), "II" (0.8 Hz) and "I+II" (both pressed: a fast 8 Hz sine, its sweep 0.13
+    of the others'). They run the MN3009 BBD's 1.5 to 4.9 ms delay between its
+    5th-order input and output low-passes, about 6.5 and 8.8 kHz (Holters & Parker,
+    DAFx-18), so the wet sound is darker than "free"'s. Choosing one sets ``rate`` and
+    ``depth`` to its values (``dsp.fx`` cites the sources); the BBD's hiss is not
+    modelled (no published level). "free", the default, is the chorus as it was: any
+    rate and depth, 1.66 to 5.35 ms, 9 kHz filters.
+
+        kiln.Chorus(mode="II")
+
     Args:
         rate: LFO speed, Hz, 0.05 to 10 (0.513 is the Juno's mode I, 0.863 mode II).
         depth: Sweep depth, 0 to 1 (1 is the Juno's, 1.7 to 5.4 ms).
         mix: Dry 0 to wet 1 (0.5, half and half, is the Juno's).
+        mode: "free" (default), "I", "II" or "I+II". A Juno mode sets ``rate`` and
+            ``depth`` to its own (set them afterwards to depart from it).
     """
 
     _TYPE = FX_CHORUS
+    # The Juno-60 modes' (rate Hz, depth): dsp.fx's sources (juno-60-numbers.md section 7).
+    JUNO = {"I": (0.5, 1.0), "II": (0.8, 1.0), "I+II": (8.0, 0.13)}
     rate = _Param(CH_RATE, 0.05, 10.0, "LFO speed, Hz.")
     depth = _Param(CH_DEPTH, 0.0, 1.0, "Sweep depth.")
     mix = _Param(CH_MIX, 0.0, 1.0, "Dry 0 to wet 1.")
+    mode = _ChorusMode(CH_MODE, ("free", "I", "II", "I+II"), "free, or a Juno-60 mode.")
 
-    def __init__(self, rate: float = 0.513, depth: float = 1.0, mix: float = 0.5) -> None:
+    def __init__(
+        self, rate: float = 0.513, depth: float = 1.0, mix: float = 0.5, mode: str = "free"
+    ) -> None:
         super().__init__()
-        self._set(rate=rate, depth=depth, mix=mix)
+        self._set(rate=rate, depth=depth, mix=mix, mode=mode)
 
 
 class Flanger(Effect):

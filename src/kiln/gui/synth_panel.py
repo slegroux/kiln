@@ -849,7 +849,9 @@ class SynthPanel:
             self._chorus = next((e for e in self.synth.fx if isinstance(e, effects.Chorus)), None)
         if self._chorus is None:
             return "off"
-        rate = self._chorus.rate
+        if self._chorus.mode in synth_layouts.CHORUS:  # a Juno-60 mode
+            return self._chorus.mode
+        rate = self._chorus.rate  # a "free" chorus (a preset's): the mode nearest its rate
         return min(synth_layouts.CHORUS, key=lambda m: abs(synth_layouts.CHORUS[m]["rate"] - rate))
 
     def _set_chorus(self, label: str) -> None:
