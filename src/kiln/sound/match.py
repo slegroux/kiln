@@ -352,6 +352,12 @@ def _peak_envelope(x: np.ndarray, sr: int, window: float) -> np.ndarray:
     return np.lib.stride_tricks.sliding_window_view(padded, span).max(axis=1)
 
 
+def _peak_envelope_fine(x: np.ndarray, span: int) -> np.ndarray:
+    """Per-sample rolling max of ``|x|`` over the ``span`` samples ending at each."""
+    padded = np.concatenate([np.zeros(span - 1), np.abs(x)])
+    return np.lib.stride_tricks.sliding_window_view(padded, span).max(axis=1)
+
+
 def _rms_envelope(left: np.ndarray, right: np.ndarray, sr: int, window: float) -> np.ndarray:
     """RMS over ``window`` seconds of both channels together, every ``_ENV_HOP`` s.
 
@@ -473,7 +479,7 @@ def _nnls3(cols: np.ndarray, y: np.ndarray) -> np.ndarray:
     return best
 
 
-def _fit_waveform(amps: np.ndarray, base: float) -> dict:
+def _fit_waveform(amps: np.ndarray, base: float, octaves: tuple = (False, True)) -> dict:
     """Fit harmonic amplitudes to ``filter x (saw, pulse of width d, sub)`` by a grid.
 
     Searches the cutoff (log grid), the pulse width (0.5-0.95: the sfc60's DCO folds
@@ -485,7 +491,7 @@ def _fit_waveform(amps: np.ndarray, base: float) -> dict:
     use = amps > amps.max() * 1e-3
     target = np.log(amps[use] + 1e-9)
     best: dict = {"error": np.inf}
-    for octave_down in (False, True):
+    for octave_down in octaves:
         for cutoff in np.geomspace(100.0, 20000.0, 48):
             gain = _filter_gain(k * base, cutoff)[use]
             for width in (0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95):
@@ -542,7 +548,9 @@ def _time_to(env: np.ndarray, start: int, level: float, below: bool) -> float:
     return (int(np.argmax(after)) if after.any() else len(after)) * _ENV_HOP
 
 
-def analyse(audio: np.ndarray, sr: int) -> dict:
+def analyse(
+    audio: np.ndarray, sr: int, refine: bool = True, renderer: Renderer | None = None
+) -> dict:
     """A first guess of the sfc60 settings from a recording of one held note.
 
     The estimators, each simple and rough (the search of ``match`` refines them):
@@ -565,9 +573,17 @@ def analyse(audio: np.ndarray, sr: int) -> dict:
     - **Chorus**: ``_chorus_mode``. **Noise**: the floor between the harmonics, over the
       harmonics' level.
 
+    With ``refine``, analysis by synthesis then settles what the signal leaves ambiguous
+    (``_refine``): candidates are rendered and the one nearest the recording by
+    ``distance`` kept, for the octave and sub, the waveform family and the chorus, then
+    a short golden-section search of each of sustain, decay, attack and cutoff.
+
     Args:
         audio: One held note, ``(frames,)`` or ``(frames, 2)``.
         sr: Sample rate, Hz.
+        refine: Refine by rendering candidates; False is the signal estimate alone.
+        renderer: The ``Renderer`` (sfc60) for the candidates; None builds one, which
+            resets the offline engine (see ``Renderer``).
 
     Returns:
         ``{control: value}`` for ``match.render`` (the sfc60 controls and ``"chorus"``),
@@ -631,4 +647,131 @@ def analyse(audio: np.ndarray, sr: int) -> dict:
         "note": note,
         "f0": f0,
     }
-    return settings
+    if not refine:
+        return settings
+    if renderer is None:
+        renderer = Renderer("sfc60", sr)
+    seconds = len(mono) / sr
+    # The gate-off: the level halves 0.15 T into an exponential release reaching 1 % at T.
+    gate = min(seconds, max(0.0, off_i * _ENV_HOP - 0.15 * release))
+    hyps = [(base, False, _fit_waveform(amps, base, (False,)))]
+    hyps.append((2.0 * base, True, _fit_waveform(amps, base, (True,))))
+    return _refine(settings, audio, sr, renderer, seconds, gate, hyps)
+
+
+def _golden(f, lo: float, hi: float, n: int) -> float:
+    """The ``x`` in ``[lo, hi]`` minimising ``f`` found by ``n`` golden-section evaluations."""
+    g = (np.sqrt(5.0) - 1.0) / 2.0
+    a, b = lo, hi
+    c, d = b - g * (b - a), a + g * (b - a)
+    fc, fd = f(c), f(d)
+    for _ in range(n - 2):
+        if fc < fd:
+            b, d, fd = d, c, fc
+            c = b - g * (b - a)
+            fc = f(c)
+        else:
+            a, c, fc = c, d, fd
+            d = a + g * (b - a)
+            fd = f(d)
+    return c if fc < fd else d
+
+
+def _refine(
+    guess: dict,
+    audio: np.ndarray,
+    sr: int,
+    renderer: Renderer,
+    seconds: float,
+    gate: float,
+    hyps: list,
+) -> dict:
+    """``analyse``'s analysis by synthesis: ``guess`` with its ambiguous calls settled by
+    rendering candidates and keeping the nearest to ``audio`` by ``distance``.
+
+    ``hyps`` are ``(f0, sub below, waveform fit)`` for each octave reading of the pitch.
+    In turn: the pitch and sub (each reading, and the sub at a few levels, a sub under
+    the lower reading included), the waveform family, the chorus mode; then sustain,
+    decay, attack and cutoff each by ``_golden`` (their logs, but sustain's).
+    """
+    target = features(audio, sr)
+    best = dict(guess)
+    cache: dict = {}
+
+    def cost(settings: dict) -> float:
+        key = tuple(sorted((k, str(v)) for k, v in settings.items()))
+        if key not in cache:
+            note = round(settings["note"])
+            x = renderer.render(settings, note, seconds, gate=gate)
+            cache[key] = distance(target, features(x, sr))
+        return cache[key]
+
+    def pick(candidates: list[dict]) -> None:
+        best.update(min(candidates, key=lambda c: cost(dict(best, **c))))
+
+    def pitch(f0: float) -> dict:
+        return {"f0": f0, "note": 69.0 + 12.0 * np.log2(f0 / 440.0)}
+
+    candidates = []
+    for f0, below, fit in hyps:
+        levels = (0.35, 0.7, 1.0) if below else (0.0, 0.35, 0.7, 1.0)
+        for level in levels:
+            candidates.append(dict(pitch(f0), sub_level=level, cutoff=fit["cutoff"]))
+    pick(candidates)
+    pick([{"chorus": mode} for mode in ("off", "I", "II", "I+II")])
+
+    def search(key: str, lo: float, hi: float, log: bool, n: int = 8, f=None) -> None:
+        f = f or (lambda v: cost(dict(best, **{key: v})))
+        here = best[key]
+        if log:
+            v = float(np.exp(_golden(lambda u: f(float(np.exp(u))), np.log(lo), np.log(hi), n)))
+        else:
+            v = _golden(f, lo, hi, n)
+        if f(v) < f(here):
+            best[key] = v
+
+    c = best["cutoff"]
+    search("cutoff", max(30.0, c / 3.0), min(20000.0, c * 3.0), True)
+    fit = min(hyps, key=lambda h: abs(h[0] - best["f0"]))[2]
+    width = fit["width"] if fit["pulse"] > 0.0 else 0.5
+    waves = [{"osc1_wave": "saw", "pulse_width": 0.5}]
+    for w in sorted({0.5, width}):
+        waves += [{"osc1_wave": "pulse", "pulse_width": w}]
+        waves += [{"osc1_wave": "pulse+saw", "pulse_width": w}]
+    # A brighter wave under a lower cutoff can sound alike: each family at three cutoffs.
+    c = best["cutoff"]
+    pick([dict(w, cutoff=c * k) for w in waves for k in (0.5, 1.0, 2.0)])
+    search("cutoff", c / 1.5, c * 1.5, True, 7)
+    s = best["filter_sustain"]
+    search("filter_sustain", max(0.0, s - 0.25), min(1.0, s + 0.25), False)
+    d = best["filter_decay"]
+    if best["filter_sustain"] > 0.8:  # a small step: the signal's decay is a poor guess
+        search("filter_decay", 0.01, 2.0, True, 10)
+    else:
+        search("filter_decay", d / 4.0, d * 4.0, True)
+
+    # The attack against the onset alone: the whole-sound distance barely sees a few ms.
+    period = max(1, int(sr / best["f0"]))
+    span = min(len(audio), int((0.02 + 3.0 * best["filter_attack"]) * sr))
+
+    def onset(x: np.ndarray) -> np.ndarray:
+        env = _peak_envelope_fine(_mono(x)[0][:span], period)
+        return np.log10(np.maximum(env / max(env.max(), 1e-12), 1e-3))
+
+    head = onset(audio)
+    attacks: dict = {}
+
+    def attack_cost(v: float) -> float:
+        if v not in attacks:
+            settings = dict(best, filter_attack=v)
+            x = renderer.render(settings, round(settings["note"]), span / sr, gate=span / sr)
+            attacks[v] = float(np.mean(np.abs(onset(x) - head)))
+        return attacks[v]
+
+    a = best["filter_attack"]
+    search("filter_attack", 0.0005, a * 2.0, True, 10, attack_cost)
+    c = best["cutoff"]
+    search("cutoff", c / 1.3, c * 1.3, True, 6)
+    s = best["filter_sustain"]
+    search("filter_sustain", max(0.0, s - 0.1), min(1.0, s + 0.1), False, 6)
+    return best

@@ -171,7 +171,7 @@ def guesses():
     out = []
     for note, patch in _PATCHES:
         audio = synth.render(dict(_BASE, **patch), note, 5.0, gate=3.5)
-        out.append((note, patch, analyse(audio, SR)))
+        out.append((note, patch, analyse(audio, SR, renderer=synth)))
     return out
 
 
@@ -195,19 +195,19 @@ def test_analyse_result_goes_straight_to_render(guesses, juno):
 
 
 # Each target is the spec's (f0 5 cents, cutoff 20 %, A/D/R 25 %, sustain 0.1, chorus and
-# waveform family right) over 8 patches. Measured 2026-10-19 on these patches; the first
-# tuple entry is what is asserted now, the second the target.
+# waveform family right) over 8 patches. Measured 2026-10-20 with refine (analysis by
+# synthesis); the count asserted is the measured one, the target is 8 for each.
 @pytest.mark.parametrize(
     ("name", "ok", "measured"),
     [
-        ("f0", lambda n, p, g: _cents(n, p, g) < 5.0, 6),  # 2 octave errors (sub vs no sub)
-        ("cutoff", _ratio("cutoff", 0.2), 6),  # errors 0.27 and 0.57 (sub patches)
-        ("attack", _ratio("filter_attack", 0.25), 5),  # 2 ms attack reads 16 ms (1.5 periods)
-        ("decay", _ratio("filter_decay", 0.25), 5),  # misses: chorus II, sustain 0.9
+        ("f0", lambda n, p, g: _cents(n, p, g) < 5.0, 8),
+        ("cutoff", _ratio("cutoff", 0.2), 8),
+        ("attack", _ratio("filter_attack", 0.25), 8),
+        ("decay", _ratio("filter_decay", 0.25), 6),  # misses: sustain 0.9 (0.40x), one at 0.73x
         ("release", _ratio("filter_release", 0.25), 8),
-        ("sustain", lambda n, p, g: abs(g["filter_sustain"] - p["filter_sustain"]) < 0.1, 6),
-        ("chorus", lambda n, p, g: g["chorus"] == p["chorus"], 5),  # I read as II (3 of 3)
-        ("wave", lambda n, p, g: g["osc1_wave"] == p["osc1_wave"], 5),
+        ("sustain", lambda n, p, g: abs(g["filter_sustain"] - p["filter_sustain"]) < 0.1, 8),
+        ("chorus", lambda n, p, g: g["chorus"] == p["chorus"], 8),
+        ("wave", lambda n, p, g: g["osc1_wave"] == p["osc1_wave"], 7),  # 1 kHz pulse+saw: saw
     ],
 )
 def test_analyse_estimates(guesses, name, ok, measured):
