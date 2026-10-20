@@ -203,7 +203,7 @@ def test_analyse_result_goes_straight_to_render(guesses, juno):
         ("f0", lambda n, p, g: _cents(n, p, g) < 5.0, 6),  # 2 octave errors (sub vs no sub)
         ("cutoff", _ratio("cutoff", 0.2), 6),  # errors 0.27 and 0.57 (sub patches)
         ("attack", _ratio("filter_attack", 0.25), 5),  # 2 ms attack reads 16 ms (1.5 periods)
-        ("decay", _ratio("filter_decay", 0.25), 0),  # errors 0.28-0.77: the half-way constant
+        ("decay", _ratio("filter_decay", 0.25), 5),  # misses: chorus II, sustain 0.9
         ("release", _ratio("filter_release", 0.25), 8),
         ("sustain", lambda n, p, g: abs(g["filter_sustain"] - p["filter_sustain"]) < 0.1, 6),
         ("chorus", lambda n, p, g: g["chorus"] == p["chorus"], 5),  # I read as II (3 of 3)

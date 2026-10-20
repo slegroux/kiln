@@ -325,10 +325,11 @@ _ENV_HOP = 0.001  # the loudness envelope's step, s
 # Constants measured on the sfc60 model (renders of known settings, 2026-10-19): the
 # envelope's own times against what the loudness curve shows. The Juno envelope is
 # exponential: its time ``T`` is when the level has fallen to 1 % (release), has come to
-# within a half of its target after ``0.16 T`` (decay) or has reached 90 % after ``0.76 T``
-# (attack).
+# within a half of its target after ``0.233 T`` (decay: on the 50 ms loudness, whose
+# smoothing hides a chorus's swing; the median of 8 patches, 2026-10-19) or has reached
+# 90 % after ``0.76 T`` (attack).
 _ATTACK_90 = 0.76
-_DECAY_HALF = 0.16
+_DECAY_HALF = 0.233
 _RELEASE_50_TO_1PC = 0.83
 _CHORUS_RATES = {"I": 0.5, "II": 0.8, "I+II": 8.0}
 
@@ -607,7 +608,7 @@ def analyse(audio: np.ndarray, sr: int) -> dict:
     attack_peak = int(np.argmax(fine > 0.9 * peak))
     attack = max(0.0005, (attack_peak - onset) * _ENV_HOP) / _ATTACK_90
     target = sustain_level + 0.5 * (peak - sustain_level)
-    decay = _time_to(fine, peak_i, target, True) / _DECAY_HALF if sustain < 0.9 else 0.2
+    decay = _time_to(coarse, peak_i, target, True) / _DECAY_HALF if sustain < 0.9 else 0.2
     release = _time_to(fine, off_i, 0.01 * reference, True) / _RELEASE_50_TO_1PC
 
     saw, pulse = fit["saw"], fit["pulse"]
