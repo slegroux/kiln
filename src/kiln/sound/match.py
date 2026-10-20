@@ -5,7 +5,8 @@ settings dict through the real-time kernel offline (``kiln.sound.offline.render`
 no audio device; ``Renderer`` does the same for many settings dicts in a row, keeping one
 Synth. ``loss`` compares two sounds by what is heard, not by their waveforms: a
 multi-resolution log-mel spectrogram distance plus a loudness-envelope term, so two
-renders that differ only in phase (a free-running oscillator's start, noise) score low.
+renders that differ only in phase (a free-running oscillator's start, noise) or in gain
+score low. ``features`` and ``distance`` split it, for a target compared many times.
 
     audio = render({"cutoff": 800.0, "chorus": "I"}, 48, 2.0, gate=1.5, model="sfc60")
     distance = loss(audio, target, 48000)
@@ -13,11 +14,12 @@ renders that differ only in phase (a free-running oscillator's start, noise) sco
 
 from collections.abc import Iterable
 from functools import lru_cache
+from typing import NamedTuple
 
 import numpy as np
 
 from kiln.sound import _shared, offline
-from kiln.sound._shared import H_BUFFER, H_FRAMES, H_SR
+from kiln.sound._shared import B_GEN, BUS_OFF, BUS_W, H_BUFFER, H_FRAMES, H_SR
 
 # The STFT sizes of the loss and the mel bands at each: few bands at a short FFT, whose
 # low bins are too coarse for many.
@@ -27,11 +29,24 @@ RESOLUTIONS = ((256, 32), (1024, 64), (4096, 128))
 # and two renders differing only in phase must score low. Measured on sfc60 saws (C2-C4):
 # the seed-to-seed floor falls 2-5x, a 1-semitone cutoff move stays as visible.
 POOL_SPAN = 2048
-LOUDNESS_FRAME = 2048
-LOUDNESS_WEIGHT = 1.0
-# Floors under the logs: -80 dB of power, so near-silence (a release tail, the noise
-# floor) does not dominate the distance.
-_POWER_FLOOR = 1e-8
+# The loudness envelope's frame, samples, Hann-weighted (about 500 samples wide in
+# effect): short, so attacks of tens of ms show (the pooled spectra smear anything under
+# ``POOL_SPAN``). Measured on sfc60 C3 renders (2026-10-19): a flat 512-sample frame sees
+# the pitch period (seed-to-seed 0.11); this one 0.006, attacks as visible.
+ENVELOPE_FRAME = 1024
+# The envelope term is the smaller, and attacks live in a few of its frames: weighted up
+# so a 40 ms attack against 5 ms scores over the seed-to-seed floor.
+LOUDNESS_WEIGHT = 4.0
+# The range below each sound's peak that counts, dB (per resolution, so the FFT size's
+# window energy cancels): quieter is the floor, so a release tail fading into it, or the
+# noise floor, does not dominate the distance.
+TOP_DB = 80.0
+# The loudness envelope's range, dB. Each frame's difference is weighted by the louder
+# sound's amplitude there: a release tail is heard for its first few tens of dB, and a
+# log tail followed down evenly weighs a release far over everything else (0.15 s
+# against 0.2 s scored 0.19, a 5 ms against 80 ms attack 0.05; weighted, 0.04 and 0.07).
+ENVELOPE_DB = 40.0
+_TINY = 1e-30
 
 
 def _model_pins(model: str | None) -> dict:
@@ -107,6 +122,9 @@ class Renderer:
         block = _shared.block
         offline._reset(collect=False)
         block[self._row] = self._base
+        # The bus's pan glides toward its target from where the last render left it:
+        # mark the slot new, so the first buffer snaps to this render's pan.
+        block[BUS_OFF + self.synth._slot * BUS_W + B_GEN] = -1.0
         chorus = "off"
         for name, value in settings.items():
             if name == "chorus":
@@ -193,60 +211,112 @@ def _frames(x: np.ndarray, size: int, hop: int) -> np.ndarray:
 
 def _log_mel(x: np.ndarray, n_fft: int, n_mels: int, sr: int) -> np.ndarray:
     frames = _frames(x, n_fft, n_fft // 4) * np.hanning(n_fft)
-    power = np.abs(np.fft.rfft(frames, axis=1)) ** 2 / n_fft
+    power = np.abs(np.fft.rfft(frames, axis=1)) ** 2
     mel = power @ _mel_bank(n_fft, n_mels, sr).T
     pool = min(max(1, POOL_SPAN // (n_fft // 4)), len(mel))
     if pool > 1:  # a moving average over ``pool`` frames
         sums = np.cumsum(np.vstack([np.zeros((1, n_mels)), mel]), axis=0)
         mel = (sums[pool:] - sums[:-pool]) / pool
-    return np.log10(mel + _POWER_FLOOR)
+    return np.log10(mel + _TINY)
+
+
+@lru_cache(maxsize=4)
+def _hann(n: int) -> np.ndarray:
+    w = np.hanning(n)
+    return w / w.sum()
 
 
 def _log_rms(x: np.ndarray) -> np.ndarray:
-    frames = _frames(x, LOUDNESS_FRAME, LOUDNESS_FRAME // 4)
-    return np.log10(np.mean(frames**2, axis=1) + _POWER_FLOOR)
+    frames = _frames(x, ENVELOPE_FRAME, ENVELOPE_FRAME // 4)
+    return np.log10(frames**2 @ _hann(ENVELOPE_FRAME) + _TINY)
 
 
-def _channels(x: np.ndarray, n: int) -> np.ndarray:
-    """``x`` as ``(channels, n)`` float64, padded with silence or trimmed to ``n`` samples."""
+def _channels(x: np.ndarray) -> np.ndarray:
+    """``x`` as ``(channels, frames)`` float64."""
     x = np.asarray(x, dtype=np.float64)
-    x = x[:, None] if x.ndim == 1 else x
-    out = np.zeros((x.shape[1], n))
-    m = min(n, x.shape[0])
-    out[:, :m] = x[:m].T
-    return out
+    return (x[:, None] if x.ndim == 1 else x).T
+
+
+class Features(NamedTuple):
+    """What ``distance`` compares, from ``features``: logs (base 10) of power, per channel,
+    each relative to its own peak (0 at the peak, unclamped)."""
+
+    spectra: tuple[np.ndarray, ...]  # per resolution: (channels, frames, mels)
+    loudness: np.ndarray  # (channels, frames): ENVELOPE_FRAME-sample frames
+
+
+def features(x: np.ndarray, sr: int) -> Features:
+    """The features of a sound ``(frames,)`` or ``(frames, channels)`` for ``distance``.
+
+    For a fit, compute the target's once and compare every candidate's against them.
+    """
+    chans = _channels(x)
+
+    def peak_relative(v: np.ndarray) -> np.ndarray:
+        return v - v.max()
+
+    spectra = tuple(
+        peak_relative(np.stack([_log_mel(c, size, mels, sr) for c in chans]))
+        for size, mels in RESOLUTIONS
+    )
+    return Features(spectra, peak_relative(np.stack([_log_rms(c) for c in chans])))
+
+
+def _align(a: np.ndarray, b: np.ndarray, floor: float) -> tuple[np.ndarray, np.ndarray]:
+    """``a`` and ``b`` broadcast over channels and padded with ``floor`` along frames."""
+    n = max(a.shape[1], b.shape[1])
+
+    def pad(v: np.ndarray) -> np.ndarray:
+        width = [(0, 0)] * v.ndim
+        width[1] = (0, n - v.shape[1])
+        return np.pad(v, width, constant_values=floor)
+
+    pa, pb = np.broadcast_arrays(pad(a), pad(b))
+    return pa, pb
+
+
+def distance(fa: Features, fb: Features) -> float:
+    """How different two sounds are to the ear, from their ``features``: 0 for the same.
+
+    The overall gain is fitted first (the median, over the frames both sounds have
+    within ``ENVELOPE_DB`` of their peaks, of their loudness difference, removed from
+    ``fb``), so a quieter copy scores as the same sound. Then: the mean absolute
+    difference of the pooled log-mel spectra at each FFT size (averaged), floored
+    ``TOP_DB`` under the peak, plus ``LOUDNESS_WEIGHT`` times that of the loudness
+    envelopes, floored ``ENVELOPE_DB`` under the peak and weighted per frame by the
+    louder sound's amplitude. Logs are base 10 (1.0 is 10 dB).
+    The shorter sound is padded with silence; mono against stereo compares the mono with
+    each channel.
+    """
+    env_floor = -ENVELOPE_DB / 10.0
+    la, lb = _align(fa.loudness, fb.loudness, -np.inf)
+    both = (la > env_floor) & (lb > env_floor)
+    gain = float(np.median(la[both] - lb[both])) if both.any() else 0.0
+    floor = -TOP_DB / 10.0
+    spectral = np.mean(
+        [
+            np.mean(np.abs(np.maximum(sa, floor) - np.maximum(sb + gain, floor)))
+            for sa, sb in (_align(a, b, floor) for a, b in zip(fa.spectra, fb.spectra, strict=True))
+        ]
+    )
+    ea, eb = np.maximum(la, env_floor), np.maximum(lb + gain, env_floor)
+    weight = 10.0 ** (0.5 * np.maximum(ea, eb))  # the louder one's amplitude
+    loudness = np.sum(weight * np.abs(ea - eb)) / np.sum(weight)
+    return float(spectral) + LOUDNESS_WEIGHT * float(loudness)
 
 
 def loss(a: np.ndarray, b: np.ndarray, sr: int) -> float:
-    """How different two sounds are to the ear: 0 for the same, larger for more different.
+    """How different two sounds are to the ear: ``distance(features(a), features(b))``.
 
-    Phase-insensitive: the mean absolute difference of log-mel power spectrograms at FFT
-    sizes 256, 1024 and 4096 (averaged; power averaged over ``POOL_SPAN`` samples before
-    the log), plus ``LOUDNESS_WEIGHT`` times the mean absolute difference of the log RMS
-    per ``LOUDNESS_FRAME``-sample frame. Logs are base 10 (1.0 is 10 dB).
+    Phase-insensitive (spectra pooled over ``POOL_SPAN`` samples) and gain-insensitive
+    (each sound against its own peak, then an overall gain fitted); see ``distance``.
 
     Args:
         a: A sound, ``(frames,)`` or ``(frames, channels)``.
-        b: Another, the same way. The shorter is padded with silence to the longer's
-            length. Stereo is compared channel by channel; mono against stereo compares
-            the mono with each channel.
+        b: Another, the same way.
         sr: Their sample rate, Hz.
     """
-    n = max(len(a), len(b))
-    xa, xb = _channels(a, n), _channels(b, n)
-    if xa.shape[0] != xb.shape[0]:  # mono against stereo: the mono with each channel
-        xa, xb = np.broadcast_arrays(xa, xb)
-    total = 0.0
-    for ca, cb in zip(xa, xb, strict=True):
-        spectral = np.mean(
-            [
-                np.mean(np.abs(_log_mel(ca, size, mels, sr) - _log_mel(cb, size, mels, sr)))
-                for size, mels in RESOLUTIONS
-            ]
-        )
-        loudness = np.mean(np.abs(_log_rms(ca) - _log_rms(cb)))
-        total += float(spectral) + LOUDNESS_WEIGHT * float(loudness)
-    return total / xa.shape[0]
+    return distance(features(a, sr), features(b, sr))
 
 
 # --- The analysis: a first guess of the settings from one held note ----------------------

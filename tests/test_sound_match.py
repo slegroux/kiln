@@ -4,7 +4,7 @@
 import numpy as np
 import pytest
 
-from kiln.sound.match import Renderer, loss, render
+from kiln.sound.match import Renderer, distance, features, loss, render
 
 SR = 48000
 NOTE = 48  # C3, 131 Hz
@@ -20,6 +20,16 @@ def juno():
     return Renderer("sfc60")
 
 
+# Settings that leave state behind in the engine (a pan glide, a free LFO, unison voices,
+# polyphony, a chorus's delay lines): each render must still sound like a fresh Synth's.
+_STATEFUL = [
+    {"pan": -1.0, "cutoff": 4000.0, "chorus": "I", "attack": 0.3},
+    {"pan": 0.5, "lfo_mode": "free", "lfo_to_cutoff": 0.5, "chorus": "II"},
+    {"unison": 4, "unison_spread": 1.0, "chorus": "I+II"},
+    {"polyphony": 1, "chorus": "I"},
+]
+
+
 def test_render_is_deterministic_and_batches_like_a_fresh_synth(juno):
     first = juno.render(PATCH, NOTE, SECONDS, gate=GATE, seed=3)
     assert first.shape == (int(SECONDS * SR), 2) and first.dtype == np.float32
@@ -28,8 +38,19 @@ def test_render_is_deterministic_and_batches_like_a_fresh_synth(juno):
     many = juno.render_many([PATCH, PATCH], NOTE, SECONDS, gate=GATE, seed=3)
     assert many.shape == (2, *first.shape)
     assert np.array_equal(many[0], first) and np.array_equal(many[1], first)
-    del juno
+    # ``render`` builds its own Synth; ``juno`` stays alive (pytest holds it) but silent.
     assert np.array_equal(render(PATCH, NOTE, SECONDS, gate=GATE, seed=3, model="sfc60"), first)
+
+
+@pytest.mark.parametrize("index", range(len(_STATEFUL)))
+def test_render_after_other_renders_is_a_fresh_synths(index):
+    settings = dict(PATCH, **_STATEFUL[index])
+    fresh = render(settings, NOTE, SECONDS, gate=GATE, seed=2, model="sfc60")
+    synth = Renderer("sfc60")
+    for other in _STATEFUL[::-1]:  # every other leftover first, a different chorus last
+        if other is not _STATEFUL[index]:
+            synth.render(dict(PATCH, **other), 60, 0.3, gate=0.2, seed=5)
+    assert np.array_equal(synth.render(settings, NOTE, SECONDS, gate=GATE, seed=2), fresh)
 
 
 def test_render_rejects_unknown_settings(juno):
@@ -74,6 +95,54 @@ def test_loss_detects_a_slow_attack(juno):
     distance = loss(fast, slow, SR)
     print(f"\n  attack 5 ms vs 200 ms: {distance:.4f}")
     assert distance > 2 * SEED_FLOOR
+
+
+def _sweep(juno, name, reference, values, **fixed):
+    base = juno.render(dict(PATCH, **fixed, **{name: reference}), NOTE, SECONDS, gate=GATE)
+    losses = [
+        loss(base, juno.render(dict(PATCH, **fixed, **{name: v}), NOTE, SECONDS, gate=GATE), SR)
+        for v in values
+    ]
+    print(f"\n  {name} {values} vs {reference}: {np.round(losses, 4)}")
+    return losses
+
+
+def test_loss_rises_as_the_attack_moves_away(juno):
+    # Measured 2026-10-19: 1 ms 0.0004, 10 ms 0.0007, 20 ms 0.017, 40 ms 0.087, 80 ms 0.27.
+    losses = _sweep(juno, "attack", 0.005, [0.001, 0.01, 0.02, 0.04, 0.08])
+    assert losses[0] > 0.0 and 0.0 < losses[1] < losses[2] < losses[3] < losses[4]
+    assert losses[3] > 0.05 and losses[4] > SEED_FLOOR  # over the seed-to-seed floor
+
+
+def test_loss_rises_as_the_decay_moves_away(juno):
+    shorter = _sweep(juno, "decay", 0.2, [0.15, 0.1], sustain=0.3)
+    longer = _sweep(juno, "decay", 0.2, [0.25, 0.3, 0.4], sustain=0.3)
+    assert 0.0 < shorter[0] < shorter[1] and 0.0 < longer[0] < longer[1] < longer[2]
+
+
+def test_loss_rises_as_the_release_moves_away(juno):
+    shorter = _sweep(juno, "release", 0.2, [0.15, 0.1, 0.05])
+    longer = _sweep(juno, "release", 0.2, [0.25, 0.3])
+    assert 0.0 < shorter[0] < shorter[1] < shorter[2] and 0.0 < longer[0] < longer[1]
+    # Not oversensitive: a 25 % longer release is about as far as a 25 % longer decay
+    # (both 0.16-0.22 measured), not the 10x it was with tails followed to -80 dB.
+    assert shorter[0] < 0.4
+
+
+def test_loss_ignores_the_overall_gain(juno):
+    audio = juno.render(PATCH, NOTE, SECONDS, gate=GATE)
+    other = juno.render(PATCH, NOTE, SECONDS, gate=GATE, seed=1)
+    for db in (-6.0, -20.0):
+        gain = 10.0 ** (db / 20.0)
+        assert loss(audio, audio * gain, SR) < 1e-3
+        assert loss(audio, other * gain, SR) < SEED_FLOOR
+
+
+def test_features_and_distance_compose_to_the_loss(juno):
+    a = juno.render(PATCH, NOTE, SECONDS, gate=GATE)
+    b = juno.render(dict(PATCH, cutoff=1200.0), NOTE, SECONDS, gate=GATE)
+    target = features(a, SR)
+    assert distance(target, features(b, SR)) == loss(a, b, SR)
 
 
 # --- analyse: a first guess from one held note --------------------------------------------
