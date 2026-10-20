@@ -358,6 +358,13 @@ MOOG = {
     "keyboard": 2,
 }
 
+# The Juno-60's HPF positions, Hz (0: off): one CA3080-buffered pole against R66 470k
+# parallel R69 33k (Electric Druid, "Highpass filters in synths", Juno-60 section); the
+# corners are the SoundForce VCF/VCA 6's (a Juno-60 clone, from its manual), as the
+# capacitors are not published (kiln-juno-match juno-60-numbers.md section 3; E-series
+# 22, 15 and 6.8 nF would give 235, 344 and 760 Hz).
+JUNO_HPF = (("0", 0.0), ("1", 225.0), ("2", 339.0), ("3", 720.0))
+
 JUNO = {
     "columns": [("LFO & DCO", 340), ("HPF & VCF", 340), ("VCA, ENV & chorus", 330)],
     "sections": [
@@ -386,11 +393,7 @@ JUNO = {
             "folder": "HPF",
             "column": 1,
             "rows": [
-                [
-                    mapped(
-                        "highpass", "freq", (("0", 0.0), ("1", 110.0), ("2", 240.0), ("3", 720.0))
-                    )
-                ],
+                [mapped("highpass", "freq", JUNO_HPF)],
             ],
         },
         {

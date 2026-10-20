@@ -381,3 +381,26 @@ def test_juno_models_pin_the_juno_envelope():
     from kiln.gui import synth_layouts
 
     assert synth_layouts.JUNO["pins"]["env_model"] == "juno"
+
+
+# --- The HPF positions --------------------------------------------------------------------
+
+
+def test_juno_hpf_positions_are_the_juno_60s():
+    # juno-60-numbers.md section 3: off, then 225, 339 and 720 Hz, the same on the juno
+    # layout and the sfc60 faceplate; a one-pole high-pass at each, -3 dB at the corner.
+    from kiln.gui import faceplate_layouts, synth_layouts
+
+    hpf = tuple(hz for _label, hz in synth_layouts.JUNO_HPF)
+    assert hpf == (0.0, 225.0, 339.0, 720.0) == faceplate_layouts.HPF
+    sfc_hpf = next(c for c in faceplate_layouts.SFC60["controls"] if c["id"] == "highpass")
+    assert sfc_hpf["values"] == hpf
+    juno = next(c for c in synth_layouts.controls("juno") if c["name"] == "highpass")
+    assert juno["values"] == hpf and juno["options"] == ("0", "1", "2", "3")
+    for corner in hpf[1:]:
+        g = flt.prewarp(corner, FILTER_SR)
+        st = np.zeros(1)
+        n = FILTER_SR // 10
+        x = np.sin(2 * np.pi * corner * np.arange(n) / FILTER_SR)
+        y = np.array([flt.highpass(st, 0, v, g) for v in x])
+        assert 20 * np.log10(np.abs(y[n // 2 :]).max()) == pytest.approx(-3.01, abs=0.05)

@@ -69,7 +69,7 @@ TUNE_MARKS = ("-1", "0", "+1")
 # taper: juno-60-numbers.md section 4), so mid-travel is 55 ms of attack, 155 ms of D/R.
 ATTACK_S = (0.001, 3.0)
 DR_S = (0.002, 12.0)
-HPF = (0.0, 110.0, 240.0, 720.0)  # the Juno's four HPF positions, in Hz (synth_layouts.JUNO)
+HPF = (0.0, 225.0, 339.0, 720.0)  # the Juno-60's four HPF positions, Hz (synth_layouts.JUNO_HPF)
 
 SFC60 = {
     "title": "SoundForce SFC-60",
