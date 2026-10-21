@@ -198,6 +198,45 @@ with record(stereo=True):
     wait(0.5)
 ```
 
+### Closer to the circuits
+
+The settings above only imitate the Juno. Four more settings model its own parts, and
+the `"juno"` and `"sfc60"` panels already use all of them:
+
+- `filter_type="ir3109"` is the Juno's four-pole filter. Unlike `"lp24"`, the sound
+  keeps its level as resonance goes up, and from a resonance of about 0.89 it sings on its own.
+- `osc1_model="dco"` is its digital oscillator: a ramp, a pulse that opens from a square
+  to 0.95, and a sub-oscillator, with no drift at all.
+- `env_model="juno"` gives the envelopes the RC curves of its envelope chip, where the
+  attack aims a little past its peak.
+- `kiln.Chorus(mode="I")`, `"II"` or `"I+II"` are the Juno's three chorus settings. `"I+II"`,
+  both buttons together, is not a deeper chorus but a fast, shallow shimmer. The default, `"free"`, is the
+  plain chorus from before.
+
+The high-pass on those panels has four positions: off, 225, 339 and 720 Hz. Here they are
+together, with the high-pass at 225 Hz:
+
+```{python}
+import kiln
+
+with record(stereo=True):
+    pad = kiln.Synth(polyphony=6)
+    pad.osc1_model, pad.filter_type, pad.env_model = "dco", "ir3109", "juno"
+    pad.osc1_wave, pad.osc2_level = "saw+pulse", 0
+    pad.sub_level, pad.highpass, pad.cutoff = 0.45, 225, 1700
+    pad.attack, pad.release = 0.5, 1.6
+    pad.fx = [kiln.Chorus(mode="II")]
+    for freq in (220, 277, 330):
+        pad.note_on(freq)
+    wait(2.0)
+    pad.note_off()
+    wait(0.5)
+```
+
+Some of these numbers are estimates, such as the sub-oscillator's level and the chorus
+depth. They are meant to be checked by ear against Arturia's Jun-6 V, which has not
+been done yet, so treat the match as close, not exact.
+
 ## In the style of the Prophet-5
 
 The Prophet-5 has two oscillators and two ideas that make it sing: hard sync and
