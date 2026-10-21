@@ -227,11 +227,7 @@ _ESTIMATES = [
     ("release", _ratio("filter_release", 0.25), 8),
     ("sustain", lambda n, p, g: abs(g["filter_sustain"] - p["filter_sustain"]) < 0.1, 8),
     ("chorus", lambda n, p, g: g["chorus"] == p["chorus"], 8),
-    (
-        "wave",
-        lambda n, p, g: g["osc1_wave"] == p["osc1_wave"],
-        7,
-    ),  # patch 2 (a 2 kHz pulse) reads pulse+saw
+    ("wave", lambda n, p, g: g["osc1_wave"] == p["osc1_wave"], 8),
 ]
 
 

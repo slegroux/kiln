@@ -1028,11 +1028,25 @@ def _refine(
                     grid.append(np.clip([c, *x0[1:-1], w], box[:, 0], box[:, 1]))
             x0 = min(grid, key=score)
         x, fx, _ = cmaes(score, x0, 0.15, box, polish, log=[k[3] for k in keys])
-        results.append((fx, dict(start, **dict(zip(names, map(float, x), strict=True)))))
+        results.append((fx, dict(start, **dict(zip(names, map(float, x), strict=True))), score, x))
     # The decay against its segment again, from the polished point: the polish trades
     # decay against sustain and pulse width (patch 2, a 0.3 s decay at sustain 0.7, ended
     # at 0.76 s), and the segment's shape, scaled 1 at the peak to 0 at the plateau, does not.
-    best.update(min(results, key=lambda p: p[0])[1])
+    # Pulse+saw is a pulse with a saw added: it is kept over the plain pulse only when
+    # clearly nearer (by 20 %), not by the polish's scatter. Measured: patch 2 (a pulse)
+    # scored 0.528 as pulse+saw against 0.569 as pulse (ratio 0.93); patch 8 (a pulse+saw)
+    # 0.092 against 0.191 (0.48). The pulse then takes the pulse+saw's dials if they score
+    # lower as a pulse (patch 2: its own polish ended at 1425 Hz, the pulse+saw's at 1850).
+    fx, chosen, _, x = min(results, key=lambda p: p[0])
+    plain = [r for r in results if r[1]["osc1_wave"] == "pulse"]
+    if chosen["osc1_wave"] == "pulse+saw" and plain and fx > 0.8 * plain[0][0]:
+        p_fx, p_chosen, p_score, _ = plain[0]
+        names = [k for k in chosen if k in p_chosen and chosen[k] != p_chosen[k]]
+        moved = dict(p_chosen, **{k: chosen[k] for k in names if k != "osc1_wave"})
+        if p_score(x) < p_fx:
+            p_chosen = moved
+        chosen = p_chosen
+    best.update(chosen)
     decays.clear()
     search("filter_decay", lo, hi, True, 10, decay_cost)
     return best
