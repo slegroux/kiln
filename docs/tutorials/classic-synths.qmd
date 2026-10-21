@@ -204,13 +204,13 @@ The settings above only imitate the Juno. Four more settings model its own parts
 the `"juno"` and `"sfc60"` panels already use all of them:
 
 - `filter_type="ir3109"` is the Juno's four-pole filter. Unlike `"lp24"`, the sound
-  keeps its level as resonance goes up, and it sings on its own from about 0.89.
+  keeps its level as resonance goes up, and from a resonance of about 0.89 it sings on its own.
 - `osc1_model="dco"` is its digital oscillator: a ramp, a pulse that opens from a square
   to 0.95, and a sub-oscillator, with no drift at all.
-- `env_model="juno"` gives the envelopes its slower RC curves, where the attack aims a
-  little past its peak.
-- `kiln.Chorus(mode="I")`, `"II"` or `"I+II"` are the Juno's three chorus buttons. Both
-  together are not louder, but a fast, shallow shimmer. The default, `"free"`, is the
+- `env_model="juno"` gives the envelopes the RC curves of its envelope chip, where the
+  attack aims a little past its peak.
+- `kiln.Chorus(mode="I")`, `"II"` or `"I+II"` are the Juno's three chorus settings. `"I+II"`,
+  both buttons together, is not a deeper chorus but a fast, shallow shimmer. The default, `"free"`, is the
   plain chorus from before.
 
 The high-pass on those panels has four positions: off, 225, 339 and 720 Hz. Here they are
