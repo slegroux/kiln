@@ -1045,7 +1045,7 @@ class Synth(Instrument):
         Each key starts a note at its pitch (equal temperament, A4 = 440 Hz) and velocity
         (0 to 1), and its release ends that note. A pitch bend moves every note, held or
         released, by up to ``bend_range`` semitones, gliding over about 5 ms; all notes off
-        (controller 123) and all sound off (120) release every note.
+        (controller 123) and all sound off (120) release the notes held on their channel.
 
             keys = kiln.MidiInput("TINYKEY")
             synth = kiln.Synth(polyphony=6)
@@ -1105,8 +1105,8 @@ class Synth(Instrument):
                 last_bend[0] = self._bend = message.value
                 self._write_bend()
             elif kind == "control_change" and message.control in (120, 123):
-                held.clear()
-                self._note_off_at(0.0, None)
+                for key in [k for k in held if k[0] == message.channel]:
+                    self._note_off_at(0.0, _freq(key[1]), held.pop(key))
             elif kind == "control_change" and message.control == 121:  # reset controllers
                 last_bend[0] = self._bend = 0.0
                 self._write_bend()

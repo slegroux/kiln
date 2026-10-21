@@ -541,6 +541,32 @@ def test_play_channel_none_plays_every_channel_and_checks_arguments(fake):
             synth.play(keys, bend_range=49)
 
 
+def test_all_notes_off_releases_only_the_notes_of_its_channel(fake):
+    synth = _sine_synth()
+    with MidiInput("SFC-60") as keys:
+        synth.play(keys, channel=None)
+        offline._reset()
+        fake.inject([0x90, 69, 127])  # channel 1, 440 Hz
+        fake.inject([0x91, 60, 127])  # channel 2, 261.6 Hz
+        offline.render(0.1)
+        fake.inject([0xB0, 123, 0])  # all notes off, channel 1
+        offline.render(3.0)  # past the release
+        assert _frequency(offline.render(1.0), 1.0) == pytest.approx(261.6, abs=3.0)
+
+
+def test_all_notes_off_leaves_the_notes_the_sketch_started(fake):
+    synth = _sine_synth()
+    with MidiInput("SFC-60") as keys:
+        synth.play(keys, channel=None)
+        offline._reset()
+        synth.note_on(440.0, 1.0)  # not the input's
+        offline.render(0.1)
+        fake.inject([0xB0, 123, 0])
+        offline.render(3.0)
+        assert np.abs(offline.render(0.2)).max() > 0.01
+        synth.note_off(440.0)
+
+
 @pytest.mark.parametrize("bend_range", [2.0, 12.0])
 def test_pitch_bend_moves_the_pitch_by_the_range(fake, bend_range):
     synth = _sine_synth()

@@ -97,6 +97,7 @@ class MidiMessage:
 # the next status byte.
 SYSEX_MAX = 1 << 20
 sysex_dropped = 0
+_dropped_lock = threading.Lock()
 
 
 class _Parser:
@@ -116,6 +117,7 @@ class _Parser:
 
     def feed(self, data: "bytes | list[int]", when: float) -> list[MidiMessage]:
         """Returns the messages completed by ``data``, which arrived at ``when``."""
+        global sysex_dropped
         out: list[MidiMessage] = []
         for b in data:
             if b >= 0xF8:  # real-time: interleaves with anything, changes no state
@@ -141,8 +143,8 @@ class _Parser:
                     self._status = 0
             elif self._sysex is not None:
                 if len(self._sysex) >= SYSEX_MAX - 1:  # no room left for its 0xF7
-                    global sysex_dropped
-                    sysex_dropped += 1
+                    with _dropped_lock:
+                        sysex_dropped += 1
                     self._sysex = None  # the rest of its data is dropped up to the next status
                 else:
                     self._sysex.append(b)

@@ -56,12 +56,12 @@ def _state_path(port: str) -> Path:
     The digest keeps ports whose names slug alike ("A/B" and "A_B") apart.
     """
     name = re.sub(r"[^A-Za-z0-9._-]+", "_", port).strip("._") or "controller"
-    digest = hashlib.sha1(port.encode()).hexdigest()[:8]
+    digest = hashlib.sha1(port.encode(), usedforsecurity=False).hexdigest()[:8]
     return _controller_dir() / f"{name}-{digest}.json"
 
 
 def _old_state_path(port: str) -> Path:
-    """Where an earlier Kiln kept ``port``'s state, by slug alone (read once, never written)."""
+    """Where an earlier Kiln kept ``port``'s state, by slug alone (read if no new file exists)."""
     name = re.sub(r"[^A-Za-z0-9._-]+", "_", port).strip("._") or "controller"
     return _controller_dir() / f"{name}.json"
 
@@ -237,7 +237,7 @@ class SynthPanel:
         input, lets it go.
 
         With ``remember``, the last value each mapped controller sent is kept in a file
-        per input (``kiln/controllers/<input>.json`` in the user's config folder, written
+        per input (``kiln/controllers/<name>-<digest>.json`` in the user's config folder, written
         at most once a second and on ``remove`` or the input's close), and mapping that
         input again first sets the controls to it, so the screen and the Synth start
         where the hardware was (buttons that only act, such as preset < >, aren't kept).

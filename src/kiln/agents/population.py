@@ -222,6 +222,8 @@ class Population:
         """``value`` as an array of the field's dtype, cast within its kind of number."""
         value = np.asarray(value)
         dtype = self._dtypes[name]
+        # Only assignment through the Population is checked: in-place numpy assignment
+        # (``pop.x[:] = ...``) is numpy's own and is not.
         fits = np.can_cast(value.dtype, dtype, "same_kind") or (
             value.dtype.kind in "iu" and dtype.kind in "iu"  # pop.patch[...] = 9 into uint8
         )

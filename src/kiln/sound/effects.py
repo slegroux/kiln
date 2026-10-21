@@ -593,10 +593,10 @@ def _clear_chain(row: int) -> None:
     # fence, so the emptied counts cannot become visible after the version.
     try:
         from kiln.sound._atomics import publish
-    except ImportError:  # interpreter exit: no audio thread is reading any more
-        block[c] += 2.0
-    else:
+
         publish(block, c, block[c] + 2.0)
+    except Exception:  # interpreter exit (publish may be None): no audio thread is reading
+        block[c] += 2.0
     for effect in _rows.pop(row, []):
         effect._owner = None
         effect._fading_since = None

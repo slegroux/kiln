@@ -748,6 +748,11 @@ def test_release_while_a_read_is_blocked_does_not_reopen_until_it_lets_go(monkey
     with pytest.raises(RuntimeError, match="still held"):
         _ = camera.pixels
     assert cam.opens == 1  # no second capture of the same device
+    frame(1)
+    started = time.monotonic()
+    with pytest.raises(RuntimeError, match="still held"):
+        _ = camera.pixels
+    assert time.monotonic() - started < 0.04  # the wait was spent once, not on every read
     cam.unblock.set()
     wait_until(cam.closed.is_set)
     frame(2)

@@ -645,6 +645,19 @@ def test_clearing_a_chain_goes_through_the_fenced_publication(master, monkeypatc
     assert effect._owner is None and row not in effects._rows
 
 
+def test_clearing_a_chain_falls_back_when_publish_is_gone(master, monkeypatch):
+    from kiln.sound import _atomics, effects
+    from kiln.sound.effects import _write
+
+    row = _shared.MAX_INSTR - 2
+    _write(row, [kiln.Drive()])
+    c = _shared.chain(row)
+    version = float(_shared.block[c])
+    monkeypatch.setattr(_atomics, "publish", None)  # as at late interpreter finalization
+    effects._clear_chain(row)
+    assert _shared.block[c] == version + 2.0 and row not in effects._rows
+
+
 def test_fx_lists_swap_whole_and_check_their_effects(master):
     synth = kiln.Synth()
     a, b, c = kiln.Chorus(), kiln.Phaser(), kiln.Drive()

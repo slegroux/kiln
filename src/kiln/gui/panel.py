@@ -58,8 +58,15 @@ def _write_atomic(path: Path, text: str) -> None:
     """
     fd, temp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
     try:
+        try:
+            mode = path.stat().st_mode & 0o7777
+        except OSError:
+            umask = os.umask(0)
+            os.umask(umask)
+            mode = 0o666 & ~umask
         with os.fdopen(fd, "w") as f:
             f.write(text)
+        os.chmod(temp, mode)
         os.replace(temp, path)
     except BaseException:
         Path(temp).unlink(missing_ok=True)
@@ -534,8 +541,8 @@ class Gui:
         The Parameter's value is the chosen option itself, a str: compare it
         (``if shape == "dots":``) or set it (``shape.value = "rings"``) to
         another option. Setting anything that is not an option raises ValueError.
-        Parameters hash by identity, so to key a dict by the choice use ``.value``
-        (or ``str(p)``): ``PALETTES[palette.value]``.
+        A Parameter is not a str and hashes by its object, so to key a dict by the choice
+        use ``.value`` (or ``str(p)``): ``PALETTES[palette.value]``.
 
         Args:
             name: The name shown on the row.

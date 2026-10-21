@@ -1074,7 +1074,10 @@ class _Capture:
         self.slot = None
         interrupt = getattr(self._source, "interrupt", None)
         if interrupt is not None:
-            interrupt()
+            try:
+                interrupt()
+            except Exception:  # a camera that can't be interrupted just ends later
+                pass
         if wait:
             _join(self.thread)
 
@@ -1106,6 +1109,7 @@ class _Capture:
         except Exception as error:
             self.error = error
         finally:
+            self._source = None
             source.close()
 
 
@@ -1163,6 +1167,7 @@ class Webcam(_Frames):
         self._failed: BaseException | None = None
         self._capture: _Capture | None = None
         self._stuck: threading.Thread | None = None  # an ended worker that has not let go yet
+        self._stuck_until: float | None = None  # when reads stop waiting for it
         self._running()
 
     def __repr__(self) -> str:
@@ -1191,13 +1196,16 @@ class Webcam(_Frames):
             stuck = self._stuck
             if stuck is not None:  # never two owners of one camera
                 if stuck is not threading.current_thread():
-                    stuck.join(_REOPEN_WAIT)
+                    now = time.monotonic()
+                    if self._stuck_until is None:  # wait once; later reads only check
+                        self._stuck_until = now + _REOPEN_WAIT
+                    stuck.join(max(0.0, self._stuck_until - now))
                 if stuck.is_alive():
                     raise RuntimeError(
                         "Webcam: the camera is still held by the worker of the run that ended "
-                        "(blocked in a read); it can open again once that read returns"
+                        "(blocked opening or reading); it can open again once that returns"
                     )
-                self._stuck = None
+                self._stuck = self._stuck_until = None
             capture = _Capture(self._device, self._size, self._fps)
             self._capture = capture
             self._finalizer = weakref.finalize(self, capture.stop, False)
@@ -1262,7 +1270,7 @@ class Webcam(_Frames):
         capture, self._capture = self._capture, None
         if capture is not None:
             capture.stop(wait=False)
-            self._stuck = capture.thread
+            self._stuck, self._stuck_until = capture.thread, None
         raise error
 
     def _end_run(self, wait: bool = True) -> threading.Thread | None:
@@ -1273,13 +1281,15 @@ class Webcam(_Frames):
             return None
         capture.stop(wait)
         self._stuck = capture.thread if capture.thread.is_alive() else None
+        self._stuck_until = None
         return capture.thread
 
     def release(self) -> None:
         """Stops the worker thread, closes the camera and frees the texture.
 
         Draws of it made earlier in the frame are kept. Reading a frame afterwards opens
-        the camera again, also after an error.
+        the camera again, also after an error, unless the old worker is stuck opening or
+        reading and still holds the camera: the read then raises RuntimeError until it lets go.
         """
         self._end_run()
         self._failed = None
