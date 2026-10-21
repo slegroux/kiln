@@ -12,6 +12,15 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 
 ### Added
 
+- Juno-60 sound: four parts built from the Juno-60's circuits and published DSP papers, which
+  the `"juno"` and `"sfc60"` panels now use. `filter_type="ir3109"` is the IR3109 four-pole
+  filter with the BA662 resonance: the passband stays at unity as resonance rises, and it
+  self-oscillates from about 0.89. `osc1_model="dco"` is the Juno's DCO: a reset ramp, a
+  comparator pulse (width 0.5 to 0.95) and a flip-flop sub, with no drift. `env_model="juno"`
+  gives RC envelope segments, the attack aiming past its peak; on the SFC-60's faders attack
+  runs 1 ms to 3 s, decay and release 2 ms to 12 s. `kiln.Chorus(mode="I" | "II" | "I+II")`
+  is a bucket-brigade chorus between 5th-order filters near 6.5 and 8.8 kHz; the default,
+  `mode="free"`, is the old chorus. Every default keeps the old sound bit-identical.
 - SFC-60 faceplate: `kiln.SynthPanel(synth, model="sfc60", scale=...)` draws the SoundForce
   SFC-60 as its front plate, 53 faders, buttons and lamps, bound to a Juno-style `Synth`;
   `panel.faceplate` is the plate. `panel.map(kiln.MidiInput("SFC-60"))` uses its own CC map.
@@ -151,6 +160,11 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   again after faders moved while Kiln was closed.
 ### Changed
 
+- The juno layout's and the SFC-60's high-pass positions are off, 225, 339 and 720 Hz (they
+  were 0, 110, 240 and 720), so on those panels the `chorus_pad` preset's high-pass snaps to off
+  and `pwm_strings`' to 225 Hz. The juno layout's attack, decay and release knobs run 0 to 1
+  on the SFC-60's time curve. Binding a Chorus's `mode` to a parameter is refused with a
+  message.
 - numba is a core dependency, no longer only in the `sound` extra. It is imported at a
   class's first run: `import kiln` and `from kiln import agents` stay numba-free.
 
