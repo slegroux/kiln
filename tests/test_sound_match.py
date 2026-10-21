@@ -147,7 +147,7 @@ def test_features_and_distance_compose_to_the_loss(juno):
 
 # --- analyse: a first guess from one held note --------------------------------------------
 
-from kiln.sound.match import analyse  # noqa: E402
+from kiln.sound.match import analyse, analyse_many  # noqa: E402
 
 _BASE = {"amp_source": "filter", "volume": 0.5, "resonance": 0.0, "filter_env_amount": 0.0}
 # (note, settings): saw / pulse / mixes, sub on and off, cutoffs 300 Hz to 5 kHz, attacks
@@ -164,15 +164,37 @@ _PATCHES = [
 ]  # fmt: skip
 
 
-@pytest.fixture(scope="module")
-def guesses():
-    """``[(note, settings, analyse(render(settings)))]`` for the eight patches."""
+def _recordings(patches) -> list:
+    synth = Renderer("sfc60")
+    return [synth.render(dict(_BASE, **patch), note, 5.0, gate=3.5) for note, patch in patches]
+
+
+def _analysed(patches, polish: int) -> list:
+    """``[(note, settings, analyse(render(settings)))]`` for ``patches``, serially."""
     synth = Renderer("sfc60")
     out = []
-    for note, patch in _PATCHES:
-        audio = synth.render(dict(_BASE, **patch), note, 5.0, gate=3.5)
-        out.append((note, patch, analyse(audio, SR, renderer=synth)))
+    for (note, patch), audio in zip(patches, _recordings(patches), strict=True):
+        out.append((note, patch, analyse(audio, SR, renderer=synth, polish=polish)))
     return out
+
+
+@pytest.fixture(scope="module")
+def guesses():
+    """The eight patches, with the full polish (CMA-ES, 150 evaluations per family)."""
+    found = analyse_many(_recordings(_PATCHES), SR, workers=6, polish=150)
+    return [(note, patch, guess) for (note, patch), guess in zip(_PATCHES, found, strict=True)]
+
+
+@pytest.fixture(scope="module")
+def quick():
+    """Two patches (saw at C2, a chorus II pulse at C4) with a two-generation polish."""
+    return _analysed([_PATCHES[0], _PATCHES[2]], 24)
+
+
+def test_analyse_many_is_bit_identical_to_serial_analyse(quick):
+    patches = [_PATCHES[0], _PATCHES[2]]
+    pooled = analyse_many(_recordings(patches), SR, workers=2, polish=24)
+    assert pooled == [guess for _, _, guess in quick]
 
 
 def _passes(guesses, ok) -> int:
@@ -187,8 +209,8 @@ def _cents(note, patch, guess) -> float:
     return abs(1200.0 * np.log2(guess["f0"] / (440.0 * 2.0 ** ((note - 69) / 12.0))))
 
 
-def test_analyse_result_goes_straight_to_render(guesses, juno):
-    note, _, guess = guesses[1]
+def test_analyse_result_goes_straight_to_render(quick, juno):
+    note, _, guess = quick[1]
     assert {"osc1_wave", "cutoff", "filter_attack", "filter_sustain", "chorus"} <= guess.keys()
     audio = juno.render(guess, round(guess["note"]), 1.0, gate=0.6)
     assert np.abs(audio).max() > 1e-3
@@ -196,24 +218,64 @@ def test_analyse_result_goes_straight_to_render(guesses, juno):
 
 # Each target is the spec's (f0 5 cents, cutoff 20 %, A/D/R 25 %, sustain 0.1, chorus and
 # waveform family right) over 8 patches. Measured 2026-10-20 with refine (analysis by
-# synthesis); the count asserted is the measured one, the target is 8 for each.
-@pytest.mark.parametrize(
-    ("name", "ok", "measured"),
-    [
-        ("f0", lambda n, p, g: _cents(n, p, g) < 5.0, 8),
-        ("cutoff", _ratio("cutoff", 0.2), 8),
-        ("attack", _ratio("filter_attack", 0.25), 8),
-        ("decay", _ratio("filter_decay", 0.25), 6),  # misses: sustain 0.9 (0.40x), one at 0.73x
-        ("release", _ratio("filter_release", 0.25), 8),
-        ("sustain", lambda n, p, g: abs(g["filter_sustain"] - p["filter_sustain"]) < 0.1, 8),
-        ("chorus", lambda n, p, g: g["chorus"] == p["chorus"], 8),
-        ("wave", lambda n, p, g: g["osc1_wave"] == p["osc1_wave"], 7),  # 1 kHz pulse+saw: saw
-    ],
-)
-def test_analyse_estimates(guesses, name, ok, measured):
-    got = _passes(guesses, ok)
-    print(f"\n  {name}: {got} of {len(guesses)}")
-    assert got >= measured  # not yet 8 of 8 for every estimate: the report names what is left
+# synthesis) and the CMA-ES polish; the count asserted is the measured one, out of 8.
+_ESTIMATES = [
+    ("f0", lambda n, p, g: _cents(n, p, g) < 5.0, 8),
+    ("cutoff", _ratio("cutoff", 0.2), 8),
+    ("attack", _ratio("filter_attack", 0.25), 8),
+    ("decay", _ratio("filter_decay", 0.25), 8),
+    ("release", _ratio("filter_release", 0.25), 8),
+    ("sustain", lambda n, p, g: abs(g["filter_sustain"] - p["filter_sustain"]) < 0.1, 8),
+    ("chorus", lambda n, p, g: g["chorus"] == p["chorus"], 8),
+    (
+        "wave",
+        lambda n, p, g: g["osc1_wave"] == p["osc1_wave"],
+        7,
+    ),  # patch 2 (a 2 kHz pulse) reads pulse+saw
+]
+
+
+# The true and read value of each estimate, per patch, for the table.
+_SHOWN = {
+    "f0": lambda n, p, g: (440.0 * 2.0 ** ((n - 69) / 12.0), g["f0"]),
+    "cutoff": lambda n, p, g: (p["cutoff"], g["cutoff"]),
+    "attack": lambda n, p, g: (p["filter_attack"], g["filter_attack"]),
+    "decay": lambda n, p, g: (p["filter_decay"], g["filter_decay"]),
+    "release": lambda n, p, g: (p["filter_release"], g["filter_release"]),
+    "sustain": lambda n, p, g: (p["filter_sustain"], g["filter_sustain"]),
+    "chorus": lambda n, p, g: (p["chorus"], g["chorus"]),
+    "wave": lambda n, p, g: (p["osc1_wave"], g["osc1_wave"]),
+}
+
+
+def _cell(value) -> str:
+    return value if isinstance(value, str) else f"{value:.4g}"
+
+
+@pytest.mark.slow  # 8 analyses with the full polish (a pool of 6): past the fast-test budget
+@pytest.mark.timeout(900)
+def test_analyse_estimates(guesses):
+    """Every estimate's floor, asserted after the whole table (true/read, x a miss) prints."""
+    lines, short = [], []
+    for name, ok, measured in _ESTIMATES:
+        cells = []
+        for i, (note, patch, guess) in enumerate(guesses):
+            true, read = _SHOWN[name](note, patch, guess)
+            cells.append(
+                f"{i + 1}:{_cell(true)}/{_cell(read)}{'' if ok(note, patch, guess) else ' x'}"
+            )
+        got = _passes(guesses, ok)
+        lines.append(f"  {name} {got}/{len(guesses)} (floor {measured}): " + "  ".join(cells))
+        if got < measured:
+            short.append(f"{name} {got} < {measured}")
+    table = "\n".join(lines)
+    print("\n" + table)
+    assert not short, ", ".join(short) + "\n" + table
+
+
+@pytest.mark.parametrize(("name", "ok"), [e[:2] for e in _ESTIMATES])
+def test_analyse_estimates_smoke(quick, name, ok):
+    assert _passes(quick, ok) == len(quick)
 
 
 # --- cmaes: the joint search ---------------------------------------------------------------

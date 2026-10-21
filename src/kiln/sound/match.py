@@ -549,7 +549,11 @@ def _time_to(env: np.ndarray, start: int, level: float, below: bool) -> float:
 
 
 def analyse(
-    audio: np.ndarray, sr: int, refine: bool = True, renderer: Renderer | None = None
+    audio: np.ndarray,
+    sr: int,
+    refine: bool = True,
+    renderer: Renderer | None = None,
+    polish: int = 150,
 ) -> dict:
     """A first guess of the sfc60 settings from a recording of one held note.
 
@@ -576,7 +580,10 @@ def analyse(
     With ``refine``, analysis by synthesis then settles what the signal leaves ambiguous
     (``_refine``): candidates are rendered and the one nearest the recording by
     ``distance`` kept, for the octave and sub, the waveform family and the chorus, then
-    a short golden-section search of each of sustain, decay, attack and cutoff.
+    a short golden-section search of each of sustain, decay, attack and cutoff. Last, a
+    joint polish by ``cmaes`` of the cutoff, decay, sustain, pulse width and sub level for
+    the two nearest wave families (a pulse family started from the best of a pulse width
+    by cutoff grid), the nearer kept.
 
     Args:
         audio: One held note, ``(frames,)`` or ``(frames, 2)``.
@@ -584,6 +591,7 @@ def analyse(
         refine: Refine by rendering candidates; False is the signal estimate alone.
         renderer: The ``Renderer`` (sfc60) for the candidates; None builds one, which
             resets the offline engine (see ``Renderer``).
+        polish: The polish's evaluations (renders) per wave family; 0 skips it.
 
     Returns:
         ``{control: value}`` for ``match.render`` (the sfc60 controls and ``"chorus"``),
@@ -656,7 +664,56 @@ def analyse(
     gate = min(seconds, max(0.0, off_i * _ENV_HOP - 0.15 * release))
     hyps = [(base, False, _fit_waveform(amps, base, (False,)))]
     hyps.append((2.0 * base, True, _fit_waveform(amps, base, (True,))))
-    return _refine(settings, audio, sr, renderer, seconds, gate, hyps)
+    return _refine(settings, audio, sr, renderer, seconds, gate, hyps, peak_i * _ENV_HOP, polish)
+
+
+_WORKER_RENDERER: Renderer | None = None
+
+
+def _worker_init(sr: int) -> None:
+    """A pool worker's own sfc60 ``Renderer``: the offline engine is per process."""
+    global _WORKER_RENDERER
+    _WORKER_RENDERER = Renderer("sfc60", sr)
+
+
+def _worker_analyse(audio: np.ndarray, sr: int, kw: dict) -> dict:
+    return analyse(audio, sr, renderer=_WORKER_RENDERER, **kw)
+
+
+def analyse_many(recordings, sr: int, *, workers: int | None = None, **kw) -> list[dict]:
+    """``analyse`` of each recording, in a pool of processes; the same results, in order.
+
+    Each worker (a spawned process) builds its own ``Renderer`` once, so each result is
+    bit-identical to a serial ``analyse(audio, sr, renderer=..., **kw)``. The parent
+    renders one note first: that compiles (or loads) the numba kernel and writes its
+    cache before any worker starts, because ``_cache.clear_stale`` deletes cache files
+    with no lock, and workers racing on a cold cache would delete each other's.
+
+    Args:
+        recordings: Held notes, each as ``analyse`` takes it.
+        sr: Sample rate, Hz.
+        workers: Processes; None is one per recording, at most the CPU count.
+        **kw: ``analyse``'s other arguments (``refine``, ``polish``), not ``renderer``.
+    """
+    import multiprocessing
+    import os
+    from concurrent.futures import ProcessPoolExecutor
+
+    recordings = list(recordings)
+    if not recordings:
+        return []
+    if workers is None:
+        workers = min(len(recordings), os.cpu_count() or 1)
+    Renderer("sfc60", sr).render({}, 60, 0.05, gate=0.02)  # warm the kernel's cache
+    with ProcessPoolExecutor(
+        max_workers=max(1, min(workers, len(recordings))),
+        mp_context=multiprocessing.get_context("spawn"),
+        initializer=_worker_init,
+        initargs=(sr,),
+    ) as pool:
+        return list(
+            pool.map(_worker_analyse, recordings, [sr] * len(recordings), [kw] * len(recordings))
+        )
 
 
 def _golden(f, lo: float, hi: float, n: int) -> float:
@@ -783,6 +840,8 @@ def _refine(
     seconds: float,
     gate: float,
     hyps: list,
+    peak_t: float,
+    polish: int,
 ) -> dict:
     """``analyse``'s analysis by synthesis: ``guess`` with its ambiguous calls settled by
     rendering candidates and keeping the nearest to ``audio`` by ``distance``.
@@ -792,20 +851,28 @@ def _refine(
     the lower reading included), the waveform family, the chorus mode; then sustain,
     decay, attack and cutoff each by ``_golden`` (their logs, but sustain's).
     """
-    target = features(audio, sr)
     best = dict(guess)
     cache: dict = {}
+    targets: dict = {}
 
-    def cost(settings: dict) -> float:
-        key = tuple(sorted((k, str(v)) for k, v in settings.items()))
+    def cost(settings: dict, dur: float = seconds) -> float:
+        """``distance`` over the first ``dur`` s: each stage renders only what it needs."""
+        dur = min(seconds, round(dur, 2))
+        key = (dur, tuple(sorted((k, str(v)) for k, v in settings.items())))
         if key not in cache:
-            note = round(settings["note"])
-            x = renderer.render(settings, note, seconds, gate=gate)
-            cache[key] = distance(target, features(x, sr))
+            if dur not in targets:
+                targets[dur] = features(audio[: int(dur * sr)], sr)
+            x = renderer.render(settings, round(settings["note"]), dur, gate=min(gate, dur))
+            cache[key] = distance(targets[dur], features(x, sr))
         return cache[key]
 
-    def pick(candidates: list[dict]) -> None:
-        best.update(min(candidates, key=lambda c: cost(dict(best, **c))))
+    # The attack's peak (a chorus's swing can put the loudest point later), then enough
+    # of the sustain for the spectrum.
+    peak_t = min(peak_t, 1.5 * guess["filter_attack"] + 0.02)
+    short = peak_t + 1.0
+
+    def pick(candidates: list[dict], dur: float = short) -> None:
+        best.update(min(candidates, key=lambda c: cost(dict(best, **c), dur)))
 
     def pitch(f0: float) -> dict:
         return {"f0": f0, "note": 69.0 + 12.0 * np.log2(f0 / 440.0)}
@@ -816,10 +883,10 @@ def _refine(
         for level in levels:
             candidates.append(dict(pitch(f0), sub_level=level, cutoff=fit["cutoff"]))
     pick(candidates)
-    pick([{"chorus": mode} for mode in ("off", "I", "II", "I+II")])
+    pick([{"chorus": mode} for mode in ("off", "I", "II", "I+II")], 2.5)
 
-    def search(key: str, lo: float, hi: float, log: bool, n: int = 8, f=None) -> None:
-        f = f or (lambda v: cost(dict(best, **{key: v})))
+    def search(key: str, lo: float, hi: float, log: bool, n: int = 8, f=None, dur=short) -> None:
+        f = f or (lambda v: cost(dict(best, **{key: v}), dur))
         here = best[key]
         if log:
             v = float(np.exp(_golden(lambda u: f(float(np.exp(u))), np.log(lo), np.log(hi), n)))
@@ -828,25 +895,28 @@ def _refine(
         if f(v) < f(here):
             best[key] = v
 
-    c = best["cutoff"]
-    search("cutoff", max(30.0, c / 3.0), min(20000.0, c * 3.0), True)
     fit = min(hyps, key=lambda h: abs(h[0] - best["f0"]))[2]
     width = fit["width"] if fit["pulse"] > 0.0 else 0.5
     waves = [{"osc1_wave": "saw", "pulse_width": 0.5}]
     for w in sorted({0.5, width}):
         waves += [{"osc1_wave": "pulse", "pulse_width": w}]
         waves += [{"osc1_wave": "pulse+saw", "pulse_width": w}]
-    # A brighter wave under a lower cutoff can sound alike: each family at three cutoffs.
+    # A brighter wave under a lower cutoff can sound alike: the family and the cutoff
+    # together, a golden search of the cutoff for each family.
     c = best["cutoff"]
-    pick([dict(w, cutoff=c * k) for w in waves for k in (0.5, 1.0, 2.0)])
-    search("cutoff", c / 1.5, c * 1.5, True, 7)
-    s = best["filter_sustain"]
-    search("filter_sustain", max(0.0, s - 0.25), min(1.0, s + 0.25), False)
-    d = best["filter_decay"]
-    if best["filter_sustain"] > 0.8:  # a small step: the signal's decay is a poor guess
-        search("filter_decay", 0.01, 2.0, True, 10)
-    else:
-        search("filter_decay", d / 4.0, d * 4.0, True)
+    pairs = []
+    for w in waves:
+        trial = dict(best, **w)
+
+        def f(v: float, trial=trial) -> float:
+            return cost(dict(trial, cutoff=v), short)
+
+        lo, hi = max(30.0, c / 3.0), min(20000.0, c * 3.0)
+        v = float(np.exp(_golden(lambda u, f=f: f(float(np.exp(u))), np.log(lo), np.log(hi), 7)))
+        pairs.append((f(v), dict(w, cutoff=v)))
+    # The two nearest pairs again over the whole sound: the short span can confuse them.
+    pairs.sort(key=lambda p: p[0])
+    best.update(min((p[1] for p in pairs[:2]), key=lambda w: cost(dict(best, **w))))
 
     # The attack against the onset alone: the whole-sound distance barely sees a few ms.
     period = max(1, int(sr / best["f0"]))
@@ -868,8 +938,101 @@ def _refine(
 
     a = best["filter_attack"]
     search("filter_attack", 0.0005, a * 2.0, True, 10, attack_cost)
-    c = best["cutoff"]
-    search("cutoff", c / 1.3, c * 1.3, True, 6)
+
     s = best["filter_sustain"]
-    search("filter_sustain", max(0.0, s - 0.1), min(1.0, s + 0.1), False, 6)
+    d = best["filter_decay"]
+
+    # The decay against the decay segment alone (peak to plateau), its shape scaled to
+    # 1 at the peak and 0 at the plateau: a 10 % drop is as plain as a 70 % one.
+    lo, hi = (0.02, 1.2) if best["filter_sustain"] > 0.8 else (d / 4.0, d * 4.0)
+    end = min(gate, peak_t + 1.2 * hi + 0.1)
+    window = max(0.004, 2.0 / best["f0"])
+
+    def shape(x: np.ndarray) -> np.ndarray:
+        _, lch, rch = _mono(x[: int(end * sr)])
+        env = _rms_envelope(lch, rch, sr, window)
+        e = env[top:]
+        tail = float(np.mean(e[-max(1, len(e) // 10) :]))
+        return (e - tail) / max(float(e[0]) - tail, 1e-12)
+
+    _, left, right = _mono(audio[: int(end * sr)])
+    rise = _rms_envelope(left, right, sr, window)
+    top = int(np.argmax(rise[: int((1.5 * best["filter_attack"] + 0.02) / _ENV_HOP) + 1]))
+    goal = shape(audio)
+    decays: dict = {}
+
+    def decay_cost(v: float) -> float:
+        if v not in decays:
+            settings = dict(best, filter_decay=v)
+            x = renderer.render(settings, round(settings["note"]), end, gate=end)
+            e = shape(x)
+            n = min(len(e), len(goal))
+            decays[v] = float(np.mean(np.abs(e[:n] - goal[:n])))
+        return decays[v]
+
+    search("filter_decay", lo, hi, True, 10, decay_cost)
+    plateau = min(gate, peak_t + 1.2 * best["filter_decay"] + 0.5)
+    search("filter_sustain", max(0.0, s - 0.25), min(1.0, s + 0.25), False, dur=plateau)
+    s = best["filter_sustain"]
+    search("filter_sustain", max(0.0, s - 0.1), min(1.0, s + 0.1), False, 6, dur=plateau)
+    if polish <= 0:
+        return best
+
+    # The joint polish: CMA-ES over the continuous dials from the refined guess, for the
+    # two nearest wave families, scored by one render of the gate and the release (not
+    # the whole recording): its distance, plus the onset and decay-segment costs drawn
+    # from the same render's prefix (renders are deterministic).
+    dur = min(seconds, gate + 1.5 * best["filter_release"] + 0.05)
+    whole = features(audio[: int(dur * sr)], sr)
+    # The attack and release stay as refined: with them among the dials the polish
+    # traded a 2 ms attack for 6 ms (3.2x) and a 0.2 s release for 0.15 s (patch 4).
+    dials = [
+        ("cutoff", best["cutoff"] / 2.0, best["cutoff"] * 2.0, True),
+        ("filter_decay", lo, hi, True),
+        ("filter_sustain", 0.0, 1.0, False),
+    ]
+    if best["sub_level"] > 0.0:
+        dials.append(("sub_level", 0.05, 1.0, False))
+    families = []
+    for _, w in pairs:
+        if w["osc1_wave"] not in {fam["osc1_wave"] for fam in families}:
+            families.append(w)
+    results = []
+    for fam in families[:2]:
+        start = dict(best, **fam)
+        keys = dials + ([("pulse_width", 0.5, 0.95, False)] if fam["osc1_wave"] != "saw" else [])
+        names = [k[0] for k in keys]
+        box = np.array([[k[1], k[2]] for k in keys])
+        start["cutoff"] = float(np.clip(start["cutoff"], box[0, 0], box[0, 1]))
+        x0 = np.clip([start[k] for k in names], box[:, 0], box[:, 1])
+
+        def score(x: np.ndarray, start=start, names=names) -> float:
+            settings = dict(start, **dict(zip(names, map(float, x), strict=True)))
+            y = renderer.render(settings, round(settings["note"]), dur, gate=gate)
+            e = shape(y)
+            n = min(len(e), len(goal))
+            return (
+                distance(whole, features(y, sr))
+                + float(np.mean(np.abs(onset(y) - head)))
+                + float(np.mean(np.abs(e[:n] - goal[:n])))
+            )
+
+        if "pulse_width" in names:
+            # The pulse width trades against the cutoff, and from the refine's width the
+            # search stays in the wrong basin (patch 8: from 0.95 it ended at 0.95 and
+            # 770 Hz, scoring 0.159, against 0.085 at the true 0.6 and 1 kHz): start from
+            # the best of a grid over the two.
+            grid = []
+            for c in x0[0] * np.array([0.8, 1.15, 1.6]):
+                for w in (0.5, 0.6, 0.7, 0.8, 0.95):
+                    grid.append(np.clip([c, *x0[1:-1], w], box[:, 0], box[:, 1]))
+            x0 = min(grid, key=score)
+        x, fx, _ = cmaes(score, x0, 0.15, box, polish, log=[k[3] for k in keys])
+        results.append((fx, dict(start, **dict(zip(names, map(float, x), strict=True)))))
+    # The decay against its segment again, from the polished point: the polish trades
+    # decay against sustain and pulse width (patch 2, a 0.3 s decay at sustain 0.7, ended
+    # at 0.76 s), and the segment's shape, scaled 1 at the peak to 0 at the plateau, does not.
+    best.update(min(results, key=lambda p: p[0])[1])
+    decays.clear()
+    search("filter_decay", lo, hi, True, 10, decay_cost)
     return best
