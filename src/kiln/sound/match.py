@@ -556,6 +556,8 @@ def analyse(
     refine: bool = True,
     renderer: Renderer | None = None,
     polish: int = 150,
+    *,
+    note: float | None = None,
 ) -> dict:
     """A first guess of the sfc60 settings from a recording of one held note.
 
@@ -567,7 +569,9 @@ def analyse(
       the time to halfway to the sustain level, release the time to fall to 1 % after the
       gate-off, each scaled by the sfc60 envelope's measured constants.
     - **Pitch**: YIN (cumulative-mean-normalised difference) on the sustained part, then
-      refined from the harmonics' peaks; ``note`` is the nearest MIDI note.
+      refined from the harmonics' peaks; ``note`` is the nearest MIDI note. A given
+      ``note`` replaces this: its pitch is taken as is, so there is no octave to settle,
+      and only whether a sub sounds under it is decided.
     - **Waveform, sub, cutoff**: the sustained part's harmonic amplitudes are fitted by
       ``filter x (saw, pulse of width d, sub)`` on a grid over the cutoff and d, with
       non-negative heights. The saw/pulse share gives ``osc1_wave``; ``pulse_width`` is
@@ -590,6 +594,8 @@ def analyse(
         renderer: The ``Renderer`` (sfc60) for the candidates; None builds one, which
             resets the offline engine (see ``Renderer``).
         polish: The polish's evaluations (renders) per wave family; 0 skips it.
+        note: The note played (MIDI), when known (a calibration, a labelled sample):
+            its pitch is used for f0 and the octave is not searched; None detects it.
 
     Returns:
         ``{control: value}`` for ``match.render`` (the sfc60 controls and ``"chorus"``),
@@ -627,12 +633,23 @@ def analyse(
             a = start + int(np.argmax(energy[need:] - energy[:-need]))
             b = a + need
             seg = mono[a:b]
-    base = _period(seg, sr)
-    count = int(min(40, 0.45 * sr / base))
-    amps, base = _harmonics(seg, sr, base, count)
-    fit = _fit_waveform(amps, base)
-    f0 = base * (2.0 if fit["sub_octave"] else 1.0)
-    note = 69.0 + 12.0 * np.log2(f0 / 440.0)
+    if note is None:
+        base = _period(seg, sr)
+        count = int(min(40, 0.45 * sr / base))
+        amps, base = _harmonics(seg, sr, base, count)
+        fit = _fit_waveform(amps, base)
+        f0 = base * (2.0 if fit["sub_octave"] else 1.0)
+        # The two octave readings: the lowest partial the note, or a sub under it.
+        hyps = [(base, False, _fit_waveform(amps, base, (False,)))]
+        hyps.append((2.0 * base, True, _fit_waveform(amps, base, (True,))))
+    else:
+        # The pitch is known: one reading, with and without a sub (its partials at f0 / 2).
+        f0 = 440.0 * 2.0 ** ((note - 69.0) / 12.0)
+        top, _ = _harmonics(seg, sr, f0, int(min(40, 0.45 * sr / f0)))
+        low, _ = _harmonics(seg, sr, f0 / 2.0, int(min(40, 0.45 * sr / (f0 / 2.0))))
+        hyps = [(f0, False, _fit_waveform(top, f0, (False,)))]
+        hyps.append((f0, True, _fit_waveform(low, f0 / 2.0, (True,))))
+        fit = min((h[2] for h in hyps), key=lambda f: f["error"])
 
     # Envelope times, from a finer envelope (one period of the pitch).
     fine = _rms_envelope(left, right, sr, max(0.004, 2.0 / f0))
@@ -660,7 +677,7 @@ def analyse(
         "filter_release": release,
         "noise_level": 0.0,
         "chorus": _chorus_mode(left[a:b], right[a:b], sr) if b - a > sr // 2 else "off",
-        "note": note,
+        "note": 69.0 + 12.0 * np.log2(f0 / 440.0) if note is None else float(note),
         "f0": f0,
     }
     if not refine:
@@ -672,8 +689,6 @@ def analyse(
     # Not before the peak: a note let go in its attack peaks at the gate-off (a long
     # release misread on a near-percussive note put it at 0, before the peak).
     gate = min(seconds, max(peak_i * _ENV_HOP, off_i * _ENV_HOP - 0.15 * release))
-    hyps = [(base, False, _fit_waveform(amps, base, (False,)))]
-    hyps.append((2.0 * base, True, _fit_waveform(amps, base, (True,))))
     return _refine(settings, audio, sr, renderer, seconds, gate, hyps, peak_i * _ENV_HOP, polish)
 
 
@@ -701,6 +716,7 @@ def analyse_many(
     *,
     workers: int | None = None,
     return_exceptions: bool = False,
+    notes=None,
     **kw,
 ) -> list:
     """``analyse`` of each recording, in a pool of processes; the same results, in order.
@@ -718,6 +734,8 @@ def analyse_many(
         return_exceptions: False raises the first recording's exception that ``analyse``
             raises; True puts each exception in that recording's place in the list (so
             one bad recording does not lose the others' results).
+        notes: Each recording's ``note`` for ``analyse`` (MIDI, or None to detect it),
+            in order; None detects every one.
         **kw: ``analyse``'s other arguments (``refine``, ``polish``), not ``renderer``.
     """
     import multiprocessing
@@ -727,6 +745,8 @@ def analyse_many(
     recordings = list(recordings)
     if not recordings:
         return []
+    if notes is not None and len(notes) != len(recordings):
+        raise ValueError("notes needs one entry per recording")
     if workers is None:
         workers = min(len(recordings), os.cpu_count() or 1)
     Renderer("sfc60", sr).render({}, 60, 0.05, gate=0.02)  # warm the kernel's cache
@@ -741,7 +761,7 @@ def analyse_many(
                 _worker_analyse,
                 recordings,
                 [sr] * len(recordings),
-                [kw] * len(recordings),
+                [kw] * len(recordings) if notes is None else [dict(kw, note=n) for n in notes],
                 [return_exceptions] * len(recordings),
             )
         )
@@ -877,7 +897,8 @@ def _refine(
     """``analyse``'s analysis by synthesis: ``guess`` with its ambiguous calls settled by
     rendering candidates and keeping the nearest to ``audio`` by ``distance``.
 
-    ``hyps`` are ``(f0, sub below, waveform fit)`` for each octave reading of the pitch.
+    ``hyps`` are ``(f0, sub below, waveform fit)`` for each octave reading of the pitch
+    (with a given note, the one pitch with and without a sub).
     The stages, in turn (each scored by ``distance`` over a span unless noted):
 
     1. The pitch and sub: each reading, the sub at a few levels (a sub under the lower
@@ -939,7 +960,8 @@ def _refine(
         if f(v) < f(here):
             best[key] = v
 
-    fit = min(hyps, key=lambda h: abs(h[0] - best["f0"]))[2]
+    # The reading picked (by its pitch; with a given note, both share it, by its cutoff).
+    fit = min(hyps, key=lambda h: (abs(h[0] - best["f0"]), abs(h[2]["cutoff"] - best["cutoff"])))[2]
     width = fit["width"] if fit["pulse"] > 0.0 else 0.5
     waves = [{"osc1_wave": "saw", "pulse_width": 0.5}]
     for w in sorted({0.5, width}):
