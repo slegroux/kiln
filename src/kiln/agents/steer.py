@@ -52,7 +52,7 @@ def _column(value: ArrayLike) -> np.ndarray:
 
 def _speed(max_speed: ArrayLike) -> np.ndarray:
     speed = np.asarray(max_speed, np.float64)
-    if (speed < 0).any():
+    if not (speed >= 0).all():  # also rejects NaN
         raise ValueError(f"max_speed must be 0 or more, got {max_speed!r}")
     return speed
 
@@ -83,7 +83,7 @@ def seek(pop: Population, target: ArrayLike, max_speed: ArrayLike) -> np.ndarray
     Args:
         pop: The population.
         target: One point for all agents, shape (dim,), or one per agent, (n, dim).
-        max_speed: The desired speed, world units per second: one, or (n,).
+        max_speed: The desired speed, world units per second: one, or (n,); 0 or more, never NaN.
 
     Returns:
         (n, dim) forces in world units per second squared.

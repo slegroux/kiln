@@ -33,6 +33,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import ArrayLike
 
+from kiln.agents._range import refuse_out_of_range
 from kiln.agents.population import Population
 from kiln.agents.senses import neighbour_pairs
 
@@ -247,6 +248,7 @@ class Messages:
         )
         if not fits:
             raise ValueError(f"payload {name!r} holds {dtype} values and cannot hold {array.dtype}")
+        refuse_out_of_range(f"payload {name!r}", array, dtype)
         if array.ndim == 0:
             return np.full(k, array, dtype)
         if array.shape != (k,):

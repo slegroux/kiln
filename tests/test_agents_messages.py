@@ -463,3 +463,13 @@ def test_an_app_gets_the_same_inboxes_at_30_and_144_fps():
         runs[fps] = app.seen
     common = min(len(runs[30]), len(runs[144]))
     assert common >= 55 and runs[30][:common] == runs[144][:common]
+
+
+def test_send_refuses_an_integer_out_of_range():
+    pop, msgs = make(payload={"n": np.uint8, "m": np.int8})
+    for n, m in ((300, 0), (-1, 0), ([3, 256, 0, 0, 0, 0], 0), (0, [127, 128, 0, 0, 0, 0])):
+        with pytest.raises(
+            ValueError, match=r"payload '[nm]'.*(uint8.*0 to 255|int8.*-128 to 127)"
+        ):
+            msgs.send(np.ones(6, bool), "call", radius=5.0, n=n, m=m)
+    msgs.send(np.ones(6, bool), "call", radius=5.0, n=255, m=[127, -128, 0, 0, 0, 0])  # in range
