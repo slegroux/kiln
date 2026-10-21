@@ -374,21 +374,54 @@ def _table(guesses, floors: dict) -> tuple[str, list]:
     return "\n".join(lines), short
 
 
+# The seed of the floor's render of the true settings: neither the targets' nor the
+# candidates' (0), so its phases and noise differ from both.
+FLOOR_SEED = 11
+
+
+def _sound(patches, guesses) -> str:
+    """How near each fit sounds: ``fit`` the loss from the target to a render of the
+    guess (seed 0), ``floor`` the loss to a render of the true settings at
+    ``FLOOR_SEED``, the best any fit can do given the phases and noise. The line gives
+    ``fit/floor`` per patch (inf for one that raised), the median and the share of
+    patches within 1.5x and 2x the floor."""
+    synth = Renderer("sfc60")
+    cells, ratios = [], []
+    for (note, patch, *rest), target, (_, _, guess) in zip(
+        patches, _recordings(patches), guesses, strict=True
+    ):
+        gate = rest[0] if rest else 3.5
+        seconds = gate + 2.5 if rest else 5.0
+        true = synth.render(dict(_BASE, **patch), note, seconds, gate=gate, seed=FLOOR_SEED)
+        floor = loss(target, true, SR)
+        if isinstance(guess, Exception):
+            fit = float("inf")
+        else:
+            x = synth.render(dict(_BASE, **guess), round(guess["note"]), seconds, gate=gate)
+            fit = loss(target, x, SR)
+        ratios.append(fit / floor)
+        cells.append(f"{len(cells) + 1}:{fit:.3g}/{floor:.3g}={ratios[-1]:.2f}")
+    r = np.array(ratios)
+    return (
+        f"  sound fit/floor median {np.median(r):.2f}, within 1.5x {int(np.sum(r <= 1.5))}/"
+        f"{len(r)}, within 2x {int(np.sum(r <= 2.0))}/{len(r)}: " + "  ".join(cells)
+    )
+
+
 @pytest.mark.slow  # 30 analyses with the full polish (a pool of 10): past the fast budget
 @pytest.mark.timeout(1200)
 def test_analyse_estimates(guesses):
     """Every estimate's floor on the fixed patches, asserted after the whole table prints."""
     table, short = _table(guesses, {name: measured for name, _, measured in _ESTIMATES})
-    print("\n" + table)
+    print("\n" + table + "\n" + _sound(_PATCHES, guesses))
     assert not short, ", ".join(short) + "\n" + table
 
 
 # The dev set's floors: the counts out of 20 measured 2026-10-20 (targets at seed 7).
-# Patches 13 and 15 (sustain 0.02, decay 0.1 to 0.16 s) raise IndexError in analyse and
-# count as misses on every estimate.
+# None raise since the empty-decay fix; patches 13 and 15 (sustain 0.02) used to.
 _DEV_FLOORS = {
-    "f0": 12, "cutoff": 13, "attack": 10, "decay": 12, "release": 15, "sustain": 15,
-    "chorus": 16, "wave": 10, "resonance": 14, "env": 14, "noise": 10,
+    "f0": 12, "cutoff": 14, "attack": 11, "decay": 12, "release": 15, "sustain": 16,
+    "chorus": 16, "wave": 10, "resonance": 15, "env": 14, "noise": 11,
 }  # fmt: skip
 
 
@@ -398,7 +431,7 @@ def test_analyse_estimates_dev_set(pooled):
     """The 20 random dev patches (generator seed 1001): each rate with its 95 % interval,
     and the measured floors. Tuning may look at these; never at the held-out set."""
     table, short = _table(pooled[len(_PATCHES) :], _DEV_FLOORS)
-    print("\n" + table)
+    print("\n" + table + "\n" + _sound(_DEV, pooled[len(_PATCHES) :]))
     assert not short, ", ".join(short) + "\n" + table
 
 
@@ -466,3 +499,15 @@ def test_cmaes_is_deterministic_for_a_seed_and_stays_in_bounds():
     lo, hi = np.array([0.2, 0.1]), np.array([1.0, 1.0])
     assert all(((v >= lo) & (v <= hi)).all() for v in seen)
     assert np.allclose(first[0], lo, atol=0.01)  # the optimum on the corner, 120 evaluations
+
+
+def test_analyse_a_near_percussive_patch(juno):
+    """Dev patch 13 (sustain 0.02, decay 0.16 s, release 0.9 s): the release read long
+    put the gate-off before the peak (at 0) and left the decay segment empty, and
+    analyse raised IndexError. It now returns settings that render."""
+    note, patch, _ = _DEV[12]
+    assert patch["filter_sustain"] < 0.05 and patch["filter_decay"] < 0.2
+    guess = analyse(_recordings([_DEV[12]])[0], SR, renderer=juno, polish=0)
+    assert all(np.isfinite(v) for v in guess.values() if isinstance(v, float))
+    x = juno.render(guess, round(guess["note"]), 1.0, gate=0.5)
+    assert np.abs(x).max() > 1e-3

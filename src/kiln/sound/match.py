@@ -367,6 +367,8 @@ def _rms_envelope(left: np.ndarray, right: np.ndarray, sr: int, window: float) -
     hop = max(1, int(_ENV_HOP * sr))
     power = 0.5 * (left**2 + right**2)
     blocks = power[: len(power) // hop * hop].reshape(-1, hop).mean(axis=1)
+    if len(blocks) == 0:  # shorter than one step: no envelope
+        return blocks
     span = max(1, int(round(window / _ENV_HOP)))
     csum = np.concatenate([[0.0], np.cumsum(blocks)])
     padded = np.concatenate([csum, np.full(span, csum[-1])])
@@ -667,7 +669,9 @@ def analyse(
         renderer = Renderer("sfc60", sr)
     seconds = len(mono) / sr
     # The gate-off: the level halves 0.15 T into an exponential release reaching 1 % at T.
-    gate = min(seconds, max(0.0, off_i * _ENV_HOP - 0.15 * release))
+    # Not before the peak: a note let go in its attack peaks at the gate-off (a long
+    # release misread on a near-percussive note put it at 0, before the peak).
+    gate = min(seconds, max(peak_i * _ENV_HOP, off_i * _ENV_HOP - 0.15 * release))
     hyps = [(base, False, _fit_waveform(amps, base, (False,)))]
     hyps.append((2.0 * base, True, _fit_waveform(amps, base, (True,))))
     return _refine(settings, audio, sr, renderer, seconds, gate, hyps, peak_i * _ENV_HOP, polish)
@@ -991,7 +995,14 @@ def _refine(
     # The target's peak (its envelope frame), where every shape starts.
     _, left, right = _mono(audio[: int(end * sr)])
     rise = _rms_envelope(left, right, sr, window)
-    top = int(np.argmax(rise[: int((1.5 * best["filter_attack"] + 0.02) / _ENV_HOP) + 1]))
+    # A gate-off read at the peak (a near-percussive note) leaves no decay segment: the
+    # decay then stays as read, and its shape scores nothing.
+    decaying = len(rise) > 0
+    top = (
+        int(np.argmax(rise[: int((1.5 * best["filter_attack"] + 0.02) / _ENV_HOP) + 1]))
+        if decaying
+        else 0
+    )
 
     def shape(x: np.ndarray) -> np.ndarray:
         _, lch, rch = _mono(x[: int(end * sr)])
@@ -1000,7 +1011,7 @@ def _refine(
         tail = float(np.mean(e[-max(1, len(e) // 10) :]))
         return (e - tail) / max(float(e[0]) - tail, 1e-12)
 
-    goal = shape(audio)
+    goal = shape(audio) if decaying else np.zeros(0)
     decays: dict = {}
 
     def decay_cost(v: float) -> float:
@@ -1012,7 +1023,8 @@ def _refine(
             decays[v] = float(np.mean(np.abs(e[:n] - goal[:n])))
         return decays[v]
 
-    search("filter_decay", lo, hi, True, 10, decay_cost)
+    if decaying:
+        search("filter_decay", lo, hi, True, 10, decay_cost)
     plateau = min(gate, peak_t + 1.2 * best["filter_decay"] + 0.5)
     search("filter_sustain", max(0.0, s - 0.25), min(1.0, s + 0.25), False, dur=plateau)
     s = best["filter_sustain"]
@@ -1057,7 +1069,7 @@ def _refine(
             return (
                 distance(whole, features(y, sr))
                 + float(np.mean(np.abs(o[:m] - head[:m])))
-                + float(np.mean(np.abs(e[:n] - goal[:n])))
+                + (float(np.mean(np.abs(e[:n] - goal[:n]))) if decaying else 0.0)
             )
 
         if "pulse_width" in names:
@@ -1091,7 +1103,8 @@ def _refine(
         chosen = p_chosen
     best.update(chosen)
     decays.clear()
-    search("filter_decay", lo, hi, True, 10, decay_cost)
+    if decaying:
+        search("filter_decay", lo, hi, True, 10, decay_cost)
     # The filter-env amount (octaves), the resonance and the noise: a short 1-D search
     # each from the polished point, the 0 they start at kept unless the search's best is
     # nearer. Cheaper than three more polish dials (each widens every family's CMA-ES).
