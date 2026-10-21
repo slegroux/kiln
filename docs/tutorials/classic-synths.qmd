@@ -498,7 +498,7 @@ allows.
 
 `panel.map` can keep what the hardware sent. With `remember=True` (the default for the
 SFC-60's built-in map, off for any other map and for learning), the last value of each mapped
-controller is saved in `kiln/controllers/<input>.json` in your config folder, and mapping the
+controller is saved in `kiln/controllers/<name>-<digest>.json` in your config folder, and mapping the
 same input again sets the controls to it first, so the screen and the sound start where the
 faders are. Set `KILN_CONTROLLERS_DIR` to keep the files elsewhere. Faders moved while Kiln
 was closed disagree with the file: double-press SHIFT on the SFC-60 and it sends every control.

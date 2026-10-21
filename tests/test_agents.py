@@ -852,3 +852,35 @@ def test_arrive_refuses_a_slow_radius_of_the_wrong_length(n, radii):
     pop = agents.Population(n, pos=np.ones((n, 2)))
     with pytest.raises(ValueError, match=r"slow_radius.*\(n,\)"):
         agents.arrive(pop, (0.0, 0.0), max_speed=1.0, slow_radius=radii)
+
+
+@pytest.mark.parametrize("value", [300, -1, 256])
+def test_population_refuses_an_integer_out_of_range(value):
+    pop = agents.Population(2, patch=np.zeros((2, 2, 3), np.uint8))
+    with pytest.raises(ValueError, match=r"patch.*uint8.*0 to 255"):
+        pop.patch = np.full((2, 2, 3), value)
+    assert (pop.patch == 0).all()
+
+
+def test_population_range_keeps_in_range_narrowing():
+    pop = agents.Population(2, mode=np.zeros(2, np.int8))
+    pop.mode = np.array([127, -128], np.int64)
+    assert pop.mode.tolist() == [127, -128]
+    with pytest.raises(ValueError, match=r"mode.*int8.*-128 to 127"):
+        pop.mode = np.array([127, 128])
+    assert pop.mode.tolist() == [127, -128]
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf])
+def test_finite_dt_and_speed_cap_are_required(bad):
+    pop = agents.Population(2, vel=np.ones((2, 2)))
+    with pytest.raises(ValueError, match="dt.*finite"):
+        pop.step(bad, max_speed=1.0)
+    assert np.isfinite(pop.pos).all()
+    if np.isnan(bad):
+        with pytest.raises(ValueError, match="max_speed"):
+            pop.step(0.1, max_speed=bad)
+        with pytest.raises(ValueError, match="max_speed"):
+            agents.seek(pop, (0, 0), max_speed=np.array([1.0, bad]))
+    with pytest.raises(ValueError, match="dt.*finite"):
+        agents.metabolize(agents.Population(2, energy=1.0), bad, 1.0)

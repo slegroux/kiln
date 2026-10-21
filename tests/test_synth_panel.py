@@ -481,3 +481,58 @@ def test_synth_map_learning_does_not_warn(layer, fake):
         warnings.simplefilter("error")
         synth.map(keys, None)
     panel.remove()
+
+
+def test_state_path_keeps_ports_that_slug_alike_apart():
+    from kiln.gui import synth_panel as sp
+
+    assert sp._state_path("A/B") != sp._state_path("A_B")
+    sp._write_state("A/B", {1: 10})
+    sp._write_state("A_B", {1: 20})
+    assert sp._read_state("A/B") == {1: 10} and sp._read_state("A_B") == {1: 20}
+    assert sp._state_path("A/B").name.startswith("A_B-")  # a readable slug first
+
+
+def test_state_path_still_reads_an_old_slug_only_file():
+    import json
+
+    from kiln.gui import synth_panel as sp
+
+    old = sp._old_state_path("Port 1")
+    old.parent.mkdir(parents=True, exist_ok=True)
+    old.write_text(json.dumps({"cc": {"7": 99}}))
+    assert sp._read_state("Port 1") == {7: 99}
+
+
+def test_state_save_does_not_overwrite_a_file_named_like_the_temp():
+    from kiln.gui import synth_panel as sp
+
+    sp._write_state("P", {1: 1})
+    folder = sp._state_path("P").parent
+    bystander = sp._state_path("P").with_suffix(".part")
+    bystander.write_text("keep")
+    sp._write_state("P", {1: 2})
+    assert bystander.read_text() == "keep"
+    assert sorted(p.name for p in folder.iterdir()) == sorted(
+        [bystander.name, sp._state_path("P").name]
+    )
+
+
+def test_state_file_keeps_its_mode_and_a_new_one_follows_the_umask(tmp_path):
+    import os
+    import stat
+
+    from kiln.gui.panel import _write_atomic
+
+    old = os.umask(0o022)
+    try:
+        fresh = tmp_path / "fresh.json"
+        _write_atomic(fresh, "{}")
+        assert stat.S_IMODE(fresh.stat().st_mode) == 0o644
+        kept = tmp_path / "kept.json"
+        kept.write_text("{}")
+        kept.chmod(0o664)
+        _write_atomic(kept, "{}")
+        assert stat.S_IMODE(kept.stat().st_mode) == 0o664
+    finally:
+        os.umask(old)

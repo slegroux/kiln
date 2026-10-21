@@ -134,7 +134,8 @@ show(Probe(), size=(560, 160), with_gui=True)
 
 Setting is the one place you still write `.value`: `radius.value = 50`. Plain `radius += 1`
 only rebinds your variable to a number, as it does in any Python. `radius == 50` compares
-values. A `Parameter` is *not* its value for a dictionary, though: it hashes by identity, so
+values. A `Parameter` is *not* its value for a dictionary, though: it is unhashable (a dict key or
+set member raises `TypeError`), so
 to look something up by what a control holds, use `.value` as the key (`PALETTES[palette.value]`,
 as in [Choices](#choices)).
 
@@ -437,7 +438,7 @@ The list is open in the picture, so the art still shows the chosen palette, Embe
 "Moss" and the spiral turns green.
 
 ::: {.callout-note title="Key a dict by `.value`"}
-A `Parameter` hashes by identity, so `PALETTES[self.palette]` raises `KeyError`. Look a
+A `Parameter` is unhashable, so `PALETTES[self.palette]` raises `TypeError`. Look a
 choice up by what it holds: `PALETTES[self.palette.value]` (or `PALETTES[str(self.palette)]`).
 :::
 

@@ -551,6 +551,19 @@ def test_the_arpeggiator_plays_up_at_its_tempo(window, monkeypatch):
         assert peak == pytest.approx(freq, rel=0.03)
 
 
+@pytest.mark.parametrize("bad", [0, -0.5, 1.5, float("nan")])
+def test_arpeggiator_gate_outside_zero_to_one_is_refused_at_both_doors(bad):
+    synth = kiln.Synth()
+    with pytest.raises(ValueError, match="gate"):
+        Arpeggiator(synth, gate=bad)
+    arp = Arpeggiator(synth, gate=0.5)
+    with pytest.raises(ValueError, match="gate"):
+        arp.gate = bad
+    assert arp.gate == 0.5
+    arp.gate = 1
+    assert arp.gate == 1.0
+
+
 def test_arpeggiator_hold_keeps_playing_after_release(window, monkeypatch):
     synth = kiln.Synth()
     arp = Arpeggiator(synth, bpm=240.0, mode="up", octaves=2, hold=True)
@@ -725,6 +738,13 @@ def state_dir(monkeypatch, tmp_path):
     return tmp_path
 
 
+def sfc60_state():
+    """The SFC-60's state file (its name carries a digest of the port's full name)."""
+    from kiln.gui import synth_panel
+
+    return synth_panel._state_path("SFC-60")
+
+
 _SHARED: list = []  # one Synth for the memory tests (see below)
 
 
@@ -756,7 +776,7 @@ def test_a_new_panel_starts_where_the_controller_was(window, fake, state_dir, sh
         _cc(fake, 42, 0)  # VCA: GATE
         _cc(fake, 106, 127)  # NEXT preset: acts, not kept
         panel.remove()  # writes the file
-        assert (state_dir / "SFC-60.json").exists()
+        assert sfc60_state().exists()
         synth.cutoff, synth.amp_source = 1000.0, "filter"  # moved since
         other = synth
         again = SynthPanel(other, model="sfc60")
@@ -801,7 +821,7 @@ def test_a_corrupt_state_file_is_ignored(window, fake, state_dir, shared_synth):
     panel = SynthPanel(synth, model="sfc60")
     cutoff = synth.cutoff
     for text in ("{not json", '{"cc": {"21": 999}}', '{"cc": [1, 2]}', '"cc"'):
-        (state_dir / "SFC-60.json").write_text(text)
+        sfc60_state().write_text(text)
         with MidiInput("SFC-60") as sfc:
             panel.map(sfc)
             assert synth.cutoff == cutoff, text
@@ -809,7 +829,7 @@ def test_a_corrupt_state_file_is_ignored(window, fake, state_dir, shared_synth):
 
 
 def test_remember_false_neither_reads_nor_writes(window, fake, state_dir, shared_synth):
-    (state_dir / "SFC-60.json").write_text('{"cc": {"21": 127}}')
+    sfc60_state().write_text('{"cc": {"21": 127}}')
     synth = shared_synth
     panel = SynthPanel(synth, model="sfc60")
     cutoff = synth.cutoff
@@ -818,8 +838,8 @@ def test_remember_false_neither_reads_nor_writes(window, fake, state_dir, shared
         assert synth.cutoff == cutoff
         _cc(fake, 21, 0)
         panel.remove()
-    assert (state_dir / "SFC-60.json").read_text() == '{"cc": {"21": 127}}'
-    assert [p.name for p in state_dir.iterdir()] == ["SFC-60.json"]
+    assert sfc60_state().read_text() == '{"cc": {"21": 127}}'
+    assert [p.name for p in state_dir.iterdir()] == [sfc60_state().name]
 
 
 def test_a_removed_panels_synth_can_be_collected(window, fake, state_dir):

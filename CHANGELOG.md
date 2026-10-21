@@ -160,6 +160,16 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   again after faders moved while Kiln was closed.
 ### Changed
 
+- `gui.Parameter` (sliders, toggles, colours, choices) is unhashable. It compares by value
+  (`slider == 0.5`), so two equal parameters used to coexist as different set members or dict
+  keys, against Python's rule. `hash(p)`, a set member or a dict key now raises `TypeError`: key
+  on `p.value`, or on `id(p)` for the parameter itself.
+- Agents refuse integers that don't fit a field's or a payload's type, instead of wrapping:
+  `Population.write`, `spawn`, setting a field and `Messages.send` raise a `ValueError` naming the
+  field and its range (a `uint8` given 300 used to store 44, and −1 stored 255). In-place numpy
+  writes (`pop.x[:] = ...`) are numpy's and are not checked. `Population.step` and
+  `agents.metabolize` refuse a `dt` that isn't finite, and the steering functions refuse a NaN
+  `max_speed` (`math.inf` still means no cap).
 - The juno layout's and the SFC-60's high-pass positions are off, 225, 339 and 720 Hz (they
   were 0, 110, 240 and 720), so on those panels the `chorus_pad` preset's high-pass snaps to off
   and `pwm_strings`' to 225 Hz. The juno layout's attack, decay and release knobs run 0 to 1
@@ -170,6 +180,27 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 
 ### Fixed
 
+- External review (round 3):
+  - MIDI: a `MidiInput` keeps held notes per channel, so a note-off or all-notes-off on one channel
+    no longer ends the same pitch held on another. `notes` holds a pitch while any channel holds
+    it, at the loudest of their velocities. `Synth.play`'s all-notes-off releases only that
+    channel's notes, never notes the sketch started. A SysEx message longer than 1 MiB is dropped
+    and counted in `kiln.midi.sysex_dropped`, and parsing resumes at the next status byte.
+  - A colour parameter's `value` and `default` are copies: change a channel and assign the value
+    back to set it. Listeners fire, and `reset()` returns to the default.
+  - `Gui.save` and the SynthPanel's controller state write through a unique temporary file, so
+    concurrent saves can't interleave, and the saved file keeps its mode. A controller's state
+    file is named by its port and a short digest (`<name>-<digest>.json`), so ports whose names
+    look alike (`A/B`, `A_B`) no longer share one. An older file is still read until the new one
+    exists.
+  - `Arpeggiator.gate` is checked like the Sequencer's, in (0, 1], when set as well as at
+    construction.
+  - Opening the audio device is all or nothing: a stream that fails to start is closed and leaves
+    no state behind. Clearing an effect chain publishes through the same fence as every other
+    change.
+  - `Webcam`: after `release()` with a read or an open stuck in the driver, a read can't open a
+    second capture of the camera. It waits once for the old worker, then raises a `RuntimeError`
+    until the camera is free.
 - Sound: a device that can't open in stereo (AirPods in hands-free mode) now plays in mono with
   a one-line notice, instead of failing with `Invalid number of channels` (#84). `highpass`
   glides over 5 ms and crossfades on and off, so toggling or sweeping it on a low note no

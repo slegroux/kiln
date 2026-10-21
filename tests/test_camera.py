@@ -711,3 +711,61 @@ def test_kiln_camera_none_lists_no_cameras_without_asking_the_system(monkeypatch
     monkeypatch.setenv("KILN_CAMERA", "none")
     monkeypatch.setattr(video_module, "_av", system)
     assert kiln.Webcam.list_devices() == []
+
+
+class BlockingCamera(FakeCamera):
+    """A camera whose read blocks until ``unblock`` is set (a read stuck in the driver)."""
+
+    def __init__(self, interruptible=False):
+        super().__init__()
+        self.unblock = threading.Event()
+        self.reading = threading.Event()
+        self.opens = 0
+        if interruptible:
+            self.interrupt = self.unblock.set
+
+    def open(self, device, size, fps):
+        self.opens += 1
+        return super().open(device, size, fps)
+
+    def read(self):
+        self.reading.set()
+        self.unblock.wait()
+        return None
+
+
+def test_release_while_a_read_is_blocked_does_not_reopen_until_it_lets_go(monkeypatch, frame):
+    monkeypatch.setattr(video_module, "_JOIN", 0.05)
+    monkeypatch.setattr(video_module, "_REOPEN_WAIT", 0.05)
+    cam = BlockingCamera()
+    monkeypatch.setattr(video_module, "_open_camera", cam.open)
+    frame(0)
+    camera = kiln.Webcam("fake", size=SIZE, fps=30)
+    assert cam.reading.wait(5)
+    camera.release()  # the worker is still blocked in the read, holding the camera
+    assert not cam.closed.is_set()
+    frame(1)
+    with pytest.raises(RuntimeError, match="still held"):
+        _ = camera.pixels
+    assert cam.opens == 1  # no second capture of the same device
+    frame(1)
+    started = time.monotonic()
+    with pytest.raises(RuntimeError, match="still held"):
+        _ = camera.pixels
+    assert time.monotonic() - started < 0.04  # the wait was spent once, not on every read
+    cam.unblock.set()
+    wait_until(cam.closed.is_set)
+    frame(2)
+    _ = camera.pixels
+    assert cam.opens == 2
+    camera.release()
+
+
+def test_release_interrupts_a_blocked_read_when_the_camera_can(monkeypatch):
+    monkeypatch.setattr(video_module, "_JOIN", 5.0)
+    cam = BlockingCamera(interruptible=True)
+    monkeypatch.setattr(video_module, "_open_camera", cam.open)
+    camera = kiln.Webcam("fake", size=SIZE, fps=30)
+    assert cam.reading.wait(5)
+    camera.release()
+    assert cam.closed.is_set()

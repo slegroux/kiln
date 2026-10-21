@@ -92,13 +92,22 @@ class MidiMessage:
     position: int | None = None
 
 
+# The longest sysex message kept, its 0xF0 and 0xF7 included: large enough for real dumps. A
+# longer one is dropped whole, counted in ``kiln.midi.sysex_dropped``, and parsing resumes at
+# the next status byte.
+SYSEX_MAX = 1 << 20
+sysex_dropped = 0
+_dropped_lock = threading.Lock()
+
+
 class _Parser:
     """Turns a stream of MIDI bytes into messages, across calls.
 
     It keeps running status (a data byte after a complete channel message starts the next
     message of the same status), accepts real-time bytes anywhere, even inside another
     message, and collects sysex across calls until its 0xF7. Bytes it cannot place are
-    dropped. Only one thread feeds it, the backend's callback.
+    dropped, and so is a sysex message past ``SYSEX_MAX`` bytes. Only one thread feeds it, the
+    backend's callback.
     """
 
     def __init__(self) -> None:
@@ -108,6 +117,7 @@ class _Parser:
 
     def feed(self, data: "bytes | list[int]", when: float) -> list[MidiMessage]:
         """Returns the messages completed by ``data``, which arrived at ``when``."""
+        global sysex_dropped
         out: list[MidiMessage] = []
         for b in data:
             if b >= 0xF8:  # real-time: interleaves with anything, changes no state
@@ -132,7 +142,12 @@ class _Parser:
                 if b in (0xF4, 0xF5, 0xF6):  # undefined, and tune request: no data, ignored
                     self._status = 0
             elif self._sysex is not None:
-                self._sysex.append(b)
+                if len(self._sysex) >= SYSEX_MAX - 1:  # no room left for its 0xF7
+                    with _dropped_lock:
+                        sysex_dropped += 1
+                    self._sysex = None  # the rest of its data is dropped up to the next status
+                else:
+                    self._sysex.append(b)
             elif self._status:
                 self._data.append(b)
                 if len(self._data) == self._need():
@@ -415,7 +430,10 @@ class MidiInput:
         name: The full name of the port that opened.
         cc: The latest value of every controller, 0 to 1, indexed by controller number:
             ``input.cc[74]``. A controller that has not moved reads 0.
-        notes: The notes held now, as ``{note: velocity}`` with velocity 0 to 1.
+        notes: The pitches held now, as ``{note: velocity}`` with velocity 0 to 1, over every
+            channel: a pitch is held while any channel holds it, and its velocity is the
+            loudest of those channels' (the input tracks each channel's notes apart, so a
+            note-off or all notes off on one channel leaves another channel's note held).
         bend: The latest pitch bend, -1 to 1 (0 at rest).
         closed: Whether the port is closed.
     """
@@ -437,6 +455,7 @@ class MidiInput:
         self.name = names[index]
         self.cc: list[float] = [0.0] * 128
         self.notes: dict[int, float] = {}
+        self._held: dict[tuple[int, int], float] = {}  # (channel, note) -> velocity
         self.bend = 0.0
         self.closed = False
         self._parser = _Parser()
@@ -505,14 +524,18 @@ class MidiInput:
         if self.closed:
             return
         kind, value, note, control = message.type, message.value, message.note, message.control
+        channel = message.channel or 0
         if kind == "control_change" and control is not None and value is not None:
             self.cc[control] = value
-            if control in (120, 123):  # all sound off, all notes off
-                self.notes.clear()
+            if control in (120, 123):  # all sound off, all notes off: that channel's
+                self._held = {k: v for k, v in self._held.items() if k[0] != channel}
+                self._publish_notes()
         elif kind == "note_on" and note is not None and value is not None:
-            self.notes[note] = value
+            self._held[channel, note] = value
+            self._publish_notes()
         elif kind == "note_off" and note is not None:
-            self.notes.pop(note, None)
+            self._held.pop((channel, note), None)
+            self._publish_notes()
         elif kind == "pitch_bend" and value is not None:
             self.bend = value
         for listener in self._on_main.values():
@@ -520,6 +543,15 @@ class MidiInput:
         app = _state.app
         if app is not None:
             app.midi_received(message)
+
+    def _publish_notes(self) -> None:
+        # ``notes`` is changed in place: the pitch-only view of ``_held``, loudest wins.
+        view: dict[int, float] = {}
+        for (_, note), velocity in self._held.items():
+            if velocity > view.get(note, -1.0):
+                view[note] = velocity
+        self.notes.clear()
+        self.notes.update(view)
 
     def close(self) -> None:
         """Stops listening and releases the port; messages not yet delivered are dropped.

@@ -1,5 +1,6 @@
 """kiln.SynthPanel: a whole ``kiln.Synth`` on screen, built from a layout in ``synth_layouts``."""
 
+import hashlib
 import json
 import math
 import os
@@ -12,7 +13,7 @@ from typing import Any
 
 from kiln import _state
 from kiln.gui import faceplate, faceplate_layouts, synth_layouts
-from kiln.gui.panel import Gui
+from kiln.gui.panel import Gui, _write_atomic
 from kiln.gui.parameter import Parameter, choice_kind
 from kiln.sound import _shared, effects, instrument, note_to_freq, presets
 from kiln.sound.arpeggiator import Arpeggiator
@@ -50,14 +51,28 @@ def _controller_dir() -> Path:
 
 
 def _state_path(port: str) -> Path:
+    """The state file of ``port``: a readable slug plus a short digest of the full name.
+
+    The digest keeps ports whose names slug alike ("A/B" and "A_B") apart.
+    """
+    name = re.sub(r"[^A-Za-z0-9._-]+", "_", port).strip("._") or "controller"
+    digest = hashlib.sha1(port.encode(), usedforsecurity=False).hexdigest()[:8]
+    return _controller_dir() / f"{name}-{digest}.json"
+
+
+def _old_state_path(port: str) -> Path:
+    """Where an earlier Kiln kept ``port``'s state, by slug alone (read if no new file exists)."""
     name = re.sub(r"[^A-Za-z0-9._-]+", "_", port).strip("._") or "controller"
     return _controller_dir() / f"{name}.json"
 
 
 def _read_state(port: str) -> dict[int, int]:
     """The last value of each controller ``port`` sent, 0 to 127; {} if none or unreadable."""
+    path = _state_path(port)
+    if not path.exists():
+        path = _old_state_path(port)
     try:
-        found = json.loads(_state_path(port).read_text())["cc"]
+        found = json.loads(path.read_text())["cc"]
         values = {int(cc): value for cc, value in found.items()}
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
         return {}
@@ -70,9 +85,7 @@ def _write_state(port: str, values: dict[int, int]) -> None:
     path = _state_path(port)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        part = path.with_suffix(".part")
-        part.write_text(json.dumps({"cc": {str(cc): v for cc, v in sorted(values.items())}}))
-        part.replace(path)
+        _write_atomic(path, json.dumps({"cc": {str(cc): v for cc, v in sorted(values.items())}}))
     except OSError:
         pass
 
@@ -224,7 +237,7 @@ class SynthPanel:
         input, lets it go.
 
         With ``remember``, the last value each mapped controller sent is kept in a file
-        per input (``kiln/controllers/<input>.json`` in the user's config folder, written
+        per input (``kiln/controllers/<name>-<digest>.json`` in the user's config folder, written
         at most once a second and on ``remove`` or the input's close), and mapping that
         input again first sets the controls to it, so the screen and the Synth start
         where the hardware was (buttons that only act, such as preset < >, aren't kept).

@@ -52,7 +52,7 @@ def _column(value: ArrayLike) -> np.ndarray:
 
 def _speed(max_speed: ArrayLike) -> np.ndarray:
     speed = np.asarray(max_speed, np.float64)
-    if (speed < 0).any():
+    if not (speed >= 0).all():  # also rejects NaN
         raise ValueError(f"max_speed must be 0 or more, got {max_speed!r}")
     return speed
 
@@ -83,7 +83,7 @@ def seek(pop: Population, target: ArrayLike, max_speed: ArrayLike) -> np.ndarray
     Args:
         pop: The population.
         target: One point for all agents, shape (dim,), or one per agent, (n, dim).
-        max_speed: The desired speed, world units per second: one, or (n,).
+        max_speed: The desired speed, world units per second: one, or (n,); 0 or more, never NaN.
 
     Returns:
         (n, dim) forces in world units per second squared.
@@ -108,7 +108,8 @@ def arrive(
     Args:
         pop: The population.
         target: One point for all agents, shape (dim,), or one per agent, (n, dim).
-        max_speed: The desired speed far from the target, world units per second.
+        max_speed: The desired speed far from the target, world units per second: one, or (n,);
+            0 or more, never NaN.
         slow_radius: The distance at which agents start slowing down, world units, above
             0: one, or (n,).
 
@@ -144,7 +145,7 @@ def flee(
     Args:
         pop: The population.
         threat: One point for all agents, shape (dim,), or one per agent, (n, dim).
-        max_speed: The speed to flee at, world units per second: one, or (n,).
+        max_speed: The speed to flee at, world units per second: one, or (n,); 0 or more, never NaN.
         radius: How close the threat must be to be fled, world units; no limit by default.
 
     Returns:
@@ -317,7 +318,7 @@ def follow(pop: Population, flow: FlowField, max_speed: ArrayLike) -> np.ndarray
     Args:
         pop: The population, in 2D.
         flow: The ``FlowField``.
-        max_speed: The desired speed, world units per second: one, or (n,).
+        max_speed: The desired speed, world units per second: one, or (n,); 0 or more, never NaN.
 
     Returns:
         (n, 2) forces in world units per second squared.
@@ -397,7 +398,7 @@ def pursue(
         target: Where the target is: one point for all agents, (dim,), or one per
             agent, (n, dim), such as ``pop.pos[prey]``.
         target_vel: The target's velocity, world units per second, shaped as ``target``.
-        max_speed: The desired speed, world units per second: one, or (n,).
+        max_speed: The desired speed, world units per second: one, or (n,); 0 or more, never NaN.
         max_lead: The furthest ahead to aim, in seconds of the target's velocity; None,
             the default, for no limit.
 
@@ -440,7 +441,8 @@ def evade(
         threat: Where the threat is: one point for all agents, (dim,), or one per
             agent, (n, dim).
         threat_vel: The threat's velocity, world units per second, shaped as ``threat``.
-        max_speed: The speed to evade at, world units per second: one, or (n,).
+        max_speed: The speed to evade at, world units per second: one, or (n,); 0 or more,
+            never NaN.
         radius: How close the threat must be to be evaded, world units; no limit by
             default.
         max_lead: The furthest ahead to look, in seconds of the threat's velocity; None,
@@ -489,7 +491,7 @@ def follow_path(
         pop: The population.
         path: The path's points in order, (m, dim) with m of 2 or more.
         radius: The path's half width, world units, above 0.
-        max_speed: The desired speed, world units per second: one, or (n,).
+        max_speed: The desired speed, world units per second: one, or (n,); 0 or more, never NaN.
         closed: Whether the path loops from its last point back to its first.
         look_ahead: How far ahead agents look, in seconds of their current velocity.
 
@@ -555,7 +557,8 @@ def contain(pop: Population, bounds: ArrayLike, margin: float, max_speed: ArrayL
         margin: How far from a wall agents start to turn, world units: 0 or more, and
             at most half the box's narrowest side. With 0, only agents outside the box
             turn back, at ``max_speed``.
-        max_speed: The speed to turn back at, world units per second: one, or (n,).
+        max_speed: The speed to turn back at, world units per second: one, or (n,); 0 or more,
+            never NaN.
 
     Returns:
         (n, dim) forces in world units per second squared.

@@ -541,9 +541,6 @@ class Minds:
             raise ValueError(f"one agent's {name} has shape {shape}")
         if dtype.kind in "fc" and not (np.isfinite(cast).all() or np.isnan(cast).all()):
             raise ValueError(f"{name} takes finite numbers, or NaN for none")
-        if dtype.kind in "iu" and not np.array_equal(cast, np.asarray(value)):
-            info = np.iinfo(dtype)
-            raise ValueError(f"{name} holds {dtype} values, {info.min} to {info.max}")
         return cast
 
     def _expire(self) -> None:

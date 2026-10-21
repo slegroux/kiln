@@ -15,6 +15,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from kiln import utils
+from kiln.agents._range import check_dt, refuse_out_of_range
 from kiln.agents.senses import Senses
 
 _BUILT_IN = ("pos", "vel", "kind")
@@ -221,11 +222,14 @@ class Population:
         """``value`` as an array of the field's dtype, cast within its kind of number."""
         value = np.asarray(value)
         dtype = self._dtypes[name]
+        # Only assignment through the Population is checked: in-place numpy assignment
+        # (``pop.x[:] = ...``) is numpy's own and is not.
         fits = np.can_cast(value.dtype, dtype, "same_kind") or (
             value.dtype.kind in "iu" and dtype.kind in "iu"  # pop.patch[...] = 9 into uint8
         )
         if value.dtype != dtype and not fits:
             raise ValueError(f"{name} holds {dtype} values and cannot hold {value.dtype} ones")
+        refuse_out_of_range(name, value, dtype)
         return value.astype(dtype, copy=False)
 
     def __setattr__(self, name: str, value) -> None:
@@ -486,17 +490,21 @@ class Population:
         then ``pos += vel * dt``. Both arrays change in place.
 
         Args:
-            dt: The step length in seconds, usually from ``kiln.clock.fixed_steps``.
+            dt: The step length in seconds, usually from ``kiln.clock.fixed_steps``; 0 or
+                more, and finite.
             max_speed: The speed limit in world units per second: one for all agents, or
-                an (n,) array (predators faster than prey). ``math.inf`` for none.
+                an (n,) array (predators faster than prey). ``math.inf`` for none, never
+                NaN.
 
         Raises:
-            ValueError: If a ``max_speed`` is negative.
+            ValueError: If ``dt`` is negative or not finite, or a ``max_speed`` is
+                negative or NaN.
         """
+        check_dt(dt)
         vel = self.vel
         speed = np.sqrt(np.einsum("ij,ij->i", vel, vel))
         limit = np.asarray(max_speed, np.float64)
-        if (limit < 0).any():
+        if not (limit >= 0).all():  # also rejects NaN
             raise ValueError(f"max_speed must be 0 or more, got {max_speed!r}")
         over = speed > limit
         if over.any():

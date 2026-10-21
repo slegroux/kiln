@@ -204,6 +204,11 @@ register(
 )
 
 
+def _own(value: Any) -> Any:
+    """``value``, or a copy of it when it is a Color (the one mutable value a Parameter holds)."""
+    return Color(*value) if isinstance(value, Color) else value
+
+
 def _coerce_color(value: Any, lo: Any, hi: Any) -> Color:
     """A fresh Color from a Color or (r, g, b[, a]), each channel clamped to 0-255."""
     try:
@@ -335,11 +340,11 @@ class Parameter:
     compares equal to it. A bool Parameter reads with ``bool(p)`` or ``if p:``
     and a str one with ``str(p)``; neither does arithmetic.
 
-    ``==`` compares values (``p == 3.0``), but ``hash`` stays by identity, so a
-    Parameter can still be a dict key or set member, and two equal Parameters are
-    different keys. To look something up by what a control holds, use ``.value`` (or
-    ``str(p)``) as the dict key, not the Parameter. For the same reason ``list.index``
-    and ``in`` find an equal Parameter, not necessarily the same one.
+    ``==`` compares values (``p == 3.0``), so a Parameter is unhashable: it can't be a
+    dict key or set member (``hash(p)`` raises TypeError). To look something up by a
+    Parameter, key on ``id(p)``; to look it up by what a control holds, key on ``.value``
+    (or ``str(p)``). ``list.index`` and ``in`` on a list find an equal Parameter, not
+    necessarily the same one.
 
     Args:
         name: The name shown next to the control.
@@ -383,7 +388,8 @@ class Parameter:
         self._kind = k
         self._name = self._path = name
         self._min, self._max = lo, hi
-        self._default = self._value = start
+        self._default = _own(start)
+        self._value = _own(start)
         self._listeners: list[Callable[[Any], None]] = []
         if k.protocol == TUPLE and type(self) is Parameter:
             self.__class__ = _SequenceParameter
@@ -412,7 +418,7 @@ class Parameter:
     @property
     def default(self) -> Any:
         """The value it started with, which ``reset`` goes back to."""
-        return self._default
+        return _own(self._default)
 
     @property
     def min(self) -> float | None:
@@ -434,8 +440,9 @@ class Parameter:
         changed. It raises TypeError for a non-number and ValueError for NaN or
         an infinity. A bool Parameter takes ``bool(value)`` and a str one ``str(value)``; a
         color takes a ``Color`` or 3 or 4 channels, and an xy or range a pair of numbers.
+        A color is handed out as a copy: change a channel and assign it back to set it.
         """
-        return self._value
+        return _own(self._value)
 
     @value.setter
     def value(self, value: Any) -> None:
@@ -446,7 +453,7 @@ class Parameter:
             return
         self._value = value
         for listener in list(self._listeners):
-            listener(value)
+            listener(_own(value))
 
     def on_change(self, fn: Callable[[Any], None]) -> Callable[[], None]:
         """Calls ``fn(value)`` whenever the value changes.
@@ -480,7 +487,7 @@ class Parameter:
 
     def reset(self) -> None:
         """Sets the value back to the default (as a double-click on its control does)."""
-        self.value = self._default
+        self.value = _own(self._default)
 
     def _to_json(self) -> Any:
         """The value as JSON, through the kind (a preset entry)."""
@@ -527,7 +534,7 @@ class Parameter:
     __trunc__ = _unary(math.trunc, NUMBER)
     __floor__ = _unary(math.floor, NUMBER)
     __ceil__ = _unary(math.ceil, NUMBER)
-    __hash__ = object.__hash__  # by identity, whatever __eq__ says
+    __hash__ = None  # type: ignore[assignment]  # equal by value, so unhashable
 
     # --- every kind: equality, truth, text and numpy read the value ---
 

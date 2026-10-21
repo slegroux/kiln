@@ -183,7 +183,7 @@ def _point(p):
 
 @_kernel
 def _speed(max_speed):
-    if max_speed < 0:
+    if not max_speed >= 0:  # also NaN
         _refuse("max_speed must be 0 or more")
     return max_speed
 

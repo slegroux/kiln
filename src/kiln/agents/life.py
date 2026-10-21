@@ -26,6 +26,7 @@ from __future__ import annotations
 import numpy as np
 from numpy.typing import ArrayLike
 
+from kiln.agents._range import check_dt
 from kiln.agents._vec import _per_agent
 from kiln.agents.fields import Field
 from kiln.agents.genome import Crossover, check_mutation, cross, mutate
@@ -71,16 +72,15 @@ def metabolize(pop: Population, dt: float, cost: ArrayLike) -> None:
 
     Args:
         pop: A population with an ``energy`` field.
-        dt: The step length in seconds, 0 or more.
+        dt: The step length in seconds, 0 or more, and finite.
         cost: Energy per second: one for all agents, or (n,). Finite, 0 or more.
 
     Raises:
-        ValueError: If the population has no ``energy`` field, ``dt`` is negative, or a
-            cost is negative, not finite, or not one per agent.
+        ValueError: If the population has no ``energy`` field, ``dt`` is negative or not
+            finite, or a cost is negative, not finite, or not one per agent.
     """
     energy = _energy(pop, "metabolize")
-    if not dt >= 0:
-        raise ValueError(f"dt must be 0 or more, got {dt!r}")
+    check_dt(dt)
     energy -= _per_agent("cost", cost, len(pop)) * dt
 
 

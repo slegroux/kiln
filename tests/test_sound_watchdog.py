@@ -238,6 +238,18 @@ def test_start_during_a_reopen_keeps_it_going(lost):
     assert _engine.is_open()
 
 
+def test_a_failed_start_in_open_closes_the_stream_and_keeps_no_state(fake):
+    closed = []
+    fake.Pa_StartStream = lambda stream: -9999
+    fake.Pa_CloseStream = lambda stream: closed.append(stream.value) or 0
+    with pytest.raises(RuntimeError, match="Pa_StartStream failed"):
+        _engine.open_stream(*SETTINGS, None)
+    assert closed == [1]
+    assert _engine._stream is None and _engine._stream_block is None
+    assert not _engine.is_open() and not _engine.is_running()
+    assert _engine._settings is None and not _engine._wanted
+
+
 def test_a_failed_open_leaves_nothing_to_reopen(lost):
     with pytest.raises(ValueError, match="no audio device matching"):
         _engine.open_stream(*SETTINGS, "no such device")

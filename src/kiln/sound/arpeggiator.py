@@ -46,7 +46,7 @@ class Arpeggiator:
         self.bpm = bpm
         self.mode = mode
         self.octaves = octaves
-        self.gate = float(gate)
+        self.gate = gate
         self._lock = threading.Lock()  # keys arrive on a MIDI input's thread too
         self._down: dict[int, float] = {}  # the keys pressed now: {note: velocity}
         self._notes: dict[int, float] = {}  # the keys it plays
@@ -66,6 +66,15 @@ class Arpeggiator:
         if not value > 0.0:
             raise ValueError(f"bpm must be above 0, got {value}")
         self._bpm = value
+
+    @property
+    def gate(self) -> float:
+        """Each note's length, a fraction of its step, above 0 to 1."""
+        return self._gate
+
+    @gate.setter
+    def gate(self, value: float) -> None:
+        self._gate = sequencer._check_gate(value)
 
     @property
     def mode(self) -> str:

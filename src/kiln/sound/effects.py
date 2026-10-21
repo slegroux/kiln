@@ -589,7 +589,14 @@ def _clear_chain(row: int) -> None:
     c = _shared.chain(row)
     block[c + 1] = 0.0
     block[c + 2 + CHAIN_SLOTS] = 0.0
-    block[c] += 2.0  # the same half, a new version: a reader mid-copy starts over
+    # The same half, a new version: a reader mid-copy starts over. Published through the
+    # fence, so the emptied counts cannot become visible after the version.
+    try:
+        from kiln.sound._atomics import publish
+
+        publish(block, c, block[c] + 2.0)
+    except Exception:  # interpreter exit (publish may be None): no audio thread is reading
+        block[c] += 2.0
     for effect in _rows.pop(row, []):
         effect._owner = None
         effect._fading_since = None
