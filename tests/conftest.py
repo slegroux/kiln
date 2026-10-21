@@ -166,6 +166,7 @@ def raises_bad_type(error, match=None, param=None):
 def load_module(name: str, path: Path):
     """Imports the file at ``path`` as module ``name``, without registering it in sys.modules."""
     spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None, path
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -237,8 +238,9 @@ def pytest_collection_modifyitems(config, items):
     """Marks every test that calls ``raises_bad_type`` as ``kiln_messages`` (the unchecked 3.11
     run selects them), so the mark can't drift from the use.
 
-    Leaves out the ``sim``, ``network``, ``camera`` and ``midi`` tests unless the ``-m``
-    expression names them (``-m sim``, ``-m network``, ``-m camera``, ``-m midi``).
+    Leaves out the ``sim``, ``network``, ``camera``, ``midi`` and ``heldout`` tests unless
+    the ``-m`` expression names them (``-m sim``, ``-m network``, ``-m camera``, ``-m midi``,
+    ``-m heldout``).
 
     A hook rather than ``-m "not sim"`` in addopts, because a ``-m`` on the command line
     (CI's ``-m "not gpu"``) replaces the one in addopts instead of adding to it.
@@ -247,7 +249,7 @@ def pytest_collection_modifyitems(config, items):
         code = getattr(getattr(item, "function", None), "__code__", None)
         if code is not None and "raises_bad_type" in code.co_names:
             item.add_marker(pytest.mark.kiln_messages)
-    for marker in ("sim", "network", "camera", "midi"):
+    for marker in ("sim", "network", "camera", "midi", "heldout"):
         if marker in config.getoption("markexpr", ""):
             continue
         left_out = [item for item in items if item.get_closest_marker(marker)]

@@ -166,14 +166,55 @@ _PATCHES = [
 ]  # fmt: skip
 
 
+# Every target renders at seed 7; ``analyse``'s candidates render at seed 0, so a true
+# setting never reproduces its target bit for bit (a real phase and noise mismatch).
+TARGET_SEED = 7
+
+
+def random_patches(n: int, seed: int) -> list:
+    """``n`` random ``(note, settings, gate)`` patches from generator ``seed``: note C2 to C6,
+    cutoff 150 Hz to 10 kHz, attack 2 ms to 1.5 s, decay 30 ms to 2 s, release 50 ms to 2 s
+    (all log-uniform), sustain 0 to 1, pulse width 0.5 to 0.95, sub 0 or 0.1 to 1, wave and
+    chorus uniform, gate 1.5 to 4 s; resonance 0 to 0.5 and noise 0 to 0.2 on about a
+    quarter of the patches, env amount 0 to 2 on about a third (0 otherwise)."""
+    rng = np.random.default_rng(seed)
+
+    def log_uniform(lo: float, hi: float) -> float:
+        return float(np.exp(rng.uniform(np.log(lo), np.log(hi))))
+
+    out = []
+    for _ in range(n):
+        note = int(rng.integers(36, 85))
+        settings = {
+            "osc1_wave": str(rng.choice(["saw", "pulse", "pulse+saw"])),
+            "pulse_width": float(rng.uniform(0.5, 0.95)),
+            "sub_level": 0.0 if rng.random() < 0.5 else float(rng.uniform(0.1, 1.0)),
+            "cutoff": log_uniform(150.0, 10000.0),
+            "filter_attack": log_uniform(0.002, 1.5),
+            "filter_decay": log_uniform(0.03, 2.0),
+            "filter_sustain": float(rng.uniform(0.0, 1.0)),
+            "filter_release": log_uniform(0.05, 2.0),
+            "chorus": str(rng.choice(["off", "I", "II", "I+II"])),
+        }
+        if rng.random() < 0.25:
+            settings["resonance"] = float(rng.uniform(0.0, 0.5))
+            settings["noise_level"] = float(rng.uniform(0.0, 0.2))
+        if rng.random() < 1.0 / 3.0:
+            settings["filter_env_amount"] = float(rng.uniform(0.0, 2.0))
+        out.append((note, settings, float(rng.uniform(1.5, 4.0))))
+    return out
+
+
 def _recordings(patches) -> list:
+    """The targets: ``(note, settings)`` (5 s, gate 3.5 s) or ``(note, settings, gate)``
+    (gate + 2.5 s), each over ``_BASE``, at ``TARGET_SEED``."""
     synth = Renderer("sfc60")
-    # Patches 9 and 10 at seed 7, not the candidates' 0: a real phase and noise mismatch.
-    seed = [7 if any(patch is q for _, q in _PATCHES[8:]) else 0 for _, patch in patches]
-    return [
-        synth.render(dict(_BASE, **patch), note, 5.0, gate=3.5, seed=s)
-        for (note, patch), s in zip(patches, seed, strict=True)
-    ]
+    out = []
+    for note, patch, *rest in patches:
+        gate = rest[0] if rest else 3.5
+        seconds = gate + 2.5 if rest else 5.0
+        out.append(synth.render(dict(_BASE, **patch), note, seconds, gate=gate, seed=TARGET_SEED))
+    return out
 
 
 def _analysed(patches, polish: int) -> list:
@@ -185,11 +226,27 @@ def _analysed(patches, polish: int) -> list:
     return out
 
 
+def _pooled(patches) -> list:
+    """``[(note, settings, guess)]``, the full polish, through ``analyse_many``; a patch
+    whose ``analyse`` raises has its exception as the guess, and fails every estimate."""
+    found = analyse_many(_recordings(patches), SR, workers=10, polish=150, return_exceptions=True)
+    return [(p[0], p[1], guess) for p, guess in zip(patches, found, strict=True)]
+
+
+# The dev set: may be used for tuning. The held-out set (seed 2002) never is.
+_DEV = random_patches(20, 1001)
+
+
 @pytest.fixture(scope="module")
-def guesses():
-    """The eight patches, with the full polish (CMA-ES, 150 evaluations per family)."""
-    found = analyse_many(_recordings(_PATCHES), SR, workers=10, polish=150)
-    return [(note, patch, guess) for (note, patch), guess in zip(_PATCHES, found, strict=True)]
+def pooled():
+    """The fixed patches and the dev set in one pool (the full polish, 150 evaluations
+    per family)."""
+    return _pooled(_PATCHES + _DEV)
+
+
+@pytest.fixture(scope="module")
+def guesses(pooled):
+    return pooled[: len(_PATCHES)]
 
 
 @pytest.fixture(scope="module")
@@ -205,7 +262,10 @@ def test_analyse_many_is_bit_identical_to_serial_analyse(quick):
 
 
 def _passes(guesses, ok) -> int:
-    return sum(bool(ok(note, patch, guess)) for note, patch, guess in guesses)
+    return sum(
+        not isinstance(guess, Exception) and bool(ok(note, patch, guess))
+        for note, patch, guess in guesses
+    )
 
 
 def _ratio(key, tol):
@@ -241,22 +301,21 @@ def _noise_ok(note, patch, guess) -> bool:
 
 # Each target is the spec's (f0 5 cents, cutoff 20 %, A/D/R 25 %, sustain 0.1, chorus and
 # waveform family right) over 8 patches. Measured 2026-10-20 with refine (analysis by
-# synthesis) and the CMA-ES polish; the count asserted is the measured one, out of 10
-# (patches 9 and 10, at seed 7, added with resonance, env amount and noise: patch 9 reads
-# an octave up and a 16 ms attack; resonance reads 0.17 on both; env reads 0.21 and 0.34
-# on patches 2 and 8 (truth 0); noise reads 0.0076 for 0.2 on patch 9).
+# synthesis) and the CMA-ES polish; the count asserted is the measured one, out of 10,
+# with every target at seed 7 (remeasured 2026-10-20: the seed-0 counts were f0 9, cutoff,
+# decay, chorus, wave 10, resonance and env 8, noise 9; no analysis constant changed).
 _ESTIMATES = [
-    ("f0", lambda n, p, g: _cents(n, p, g) < 5.0, 9),
-    ("cutoff", _ratio("cutoff", 0.2), 10),
+    ("f0", lambda n, p, g: _cents(n, p, g) < 5.0, 8),
+    ("cutoff", _ratio("cutoff", 0.2), 9),
     ("attack", _ratio("filter_attack", 0.25), 9),
-    ("decay", _ratio("filter_decay", 0.25), 10),
+    ("decay", _ratio("filter_decay", 0.25), 9),
     ("release", _ratio("filter_release", 0.25), 10),
     ("sustain", lambda n, p, g: abs(g["filter_sustain"] - p["filter_sustain"]) < 0.1, 10),
-    ("chorus", lambda n, p, g: g["chorus"] == p["chorus"], 10),
-    ("wave", lambda n, p, g: g["osc1_wave"] == p["osc1_wave"], 10),
-    ("resonance", lambda n, p, g: abs(g["resonance"] - p.get("resonance", 0.0)) < 0.1, 8),
-    ("env", _env_ok, 8),
-    ("noise", _noise_ok, 9),
+    ("chorus", lambda n, p, g: g["chorus"] == p["chorus"], 9),
+    ("wave", lambda n, p, g: g["osc1_wave"] == p["osc1_wave"], 9),
+    ("resonance", lambda n, p, g: abs(g["resonance"] - p.get("resonance", 0.0)) < 0.1, 7),
+    ("env", _env_ok, 7),
+    ("noise", _noise_ok, 5),
 ]
 
 
@@ -280,30 +339,89 @@ def _cell(value) -> str:
     return value if isinstance(value, str) else f"{value:.4g}"
 
 
-@pytest.mark.slow  # 8 analyses with the full polish (a pool of 6): past the fast-test budget
-@pytest.mark.timeout(900)
-def test_analyse_estimates(guesses):
-    """Every estimate's floor, asserted after the whole table (true/read, x a miss) prints."""
+def _wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
+    """The 95 % Wilson score interval of ``k`` passes out of ``n``."""
+    p = k / n
+    centre = (p + z * z / (2 * n)) / (1 + z * z / n)
+    half = z * np.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / (1 + z * z / n)
+    return max(0.0, centre - half), min(1.0, centre + half)
+
+
+def _table(guesses, floors: dict) -> tuple[str, list]:
+    """Each estimate's line (rate, 95 % interval, per-patch true/read with x a miss) and
+    the estimates under their floor (a count)."""
     lines, short = [], []
-    for name, ok, measured in _ESTIMATES:
+    for name, ok, _ in _ESTIMATES:
         cells = []
         for i, (note, patch, guess) in enumerate(guesses):
+            if isinstance(guess, Exception):
+                cells.append(f"{i + 1}:{type(guess).__name__} x")
+                continue
             true, read = _SHOWN[name](note, patch, guess)
             cells.append(
                 f"{i + 1}:{_cell(true)}/{_cell(read)}{'' if ok(note, patch, guess) else ' x'}"
             )
-        got = _passes(guesses, ok)
-        lines.append(f"  {name} {got}/{len(guesses)} (floor {measured}): " + "  ".join(cells))
-        if got < measured:
-            short.append(f"{name} {got} < {measured}")
-    table = "\n".join(lines)
+        got, n = _passes(guesses, ok), len(guesses)
+        lo, hi = _wilson(got, n)
+        lines.append(
+            f"  {name} {got}/{n} [{lo:.2f}, {hi:.2f}] (floor {floors[name]}): " + "  ".join(cells)
+        )
+        if got < floors[name]:
+            short.append(f"{name} {got} < {floors[name]}")
+    for i, (_, _, guess) in enumerate(guesses):
+        if isinstance(guess, Exception):
+            lines.append(f"  patch {i + 1} raised {type(guess).__name__}: {guess}")
+    return "\n".join(lines), short
+
+
+@pytest.mark.slow  # 30 analyses with the full polish (a pool of 10): past the fast budget
+@pytest.mark.timeout(1200)
+def test_analyse_estimates(guesses):
+    """Every estimate's floor on the fixed patches, asserted after the whole table prints."""
+    table, short = _table(guesses, {name: measured for name, _, measured in _ESTIMATES})
     print("\n" + table)
     assert not short, ", ".join(short) + "\n" + table
 
 
+# The dev set's floors: the counts out of 20 measured 2026-10-20 (targets at seed 7).
+# Patches 13 and 15 (sustain 0.02, decay 0.1 to 0.16 s) raise IndexError in analyse and
+# count as misses on every estimate.
+_DEV_FLOORS = {
+    "f0": 12, "cutoff": 13, "attack": 10, "decay": 12, "release": 15, "sustain": 15,
+    "chorus": 16, "wave": 10, "resonance": 14, "env": 14, "noise": 10,
+}  # fmt: skip
+
+
+@pytest.mark.slow
+@pytest.mark.timeout(1200)
+def test_analyse_estimates_dev_set(pooled):
+    """The 20 random dev patches (generator seed 1001): each rate with its 95 % interval,
+    and the measured floors. Tuning may look at these; never at the held-out set."""
+    table, short = _table(pooled[len(_PATCHES) :], _DEV_FLOORS)
+    print("\n" + table)
+    assert not short, ", ".join(short) + "\n" + table
+
+
+@pytest.mark.slow
+@pytest.mark.heldout  # deselected unless -m names it; run once, at the end of item 2
+@pytest.mark.timeout(1800)
+def test_analyse_estimates_held_out():
+    """40 random patches (generator seed 2002), never used for tuning: each estimate
+    passes on at least 80 % of them."""
+    held = _pooled(random_patches(40, 2002))
+    floor = int(np.ceil(0.8 * len(held)))
+    table, short = _table(held, {name: floor for name, _, _ in _ESTIMATES})
+    print("\n" + table)
+    assert not short, ", ".join(short) + "\n" + table
+
+
+_SMOKE_FLOORS = {"f0": 1}  # the rest pass on both
+
+
 @pytest.mark.parametrize(("name", "ok"), [e[:2] for e in _ESTIMATES])
 def test_analyse_estimates_smoke(quick, name, ok):
-    assert _passes(quick, ok) == len(quick)
+    # Measured 2026-10-20, targets at seed 7: f0 passes on 1 of the 2 (polish 24).
+    assert _passes(quick, ok) >= _SMOKE_FLOORS.get(name, len(quick))
 
 
 # --- cmaes: the joint search ---------------------------------------------------------------

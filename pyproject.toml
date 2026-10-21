@@ -126,6 +126,7 @@ markers = [
     "audio: needs an audio output device; CI deselects with -m 'not audio'",
     "network: calls a real model (the minds extra and a Claude login); skipped unless asked for: uv run pytest -m network",
     "midi: opens real MIDI ports (the midi extra and macOS CoreMIDI virtual ports); skipped unless asked for: uv run --extra midi pytest -m midi",
+    "heldout: kiln.sound.match's held-out test set, never used for tuning; skipped unless asked for, even with -m slow (the slow gate is -m \"slow and not heldout\"); runs once, at the end of item 2",
     "camera: opens a real camera (the video extra, a device and macOS camera permission); skipped unless asked for: uv run pytest -m camera",
 ]
 

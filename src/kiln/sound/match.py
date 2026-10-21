@@ -571,19 +571,15 @@ def analyse(
       non-negative heights. The saw/pulse share gives ``osc1_wave``; ``pulse_width`` is
       the best d (0.5 to 0.95: the sfc60's DCO folds narrower widths onto it); a good fit
       with the lowest partial an octave down means a sub.
-    - **Filter envelope**: the cutoff fitted again at the attack's peak; the octaves it
-      moved by between peak and sustain, over the envelope's span, is the amount.
-    - **Resonance**: the peak near the fitted cutoff over the fit there.
-    - **Chorus**: ``_chorus_mode``. **Noise**: the floor between the harmonics, over the
-      harmonics' level.
+    - **Chorus**: ``_chorus_mode``.
+    - **Filter-env amount, resonance, noise**: no signal estimate; 0, read by ``refine``.
 
     With ``refine``, analysis by synthesis then settles what the signal leaves ambiguous
-    (``_refine``): candidates are rendered and the one nearest the recording by
-    ``distance`` kept, for the octave and sub, the waveform family and the chorus, then
-    a short golden-section search of each of sustain, decay, attack and cutoff. Last, a
-    joint polish by ``cmaes`` of the cutoff, decay, sustain, pulse width and sub level for
-    the two nearest wave families (a pulse family started from the best of a pulse width
-    by cutoff grid), the nearer kept.
+    (``_refine``), rendering candidates and keeping the nearest to the recording, in
+    stages: the octave and sub; the chorus; the waveform family with the cutoff; the
+    attack (against the onset); the decay (against the decay segment's shape); the
+    sustain; a joint polish by ``cmaes`` (``polish`` > 0); the decay again; last the
+    filter-env amount, resonance and noise. See ``_refine``.
 
     Args:
         audio: One held note, ``(frames,)`` or ``(frames, 2)``.
@@ -619,6 +615,16 @@ def analyse(
     # Pitch and the sustained spectrum.
     a, b = int(sus_lo * _ENV_HOP * sr), int(sus_hi * _ENV_HOP * sr)
     seg = mono[a : min(b, a + int(1.0 * sr))]
+    # A near-percussive note (a short or quiet sustain) leaves too little to pitch: read
+    # it from the loudest stretch, as long as _period needs, after the attack peak.
+    need = 3 * int(sr / 30.0)  # _period's shortest recording at its lowest pitch, 30 Hz
+    if len(seg) < need or sustain_level < 0.05 * peak:
+        start = int(peak_i * _ENV_HOP * sr)
+        energy = np.concatenate([[0.0], np.cumsum(mono[start:] ** 2)])
+        if len(energy) > need:
+            a = start + int(np.argmax(energy[need:] - energy[:-need]))
+            b = a + need
+            seg = mono[a:b]
     base = _period(seg, sr)
     count = int(min(40, 0.45 * sr / base))
     amps, base = _harmonics(seg, sr, base, count)
@@ -676,11 +682,23 @@ def _worker_init(sr: int) -> None:
     _WORKER_RENDERER = Renderer("sfc60", sr)
 
 
-def _worker_analyse(audio: np.ndarray, sr: int, kw: dict) -> dict:
-    return analyse(audio, sr, renderer=_WORKER_RENDERER, **kw)
+def _worker_analyse(audio: np.ndarray, sr: int, kw: dict, catch: bool) -> dict | Exception:
+    if not catch:
+        return analyse(audio, sr, renderer=_WORKER_RENDERER, **kw)
+    try:
+        return analyse(audio, sr, renderer=_WORKER_RENDERER, **kw)
+    except Exception as e:  # returned in place of the result (``return_exceptions``)
+        return e
 
 
-def analyse_many(recordings, sr: int, *, workers: int | None = None, **kw) -> list[dict]:
+def analyse_many(
+    recordings,
+    sr: int,
+    *,
+    workers: int | None = None,
+    return_exceptions: bool = False,
+    **kw,
+) -> list:
     """``analyse`` of each recording, in a pool of processes; the same results, in order.
 
     Each worker (a spawned process) builds its own ``Renderer`` once, so each result is
@@ -693,6 +711,9 @@ def analyse_many(recordings, sr: int, *, workers: int | None = None, **kw) -> li
         recordings: Held notes, each as ``analyse`` takes it.
         sr: Sample rate, Hz.
         workers: Processes; None is one per recording, at most the CPU count.
+        return_exceptions: False raises the first recording's exception that ``analyse``
+            raises; True puts each exception in that recording's place in the list (so
+            one bad recording does not lose the others' results).
         **kw: ``analyse``'s other arguments (``refine``, ``polish``), not ``renderer``.
     """
     import multiprocessing
@@ -712,7 +733,13 @@ def analyse_many(recordings, sr: int, *, workers: int | None = None, **kw) -> li
         initargs=(sr,),
     ) as pool:
         return list(
-            pool.map(_worker_analyse, recordings, [sr] * len(recordings), [kw] * len(recordings))
+            pool.map(
+                _worker_analyse,
+                recordings,
+                [sr] * len(recordings),
+                [kw] * len(recordings),
+                [return_exceptions] * len(recordings),
+            )
         )
 
 
@@ -847,9 +874,22 @@ def _refine(
     rendering candidates and keeping the nearest to ``audio`` by ``distance``.
 
     ``hyps`` are ``(f0, sub below, waveform fit)`` for each octave reading of the pitch.
-    In turn: the pitch and sub (each reading, and the sub at a few levels, a sub under
-    the lower reading included), the waveform family, the chorus mode; then sustain,
-    decay, attack and cutoff each by ``_golden`` (their logs, but sustain's).
+    The stages, in turn (each scored by ``distance`` over a span unless noted):
+
+    1. The pitch and sub: each reading, the sub at a few levels (a sub under the lower
+       reading included). Then the chorus mode, over 2.5 s.
+    2. The waveform family with the cutoff: a ``_golden`` search of the cutoff for each of
+       saw, pulse and pulse+saw (at width 0.5 and the fit's), the two nearest compared
+       again over the whole sound.
+    3. The attack, by ``_golden`` against the onset's fine peak envelope alone.
+    4. The decay, by ``_golden`` against the decay segment's shape (1 at the peak, 0 at the
+       plateau); then the sustain, twice, over the plateau.
+    5. With ``polish`` > 0: ``cmaes`` over cutoff, decay, sustain, sub level (with a sub)
+       and pulse width (pulse families, from the best of a cutoff by width grid), for the
+       two nearest families, scored by distance plus the onset and decay-shape costs;
+       pulse+saw kept over pulse only when nearer by 20 %. Then the decay again (stage 4).
+    6. The filter-env amount (the sustain's cutoff held), resonance and noise: one
+       ``_golden`` search each, from 0, kept only when nearer than 0.
     """
     best = dict(guess)
     cache: dict = {}
@@ -948,6 +988,11 @@ def _refine(
     end = min(gate, peak_t + 1.2 * hi + 0.1)
     window = max(0.004, 2.0 / best["f0"])
 
+    # The target's peak (its envelope frame), where every shape starts.
+    _, left, right = _mono(audio[: int(end * sr)])
+    rise = _rms_envelope(left, right, sr, window)
+    top = int(np.argmax(rise[: int((1.5 * best["filter_attack"] + 0.02) / _ENV_HOP) + 1]))
+
     def shape(x: np.ndarray) -> np.ndarray:
         _, lch, rch = _mono(x[: int(end * sr)])
         env = _rms_envelope(lch, rch, sr, window)
@@ -955,9 +1000,6 @@ def _refine(
         tail = float(np.mean(e[-max(1, len(e) // 10) :]))
         return (e - tail) / max(float(e[0]) - tail, 1e-12)
 
-    _, left, right = _mono(audio[: int(end * sr)])
-    rise = _rms_envelope(left, right, sr, window)
-    top = int(np.argmax(rise[: int((1.5 * best["filter_attack"] + 0.02) / _ENV_HOP) + 1]))
     goal = shape(audio)
     decays: dict = {}
 
@@ -1009,11 +1051,12 @@ def _refine(
         def score(x: np.ndarray, start=start, names=names) -> float:
             settings = dict(start, **dict(zip(names, map(float, x), strict=True)))
             y = renderer.render(settings, round(settings["note"]), dur, gate=gate)
-            e = shape(y)
+            e, o = shape(y), onset(y)
             n = min(len(e), len(goal))
+            m = min(len(o), len(head))  # a long attack's onset span can outlast ``dur``
             return (
                 distance(whole, features(y, sr))
-                + float(np.mean(np.abs(onset(y) - head)))
+                + float(np.mean(np.abs(o[:m] - head[:m])))
                 + float(np.mean(np.abs(e[:n] - goal[:n])))
             )
 
