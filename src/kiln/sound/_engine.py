@@ -277,11 +277,18 @@ def _open(pa, sample_rate, buffer_size, output_channels, input_channels, device)
         else:  # nothing opened: the header keeps the count asked for
             _shared.apply_settings(sample_rate, buffer_size, output_channels, input_channels)
     _check(pa, err, "Pa_OpenStream")
-    global _stream, _stream_block, _device_name
+    # Started before the module takes it: a failed start leaves no handle behind.
+    try:
+        block[H_CALLS] = 0.0  # the stream-clock count restarts, as in _start
+        _check(pa, pa.Pa_StartStream(stream), "Pa_StartStream")
+    except BaseException:
+        pa.Pa_CloseStream(stream)  # errors ignored: the start's error is the one raised
+        raise
+    global _stream, _stream_block, _device_name, _running
     _stream = stream
     _stream_block = block
     _device_name = name
-    _start()
+    _running = True
 
 
 def _fallback_channels(err: int, asked: int, device_max: int) -> int:

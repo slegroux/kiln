@@ -625,6 +625,26 @@ def test_the_chain_seqlock_is_never_read_torn():
     assert counts[1] == 0 and counts[0] > 1000
 
 
+def test_clearing_a_chain_goes_through_the_fenced_publication(master, monkeypatch):
+    from kiln.sound import _atomics, effects
+    from kiln.sound.effects import _write
+
+    row = _shared.MAX_INSTR - 2
+    effect = kiln.Drive()
+    _write(row, [effect])
+    published = []
+    real = _atomics.publish
+    monkeypatch.setattr(
+        _atomics, "publish", lambda *args: (published.append(args[1:]), real(*args))[1]
+    )
+    c = _shared.chain(row)
+    version = float(_shared.block[c])
+    effects._clear_chain(row)
+    assert (c, version + 2.0) in published  # the version goes out through publish, fenced
+    assert _shared.block[c + 1] == 0.0 and _shared.block[c + 2 + effects.CHAIN_SLOTS] == 0.0
+    assert effect._owner is None and row not in effects._rows
+
+
 def test_fx_lists_swap_whole_and_check_their_effects(master):
     synth = kiln.Synth()
     a, b, c = kiln.Chorus(), kiln.Phaser(), kiln.Drive()

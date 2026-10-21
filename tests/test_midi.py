@@ -263,6 +263,38 @@ def test_live_state(fake):
         assert keys.notes == {}
 
 
+def test_live_notes_are_per_channel_and_the_pitch_view_is_the_loudest(fake):
+    with MidiInput("SFC-60") as keys:
+        for data in ([0x90, 60, 40], [0x91, 60, 100], [0x91, 64, 20]):
+            fake.inject(data)
+        kiln.testing.drain_calls()
+        assert keys.notes == {60: 100 / 127, 64: 20 / 127}  # the loudest holder's velocity
+        fake.inject([0x81, 60, 0])  # channel 2 lets go; channel 1 still holds 60
+        kiln.testing.drain_calls()
+        assert keys.notes == {60: 40 / 127, 64: 20 / 127}
+        fake.inject([0xB1, 123, 0])  # channel 2 all notes off: channel 1's 60 stays
+        kiln.testing.drain_calls()
+        assert keys.notes == {60: 40 / 127}
+        fake.inject([0x91, 61, 50])
+        fake.inject([0xB0, 120, 0])  # channel 1 all sound off: channel 2's 61 stays
+        kiln.testing.drain_calls()
+        assert keys.notes == {61: 50 / 127}
+
+
+def test_an_oversized_sysex_is_dropped_counted_and_parsing_resumes():
+    parser = _Parser()
+    before = midi.sysex_dropped
+    assert feed([0xF0], parser) == []
+    big = bytes([1]) * midi.SYSEX_MAX
+    assert feed(big, parser) == []
+    assert feed([2, 3, 0xF7], parser) == []  # the end of the dropped message
+    assert midi.sysex_dropped == before + 1
+    messages = feed([0x90, 60, 100, 0xF0, 1, 0xF7], parser)  # parsing carries on
+    assert [m.type for m in messages] == ["note_on", "sysex"]
+    (kept,) = feed([0xF0, *([1] * (midi.SYSEX_MAX - 2)), 0xF7], parser)  # exactly the limit
+    assert len(kept.raw) == midi.SYSEX_MAX
+
+
 # --- opening, errors
 
 
