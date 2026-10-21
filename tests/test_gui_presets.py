@@ -246,3 +246,21 @@ def test_save_writes_atomically_and_leaves_no_temp_file(tmp_path, monkeypatch):
     with pytest.raises(OSError, match="disk full"):
         app.gui.save(path)
     assert path.read_text() == before  # the old preset is intact, never half-written
+
+
+def test_save_leaves_a_file_named_like_the_temp_alone_and_cleans_up_on_failure(
+    tmp_path, monkeypatch
+):
+    import os
+
+    app = make()
+    path = tmp_path / "preset.json"
+    bystander = tmp_path / "preset.json.tmp"
+    bystander.write_text("keep")
+    app.gui.save(path)
+    assert bystander.read_text() == "keep"
+
+    monkeypatch.setattr(os, "replace", lambda src, dst: (_ for _ in ()).throw(OSError("full")))
+    with pytest.raises(OSError):
+        app.gui.save(path)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["preset.json", "preset.json.tmp"]

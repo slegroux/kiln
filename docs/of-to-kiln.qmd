@@ -1343,8 +1343,8 @@ Kiln takes inspiration from oF's `ofShader` and changes it where a simpler API e
   `range(count)` and `kiln.circle(x, y, radius)` all work, and the result is a plain
   number, never a `Parameter`; `range()` needs an int `Parameter`. Assigning is different:
   `radius += 1` rebinds the name to a number (that is Python), so write `radius.value += 1`.
-  `==` compares values (`radius == 3.0`), but `hash` stays by identity, so key a dict by
-  `.value` (`PALETTES[palette.value]`), not by the `Parameter`. It is not a `float` subclass. *Why:* it matches how
+  `==` compares values (`radius == 3.0`), so a `Parameter` is unhashable (`hash(p)` raises `TypeError`): key a dict by
+  `.value` (`PALETTES[palette.value]`), or by `id(p)` to key on the control itself. It is not a `float` subclass. *Why:* it matches how
   `ofParameter` converts to its value in C++, without a `.value` in every expression.
 - **Sliders:** the shown value has decimals from the range (about three significant
   digits of it), and `format='{:.2f}'` overrides it. Click jumps to the pointer, drag follows it, Shift drags a tenth as far,
