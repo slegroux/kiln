@@ -5,6 +5,7 @@ import math
 import numpy as np
 import pytest
 
+from kiln.color import Color
 from kiln.gui.parameter import KINDS, STR, TUPLE, Kind, Parameter, _clamp
 
 
@@ -53,12 +54,32 @@ def test_comparisons_compare_values():
     assert (p == "3") is False
 
 
-def test_hash_is_by_identity():
+def test_hash_is_unhashable_because_it_compares_by_value():
     a, b = Parameter("a", 3.0), Parameter("b", 3.0)
-    assert a == b and hash(a) != hash(b)
-    assert len({a: 1, b: 2}) == 2
-    assert {a: 1}[a] == 1
-    assert len({a, b}) == 2
+    assert a == b
+    with pytest.raises(TypeError):
+        hash(a)
+    with pytest.raises(TypeError):
+        _ = {a: 1}
+    with pytest.raises(TypeError):
+        _ = {a}
+    assert len({id(a): 1, id(b): 2}) == 2
+
+
+def test_colour_value_is_a_copy_so_reassigning_it_changes_and_notifies():
+    p = Parameter("c", Color(10, 20, 30))
+    seen = []
+    p.on_change(seen.append)
+    c = p.value
+    c.g = 200
+    assert p.value.g == 20 and p.default.g == 20
+    p.value = c
+    assert p.value.g == 200 and p.default.g == 20
+    assert len(seen) == 1 and seen[0].g == 200
+    seen[0].g = 7
+    assert p.value.g == 200
+    p.reset()
+    assert p.value.g == 20 and len(seen) == 2
 
 
 def test_conversions():

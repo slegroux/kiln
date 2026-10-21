@@ -3,6 +3,7 @@
 import json
 import numbers
 import os
+import tempfile
 import warnings
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
@@ -45,6 +46,24 @@ from kiln.gui.widgets import (
     rounded,
     shadow,
 )
+
+
+def _write_atomic(path: Path, text: str) -> None:
+    """Writes ``text`` to ``path`` whole or not at all.
+
+    The text goes to a uniquely named temporary file in the same folder, which then
+    replaces ``path``, so a crash never leaves half a file, a file that happens to have a
+    temporary name is never overwritten, and two saves at once don't share a temporary file.
+    The temporary file is removed if anything fails.
+    """
+    fd, temp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        os.replace(temp, path)
+    except BaseException:
+        Path(temp).unlink(missing_ok=True)
+        raise
 
 
 class Gui:
@@ -879,10 +898,7 @@ class Gui:
             path: The file to write, replacing it if it exists (it is written whole or not at all).
         """
         data = {key: param._to_json() for key, param in self._saved()}
-        path = Path(path)
-        temp = path.with_name(path.name + ".tmp")
-        temp.write_text(json.dumps(data, indent=2) + "\n")
-        os.replace(temp, path)  # all or nothing: a crash never leaves half a preset
+        _write_atomic(Path(path), json.dumps(data, indent=2) + "\n")  # whole or not at all
 
     def load(self, path: str | Path) -> None:
         """Sets the controls from a file ``save`` wrote.
