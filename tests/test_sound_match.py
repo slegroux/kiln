@@ -161,12 +161,19 @@ _PATCHES = [
     (36, dict(osc1_wave="saw", sub_level=0.7, cutoff=300, filter_attack=0.1, filter_decay=0.3, filter_sustain=0.9, filter_release=0.6, chorus="II")),
     (57, dict(osc1_wave="pulse", pulse_width=0.7, cutoff=3000, filter_attack=0.03, filter_decay=0.6, filter_sustain=0.3, filter_release=0.15, chorus="I")),
     (65, dict(osc1_wave="pulse+saw", pulse_width=0.6, cutoff=1000, filter_attack=0.2, filter_decay=0.25, filter_sustain=0.6, filter_release=0.4, chorus="I+II")),
+    (45, dict(osc1_wave="pulse", pulse_width=0.5, cutoff=1200, resonance=0.5, filter_env_amount=2.0, noise_level=0.2, filter_attack=0.01, filter_decay=0.4, filter_sustain=0.5, filter_release=0.3, chorus="off")),
+    (52, dict(osc1_wave="pulse+saw", pulse_width=0.5, cutoff=800, resonance=0.3, filter_env_amount=1.0, noise_level=0.1, filter_attack=0.05, filter_decay=0.3, filter_sustain=0.6, filter_release=0.4, chorus="off")),
 ]  # fmt: skip
 
 
 def _recordings(patches) -> list:
     synth = Renderer("sfc60")
-    return [synth.render(dict(_BASE, **patch), note, 5.0, gate=3.5) for note, patch in patches]
+    # Patches 9 and 10 at seed 7, not the candidates' 0: a real phase and noise mismatch.
+    seed = [7 if any(patch is q for _, q in _PATCHES[8:]) else 0 for _, patch in patches]
+    return [
+        synth.render(dict(_BASE, **patch), note, 5.0, gate=3.5, seed=s)
+        for (note, patch), s in zip(patches, seed, strict=True)
+    ]
 
 
 def _analysed(patches, polish: int) -> list:
@@ -181,7 +188,7 @@ def _analysed(patches, polish: int) -> list:
 @pytest.fixture(scope="module")
 def guesses():
     """The eight patches, with the full polish (CMA-ES, 150 evaluations per family)."""
-    found = analyse_many(_recordings(_PATCHES), SR, workers=6, polish=150)
+    found = analyse_many(_recordings(_PATCHES), SR, workers=10, polish=150)
     return [(note, patch, guess) for (note, patch), guess in zip(_PATCHES, found, strict=True)]
 
 
@@ -216,18 +223,40 @@ def test_analyse_result_goes_straight_to_render(quick, juno):
     assert np.abs(audio).max() > 1e-3
 
 
+def _env_ok(note, patch, guess) -> bool:
+    true, read = patch.get("filter_env_amount", 0.0), guess["filter_env_amount"]
+    return abs(read) < 0.1 if true == 0.0 else abs(read / true - 1.0) < 0.25
+
+
+# A read under _NOISE_ZERO counts as no noise.
+_NOISE_ZERO = 0.01
+
+
+def _noise_ok(note, patch, guess) -> bool:
+    true, read = patch.get("noise_level", 0.0), guess["noise_level"]
+    if true == 0.0:
+        return read < _NOISE_ZERO
+    return read > 0.0 and abs(20.0 * np.log10(read / true)) < 3.0
+
+
 # Each target is the spec's (f0 5 cents, cutoff 20 %, A/D/R 25 %, sustain 0.1, chorus and
 # waveform family right) over 8 patches. Measured 2026-10-20 with refine (analysis by
-# synthesis) and the CMA-ES polish; the count asserted is the measured one, out of 8.
+# synthesis) and the CMA-ES polish; the count asserted is the measured one, out of 10
+# (patches 9 and 10, at seed 7, added with resonance, env amount and noise: patch 9 reads
+# an octave up and a 16 ms attack; resonance reads 0.17 on both; env reads 0.21 and 0.34
+# on patches 2 and 8 (truth 0); noise reads 0.0076 for 0.2 on patch 9).
 _ESTIMATES = [
-    ("f0", lambda n, p, g: _cents(n, p, g) < 5.0, 8),
-    ("cutoff", _ratio("cutoff", 0.2), 8),
-    ("attack", _ratio("filter_attack", 0.25), 8),
-    ("decay", _ratio("filter_decay", 0.25), 8),
-    ("release", _ratio("filter_release", 0.25), 8),
-    ("sustain", lambda n, p, g: abs(g["filter_sustain"] - p["filter_sustain"]) < 0.1, 8),
-    ("chorus", lambda n, p, g: g["chorus"] == p["chorus"], 8),
-    ("wave", lambda n, p, g: g["osc1_wave"] == p["osc1_wave"], 8),
+    ("f0", lambda n, p, g: _cents(n, p, g) < 5.0, 9),
+    ("cutoff", _ratio("cutoff", 0.2), 10),
+    ("attack", _ratio("filter_attack", 0.25), 9),
+    ("decay", _ratio("filter_decay", 0.25), 10),
+    ("release", _ratio("filter_release", 0.25), 10),
+    ("sustain", lambda n, p, g: abs(g["filter_sustain"] - p["filter_sustain"]) < 0.1, 10),
+    ("chorus", lambda n, p, g: g["chorus"] == p["chorus"], 10),
+    ("wave", lambda n, p, g: g["osc1_wave"] == p["osc1_wave"], 10),
+    ("resonance", lambda n, p, g: abs(g["resonance"] - p.get("resonance", 0.0)) < 0.1, 8),
+    ("env", _env_ok, 8),
+    ("noise", _noise_ok, 9),
 ]
 
 
@@ -241,6 +270,9 @@ _SHOWN = {
     "sustain": lambda n, p, g: (p["filter_sustain"], g["filter_sustain"]),
     "chorus": lambda n, p, g: (p["chorus"], g["chorus"]),
     "wave": lambda n, p, g: (p["osc1_wave"], g["osc1_wave"]),
+    "resonance": lambda n, p, g: (p.get("resonance", 0.0), g["resonance"]),
+    "env": lambda n, p, g: (p.get("filter_env_amount", 0.0), g["filter_env_amount"]),
+    "noise": lambda n, p, g: (p.get("noise_level", 0.0), g["noise_level"]),
 }
 
 

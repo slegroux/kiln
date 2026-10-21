@@ -1049,4 +1049,18 @@ def _refine(
     best.update(chosen)
     decays.clear()
     search("filter_decay", lo, hi, True, 10, decay_cost)
+    # The filter-env amount (octaves), the resonance and the noise: a short 1-D search
+    # each from the polished point, the 0 they start at kept unless the search's best is
+    # nearer. Cheaper than three more polish dials (each widens every family's CMA-ES).
+    # The env amount trades against the cutoff: the sustain's cutoff (what the polish
+    # fitted) is held, the base cutoff lowered by the octaves the envelope adds there.
+    c, s = best["cutoff"], best["filter_sustain"]
+
+    def env_cut(v: float) -> dict:
+        return {"filter_env_amount": v, "cutoff": max(30.0, c * 2.0 ** (-v * s))}
+
+    search("filter_env_amount", 0.05, 4.0, True, 8, lambda v: cost(dict(best, **env_cut(v)), short))
+    best.update(env_cut(best["filter_env_amount"]))
+    search("resonance", 0.02, 0.95, False, 8)
+    search("noise_level", 0.003, 1.0, True, 8)
     return best
