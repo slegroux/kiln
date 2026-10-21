@@ -551,6 +551,19 @@ def test_the_arpeggiator_plays_up_at_its_tempo(window, monkeypatch):
         assert peak == pytest.approx(freq, rel=0.03)
 
 
+@pytest.mark.parametrize("bad", [0, -0.5, 1.5, float("nan")])
+def test_arpeggiator_gate_outside_zero_to_one_is_refused_at_both_doors(bad):
+    synth = kiln.Synth()
+    with pytest.raises(ValueError, match="gate"):
+        Arpeggiator(synth, gate=bad)
+    arp = Arpeggiator(synth, gate=0.5)
+    with pytest.raises(ValueError, match="gate"):
+        arp.gate = bad
+    assert arp.gate == 0.5
+    arp.gate = 1
+    assert arp.gate == 1.0
+
+
 def test_arpeggiator_hold_keeps_playing_after_release(window, monkeypatch):
     synth = kiln.Synth()
     arp = Arpeggiator(synth, bpm=240.0, mode="up", octaves=2, hold=True)
