@@ -21,6 +21,17 @@ Nigel Redmon's "Envelope generators" (EarLevel Engineering, 2013).
 Times and the sustain level mean what they mean in STK's ADSR; the segments
 are exponential rather than STK's linear ramps.
 
+The Juno-60's IR3R01 envelope (``Synth.env_model = "juno"``) is the same RC circuit
+with its own targets, ``JUNO_ATTACK_RATIO`` and ``JUNO_DR_RATIO``: the attack charges
+toward 4/3 of the trip level (a 10 V supply against a 7.5 V comparator), which puts
+the attack's midpoint, at half its time, at 2/3 of the peak, as measured on the
+hardware; decay and release aim far enough past their end that the time set is three
+time constants (the documented 12 s range is 3 x a 4 s tau). Sources, collected in
+kiln-juno-match's ``juno-60-numbers.md`` section 4: the Roland Juno-60 specifications
+(A 1 ms to 3 s, D and R 2 ms to 12 s); AMSynths, "Roland IR3R01 clone" (2019) for the
+circuit; and the KR-106 project's ADSR measurement documents (prose, not code) for
+the overshoot target, the pure-RC fit and the 4 s tau.
+
 Stateful units take ``(st, o, ...)``: their state lives at ``st[o:]`` (see
 ``kiln.sound.dsp``).
 """
@@ -41,6 +52,10 @@ RELEASE = 4
 ATTACK_RATIO = 0.3
 DECAY_RATIO = 1e-4
 RELEASE_RATIO = 1e-4
+# The Juno-60 envelope ("juno"): attack toward 10 V / 7.5 V = 4/3; decay and release end
+# after three time constants, 1 / (e^3 - 1) of the distance past their end.
+JUNO_ATTACK_RATIO = 1.0 / 3.0
+JUNO_DR_RATIO = 1.0 / (math.exp(3.0) - 1.0)
 
 
 @njit(**_JIT)
@@ -55,7 +70,7 @@ def rc_coef(seconds, sr, ratio):
 
 
 @njit(**_JIT)
-def adsr_gate(st, o, on):
+def adsr_gate(st, o, on, release_ratio=RELEASE_RATIO):
     """Opens (``on`` True: attack) or closes (release) the envelope at ``st[o]`` (three slots).
 
     Modelled on STK's ADSR::keyOn and ADSR::keyOff. Both start from the
@@ -66,11 +81,20 @@ def adsr_gate(st, o, on):
         st[o + 1] = ATTACK
     elif st[o + 1] != IDLE:
         st[o + 1] = RELEASE
-        st[o + 2] = -RELEASE_RATIO * st[o]
+        st[o + 2] = -release_ratio * st[o]
 
 
 @njit(**_JIT)
-def adsr(st, o, attack_coef, decay_coef, sustain, release_coef):
+def adsr(
+    st,
+    o,
+    attack_coef,
+    decay_coef,
+    sustain,
+    release_coef,
+    attack_ratio=ATTACK_RATIO,
+    decay_ratio=DECAY_RATIO,
+):
     """One sample of the exponential ADSR. Three slots: level, stage and release target.
 
     Modelled on STK's ADSR::tick, with exponential RC segments.
@@ -81,6 +105,9 @@ def adsr(st, o, attack_coef, decay_coef, sustain, release_coef):
         decay_coef: ``rc_coef(decay, sr, DECAY_RATIO)``.
         sustain: Sustain level, 0 to 1.
         release_coef: ``rc_coef(release, sr, RELEASE_RATIO)``.
+        attack_ratio, decay_ratio: The ratios the coefficients were made with (the
+            release's is ``adsr_gate``'s): ``JUNO_ATTACK_RATIO`` and ``JUNO_DR_RATIO``
+            for the Juno-60's envelope.
 
     Returns:
         The level, 0 to 1.
@@ -88,13 +115,13 @@ def adsr(st, o, attack_coef, decay_coef, sustain, release_coef):
     level = st[o]
     stage = st[o + 1]
     if stage == ATTACK:
-        target = 1.0 + ATTACK_RATIO
+        target = 1.0 + attack_ratio
         level = target + (level - target) * attack_coef
         if level >= 1.0:
             level = 1.0
             st[o + 1] = DECAY
     elif stage == DECAY:
-        target = sustain - DECAY_RATIO * (1.0 - sustain)
+        target = sustain - decay_ratio * (1.0 - sustain)
         level = target + (level - target) * decay_coef
         if level <= sustain:
             level = sustain

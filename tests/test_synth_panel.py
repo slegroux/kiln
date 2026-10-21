@@ -252,7 +252,7 @@ def test_switching_models_keeps_cutoff_and_the_midi_map(layer, fake):
 def test_choosing_a_model_applies_its_pins(layer):
     synth = kiln.Synth(preset="brass_stack")
     panel = SynthPanel(synth, model="juno")
-    assert synth.osc2_level == 0.0 and synth.filter_type == "lp24"
+    assert synth.osc2_level == 0.0 and synth.filter_type == "ir3109"
     assert synth.unison == 1 and synth.polyphony == 6
     panel.model = "moog"
     assert synth.filter_type == "ladder" and synth.polyphony == 1 and synth.highpass is None
@@ -283,6 +283,24 @@ def test_footage_and_hpf_positions_round_trip(layer):
         assert synth_layouts.to_label(hpf, synth.highpass) == label
     synth.highpass = 300.0  # between positions: the nearest
     assert synth_layouts.to_label(hpf, synth.highpass) == "2"
+
+
+def test_juno_adsr_knobs_have_the_faceplates_time_taper(layer):
+    # The juno layout's A, D and R knobs grow exponentially, as the sfc60 faders do:
+    # A 1 ms / 54.8 ms / 3 s, D and R 2 ms / 155 ms / 12 s at 0, 0.5 and 1.
+    synth = kiln.Synth()
+    panel = SynthPanel(synth, model="juno")
+    for name, times in (
+        ("filter_attack", (0.001, 0.0548, 3.0)),
+        ("filter_decay", (0.002, 0.155, 12.0)),
+        ("filter_release", (0.002, 0.155, 12.0)),
+    ):
+        for position, seconds in zip((0.0, 0.5, 1.0), times, strict=True):
+            panel[name].value = position
+            assert getattr(synth, name) == pytest.approx(seconds, rel=0.01), (name, position)
+            assert panel._start(panel._layout_controls[name]) == pytest.approx(position)
+    synth.filter_attack = 0.0548  # the knob reads the Synth's time back on its taper
+    assert panel._start(panel._layout_controls["filter_attack"]) == pytest.approx(0.5, abs=1e-3)
 
 
 def test_juno_chorus_modes_set_the_chorus_effect(layer):

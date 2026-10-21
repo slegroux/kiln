@@ -29,6 +29,10 @@ A layout is plain data, one dict per model in ``LAYOUTS``:
 The presets folder always opens the first column.
 """
 
+import math
+
+from kiln.gui.faceplate_layouts import ATTACK_S, DR_S
+
 # Mixed waves offered next to the single shapes (any "+"-joined mix is valid).
 WAVE_MIXES = ("saw+pulse", "triangle+saw", "triangle+pulse")
 
@@ -36,6 +40,24 @@ WAVE_MIXES = ("saw+pulse", "triangle+saw", "triangle+pulse")
 def knob(name: str, label: str, low: float, high: float) -> dict:
     """A knob row entry for control ``name``, turning from ``low`` to ``high``."""
     return {"name": name, "label": label, "kind": "knob", "range": (low, high)}
+
+
+def time_knob(name: str, label: str, times: tuple[float, float]) -> dict:
+    """A knob for envelope time ``name`` over ``times`` (seconds at 0 and at 1), growing
+    exponentially between them as the Juno-60's faders do (the sfc60 faceplate's taper)."""
+    return {**knob(name, label, 0.0, 1.0), "times": times}
+
+
+def time_position(times: tuple[float, float], seconds: float) -> float:
+    """Where ``seconds`` sits on a ``time_knob`` over ``times``, 0 to 1."""
+    low, high = times
+    return min(max(math.log(max(seconds, low) / low) / math.log(high / low), 0.0), 1.0)
+
+
+def time_seconds(times: tuple[float, float], position: float) -> float:
+    """The time a ``time_knob`` over ``times`` stands for at ``position``."""
+    low, high = times
+    return low * (high / low) ** float(position)
 
 
 def choice(name: str, label: str, options: tuple[str, ...] = ()) -> dict:
@@ -71,14 +93,14 @@ def to_value(control: dict, label: str):
     return control["values"][control["options"].index(label)]
 
 
-# The chorus modes of a "chorus" control, as ``kiln.Chorus`` arguments (the Juno's I and II).
-CHORUS = {
-    "I": dict(rate=0.513, depth=1.0, mix=0.5),
-    "II": dict(rate=0.863, depth=1.0, mix=0.5),
-    # Both buttons: the Juno-60's fast, shallow vibrato-like mode. An estimate, not a
-    # measurement: about 9.75 Hz and a sweep a tenth as deep (the original's is mono,
-    # which kiln.Chorus's two opposite taps can't be).
-    "I+II": dict(rate=9.75, depth=0.1, mix=0.5),
+# The chorus modes of a "chorus" control, as ``kiln.Chorus`` arguments: the Juno-60's own
+# modes (its BBD and filters), I, II and both buttons together, I+II, the fast shallow
+# 8 Hz sine (Chorus's docstring; stereo like I and II: the pack's sources disagree on
+# whether the original's I+II is mono).
+CHORUS: dict[str, dict] = {
+    "I": dict(mode="I", rate=0.5, depth=1.0, mix=0.5),
+    "II": dict(mode="II", rate=0.8, depth=1.0, mix=0.5),
+    "I+II": dict(mode="I+II", rate=8.0, depth=0.13, mix=0.5),
 }
 
 
@@ -131,7 +153,7 @@ ALL = {
                     knob("pulse_width", "width", 0.05, 0.95),
                     knob("drift", "drift ct", 0.0, 50.0),
                 ],
-                [choice("noise_color", "noise color")],
+                [choice("noise_color", "noise color"), choice("osc1_model", "osc 1 model")],
             ],
         },
         {
@@ -220,6 +242,7 @@ ALL = {
             "column": 2,
             "rows": [
                 [choice("amp_source", "source")],
+                [choice("env_model", "curves")],
                 [
                     knob("attack", "A", 0.0, 10.0),
                     knob("decay", "D", 0.0, 10.0),
@@ -357,6 +380,13 @@ MOOG = {
     "keyboard": 2,
 }
 
+# The Juno-60's HPF positions, Hz (0: off): one CA3080-buffered pole against R66 470k
+# parallel R69 33k (Electric Druid, "Highpass filters in synths", Juno-60 section); the
+# corners are the SoundForce VCF/VCA 6's (a Juno-60 clone, from its manual), as the
+# capacitors are not published (kiln-juno-match juno-60-numbers.md section 3; E-series
+# 22, 15 and 6.8 nF would give 235, 344 and 760 Hz).
+JUNO_HPF = (("0", 0.0), ("1", 225.0), ("2", 339.0), ("3", 720.0))
+
 JUNO = {
     "columns": [("LFO & DCO", 340), ("HPF & VCF", 340), ("VCA, ENV & chorus", 330)],
     "sections": [
@@ -385,11 +415,7 @@ JUNO = {
             "folder": "HPF",
             "column": 1,
             "rows": [
-                [
-                    mapped(
-                        "highpass", "freq", (("0", 0.0), ("1", 110.0), ("2", 240.0), ("3", 720.0))
-                    )
-                ],
+                [mapped("highpass", "freq", JUNO_HPF)],
             ],
         },
         {
@@ -417,10 +443,10 @@ JUNO = {
             "column": 2,
             "rows": [
                 [
-                    knob("filter_attack", "A", 0.0, 3.0),
-                    knob("filter_decay", "D", 0.0, 10.0),
+                    time_knob("filter_attack", "A", ATTACK_S),  # the Juno-60's 1 ms to 3 s
+                    time_knob("filter_decay", "D", DR_S),  # and 2 ms to 12 s
                     knob("filter_sustain", "S", 0.0, 1.0),
-                    knob("filter_release", "R", 0.0, 10.0),
+                    time_knob("filter_release", "R", DR_S),
                 ],
             ],
         },
@@ -433,7 +459,9 @@ JUNO = {
         polyphony=6,
         osc2_level=0.0,
         osc3_level=0.0,
-        filter_type="lp24",
+        filter_type="ir3109",
+        osc1_model="dco",
+        env_model="juno",
         lfo_shape="triangle",
         lfo_mode="free",  # one LFO for every voice, running between notes
         sync=False,

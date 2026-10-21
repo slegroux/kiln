@@ -290,7 +290,7 @@ def test_supported_controls_write_their_synth_setting(window):
     assert synth.glide == pytest.approx(1.0)
     panel["porta_mode"].value = "OFF"
     assert synth.glide == 0.0
-    assert synth.osc2_level == 0.0 and synth.filter_type == "lp24"  # the Juno pins
+    assert synth.osc2_level == 0.0 and synth.filter_type == "ir3109"  # the Juno pins
 
 
 def test_gap_controls_are_greyed_out_with_a_tip(window):
@@ -839,3 +839,26 @@ def test_a_removed_panels_synth_can_be_collected(window, fake, state_dir):
     _forget_beartype_memo()  # the type checker's memo, not Kiln's (see conftest)
     gc.collect()
     assert gone() is None  # nothing the panel made keeps it (or its slot)
+
+
+# --- kiln-juno-match item 4: the Juno envelope's fader times ----------------------------
+
+
+def test_the_adsr_faders_span_the_juno_times(window):
+    # The pack (juno-60-numbers.md section 4): A 1 ms to 3 s, D and R 2 ms to 12 s,
+    # exponential between (55 ms and 155 ms at mid-travel), within 10%.
+    synth = kiln.Synth()
+    panel = SynthPanel(synth, model="sfc60")
+    assert synth.env_model == "juno"
+    expected = {
+        "filter_attack": (0.001, 0.055, 3.0),
+        "filter_decay": (0.002, 0.155, 12.0),
+        "filter_release": (0.002, 0.155, 12.0),
+    }
+    for name, times in expected.items():
+        for position, seconds in zip((0.0, 0.5, 1.0), times, strict=True):
+            panel[name].value = position
+            assert getattr(synth, name) == pytest.approx(seconds, rel=0.1), (name, position)
+    synth.filter_decay = 1.0
+    panel.model = "sfc60"  # rebuilt: the fader reads the Synth back
+    assert panel["filter_decay"].value == pytest.approx(np.log(500.0) / np.log(6000.0))

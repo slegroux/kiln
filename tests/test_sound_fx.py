@@ -10,9 +10,11 @@ import ctypes
 import gc
 import inspect
 import sys
+from pathlib import Path
 
 import numpy as np
 import pytest
+from numba import njit
 
 import kiln
 from kiln.sound import _fntable, _shared
@@ -42,7 +44,10 @@ def params_of(cls, **values) -> dict[int, float]:
         if name == "self":
             continue
         descriptor = getattr(cls, name)
-        value = float(values.get(name, parameter.default))
+        value = values.get(name, parameter.default)
+        if isinstance(value, str):  # a choice (Chorus.mode): its index
+            value = descriptor.choices.index(value)
+        value = float(value)
         out[descriptor.index] = min(max(value, descriptor.low), descriptor.high)
     return out
 
@@ -1046,3 +1051,123 @@ def test_a_demo_load_with_a_master_reverb_and_delay_leaves_half_the_buffer(maste
     )
     for synth in synths:
         synth.note_off()
+
+
+# --- The Juno-60 chorus modes (kiln-juno-match item 5) ----------------------------------
+
+
+def _juno_analog_db(f: np.ndarray) -> np.ndarray:
+    """|H| of Holters & Parker's Juno-60 input and output low-passes in cascade, dB."""
+    s = 2j * np.pi * f
+    h = np.ones_like(s)
+    for pole, pairs in ((fx.JUNO_IN_POLE, fx.JUNO_IN_PAIRS), (fx.JUNO_OUT_POLE, fx.JUNO_OUT_PAIRS)):
+        h *= pole / (s + pole)
+        for sigma, w in pairs:
+            w0 = sigma**2 + w**2
+            h *= w0 / (s**2 + 2 * sigma * s + w0)
+    return 20 * np.log10(np.abs(h))
+
+
+def test_juno_chorus_wet_path_matches_the_bbd_filters():
+    # Depth 0 holds the delay at its centre; the wet path's response against the
+    # analytic cascade (-4.3 dB at 6.5 kHz, -12.7 dB at 10 kHz), within 0.6 dB to
+    # 10 kHz (measured 0.4). Above, the stopband falls faster than the analog one.
+    n = 1 << 15
+    x = np.zeros(2 * n)
+    x[n] = 1.0  # after the effect has faded in
+    out = run_effect(kiln.Chorus, x, mode="I", rate=0.5, depth=0.0, mix=1.0)[n:]
+    f = np.fft.rfftfreq(n, 1 / SR)
+    measured = 20 * np.log10(np.abs(np.fft.rfft(out[:, 0])) + 1e-300)
+    band = (f > 50) & (f < 10000)
+    error = measured[band] - _juno_analog_db(f[band])
+    at = {hz: measured[np.argmin(abs(f - hz))] for hz in (1000, 6500, 8800, 10000)}
+    print(f"\nJuno chorus wet path: max error {abs(error).max():.2f} dB, {at}")
+    assert abs(error).max() < 0.6
+    assert at[1000] > -0.3 and at[10000] == pytest.approx(-12.7, abs=0.6)
+
+
+@pytest.mark.parametrize("sr", [44100, 48000, 96000])
+def test_juno_chorus_filters_have_the_papers_corners(sr):
+    # Each filter alone, through dsp.fx.bbd_filter: -3 dB at 6.53 kHz (input) and
+    # 8.77 kHz (output), the corners of Holters & Parker's poles, within 6% (at 48 kHz
+    # the bilinear transform lifts them 2 to 4%: dsp.fx.bbd_filter says why).
+    @njit
+    def response(pole, pairs, f, sr):
+        st = np.zeros(5)
+        c = fx.bbd_coefficients(pole, pairs, sr)
+        n = 1 << 14
+        y = np.zeros(n)
+        for i in range(n):
+            x = np.sin(2 * np.pi * f * i / sr)
+            y[i] = fx.bbd_filter(st, 0, x, c)
+        return np.abs(y[n // 2 :]).max()
+
+    for pole, pairs, corner in (
+        (fx.JUNO_IN_POLE, fx.JUNO_IN_PAIRS, fx.JUNO_IN_HZ),
+        (fx.JUNO_OUT_POLE, fx.JUNO_OUT_PAIRS, fx.JUNO_OUT_HZ),
+    ):
+        fs = np.arange(5000.0, 11000.0, 25.0)
+        db = np.array([20 * np.log10(response(pole, pairs, f, float(sr))) for f in fs])
+        measured = fs[np.argmax(db < -3.0)]
+        print(f"\nBBD filter -3 dB at {sr} Hz: {measured:.0f} Hz (analog {corner:.0f})")
+        assert measured == pytest.approx(corner, rel=0.06)
+
+
+@pytest.mark.parametrize("mode, rate", [("I", 0.5), ("II", 0.8), ("I+II", 8.0)])
+def test_juno_chorus_modes_sweep_their_range_at_their_rate(mode, rate):
+    # I and II: triangles over 1.5 to 4.9 ms; I+II: an 8 Hz sine, 0.13 of the swing.
+    rate_, depth = kiln.Chorus.JUNO[mode]
+    assert rate_ == rate
+    seconds = 14 if rate < 1 else 4
+    t = np.arange(seconds * SR) / SR
+    f0 = 150.0
+    x = np.sin(2.0 * np.pi * f0 * t)
+    out = run_effect(kiln.Chorus, x, mode=mode, rate=rate, depth=depth, mix=1.0)
+    left = delay_track(x, out[:, 0], f0)
+    right = delay_track(x, out[:, 1], f0)
+    measured = sweep_rate(left)
+    lo, hi = left[SR:-SR].min() * 1e3, left[SR:-SR].max() * 1e3
+    centre = 0.5 * (fx.JUNO_BBD_MIN_S + fx.JUNO_BBD_MAX_S) * 1e3
+    swing = 0.5 * (fx.JUNO_BBD_MAX_S - fx.JUNO_BBD_MIN_S) * 1e3 * depth
+    print(f"\nJuno chorus {mode}: {measured:.4f} Hz, delay {lo:.3f} to {hi:.3f} ms")
+    assert abs(measured / rate - 1.0) <= 0.01
+    # The filters add a little group delay (about 0.1 ms at 150 Hz).
+    assert lo - (centre - swing) == pytest.approx(0.1, abs=0.1)
+    assert hi - (centre + swing) == pytest.approx(0.1, abs=0.1)
+    assert hi < 5.1  # the BBD's longest delay, 4.9 ms, plus the filters'
+    assert np.corrcoef(left[SR:-SR], right[SR:-SR])[0, 1] < -0.99
+    if mode == "I+II":  # a sine: its mean square is half its peak's, a triangle's a third
+        c = left[SR:-SR] - left[SR:-SR].mean()
+        assert np.mean(c**2) / (0.5 * (hi - lo) * 1e-3) ** 2 == pytest.approx(0.5, abs=0.03)
+
+
+def test_free_chorus_is_unchanged_by_the_modes():
+    # The default mode runs the chorus as before the modes: bit for bit against
+    # tests/data/free_chorus_before_modes.npy, rendered by this same call at 825ab85f~1.
+    rng = np.random.default_rng(11)
+    left, right = rng.standard_normal(4096), rng.standard_normal(4096)
+    before = np.load(Path(__file__).parent / "data" / "free_chorus_before_modes.npy")
+    assert np.array_equal(run_effect(kiln.Chorus, left, right), before)
+    assert np.array_equal(run_effect(kiln.Chorus, left, right, mode="free"), before)
+    x = np.random.default_rng(1).standard_normal(SR // 2)
+    a = run_effect(kiln.Chorus, x, mix=1.0)
+    juno = run_effect(kiln.Chorus, x, mix=1.0, mode="II")
+    assert not np.allclose(a, juno)
+
+
+def test_binding_chorus_mode_is_refused_with_a_message():
+    # mode is a choice of names; a number Parameter would raise in the setter later.
+    chorus = kiln.Chorus()
+    with pytest.raises(ValueError, match=r"Chorus\.mode is a choice \(free, I, II, I\+II\)"):
+        chorus.bind("mode", kiln.gui.Parameter("mode", 0.0, 0.0, 3.0))
+    chorus.bind("rate", kiln.gui.Parameter("rate", 0.5, 0.05, 10.0))  # numbers still bind
+
+
+def test_a_juno_mode_sets_rate_and_depth():
+    chorus = kiln.Chorus(mode="I+II")
+    assert (chorus.mode, chorus.rate, chorus.depth) == ("I+II", 8.0, pytest.approx(0.13))
+    chorus.mode = "II"
+    assert chorus.rate == pytest.approx(0.8) and chorus.depth == 1.0
+    assert kiln.Chorus().mode == "free"
+    with pytest.raises(ValueError):
+        chorus.mode = "III"

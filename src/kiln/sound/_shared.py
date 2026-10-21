@@ -398,7 +398,7 @@ FX_BITCRUSH = 7
 # Param indices, per type (from FXP_PARAM; FXS_CUR and FXS_END use the same order).
 DL_TIME, DL_FEEDBACK, DL_TONE, DL_PING_PONG, DL_MIX = 0, 1, 2, 3, 4
 RV_SIZE, RV_DECAY, RV_DAMPING, RV_MIX = 0, 1, 2, 3
-CH_RATE, CH_DEPTH, CH_MIX = 0, 1, 2
+CH_RATE, CH_DEPTH, CH_MIX, CH_MODE = 0, 1, 2, 3  # mode: 0 free, 1 I, 2 II, 3 I+II
 FL_RATE, FL_DEPTH, FL_FEEDBACK, FL_MIX = 0, 1, 2, 3
 PH_RATE, PH_DEPTH, PH_FEEDBACK, PH_MIX = 0, 1, 2, 3
 DR_DRIVE, DR_MIX = 0, 1
@@ -663,7 +663,11 @@ A_BEND = 59
 # lfo_delay fades each voice's LFO depth in over that many seconds after its note-on.
 A_LFO_MODE = 60
 A_LFO_DELAY = 61
-assert A_LFO_DELAY < PARAM_W - P_CTRL  # 62 of the 80 control slots
+# osc1_model: 0 "vco" (free-running, drifting), 1 "dco" (the Juno-60's DCO: _kernel).
+A_OSC1_MODEL = 62
+# env_model: 0 "analog" (dsp.env's ratios), 1 "juno" (the Juno-60's IR3R01 RC envelope).
+A_ENV_MODEL = 63
+assert A_ENV_MODEL < PARAM_W - P_CTRL  # 64 of the 80 control slots
 
 # The sfx kind's controls (kiln.Sfx), at P_CTRL + SFX_*: sfxr's parameter set, in seconds,
 # Hz and octaves (dsp.sfxr documents each one). The kernel reads them all at each hit.

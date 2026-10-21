@@ -157,7 +157,7 @@ class SynthPanel:
 
         The Synth keeps its settings, so the controls two layouts share keep their values,
         and the MIDI maps stay. A model then sets its ``"pins"``: what it lacks is set
-        so the Synth behaves like it (the Juno's ``osc2_level`` 0 and ``"lp24"`` filter).
+        so the Synth behaves like it (the Juno's ``osc2_level`` 0 and ``"ir3109"`` filter).
         A choice showing the original's labels snaps the Synth to the nearest one.
 
         Raises:
@@ -403,7 +403,10 @@ class SynthPanel:
             low, high = control["range"]
             self._quiet = True
             try:
-                param.value = instrument._controller_value(value, control["setting"], low, high)
+                if control.get("write") == "time":  # its position: the write tapers it
+                    param.value = float(value)
+                else:
+                    param.value = instrument._controller_value(value, control["setting"], low, high)
             finally:
                 self._quiet = False
             return
@@ -578,6 +581,8 @@ class SynthPanel:
             return synth.tune
         if write == "delay":
             return math.sqrt(synth.lfo_delay / _LFO_DELAY_MAX)
+        if write == "time":  # the Juno's exponential envelope times
+            return synth_layouts.time_position(control["times"], getattr(synth, setting))
         if write == "octave":
             return min(_OCTAVES, key=lambda label: abs(_OCTAVES[label] - synth.transpose))
         if write == "bend":
@@ -638,6 +643,8 @@ class SynthPanel:
             synth.tune = float(value)
         elif write == "delay":  # a square taper: the short delays get most of the travel
             synth.lfo_delay = _LFO_DELAY_MAX * float(value) ** 2
+        elif write == "time":
+            setattr(synth, control["setting"], synth_layouts.time_seconds(control["times"], value))
         elif write == "octave":
             synth.transpose = _OCTAVES[value]
         elif write == "bend":
@@ -788,6 +795,13 @@ class SynthPanel:
                 self._follow(param, lambda label, c=control: self._write_mapped(c, label))
             elif control["kind"] == "chorus":
                 self._follow(param, self._set_chorus)
+            elif "times" in control:  # an exponential time knob: write the time it stands for
+                self._follow(
+                    param,
+                    lambda v, c=control: setattr(
+                        self.synth, c["name"], synth_layouts.time_seconds(c["times"], v)
+                    ),
+                )
             else:
                 self.synth.bind(name, param)
                 self._tokens[name] = self.synth.__dict__["_bindings"][name][0]
@@ -839,7 +853,9 @@ class SynthPanel:
             self._chorus = next((e for e in self.synth.fx if isinstance(e, effects.Chorus)), None)
         if self._chorus is None:
             return "off"
-        rate = self._chorus.rate
+        if self._chorus.mode in synth_layouts.CHORUS:  # a Juno-60 mode
+            return self._chorus.mode
+        rate = self._chorus.rate  # a "free" chorus (a preset's): the mode nearest its rate
         return min(synth_layouts.CHORUS, key=lambda m: abs(synth_layouts.CHORUS[m]["rate"] - rate))
 
     def _set_chorus(self, label: str) -> None:
@@ -861,6 +877,10 @@ class SynthPanel:
 
     def _start(self, control: dict) -> float:
         """A knob's value now: the Synth's, inside the knob's range."""
+        if "times" in control:
+            return synth_layouts.time_position(
+                control["times"], getattr(self.synth, control["name"])
+            )
         return self._clamped(control, getattr(self.synth, control["name"]))
 
     @staticmethod
@@ -900,6 +920,8 @@ class SynthPanel:
             value = settings.pop(name, _default(self.synth, name))
             if "values" in control:
                 value = synth_layouts.to_label(control, value)
+            elif "times" in control:
+                value = synth_layouts.time_position(control["times"], value)
             elif control["kind"] == "knob":
                 value = self._clamped(control, value)
             for other in control.get("also", ()):  # the knob writes it

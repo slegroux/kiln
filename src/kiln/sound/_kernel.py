@@ -97,10 +97,12 @@ A virtual-analog subtractive voice, built from ``kiln.sound.dsp``::
   in-loop ``tanh`` stays gentle until the resonance builds up; it has no ADAA,
   whose half-sample delay would detune the resonance.
 - Filters (``filter_type``): the SVF's four outputs (``flt.svf``, 12 dB), the ladder
-  (24 dB, saturating at its input) and ``lp24``, the OTA cascade of the Prophet-5 and
-  Juno-60 (``flt.ota_lowpass``: the ladder's linear response, clean at the input, its
+  (24 dB, saturating at its input), ``lp24``, a generic OTA cascade in the manner of the
+  Prophet-5 (``flt.ota_lowpass``: the ladder's linear response, clean at the input, its
   resonance limited in the feedback; it self-oscillates above resonance 0.95, as the
-  ladder does). Before the filter, an optional one-pole high-pass (``A_HIGHPASS``, the
+  ladder does); and ``ir3109``, the Juno-60's VCF (``flt.ir3109``: four saturating
+  OTA stages and the BA662 resonance, unity passband at every resonance, singing above
+  0.89). Before the filter, an optional one-pole high-pass (``A_HIGHPASS``, the
   Juno's HPF, at 4x). Its cutoff glides like the filter's; turning it on or off
   crossfades between the dry and high-passed signal over ``GLIDE_S``, and once off it
   is skipped whole and costs nothing.
@@ -214,7 +216,8 @@ Controls, at ``P_CTRL + A_*`` (``_shared``; ``Synth`` documents units and ranges
     48 osc2_to_cutoff, 49 filter_env_to_osc1, 50 filter_env_to_pwm, 51 osc3_to_pitch,
     52 osc3_to_cutoff, 53 unison, 54 unison_detune, 55 unison_spread, 56 tolerance,
     57 highpass (0: off), 58 amp_source, 59 the pitch bend (semitones; ``Synth.play``
-    writes it), 60 lfo_mode (0 key, 1 free) and 61 lfo_delay (seconds)
+    writes it), 60 lfo_mode (0 key, 1 free), 61 lfo_delay (seconds), 62 osc1_model
+    (0 vco, 1 dco) and 63 env_model (0 analog, 1 juno)
 
 State slots, from ``V_STATE`` (126 of the 127):
 
@@ -292,6 +295,7 @@ from kiln.sound._shared import (
     A_DETUNE,
     A_DRIFT,
     A_DRIVE,
+    A_ENV_MODEL,
     A_FILTER_ATTACK,
     A_FILTER_DECAY,
     A_FILTER_ENV_AMOUNT,
@@ -313,6 +317,7 @@ from kiln.sound._shared import (
     A_NOISE_COLOR,
     A_NOISE_LEVEL,
     A_OSC1_LEVEL,
+    A_OSC1_MODEL,
     A_OSC1_OCTAVE,
     A_OSC1_WAVE,
     A_OSC2_LEVEL,
@@ -607,6 +612,18 @@ MODS = (
 )
 LADDER = 3  # filter_type 3; 0 to 2 and 4 are the SVF outputs (dsp.filter.LOWPASS ...)
 LP24 = 5  # filter_type 5: the OTA cascade (dsp.filter.ota_lowpass)
+IR3109 = 6  # filter_type 6: the Juno-60's VCF (dsp.filter.ir3109)
+# osc1_model "dco", the Juno-60's DCO (Thea Flowers, "The design of the Juno DCO",
+# blog.thea.codes): an integrator ramp reset by a divider of a master clock, so no drift;
+# on the Juno-6/60 the ramp falls (0 to -12 V), so osc1 is inverted, which also puts its
+# pulse (a comparator on the ramp) high while the falling ramp is above the threshold.
+# The sub is a flip-flop toggled at the ramp's resets: the voice's sub already runs at
+# half osc1's phase, edges on its resets. ESTIMATES (not found for the Juno-60; from the
+# KR-106 docs' calibration, juno-60-numbers.md section 1): the pulse width runs from a
+# square (0.5) to DCO_PW_MAX, and the sub sits DCO_SUB (+2.5 dB) over a full saw.
+DCO_PW_MIN = 0.5
+DCO_PW_MAX = 0.95  # estimate
+DCO_SUB = 1.33  # estimate: KR-106 mixes the sub at 0.67 against the saw's 0.5
 # amp_source: what drives the VCA.
 AMP_FILTER = 1  # the filter ADSR (the Juno's shared envelope)
 AMP_GATE = 2  # the gate, opening and closing over GATE_S (organ-style)
@@ -676,6 +693,9 @@ W_FM = 0.2  # exponential FM: osc2_to_osc1, osc3_to_pitch
 # filter_type "lp24": 98.4 against the ladder's 89.1 (1.10; 2026-10-18, load 7 to 8, min
 # of 10 rounds). The notch, highpass and amp_source cost nothing measurable (within 1%).
 W_LP24 = 0.1
+# filter_type "ir3109": 131.8 against the ladder's 85.2 and lp24's 95.5 (1.55; 2026-10-19,
+# load 5 to 7, min of 10 rounds, 8 notes at resonance 0.5): five tanh and two loop solves.
+W_IR3109 = 0.55
 W_ROUTES = 0.32  # pulse-width and cutoff routes (per-sample widths, a cutoff per 4x sample)
 # Tolerance at 1: each voice row's fixed offsets reach these (uniform, either way).
 TOL_CENTS = 10.0
@@ -877,6 +897,17 @@ def _render_analog(block, v, n, sr, k_glide, t0):
     lfo_in = block[s + S_LFO_IN]
     lfo_in_step = 1.0 / (lfo_delay * sr) if lfo_delay > 0.0 else 0.0
     drift_c = block[c + A_DRIFT] / 1200.0
+    dco = block[c + A_OSC1_MODEL] > 0.5
+    if dco:
+        drift_c = 0.0  # a divided master clock: no drift
+    # env_model "juno": the Juno-60's RC envelope (dsp.env.JUNO_*), on both ADSRs.
+    e_ar = env.ATTACK_RATIO
+    e_dr = env.DECAY_RATIO
+    e_rr = env.RELEASE_RATIO
+    if block[c + A_ENV_MODEL] > 0.5:
+        e_ar = env.JUNO_ATTACK_RATIO
+        e_dr = env.JUNO_DR_RATIO
+        e_rr = env.JUNO_DR_RATIO
     # Events split a buffer into chunks; the transcendental coefficients are worked out
     # on the voice's first chunk of each buffer and reused for the rest.
     cf = s + S_COEF
@@ -884,12 +915,12 @@ def _render_analog(block, v, n, sr, k_glide, t0):
         block[s + S_COEF_CALL] = block[H_CALLS]
         block[cf] = env.glide_coef(max(glide_s, GLIDE_S), sr)
         et = 2.0 ** block[s + S_TOL + 2]  # the tolerance's envelope times (1.0: exact)
-        block[cf + 1] = env.rc_coef(block[c + A_ATTACK] * et, sr, env.ATTACK_RATIO)
-        block[cf + 2] = env.rc_coef(block[c + A_DECAY] * et, sr, env.DECAY_RATIO)
-        block[cf + 3] = env.rc_coef(block[c + A_RELEASE] * et, sr, env.RELEASE_RATIO)
-        block[cf + 4] = env.rc_coef(block[c + A_FILTER_ATTACK] * et, sr, env.ATTACK_RATIO)
-        block[cf + 5] = env.rc_coef(block[c + A_FILTER_DECAY] * et, sr, env.DECAY_RATIO)
-        block[cf + 6] = env.rc_coef(block[c + A_FILTER_RELEASE] * et, sr, env.RELEASE_RATIO)
+        block[cf + 1] = env.rc_coef(block[c + A_ATTACK] * et, sr, e_ar)
+        block[cf + 2] = env.rc_coef(block[c + A_DECAY] * et, sr, e_dr)
+        block[cf + 3] = env.rc_coef(block[c + A_RELEASE] * et, sr, e_rr)
+        block[cf + 4] = env.rc_coef(block[c + A_FILTER_ATTACK] * et, sr, e_ar)
+        block[cf + 5] = env.rc_coef(block[c + A_FILTER_DECAY] * et, sr, e_dr)
+        block[cf + 6] = env.rc_coef(block[c + A_FILTER_RELEASE] * et, sr, e_rr)
         drift_a, drift_scale = osc.drift_coefs(sr)
         block[cf + 7] = drift_a
         block[cf + 8] = drift_scale
@@ -910,7 +941,13 @@ def _render_analog(block, v, n, sr, k_glide, t0):
         d_c = fd_c
         sus = fsus
         r_c = fr_c
-    elif amp_source == AMP_GATE:  # on and off, with no click
+    a_ar = e_ar  # the amp ADSR's ratios
+    a_dr = e_dr
+    a_rr = e_rr
+    if amp_source == AMP_GATE:  # on and off, with no click
+        a_ar = env.ATTACK_RATIO
+        a_dr = env.DECAY_RATIO
+        a_rr = env.RELEASE_RATIO
         a_c = env.rc_coef(GATE_S, sr, env.ATTACK_RATIO)
         d_c = a_c
         sus = 1.0
@@ -971,8 +1008,8 @@ def _render_analog(block, v, n, sr, k_glide, t0):
         if glide_s <= 0.0:
             logf = t_logf
     elif gate == 0.0 and prev_gate > 0.0:
-        env.adsr_gate(block, s + S_AMP, False)
-        env.adsr_gate(block, s + S_FENV, False)
+        env.adsr_gate(block, s + S_AMP, False, a_rr)
+        env.adsr_gate(block, s + S_FENV, False, e_rr)
     block[s + S_GATE] = gate
     if block[c + A_LFO_MODE] > 0.5:  # free: a copy of the instrument's one LFO, in step
         lf = _free_lfo(block, int(block[v + V_INSTR]), lfo_inc, lfo_shape, t0)
@@ -994,6 +1031,10 @@ def _render_analog(block, v, n, sr, k_glide, t0):
     t_l1 = block[c + A_OSC1_LEVEL]
     t_l2 = block[c + A_OSC2_LEVEL]
     t_ls = block[c + A_SUB_LEVEL]
+    if dco:
+        t_l1 = -t_l1  # the falling ramp, its comparator pulse high above the threshold
+        t_ls *= DCO_SUB
+        t_pw = min(max(t_pw, DCO_PW_MIN), DCO_PW_MAX)
     t_ln = block[c + A_NOISE_LEVEL]
     t_det = block[c + A_DETUNE]
     t_fea = block[c + A_FILTER_ENV_AMOUNT]
@@ -1120,7 +1161,7 @@ def _render_analog(block, v, n, sr, k_glide, t0):
             if r_ph >= 1.0:
                 r_ph -= 1.0
 
-        amp = env.adsr(block, s + S_AMP, a_c, d_c, sus, r_c)
+        amp = env.adsr(block, s + S_AMP, a_c, d_c, sus, r_c, a_ar, a_dr)
         if amp * vel * vol * VOICE_GAIN < SILENT and (
             gate == 0.0 or (sus == 0.0 and block[s + S_AMP + 1] == env.SUSTAIN)
         ):
@@ -1136,7 +1177,7 @@ def _render_analog(block, v, n, sr, k_glide, t0):
                 break
             fade_gain = 0.5 + 0.5 * math.cos(math.pi * x)  # raised cosine: no click
             fade += 1.0
-        fenv = env.adsr(block, s + S_FENV, fa_c, fd_c, fsus, fr_c)
+        fenv = env.adsr(block, s + S_FENV, fa_c, fd_c, fsus, fr_c, e_ar, e_dr)
         mod = lfo.lfo(block, s + S_LFO, lfo_inc, lfo_shape, lfo_rng)
         if lfo_in_step != 0.0:  # the delay: the depth fades in after the note-on
             lfo_in = min(lfo_in + lfo_in_step, 1.0)
@@ -1316,6 +1357,8 @@ def _render_analog(block, v, n, sr, k_glide, t0):
                 )
             elif ftype == LP24:
                 y = flt.ota_lowpass(block, s + S_FILT, x, gh, flt.LADDER_K_MAX * res)
+            elif ftype == IR3109:
+                y = flt.ir3109(block, s + S_FILT, x, gh, flt.IR3109_K_MAX * res)
             else:
                 y = flt.svf(block, s + S_FILT, x, gh, flt.svf_damping(res), ftype)
             y = flt.knee_adaa(block, s + S_VCA, y * gain_out * amp, VCA_KNEE, VCA_LEVEL)
@@ -1716,8 +1759,11 @@ def _analog_weight(block, p):
         w += W_FM
     if routes:
         w += W_ROUTES
-    if int(block[c + A_FILTER_TYPE]) == LP24:
+    ftype = int(block[c + A_FILTER_TYPE])
+    if ftype == LP24:
         w += W_LP24
+    elif ftype == IR3109:
+        w += W_IR3109
     return w
 
 

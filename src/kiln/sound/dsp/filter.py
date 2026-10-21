@@ -16,12 +16,16 @@ Art of VA Filter Design*, rev. 2.1, chapters 3 to 6):
   Moog ladder filter", DAFx 2004), which saturates every stage. Loud input and
   high resonance compress, and at maximum resonance it self-oscillates as a
   sine at the cutoff, with bounded output.
-- ``ota_lowpass``: the four-pole (24 dB per octave) low-pass of the OTA-cascade
-  polysynths (Prophet-5, Juno-60): the ladder's linear response, but clean at the
-  input, with a soft limiter in the resonance feedback instead, so loud notes
-  keep their shape and the resonance, not the signal, compresses. It
+- ``ota_lowpass``: a generic four-pole (24 dB per octave) OTA-cascade low-pass, in
+  the manner of the Prophet-5 (the Juno-60's is ``ir3109``): the ladder's linear
+  response, but clean at the input, with a soft limiter in the resonance feedback
+  instead, so loud notes keep their shape and the resonance, not the signal, compresses. It
   self-oscillates above the same feedback (resonance about 0.95), as a sine
   bounded by ``OTA_LIMIT``.
+- ``ir3109``: the Juno-60's VCF, Roland's IR3109 (four OTA one-pole stages, each
+  saturating as a differential pair) with the BA662 resonance loop, whose input-side
+  compensation keeps the passband at unity at every resonance. It self-oscillates
+  above resonance 0.89.
 - ``highpass``: a one-pole (6 dB per octave) high-pass, the Juno's pre-filter HPF.
 
 All take ``g = prewarp(cutoff, sample_rate)``.
@@ -66,6 +70,18 @@ LADDER_K_MAX = 4.2
 # ota_lowpass's feedback limiter: the output level (before the passband gain-back) past
 # which the resonance feedback compresses. It bounds the self-oscillation.
 OTA_LIMIT = 0.5
+# ir3109's BA662 feedback gain at resonance 1; the four equal poles self-oscillate at 4,
+# so the threshold is resonance 4 / 4.5 = 0.89 (SoundForce reports about 90% RES).
+IR3109_K_MAX = 4.5
+# ir3109's OTA stages: each integrates IR3109_LEVEL * tanh(difference / IR3109_LEVEL),
+# the differential pair's curve with its 2 Vt scaled to this signal level. Lower levels
+# squeeze the stages harder and flatten the self-oscillation: 822 Hz for a 1 kHz cutoff at
+# 1.0, 902 at 2.0, 969 at 4.0 (in the voice, resonance 1).
+IR3109_LEVEL = 4.0
+# ir3109's BA662: its output is k * IR3109_FB_LEVEL * tanh((x - y) / IR3109_FB_LEVEL).
+# Its saturation, not the stages', bounds the self-oscillation (a uniform squeeze of
+# the four stages only lowers the frequency where the loop gain is k / 4).
+IR3109_FB_LEVEL = 1.0
 
 
 @njit(**_JIT)
@@ -277,6 +293,103 @@ def ota_lowpass(st, o, x, g, k):
     y4 = v + s4
     st[o + 3] = y4 + v
     return y4 * (1.0 + 0.5 * k)
+
+
+@njit(**_JIT)
+def ir3109(st, o, x, g, k):
+    """One sample of the IR3109 four-pole low-pass with the Juno-60's BA662 resonance. Four slots.
+
+    The circuit (Electric Druid, "IR3109 OTA filter chip", the Juno-6 section): four
+    OTA integrators, each buffered, with one exponential converter for all four; a
+    BA662 OTA takes the filter output on its inverting input and the filter input on
+    its non-inverting one, and its output ``k (x - y)`` is summed with ``x`` at the
+    filter input. The stages therefore see ``u = (1 + k) x - k y``: the feedback is
+    regenerative at the cutoff (45 degrees a stage, 180 in all), and the DC gain is
+    ``(1 + k) / (1 + k) = 1`` at every resonance, so the passband compensation is
+    built in rather than an ad-hoc gain-back. The small-signal response is
+    ``(1 + k) / ((1 + s)^4 + k)``, with ``s`` normalised to the cutoff; four equal
+    poles self-oscillate at ``k = 4``, at the cutoff.
+
+    Each stage is a TPT one-pole (Zavalishin, *The Art of VA Filter Design*, rev. 2.1,
+    ch. 3 and 5; Urs Heckmann, "One Pole Unlimited") whose OTA integrates
+    ``L tanh((in - out) / L)`` of its input difference, ``L = IR3109_LEVEL``: the
+    differential pair's ``tanh(Vdiff / 2 Vt)``. The BA662 is an OTA too: its output is
+    ``k F tanh((x - y) / F)``, ``F = IR3109_FB_LEVEL``. The zero-delay loop is solved
+    once with everything linear. The BA662's ``tanh`` is linearised at that estimate of
+    ``x - y``, as an effective feedback ``k tanh(e) / e`` (``e = (x - y) / F``), and
+    each stage's at its estimated difference ``d``, as a conductance
+    ``tanh(d / L) / (d / L)`` that scales its integrator gain; the loop is solved again
+    with those gains (the ``svf`` limiter's method), so every sample is a stable linear
+    TPT step. Small signals see the linear filter; loud ones slew-limit stage by stage.
+    The BA662's saturation bounds the self-oscillation, settling where its effective
+    feedback is 4: a near-sine, as loud as ``ota_lowpass``'s. (Squeezing the four stages
+    alike would only lower the frequency where the loop gain is ``k / 4``; their
+    compression flattens the sine a little, -3% at ``IR3109_LEVEL`` 4.)
+    The voice runs it at four times the stream rate.
+
+    Args:
+        st, o: State (four slots, one per stage).
+        x: Input sample.
+        g: ``prewarp(cutoff, sr)``.
+        k: The BA662 feedback (resonance), 0 to ``IR3109_K_MAX``, before its saturation.
+
+    Returns:
+        The low-pass output sample.
+    """
+    s1 = st[o]
+    s2 = st[o + 1]
+    s3 = st[o + 2]
+    s4 = st[o + 3]
+    # The linear loop: every stage at gain g, the BA662 at k.
+    big_g = g / (1.0 + g)
+    h = 1.0 / (1.0 + g)
+    sigma = big_g * (big_g * (big_g * s1 * h + s2 * h) + s3 * h) + s4 * h
+    g4 = big_g * big_g * big_g * big_g
+    y = (g4 * (1.0 + k) * x + sigma) / (1.0 + k * g4)
+    # The BA662's tanh, linearised at that estimate of its difference x - y.
+    e = (x - y) / IR3109_FB_LEVEL
+    ke = k * math.tanh(e) / e if abs(e) > 1e-6 else k
+    # Each stage's difference there, and the conductance its tanh leaves at it.
+    u = x + ke * (x - y)
+    y1 = big_g * u + s1 * h
+    y2 = big_g * y1 + s2 * h
+    y3 = big_g * y2 + s3 * h
+    y4 = big_g * y3 + s4 * h
+    inv = 1.0 / IR3109_LEVEL
+    d = (u - y1) * inv
+    g1 = g * math.tanh(d) / d if abs(d) > 1e-6 else g
+    d = (y1 - y2) * inv
+    g2 = g * math.tanh(d) / d if abs(d) > 1e-6 else g
+    d = (y2 - y3) * inv
+    g3 = g * math.tanh(d) / d if abs(d) > 1e-6 else g
+    d = (y3 - y4) * inv
+    g4s = g * math.tanh(d) / d if abs(d) > 1e-6 else g
+    # The loop again, with those gains.
+    a1 = g1 / (1.0 + g1)
+    a2 = g2 / (1.0 + g2)
+    a3 = g3 / (1.0 + g3)
+    a4 = g4s / (1.0 + g4s)
+    b1 = s1 / (1.0 + g1)
+    b2 = s2 / (1.0 + g2)
+    b3 = s3 / (1.0 + g3)
+    b4 = s4 / (1.0 + g4s)
+    gp = a1 * a2 * a3 * a4
+    sigma = a4 * (a3 * (a2 * b1 + b2) + b3) + b4
+    y = (gp * (1.0 + ke) * x + sigma) / (1.0 + ke * gp)
+    u = x + ke * (x - y)
+    v = (u - s1) * a1
+    y1 = v + s1
+    st[o] = y1 + v
+    v = (y1 - s2) * a2
+    y2 = v + s2
+    st[o + 1] = y2 + v
+    v = (y2 - s3) * a3
+    y3 = v + s3
+    st[o + 2] = y3 + v
+    v = (y3 - s4) * a4
+    y4 = v + s4
+    st[o + 3] = y4 + v
+    return y4
 
 
 @njit(**_JIT)

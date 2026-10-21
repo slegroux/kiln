@@ -26,6 +26,7 @@ in the same normalized units.
   - ``"range"``: a fader's (low, high) in the Synth's units; ``"marks"`` its numerals.
   - ``"values"``: Synth values for a fader's positions (the HPF) or a cycle's labels.
   - ``"write"``: how the panel writes it, when it isn't a plain ``setattr``.
+  - ``"times"``: a ``"time"`` fader's (bottom, top) in seconds, exponential between.
   - ``"options"``: the positions a cycle steps through, when fewer than its LEDs (the
     LFO MODE's SYNC is not in Kiln yet: it stays dark).
 """
@@ -63,7 +64,12 @@ def _button(cid, section, label, kind, at, cc, juno, orig, setting, leds=(), led
 
 R1, R2, R3 = 584, 889, 1194  # the rows' fader centres (photo y)
 TUNE_MARKS = ("-1", "0", "+1")
-HPF = (0.0, 110.0, 240.0, 720.0)  # the Juno's four HPF positions, in Hz (synth_layouts.JUNO)
+# The Juno-60's envelope times, (fader at 0, fader at 10) in seconds (Roland's Juno-60
+# specifications); between them the time grows exponentially (the IR3R01's reverse-log
+# taper: juno-60-numbers.md section 4), so mid-travel is 55 ms of attack, 155 ms of D/R.
+ATTACK_S = (0.001, 3.0)
+DR_S = (0.002, 12.0)
+HPF = (0.0, 225.0, 339.0, 720.0)  # the Juno-60's four HPF positions, Hz (synth_layouts.JUNO_HPF)
 
 SFC60 = {
     "title": "SoundForce SFC-60",
@@ -353,7 +359,8 @@ SFC60 = {
             "Envelope attack",
             "ENV attack",
             "filter_attack",
-            (0.0, 3.0),
+            times=ATTACK_S,
+            write="time",
         ),
         _fader(
             "filter_decay",
@@ -365,7 +372,8 @@ SFC60 = {
             "Envelope decay",
             "ENV decay",
             "filter_decay",
-            (0.0, 10.0),
+            times=DR_S,
+            write="time",
         ),
         _fader(
             "filter_sustain",
@@ -388,7 +396,8 @@ SFC60 = {
             "Envelope release",
             "ENV release",
             "filter_release",
-            (0.0, 10.0),
+            times=DR_S,
+            write="time",
         ),
         _fader(
             "lfo_rate", "LFO", "RATE", 1110, R2, 13, "LFO rate", "LFO RATE", "lfo_rate", (0.1, 20.0)

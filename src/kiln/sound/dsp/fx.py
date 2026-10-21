@@ -22,7 +22,8 @@ The methods:
 - ``chorus``: the Roland Juno-60's bucket-brigade chorus: one delay of 1.66 to
   5.35 ms swept by a triangle LFO (0.513 Hz in mode I, 0.863 Hz in mode II),
   read in opposite phase for left and right, with the BBD's low-pass filters
-  around it.
+  around it. Its Juno-60 modes I, II and I+II (``chorus_juno``) model the MN3009
+  BBD's delay range and its 5th-order input and output filters (Holters & Parker).
 - ``flanger``: a 0.3 to 4.3 ms delay swept by a sine, with feedback, the right
   channel a quarter cycle behind the left.
 - ``phaser``: four first-order all-passes whose break frequency an LFO sweeps
@@ -48,6 +49,7 @@ from kiln.sound._shared import (
     BC_RATE,
     CH_DEPTH,
     CH_MIX,
+    CH_MODE,
     CH_RATE,
     CHORUS_LINE,
     DELAY_LINE,
@@ -456,9 +458,17 @@ def chorus(st, p, s, bl, br, n, sr):
     low-passed again (the reconstruction filters): left and right swing apart,
     the Juno's wide shimmer. ``depth`` scales the swing (1 is the Juno's).
     """
+    mode = st[p + FXP_PARAM + CH_MODE]
+    ps = s + FXS_PRIV
+    if st[ps + 23] != mode:  # a new mode starts its BBD filters from rest (no click)
+        for i in range(8, 23):
+            st[ps + i] = 0.0
+        st[ps + 23] = mode
+    if mode >= 0.5:
+        chorus_juno(st, p, s, bl, br, n, sr, mode >= 2.5)
+        return
     mem = int(st[p + FXP_MEM])
     mask = CHORUS_LINE - 1
-    ps = s + FXS_PRIV
     w = int(st[ps])
     phase = st[ps + 1]
     r0, dr = _ramp(st, s, CH_RATE, n)
@@ -488,6 +498,152 @@ def chorus(st, p, s, bl, br, n, sr):
     st[ps] = w
     st[ps + 1] = phase
     flt.flush(st, ps + 2, 6)
+
+
+# The Juno-60 modes. Sources (kiln-juno-match juno-60-numbers.md section 7):
+# - Holters & Parker, "A Combined Model for a Bucket Brigade Device and its Input and
+#   Output Filters", DAFx-18: two 256-stage MN3009s, delay = 256 / (2 f_clk), the
+#   Juno-60's lowest clock about 26 kHz (so at most 4.9 ms), and Table 1's poles of its
+#   5th-order all-pole input and output low-passes (about 6.5 and 8.8 kHz at -3 dB).
+# - Raffel & Smith, "Practical Modeling of Bucket-Brigade Device Circuits", DAFx-10, and
+#   Huovilainen, DAFx-05: the cheaper form used here, a modulated fractional delay
+#   between the filters run as fixed IIRs.
+# - The rates: Juno-60 owners' scope readings (GroupDIY, "Juno-60 chorus LFO frequency
+#   too fast"): I 0.43 to 0.5 Hz, II 0.71 to 0.83 Hz, triangles; I+II a sine a little
+#   over 8 Hz, its swing about 0.13 of I's (the Juno-6 schematic's 2.6 Vpp of 20 Vpp).
+# - One LFO, the second BBD clocked through an inverter: the taps swing in antiphase
+#   (KR-106's CHORUS_SPEC measurement, -179 degrees; read as a document, no code).
+# ESTIMATE: the shortest delay. Only the longest is documented; 1.5 ms puts the centre
+# at 3.2 ms, between KR-106's measured 3 ms and its model's 3.5 ms.
+JUNO_BBD_MAX_S = 256.0 / (2.0 * 26000.0)
+JUNO_BBD_MIN_S = 0.0015
+JUNO_BBD_CENTRE_S = 0.5 * (JUNO_BBD_MAX_S + JUNO_BBD_MIN_S)
+JUNO_BBD_SWING_S = 0.5 * (JUNO_BBD_MAX_S - JUNO_BBD_MIN_S)
+# Holters & Parker Table 1, in rad/s: each filter's real pole, then its two pole pairs as
+# (-real part, imaginary part). The bias high-passes in front are left out (DC only).
+JUNO_IN_POLE = 46580.0
+JUNO_IN_PAIRS = ((55482.0, 25082.0), (26292.0, 59437.0))
+JUNO_OUT_POLE = 176261.0
+JUNO_OUT_PAIRS = ((51468.0, 21437.0), (26276.0, 59699.0))
+# Their -3 dB corners, computed from those poles (the tests measure against them).
+JUNO_IN_HZ = 6525.0
+JUNO_OUT_HZ = 8774.0
+
+
+@njit(**_JIT)
+def juno_chorus_delay(phase, depth, right, sine):
+    """A Juno-60 mode's delay in seconds at LFO ``phase``: triangle (I, II) or ``sine`` (I+II)."""
+    if sine:
+        wave = math.sin(2.0 * math.pi * phase)
+    else:
+        wave = 4.0 * abs(phase - 0.5) - 1.0
+    swing = JUNO_BBD_SWING_S * depth * (-wave if right else wave)
+    return JUNO_BBD_CENTRE_S + swing
+
+
+@njit(**_JIT)
+def _lowpass1(st, o, x, g):
+    """A one-pole TPT low-pass, ``1 / (1 + s)``. One slot."""
+    s1 = st[o]
+    v = (x - s1) * g / (1.0 + g)
+    lp = v + s1
+    st[o] = lp + v
+    return lp
+
+
+@njit(**_JIT)
+def bbd_coefficients(pole, pairs, sr):
+    """``bbd_filter``'s coefficients at ``sr``: the one-pole's gain, then each pole pair's
+    SVF gain and damping. Computed once per buffer, out of the sample loop."""
+    w0a = math.hypot(pairs[0][0], pairs[0][1])
+    w0b = math.hypot(pairs[1][0], pairs[1][1])
+    return (
+        flt.prewarp(pole / (2.0 * math.pi), sr),
+        flt.prewarp(w0a / (2.0 * math.pi), sr),
+        pairs[0][0] / w0a,
+        flt.prewarp(w0b / (2.0 * math.pi), sr),
+        pairs[1][0] / w0b,
+    )
+
+
+@njit(**_JIT)
+def bbd_filter(st, o, x, c):
+    """A Juno-60 BBD filter: the 5th-order all-pole low-pass, unity at DC. Five slots.
+
+    ``c`` comes from ``bbd_coefficients``. A one-pole for the real pole and a TPT SVF
+    low-pass per pole pair, each prewarped at its own natural frequency. Of the bilinear
+    transform's choices this keeps the whole curve closest to the analog one at 48 kHz:
+    the input and output filters in cascade stay within 0.5 dB of it up to 10 kHz, each
+    filter's -3 dB point 2 to 4% above the analog's; prewarping each filter at its corner
+    instead puts the corners exactly but loses 3 dB at 10 kHz. ``flt.prewarp`` clamps
+    every frequency below 0.49 * sr, so at 44.1 and 48 kHz the output filter's 28 kHz
+    real pole sits at 0.49 * sr instead.
+    """
+    y = _lowpass1(st, o, x, c[0])
+    y = flt.svf_linear(st, o + 1, y, c[1], c[2], flt.LOWPASS)
+    return flt.svf_linear(st, o + 3, y, c[3], c[4], flt.LOWPASS)
+
+
+@njit(**_JIT)
+def _read_cubic(st, base, mask, write, d):
+    """The sample ``d`` (fractional: cubic Hermite) behind ``write`` on a line ``mask + 1`` long."""
+    i = int(d)
+    t = d - i
+    xm = st[base + ((write - i + 1) & mask)]
+    x0 = st[base + ((write - i) & mask)]
+    x1 = st[base + ((write - i - 1) & mask)]
+    x2 = st[base + ((write - i - 2) & mask)]
+    c1 = 0.5 * (x1 - xm)
+    c2 = xm - 2.5 * x0 + 2.0 * x1 - 0.5 * x2
+    c3 = 0.5 * (x2 - xm) + 1.5 * (x0 - x1)
+    return ((c3 * t + c2) * t + c1) * t + x0
+
+
+@njit(**_JIT)
+def chorus_juno(st, p, s, bl, br, n, sr, sine):
+    """The Juno-60 chorus's modes. State: write index, LFO phase, three BBD filters
+    (``ps + 8`` to ``ps + 22``, cleared by ``chorus`` when the mode changes, which keeps
+    the mode last run in ``ps + 23``).
+
+    The input, summed to mono, goes through the input filter into one line (the two
+    BBDs share their input); two taps read it in antiphase over 1.5 to 4.9 ms, each
+    through its own output filter. ``rate`` and ``depth`` come from the mode
+    (``kiln.Chorus``), the LFO a triangle for I and II and a sine for I+II.
+    """
+    mem = int(st[p + FXP_MEM])
+    mask = CHORUS_LINE - 1
+    ps = s + FXS_PRIV
+    w = int(st[ps])
+    phase = st[ps + 1]
+    r0, dr = _ramp(st, s, CH_RATE, n)
+    d0, dd = _ramp(st, s, CH_DEPTH, n)
+    m0, dm = _mix_ramp(st, s, p, CH_MIX, n, sr)
+    longest = CHORUS_LINE - 4.0
+    cin = bbd_coefficients(JUNO_IN_POLE, JUNO_IN_PAIRS, sr)
+    cout = bbd_coefficients(JUNO_OUT_POLE, JUNO_OUT_PAIRS, sr)
+    for j in range(n):
+        x = j + 1.0
+        il = st[bl + j]
+        ir = st[br + j]
+        into = bbd_filter(st, ps + 8, 0.5 * (il + ir), cin)
+        w = (w + 1) & mask
+        st[mem + w] = _finite(into)
+        depth = d0 + dd * x
+        dl = min(juno_chorus_delay(phase, depth, False, sine) * sr, longest)
+        dr_ = min(juno_chorus_delay(phase, depth, True, sine) * sr, longest)
+        yl = _read_cubic(st, mem, mask, w, dl)
+        yr = _read_cubic(st, mem, mask, w, dr_)
+        yl = bbd_filter(st, ps + 13, yl, cout)
+        yr = bbd_filter(st, ps + 18, yr, cout)
+        phase += (r0 + dr * x) / sr
+        if phase >= 1.0:
+            phase -= math.floor(phase)
+        mix = m0 + dm * x
+        st[bl + j] = il + mix * (yl - il)
+        st[br + j] = ir + mix * (yr - ir)
+    st[ps] = w
+    st[ps + 1] = phase
+    flt.flush(st, ps + 8, 15)
 
 
 # --- flanger --------------------------------------------------------------------------
