@@ -149,6 +149,11 @@ THEMES = {
             "An agent that breathes on screen and in the speakers by one `Rhythm`; `Voices` for the most salient, then thousands heard as voices, partials and a crowd; `Messages` and calls that are heard where they are made.",
         ),
         Tutorial(
+            "fired-bodies",
+            "Fired bodies: clay and glass that swim",
+            "`kiln.cutout` cuts the figures off a photograph of public-domain museum objects; `kiln.images` draws them many times in one call, and `bend=` makes each swim, pulse or flap; a `Rhythm` whose rate follows speed drives the bodies and `Voices` plays the same beat.",
+        ),
+        Tutorial(
             "agent-minds",
             "Agent minds: a model that sets goals",
             "`Minds`: a few agents possessed by Claude, off the frame loop; intent fields and `intent_age`, a scripted mind first, then the real model's cost and latency; minds that speak, hear and wake on events; caps, bounded authority and what reaches the model.",

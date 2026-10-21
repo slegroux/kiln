@@ -9,7 +9,7 @@ from collections import defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-MEDIA_MB = 20  # the videos, posters, images and sounds under docs/**/media
+MEDIA_MB = 24  # the videos, posters, images and sounds under docs/**/media
 TOTAL_MB = 30  # those plus the executed pages' output in docs/_freeze
 PAGE_MB = 4  # one page's media and freeze output
 PAGE_MB_OVERRIDES = {"gallery": 9}  # pages with a bigger limit: the gallery's videos and remixes

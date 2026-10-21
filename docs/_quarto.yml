@@ -86,6 +86,8 @@ website:
             href: tutorials/ecosystems.qmd
           - text: "Multimodal agents: one body, seen and heard"
             href: tutorials/multimodal-agents.qmd
+          - text: "Fired bodies: clay and glass that swim"
+            href: tutorials/fired-bodies.qmd
           - text: "Agent minds: a model that sets goals"
             href: tutorials/agent-minds.qmd
           - text: "---"
@@ -193,6 +195,7 @@ quartodoc:
             - ellipses
             - rects
             - lines
+            - images
             - rect_mode
             - curve_resolution
     - title: Text
@@ -576,6 +579,7 @@ quartodoc:
             - TextureFilter
             - TextureWrap
             - save_screen
+            - cutout
             - Video
             - Webcam
             - Motion

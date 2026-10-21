@@ -8,22 +8,35 @@ current matrix are read once, exactly as the single-shape functions read them.
 With a stroke colour set, a filled shape's stroke record follows its fill
 record, as the single-shape functions append them. That second record per
 shape makes a stroked bulk call build about 4x slower than an unstroked one.
+``images`` builds textured-quad records instead (the TEX layout in ``renderer.py``).
 """
+
+import sys
+import warnings
+from typing import Any
 
 import numpy as np
 from numpy.typing import ArrayLike
 
 from kiln import _state
 from kiln.graphics._style import RectMode
+from kiln.graphics.image import Image
 from kiln.graphics.renderer import (
     _INV255,
+    BEND,
     FLOATS_PER_INSTANCE,
     KIND_CIRCLE,
     KIND_ELLIPSE,
     KIND_LINE,
     KIND_RECT,
     STROKE_FILL,
+    TEX,
 )
+from kiln.graphics.texture import Texture
+
+# The bends, by name, and the kind number the shader reads.
+_BENDS = {"wave": 1.0, "pulse": 2.0, "flap": 3.0}
+_BEND_NAMES = ", ".join(f'"{name}"' for name in _BENDS)
 
 # Column slots of the record (see the table in renderer.py).
 _MATRIX = slice(0, 6)
@@ -275,3 +288,206 @@ def lines(p1: ArrayLike, p2: ArrayLike, color: ArrayLike | None = None) -> None:
     block[:, 6:8] = p1
     block[:, 8:10] = p2
     r.append_records(block)
+
+
+def images(
+    image: Image | Texture,
+    xy: ArrayLike,
+    size: ArrayLike | None = None,
+    angle: ArrayLike | None = None,
+    color: ArrayLike | None = None,
+    bend: str | None = None,
+    phase: ArrayLike | None = None,
+    amp: ArrayLike | None = None,
+) -> None:
+    """Draws one image many times in one call, each copy centred, sized, turned and tinted.
+
+    Identical to ``with transform(): translate(x, y); rotate(a); tint(c);
+    image.draw(-w / 2, -h / 2, w, h)`` for each row, in order, under the current
+    matrix and blend mode, but built with numpy into one draw segment (and leaving the
+    current ``tint`` as it was). Unlike that loop, ``rect_mode`` and the texture's
+    ``anchor`` play no part: ``xy`` is always the centre (``rects`` honours ``rect_mode``;
+    ``images`` always centres).
+
+    Args:
+        image: A loaded ``kiln.Image`` or an allocated ``kiln.Texture`` (for an Fbo,
+            pass ``fbo.texture``).
+        xy: Centres, an array of shape (n, 2). Each image turns about its centre.
+        size: None for the image's own size. One width, or an array of shape (n,)
+            or (n, 1) with one width per image (always widths, also when n is 2): the
+            height follows the image's aspect. An array of shape (n, 2) gives
+            (width, height) per image, or ``[[w, h]]`` (shape (1, 2)) one (w, h) for
+            every image; a 1-D array of another length raises ValueError. A negative
+            width mirrors the image left to right, as for ``Image.draw``, and a derived
+            height stays positive (``-w`` is ``(-w, +h)``).
+        angle: None for upright, one angle, or an array of shape (n,) or (n, 1),
+            in radians, clockwise on screen (y points down), like ``rotate``.
+        color: None for the current ``tint``, one colour, or an array of shape
+            (n, 3) or (n, 4), 0-255, tinting each image like ``tint``.
+        bend: None (the default) draws the images as above, flat. ``"wave"``,
+            ``"pulse"`` or ``"flap"`` draws each one on a grid bent by that motion,
+            still in one draw (see below).
+        phase: With ``bend``, where each image is in its cycle: one angle in radians
+            or an array of shape (n,) or (n, 1); None is 0. Or an ``agents.Rhythm`` of a
+            population of n agents, whose phase (in cycles) is read now, at the drawn
+            time, and turned into radians: the clock a ``Voices`` bound to the same
+            rhythm plays by, so the picture follows what is heard. Its rate is the
+            sketch's to set, per agent (``pop["beat_rate"] = 0.12 * speed``). For a subset of
+            a population (one figure of a mixed flock), pass
+            ``math.tau * rhythm.phase()[mask]``: a rhythm reads one time per frame, so every
+            subset is read at the same clock.
+        amp: With ``bend``, how far each image is bent, one number or an array of shape
+            (n,) or (n, 1), from 0 (straight, exactly the flat image) to 1; values
+            outside that are clipped. None is 0.5.
+
+    **Bends.** Adapted from the motion of the meshes of the dreamfauna project, in the
+    image's own frame, in units of its length (its drawn width): x along the body with the
+    head at the +x end of the drawn image, y across. An image whose drawing faces left is
+    mirrored with a negative width (``size=-w``), which puts its head at +x; the bend
+    follows the head, not the picture. There is no pivot: bends are about the centre
+    and the long axis. As ``phase`` grows the motion runs forward: a wave from the head
+    to the tail, a pulse from the centre out. Phases are wrapped to a turn before they
+    are drawn, so a clock that runs for days stays exact.
+
+    - ``"wave"``: a wave travels from the head to the tail, ``sin(phase + 3.1 x)``, the
+      head almost still. At ``amp`` 1 the tail's tip moves sideways by 0.235 of the
+      length (0.03 at the head end, rising to 0.08 mid-body and 0.235 at the tail),
+      and a little along the body (0.022 at the tail).
+    - ``"pulse"``: a top-view pulse, the whole figure contracting toward its centre and
+      relaxing, like a medusa seen from above. The scale at a distance r from the centre
+      (in lengths) is ``1 - 0.25 amp (0.5 + 0.5 sin(phase - 2 r))``: at ``amp`` 1 the
+      deepest contraction is a quarter of the distance, the figure is never drawn larger
+      than its image, and the rim lags: a point half a length out is a radian behind the
+      centre.
+    - ``"flap"``: the two halves, either side of the long axis, hinge toward it by up to
+      0.50 rad (0.76 at the tips) and open again, the tips lagging the roots by 0.42
+      rad, with a small second harmonic; the body moves along its axis by 0.009 length.
+      It shows on wide figures and little on long thin ones, whose halves are close to
+      the axis.
+
+    Each image is drawn on a grid of 24 x 12 cells, enough that the bend is smooth to
+    well under a pixel at 500 pixels long. The edge coverage, tint, matrix, blend mode
+    and pixel ratio are those of a flat image. A bent call does not run under a
+    material (``Shader``). A bent call and a flat call of the same image are two draws,
+    so group them: a sketch that alternates them draws once per switch.
+
+    Raises:
+        ValueError: If an argument has the wrong shape or is None where a value is needed;
+            if ``bend`` is not None, ``"wave"``, ``"pulse"`` or ``"flap"``; if ``phase``
+            or ``amp`` is given without ``bend``; or if ``bend`` is given under a material.
+        TypeError: If ``image`` is not an Image or Texture.
+        RuntimeError: No App is running, or the image was made in a window that has closed.
+    """
+    r = _state.renderer
+    if bend is None:
+        if phase is not None or amp is not None:
+            raise ValueError('images(): phase and amp need bend="wave", "pulse" or "flap"')
+    elif bend not in _BENDS:
+        raise ValueError(f"images(): bend must be None, {_BEND_NAMES}, got {bend!r}")
+    elif r.current_shader is not None:
+        raise ValueError("images(): bend does not run under a material (Shader)")
+    if not isinstance(image, Image | Texture):  # without KILN_TYPECHECK
+        raise TypeError(
+            f"images() draws a kiln.Image or Texture, got {type(image).__name__} "
+            "(for an Fbo, pass fbo.texture)"
+        )
+    if isinstance(image, Image):
+        texture = image._texture
+        if texture._renderer is not r:  # the first draw in this window
+            if image._pixels is None:
+                warnings.warn(
+                    "images(): the image is not loaded; call load() first",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+                return
+            image._upload()
+    else:
+        texture = image
+        if texture._renderer is not r:
+            if texture._slot is None and r is not _state.NOT_RUNNING:
+                warnings.warn(
+                    f"images(): the {texture._noun} is not allocated; call "
+                    f"{texture._allocate} first",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+            else:
+                texture._unusable("draw", r)
+            return
+    xy = _points("xy", xy)
+    n = len(xy)
+    if size is None:
+        wh = np.broadcast_to(np.array([[texture.width, texture.height]], dtype=np.float64), (n, 2))
+    else:
+        widths = np.asarray(size, dtype=np.float64)
+        if widths.ndim == 1:  # always one width per image, even for two images
+            if widths.shape[0] != n:
+                raise ValueError(
+                    f"size of shape {widths.shape} must have one width per image (n={n}); "
+                    "pass [[w, h]] (shape (1, 2)) for one (w, h) for every image"
+                )
+            size = widths[:, None]
+        wh = _per_shape("size", size, n, allow_pairs=True)
+        if wh.shape[1] == 1:  # a width: the height keeps the image's aspect, upright
+            wh = np.concatenate([wh, np.abs(wh) * (texture.height / texture.width)], axis=1)
+    if angle is None:
+        c, s = 1.0, 0.0
+    else:
+        a = _per_shape("angle", angle, n, allow_pairs=False)[:, 0]
+        c, s = np.cos(a), np.sin(a)
+    col = _colors(color, n, r.style._tint_rgba)
+    if bend is not None:
+        # A Rhythm is the agents module's: found through sys.modules, so that drawing without
+        # one never imports kiln.agents (and a Rhythm can only exist once it has been).
+        rhythm_class = getattr(sys.modules.get("kiln.agents.rhythm"), "Rhythm", ())
+        if (
+            type(phase).__name__ == "Rhythm"
+            and type(phase).__module__ == "kiln.agents.rhythm"
+            and not isinstance(phase, rhythm_class)
+        ):
+            raise TypeError(
+                "images(): phase is a Rhythm of another kiln.agents.rhythm module (reloaded?); "
+                "make the Rhythm again"
+            )
+        if isinstance(phase, rhythm_class):
+            rhythm: Any = phase
+            if len(rhythm.pop) != n:
+                raise ValueError(
+                    f"images(): phase is a Rhythm of {len(rhythm.pop)} agents but there are "
+                    f"{n} images; draw one image per agent"
+                )
+            phase = rhythm.phase() * (2 * np.pi)  # cycles, at the drawn time, to radians
+        turn = _per_shape("phase", 0.0 if phase is None else phase, n, allow_pairs=False)[:, 0]
+        strength = _per_shape("amp", 0.5 if amp is None else amp, n, allow_pairs=False)[:, 0]
+    if n == 0:
+        return
+
+    # Each row's matrix is current @ translate(x, y) @ rotate(a).
+    m00, m01, m10, m11, tx, ty = r.matrix
+    block = np.empty((n, FLOATS_PER_INSTANCE), dtype=np.float32)
+    block[:, 0] = m00 * c + m01 * s
+    block[:, 1] = -m00 * s + m01 * c
+    block[:, 2] = m10 * c + m11 * s
+    block[:, 3] = -m10 * s + m11 * c
+    block[:, 4] = m00 * xy[:, 0] + m01 * xy[:, 1] + tx
+    block[:, 5] = m10 * xy[:, 0] + m11 * xy[:, 1] + ty
+    block[:, 6:8] = wh * -0.5
+    block[:, 8:10] = wh * 0.5
+    block[:, 10:14] = texture._uv
+    block[:, 14:18] = col
+    block[:, 18:20] = texture._uv_max
+    if bend is None:
+        if r.open_batch != TEX or r.open_texture is not texture:
+            r.open_segment(TEX, texture)
+        r.instances.frombytes(block.data.cast("B"))
+        return
+    # A bent sprite is its record and a parameter record (see "Bent images" in renderer.py).
+    records = np.zeros((n, 2, FLOATS_PER_INSTANCE), dtype=np.float32)
+    records[:, 0] = block
+    records[:, 1, 0] = np.mod(turn, 2 * np.pi)  # a float32 would lose a large phase
+    records[:, 1, 1] = np.clip(strength, 0.0, 1.0)
+    records[:, 1, 2] = _BENDS[bend]
+    if r.open_batch != BEND or r.open_texture is not texture:
+        r.open_segment(BEND, texture)
+    r.instances.frombytes(records.data.cast("B"))

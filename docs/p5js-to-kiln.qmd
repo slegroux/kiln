@@ -21,7 +21,7 @@ by line, lists the pitfalls, and ends with a table of the names you use most.
 **What you gain**
 
 - **numpy next to every draw call.** The bulk calls (`kiln.circles`,
-  `kiln.rects`, `kiln.lines`, `kiln.ellipses`) take whole numpy arrays,
+  `kiln.rects`, `kiln.lines`, `kiln.ellipses`, `kiln.images`) take whole numpy arrays,
   `kiln.noise` takes arrays too, and an image's pixels are a numpy array you edit in place.
   A sketch of ten thousand particles is a few array expressions, not a loop of objects.
   Agents are kept the same way, a structure of arrays you write one class for

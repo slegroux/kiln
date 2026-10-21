@@ -766,6 +766,33 @@ def test_neuroevolution_steps_fast_forwards_pauses_and_draws(pinned_clock, monke
 
 
 @pytest.mark.gpu
+@pytest.mark.slow
+def test_sprites_draw_and_sound_the_same_rhythm(pinned_clock):
+    """Example 37: one flock's tails beat by one Rhythm on the heard clock, the one its Voices
+    plays, and the ten fastest swimmers are heard; fish and medusae flock together."""
+    from kiln.sound import offline
+
+    module = load_example("37_sprites.py")
+    app = module.Sprites()
+    clocks, heard = [], []
+
+    def on_frame(_pixels):
+        offline.render(1 / 60)
+        clocks.append(app.beat._clock)
+        heard.append(int((app.voices.ids >= 0).sum()))
+
+    with offline.rendering():
+        pixels = render_frames(app, frames=90, size=(module.W, module.H), on_frame=on_frame)
+        for synth in app.voices.instruments:
+            synth.note_off()
+    assert not_blank(pixels)
+    assert clocks[1:] == ["sound"] * 89
+    assert heard[-1] == module.VOICED
+    assert len(app.pop) == module.N == 300 and len(app.figures) == 10
+    assert len(np.unique(app.pop.wears)) == 10  # every figure is worn, all in one flock
+
+
+@pytest.mark.gpu
 @pytest.mark.gpu_heavy
 def test_breathing_hears_the_nearest_eight_and_passes_their_voices_on(pinned_clock):
     """Example 21: of 64 embers the 8 most salient to the mouse are heard (within the hold
@@ -1140,6 +1167,8 @@ def test_showcase_names_every_public_api():
         "Webcam": "the camera: the video tutorial and examples/32_webcam.py",
         # Motion reads a Video or a Webcam, so it needs the extra as they do; the pool shows it.
         "Motion": "the camera's movement: the ripple-pool tutorial and examples/33_ripple_pool.py",
+        "images": "one image drawn many times: examples/37_sprites.py",
+        "cutout": "a scanned plate cut into figures: examples/37_sprites.py",
     }
     missing = [name for name in names if name != "run" and name not in used | sound | {*elsewhere}]
     assert missing == []

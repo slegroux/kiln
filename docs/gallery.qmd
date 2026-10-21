@@ -436,6 +436,51 @@ Run it with `uv run python examples/22_protagonist.py`. Source:
 [`examples/22_protagonist.py`](https://github.com/slegroux/kiln/blob/main/examples/22_protagonist.py).
 :::
 
+::: {.gallery-card}
+### Sprites
+
+Three hundred agents, fish and turtles together, swim as one flock in a dark sea, each wearing a
+figure cut from a museum photograph: a bolti fish in glazed steatite, a Tang sancai lamp, Roman
+glass fish, a Nasca vessel of two fish, a turtle jar. The museums release the photographs as CC0.
+The figures move. A fish waves its tail from head to tail and a vessel breathes, each beating at
+a rate that follows how fast its agent swims, and the ten fastest swimmers are heard: their voices
+play the same beat that bends their bodies, so a tail is heard to beat when it is seen to. It
+is an original piece, and it needs the sound extra.
+
+```{python}
+#| echo: false
+previous = sound_page("gallery-fired")  # this card's own clip: gallery-fired-1.mp4
+
+
+sprites = example("37_sprites.py")
+
+
+class Warm(sprites.Sprites):
+    """The example, swum for a few seconds first so that the video opens on moving bodies."""
+
+    def setup(self):
+        super().setup()
+        for _ in range(300):
+            self.pop.sense(sprites.SIGHT)
+            sprites.Swimmer.run(self.pop, 1 / 60, *self.mouse, rng=self.rng)
+
+
+record_visual(Warm(), frames=180, size=(1280, 800), width=560, crf=34, loudness=-18)
+sound_page(*previous)  # back to the others, numbered on from where they were
+```
+
+The techniques: `kiln.cutout` to cut the figures off the shelf photograph, `kiln.images(..., bend=)` to
+draw each figure's agents bent in one call, and one `agents.Rhythm` whose rate follows speed,
+read by the drawing and by `agents.Voices`
+([fired bodies](tutorials/fired-bodies.qmd)).
+
+**Controls.** Move the mouse near the swimmers to scatter them. `h` hides the caption, `esc`
+quits.
+
+Run it with `uv run python examples/37_sprites.py`. Source:
+[`examples/37_sprites.py`](https://github.com/slegroux/kiln/blob/main/examples/37_sprites.py).
+:::
+
 ## Sound
 
 These examples need the sound extra (`pip install "kiln-gl[sound]"`) and play through your

@@ -589,6 +589,8 @@ These have no oF counterpart.
 | none | `kiln.ellipses` | Bulk. |
 | none | `kiln.rects` | Bulk. |
 | none | `kiln.lines` | Bulk. |
+| none | `kiln.cutout` | `cutout(source, *, threshold=0.1, min_area=0.004, holes=0.0002, border=0.02, pad=2)`: cuts the figures off a scanned plate (a path or an `Image`), one transparent `Image` per figure, cropped, long axis turned to +X, in reading order; runs on the CPU with Numba, no window needed. |
+| none | `kiln.images` | Bulk: one image drawn many times, each copy with its own centre, size, angle and tint; `bend="wave"`, `"pulse"` or `"flap"` (with per-image `phase` and `amp`) bends each copy like a swimming fish, a beating medusa or a flapping wing, still in one draw. |
 | none | `kiln.random_gaussian` | A normally distributed random number. |
 | none | `kiln.call_soon` | Queues a call to run on the main thread at the start of the next frame, before `update`. Safe from any thread: how a worker, a listener or a model reaches the sketch. |
 | none | `kiln.clock.fixed_steps` | `for dt in kiln.clock.fixed_steps(rate=60):` gives each fixed simulation step due this frame, so behaviour does not depend on the frame rate. At most `max_steps` a frame; `.dropped` counts the excess. |
