@@ -19,21 +19,25 @@ How the two sides talk:
 
 Reloading: a sketch is run from its current text on every call, so an edit shows on the
 next ``show``, ``sweep``, ``listen`` or ``launch`` and the worker is never restarted for
-one. A path target is compiled from the file's text (not a cached ``.pyc``) and the modules
-sitting next to it are dropped from ``sys.modules`` first, so they are imported again. A
-class or function from a cell goes by value each time, so a changed cell is the new code.
-``launch`` of a target with the same name as a window that is still open replaces that
-window and keeps its Parameter values (see ``launch``). The worker restarts only when it
-dies or stays busy after a cancel.
+one. A path target is compiled from the file's text (not a cached ``.pyc``). Its folder goes
+first on ``sys.path``; the modules in other sketch folders, or sharing a top-level name with
+one in this folder, are dropped, so two sketches can each have a ``helpers.py``; and this
+folder's modules are imported again when any of their files changed (modification time or
+size) and kept otherwise. They write no ``.pyc`` while they load. A class or function from a
+cell goes by value each time, so a changed cell is the new code. ``launch`` of a sketch with
+the same name as a window that is still open replaces that window and keeps its Parameter
+values (see ``launch``). The worker restarts only when it dies or stays busy after a cancel.
 
-Known limits: only the modules directly in the sketch's folder are reloaded, not packages
-under it or modules elsewhere. The host script that starts the worker is imported again in
-it, so it needs an ``if __name__ == "__main__"`` guard.
+Known limits: only modules inside the sketch's folder (and its subfolders) reload, not ones
+elsewhere. The host script that starts the worker is imported again in it, so it needs an
+``if __name__ == "__main__"`` guard. ``kiln.launch`` returns once the sketch's ``setup`` has
+run, not at once.
 """
 
 import base64
 import hashlib
 import importlib.util
+import inspect
 import io
 import math
 import multiprocessing
@@ -42,13 +46,15 @@ import os
 import queue
 import signal
 import sys
+import sysconfig
 import threading
 import time
 import traceback
+import types
 import warnings
 import wave
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from multiprocessing.connection import Connection
 from multiprocessing.process import BaseProcess
@@ -66,8 +72,7 @@ _WORKER_ENV = {"KILN_CAMERA": "none", "KILN_BACKGROUND": "1", "KILN_AUDIO": "off
 _POLL = 0.1
 # How long a cancelled render may take to answer before the next call replaces the worker.
 _SETTLE = 3.0
-# How long a launched window may take to come up, and to answer a set or a snapshot.
-_READY_TIMEOUT = 60.0
+# How long a launched window may take to answer a set or a snapshot.
 _REPLY_TIMEOUT = 10.0
 
 Target = str | Callable[[], object]
@@ -92,8 +97,10 @@ class Frames:
         seed: The seed the render started from (``seed=``), or the last one the sketch set
             with ``kiln.random_seed``; None when neither, and then the random numbers differ
             from render to render.
-        code: The first 12 hex digits of the SHA-1 of the sketch file's text, or of the
-            pickled class or function.
+        code: The first 12 hex digits of the SHA-1 of the sketch file's text, or, for a class
+            or function, of its source (when Python can find it) or else of its code
+            objects. It leaves out the modules the sketch imports and the globals a class
+            from a cell reads, so it names the sketch's own code only.
         pixel_ratio: Pixels per point of the arrays.
     """
 
@@ -109,11 +116,20 @@ class Frames:
         return _png(np.concatenate(self.arrays, axis=1), _caption(f"t = {times} s", self))
 
 
+@dataclass
 class Snapshot(Frames):
     """The window's current frame and every Parameter value, from ``LiveWindow.snapshot``.
 
-    One frame; ``t`` holds the window's clock time, in seconds, when it was drawn.
+    One frame; ``t`` holds the window's clock time, in seconds, when the frame began.
+
+    Attributes:
+        size: The window's size in points, (width, height); pass it to ``kiln.show``.
+        fps: The window's target frame rate, or None when it has none (a render at a
+            higher ``fps`` lands closer to ``t``).
     """
+
+    size: tuple[int, int] | None = None
+    fps: float | None = None
 
 
 @dataclass
@@ -217,11 +233,16 @@ def _png(pixels: np.ndarray, caption: str | None = None) -> bytes:
     image = Image.fromarray(pixels)
     if caption is not None:
         font = _font()
-        text = caption
-        while text and font.getlength(text) > image.width - 6:
-            text = text[:-1]
-        if text != caption:
-            caption = text[:-3] + "..."
+        room = image.width - 6
+        if font.getlength(caption) > room:  # the longest start that fits with its ellipsis
+            low, high = 0, len(caption)
+            while low < high:
+                middle = (low + high + 1) // 2
+                if font.getlength(caption[:middle] + "...") <= room:
+                    low = middle
+                else:
+                    high = middle - 1
+            caption = caption[:low] + "..."
         captioned = Image.new("RGBA", (image.width, image.height + 16), "#202020")
         captioned.paste(image, (0, 0))
         ImageDraw.Draw(captioned).text((3, image.height + 2), caption, fill="#dddddd", font=font)
@@ -259,6 +280,76 @@ class _Cancel:
 _cancel = _Cancel()
 
 
+_folders: list[str] = []  # the sketch folders put on sys.path, so their modules can be told apart
+_fingerprints: dict[str, tuple[int, int]] = {}  # (mtime_ns, size) of their modules when last run
+_STDLIB = os.path.realpath(sysconfig.get_path("stdlib"))
+
+
+def _fingerprint(file: str) -> tuple[int, int] | None:
+    try:
+        stat = os.stat(file)
+    except OSError:
+        return None
+    return stat.st_mtime_ns, stat.st_size
+
+
+def _loaded_modules() -> list[tuple[str, str]]:
+    """The (name, file) of the loaded modules a sketch could have brought in: not Kiln's, the
+    host's, the standard library's or site-packages', and not the sketch files themselves,
+    which are loaded afresh each call."""
+    found = []
+    for name, module in list(sys.modules.items()):
+        file = getattr(module, "__file__", None)
+        if not file or name.startswith(("__", "_kiln_sketch_")) or name.split(".")[0] == "kiln":
+            continue
+        parts = Path(file).parts
+        if "site-packages" in parts or "dist-packages" in parts or file.startswith(_STDLIB):
+            continue
+        found.append((name, file))
+    return found
+
+
+def _sketch_modules(roots: list[str]) -> list[tuple[str, str]]:
+    """The loaded modules whose file is under one of the folders ``roots``."""
+    return [m for m in _loaded_modules() if any(m[1].startswith(root + os.sep) for root in roots)]
+
+
+def _prepare_folder(folder: str) -> None:
+    """Puts ``folder`` first on ``sys.path`` and drops the modules a sketch there must not reuse.
+
+    A module of another sketch folder is dropped (two sketches may each have a ``helpers.py``),
+    and so is one that shares a top-level name with a module of this folder. This folder's
+    own modules stay loaded until one of their files changes (modification time or size), when
+    they all go, so a module never keeps a reference to an older version of another.
+    """
+    while folder in sys.path:
+        sys.path.remove(folder)
+    sys.path.insert(0, folder)
+    if folder not in _folders:
+        _folders.append(folder)
+    top = {p.stem for p in Path(folder).glob("*.py")}
+    top |= {p.parent.name for p in Path(folder).glob("*/__init__.py")}
+    mine = _sketch_modules([folder])
+    mine_names = {name for name, _ in mine}
+    elsewhere = {name for name, _ in _sketch_modules(_folders)} | {
+        name for name, _ in _loaded_modules() if name.split(".")[0] in top
+    }
+    drop = elsewhere - mine_names
+    if any(_fingerprint(file) != _fingerprints.get(file) for _, file in mine):
+        drop |= mine_names
+    for name in drop:
+        sys.modules.pop(name, None)
+    importlib.invalidate_caches()
+
+
+def _record_fingerprints() -> None:
+    """Notes each sketch-folder module's (mtime_ns, size), for the next call's check."""
+    for _, file in _sketch_modules(_folders):
+        fingerprint = _fingerprint(file)
+        if fingerprint is not None:
+            _fingerprints[file] = fingerprint
+
+
 def _load_target(target: dict[str, Any]) -> Callable[[], App]:
     """The factory a request names: ``{"path", "name"}`` or ``{"pickle"}``."""
     if "pickle" in target:
@@ -266,16 +357,7 @@ def _load_target(target: dict[str, Any]) -> Callable[[], App]:
 
         return cloudpickle.loads(target["pickle"])
     path, name = target["path"], target["name"]
-    folder = str(Path(path).parent)
-    if folder not in sys.path:
-        sys.path.insert(0, folder)  # a sketch imports its neighbours
-    # The modules next to the sketch are imported again, so an edit to one shows too.
-    for loaded, module in list(sys.modules.items()):
-        file = getattr(module, "__file__", None)
-        ours = loaded.startswith("__") or loaded.split(".")[0] == "kiln"  # not the host's or ours
-        if file and str(Path(file).parent) == folder and file != path and not ours:
-            del sys.modules[loaded]
-    importlib.invalidate_caches()
+    _prepare_folder(str(Path(path).parent))
     # Registered in sys.modules while it runs, as an imported module is: dataclasses,
     # typing.get_type_hints, inspect.getsource and pickle look the module up by name.
     module_name = "_kiln_sketch_" + hashlib.sha1(path.encode()).hexdigest()[:12]
@@ -284,13 +366,19 @@ def _load_target(target: dict[str, Any]) -> Callable[[], App]:
         raise ValueError(f"{path} is not a Python file")
     module = importlib.util.module_from_spec(spec)
     sys.modules[module_name] = module
+    writing = sys.dont_write_bytecode
     try:
         # Compiled from the text, not loaded through a .pyc, which is checked by the file's
         # time to the second and size: a quick edit of the same length would run the old code.
+        # The modules it imports are loaded as usual (after _prepare_folder dropped the stale
+        # ones), but write no .pyc of their own for the same reason.
+        sys.dont_write_bytecode = True
         exec(compile(Path(path).read_bytes(), path, "exec"), module.__dict__)
     except BaseException:
         sys.modules.pop(module_name, None)
         raise
+    finally:
+        sys.dont_write_bytecode = writing
     try:
         return getattr(module, name)
     except AttributeError:
@@ -452,9 +540,9 @@ def _values(app: App, skip: str | None = None) -> dict[str, Any]:
 
 
 def _show(request: dict[str, Any]) -> dict[str, Any]:
-    app = _load_target(request["target"])()
-    _configured(app, request.get("params") or {})
-    with _seeding(request.get("seed")) as record:
+    with _seeding(request.get("seed")) as record:  # before the app is made: __init__ draws too
+        app = _load_target(request["target"])()
+        _configured(app, request.get("params") or {})
         arrays = _render(request, request["indices"], app)
     return {"arrays": arrays, "params": _values(app), "seed": record["seed"]}
 
@@ -496,8 +584,8 @@ def _listen(request: dict[str, Any]) -> dict[str, Any]:
         start, frame = round(frame / fps * rate), frame + 1
         chunks.append(offline.render((round(frame / fps * rate) - start) / rate))
 
-    app = factory()
-    with _seeding(None) as record, pinned_clock(fps), offline.rendering():
+    with _seeding(request.get("seed")) as record, pinned_clock(fps), offline.rendering():
+        app = factory()
         render_frames(app, frames=math.ceil(seconds * fps), size=(64, 64), on_frame=sound)
     return {
         "samples": np.concatenate(chunks)[: round(seconds * rate)],
@@ -535,6 +623,7 @@ def _answer(request: dict[str, Any]) -> dict[str, Any]:
     finally:
         _cancel.ids.discard(request["id"])
         _cancel.current = None
+        _record_fingerprints()
     return reply
 
 
@@ -584,6 +673,20 @@ def _read_replies(conn: Connection, replies: queue.Queue[dict[str, Any] | None])
         replies.put(None)
 
 
+@contextmanager
+def _held(lock: threading.Lock) -> Iterator[None]:
+    """Holds ``lock``, waiting in short steps, so an interrupt during the wait or just after
+    it releases the lock."""
+    acquired = False
+    try:
+        while not acquired:
+            acquired = lock.acquire(timeout=_POLL)
+        yield
+    finally:
+        if acquired:
+            lock.release()
+
+
 class _Worker:
     """The warm worker process and the pipe to it. One request at a time."""
 
@@ -595,18 +698,9 @@ class _Worker:
         self.next_id = 0
         self.abandoned: set[int] = set()  # cancelled requests whose replies are still due
 
-    @contextmanager
-    def held(self) -> Iterator[None]:
-        """Holds the worker. Waits in short steps, and an interrupt during the wait or just
-        after it releases the lock."""
-        acquired = False
-        try:
-            while not acquired:
-                acquired = self.lock.acquire(timeout=_POLL)
-            yield
-        finally:
-            if acquired:
-                self.lock.release()
+    def held(self) -> AbstractContextManager[None]:
+        """Holds the worker; see ``_held``."""
+        return _held(self.lock)
 
     def alive(self) -> bool:
         process = self.process
@@ -745,6 +839,63 @@ def _hash(data: bytes) -> str:
     return hashlib.sha1(data).hexdigest()[:12]
 
 
+def _digest_code(code: types.CodeType, into: Any) -> None:
+    """Feeds a code object's instructions, names and constants (nested code too) to a hash."""
+    into.update(code.co_code)
+    into.update(repr((code.co_names, code.co_varnames, code.co_freevars)).encode())
+    for constant in code.co_consts:
+        if isinstance(constant, types.CodeType):
+            _digest_code(constant, into)
+        else:
+            into.update(repr(constant).encode())
+
+
+def _digest(obj: Any, into: Any, depth: int = 0) -> None:
+    """Feeds what a class or function is made of to a hash, in a way that is the same on every
+    run (a pickle of it is not: it holds a fresh id each time)."""
+    if isinstance(obj, (staticmethod, classmethod)):
+        obj = obj.__func__
+    if isinstance(obj, property):
+        for accessor in (obj.fget, obj.fset, obj.fdel):
+            _digest(accessor, into, depth)
+    elif isinstance(obj, types.FunctionType):
+        _digest_code(obj.__code__, into)
+        into.update(repr(obj.__defaults__ if _simple(obj.__defaults__) else None).encode())
+    elif isinstance(obj, type) and depth < 3:
+        for name, member in sorted(vars(obj).items()):
+            if name not in ("__module__", "__dict__", "__weakref__", "__doc__"):
+                into.update(name.encode())
+                _digest(member, into, depth + 1)
+        for base in obj.__bases__:
+            into.update(base.__qualname__.encode())
+    elif _simple(obj):
+        into.update(repr(obj).encode())
+    else:
+        into.update(type(obj).__qualname__.encode())
+
+
+def _simple(value: Any) -> bool:
+    """Whether ``repr(value)`` is the same on every run (no object addresses)."""
+    if isinstance(value, (tuple, list)):
+        return all(_simple(item) for item in value)
+    return value is None or isinstance(value, (bool, int, float, str, bytes))
+
+
+def _code_hash(target: Callable[..., Any], pickled: bytes) -> str:
+    """A hash of a class or function that is the same for the same code: of its source when
+    Python can find it, else of its code objects, else (a partial, a callable object) of the
+    pickle, which differs from run to run."""
+    try:
+        return _hash(inspect.getsource(target).encode())
+    except (OSError, TypeError):
+        pass
+    if isinstance(target, (type, types.FunctionType)):
+        digest = hashlib.sha1()
+        _digest(target, digest)
+        return digest.hexdigest()[:12]
+    return _hash(pickled)
+
+
 def _target(target: Target) -> dict[str, Any]:
     """What a request carries for ``target``: an absolute ``file.py`` and a name, or a pickle."""
     if isinstance(target, str):
@@ -778,7 +929,7 @@ def _target(target: Target) -> dict[str, Any]:
         cloudpickle.register_pickle_by_value(module)
     try:
         data = cloudpickle.dumps(target)
-        return {"pickle": data, "code": _hash(data)}
+        return {"pickle": data, "code": _code_hash(target, data)}
     finally:
         if by_value:
             cloudpickle.unregister_pickle_by_value(module)
@@ -972,6 +1123,7 @@ def listen(target: Target, *, seconds: float = 2.0, fps: float = 60) -> Sound:
 # --- the live window --------------------------------------------------------------------
 
 _windows: list[Any] = []  # the windows launched and not yet stopped, oldest first
+_launching = threading.Lock()  # one launch at a time: it may replace windows
 
 
 class _Params:
@@ -1054,13 +1206,21 @@ class LiveWindow:
         try:
             while True:
                 self._dispatch(self._conn.recv())
-        except Exception:  # EOFError, OSError: the window process is gone
+        except (EOFError, OSError):  # the window process is gone
             pass
+        except Exception as error:  # a message we could not read: say so, then stop listening
+            self.error = self.error or f"the window's messages could not be read: {error!r}"
         self._process.join(2.0)  # it is exiting: reap it, so a closed window leaves no zombie
         self._gone.set()
         self._ready.put(None)
         for waiting in list(self._pending.values()):
             waiting.put(None)
+        try:
+            self._conn.close()
+        except OSError:
+            pass
+        if self in _windows:  # a window that closed itself (ESC) is not ours to stop any more
+            _windows.remove(self)
 
     def _dispatch(self, message: dict[str, Any]) -> None:
         kind = message["kind"]
@@ -1077,15 +1237,20 @@ class LiveWindow:
         elif (waiting := self._pending.get(message["id"])) is not None:
             waiting.put(message)
 
-    def _wait(self, replies: queue.Queue[dict[str, Any] | None], timeout: float) -> dict[str, Any]:
-        """The next message on ``replies``, waiting in short steps so an interrupt lands."""
+    def _wait(
+        self, replies: queue.Queue[dict[str, Any] | None], timeout: float, late: str
+    ) -> dict[str, Any]:
+        """The next message on ``replies``, waiting in short steps so an interrupt lands.
+
+        Raises ``NotebookError(late)`` after ``timeout`` seconds.
+        """
         deadline = time.monotonic() + timeout
         while True:
             try:
                 reply = replies.get(timeout=_POLL)
             except queue.Empty:
                 if self._process.is_alive() and time.monotonic() > deadline:
-                    raise NotebookError("the window did not answer in time") from None
+                    raise NotebookError(late) from None
                 if self._process.is_alive():
                     continue
                 reply = None
@@ -1093,16 +1258,17 @@ class LiveWindow:
                 raise NotebookError(self.error or "the window has closed")
             return reply
 
-    def _await_ready(self) -> None:
+    def _await_ready(self, timeout: float) -> None:
+        late = f"the window was not ready in {timeout:g} s (raise launch's ready_timeout)"
         try:
-            self._wait(self._ready, _READY_TIMEOUT)
+            self._wait(self._ready, timeout, late)
         except BaseException as error:
             self.stop()
             if self.error:
                 raise NotebookError(f"the sketch failed in its window: {self.error}") from None
             raise error from None
 
-    def _request(self, kind: str, **fields: Any) -> dict[str, Any]:
+    def _request(self, kind: str, late: str, **fields: Any) -> dict[str, Any]:
         if not self.alive:
             raise NotebookError(self.error or "the window has closed")
         with self._send:
@@ -1116,7 +1282,7 @@ class LiveWindow:
                 self._pending.pop(request_id, None)
                 raise NotebookError("the window has closed") from None
         try:
-            reply = self._wait(replies, _REPLY_TIMEOUT)
+            reply = self._wait(replies, _REPLY_TIMEOUT, late)
         finally:
             self._pending.pop(request_id, None)
         if not reply["ok"]:
@@ -1136,8 +1302,11 @@ class LiveWindow:
 
     def _set(self, name: str, value: Any) -> None:
         label = self._label(name)
-        reply = self._request("set", name=label, value=value)
-        self._values[label] = reply["value"]
+        busy = (
+            f"the window did not answer in {_REPLY_TIMEOUT:g} s; it is busy, and will still "
+            f"set {name!r} when it gets to it"
+        )
+        self._request("set", busy, name=label, value=value)
 
     # the handle
 
@@ -1160,18 +1329,21 @@ class LiveWindow:
         """Reads back the frame the window draws next, with every Parameter value.
 
         The frame is the sketch's art, as ``kiln.show`` renders it (the Gui panels are left
-        out). It carries ``t``, the window's clock in seconds, the ``params`` and ``seed``;
-        for a sketch that draws from its Parameters and the time, ``kiln.show`` with them
-        gives the same pixels (pass ``pixel_ratio=snapshot.pixel_ratio``).
+        out). It carries ``t``, the window's clock in seconds when the frame began, the
+        ``params``, ``seed``, ``size`` and ``fps``; for a sketch that draws from its
+        Parameters and the time, ``kiln.show`` with them gives the same pixels (pass
+        ``size``, ``pixel_ratio`` and ``fps`` of the snapshot too).
 
         Raises:
-            NotebookError: The window has closed, or did not draw a frame (it is minimised).
+            NotebookError: The window has closed, or drew no frame in 10 s (a minimised
+                window keeps taking Parameter sets, but draws nothing).
             KeyboardInterrupt: As for ``kiln.show``.
         """
         current = self._current()
         if current is not self:
             return current.snapshot()
-        reply = self._request("snapshot")
+        late = f"the window drew no frame in {_REPLY_TIMEOUT:g} s (minimised, or busy?)"
+        reply = self._request("snapshot", late)
         return Snapshot(
             [reply["pixels"]],
             [reply["t"]],
@@ -1179,6 +1351,8 @@ class LiveWindow:
             reply["seed"],
             self._code,
             reply["pixel_ratio"],
+            reply["size"],
+            reply["fps"],
         )
 
     def stop(self) -> None:
@@ -1234,6 +1408,7 @@ def launch(
     title: str | None = None,
     fps: float | None = None,
     seed: int | None = None,
+    ready_timeout: float = 60.0,
 ) -> LiveWindow:
     """Opens a sketch in its own window and returns a handle to it.
 
@@ -1250,7 +1425,12 @@ def launch(
     one's current Parameter values, then the old window closes. A Parameter the new code no
     longer has, or whose range no longer holds the value, is dropped and listed in the new
     handle's ``dropped`` (with a warning). The old handle forwards to the new one
-    (``restarted_as``). Other sketches get their own windows.
+    (``restarted_as``). Other sketches get their own windows. The new window opens while the
+    old one is still up, so a sketch that holds a camera or an audio or MIDI port briefly
+    has two owners of it.
+
+    The window process is a daemon of the calling process, so a sketch that starts processes
+    of its own (``multiprocessing``) fails in it.
 
     Args:
         target: As for ``kiln.show``.
@@ -1258,6 +1438,8 @@ def launch(
         title: The window title; the sketch's name by default.
         fps: The target frame rate, ``kiln.clock.target_fps``; None keeps Kiln's default.
         seed: Seeds ``kiln.random`` before the sketch runs.
+        ready_timeout: How long to wait for the window and the sketch's ``setup``, in
+            seconds; a sketch with a long first compile may need more.
 
     Returns:
         The ``LiveWindow``: ``params``, ``snapshot()``, ``alive``, ``stop()``.
@@ -1272,33 +1454,38 @@ def launch(
         raise ValueError(f"size is (width, height) above 0, got {size!r}")
     if fps is not None and not (math.isfinite(fps) and fps > 0):
         raise ValueError(f"fps is None or a finite number above 0, got {fps!r}")
+    if not (math.isfinite(ready_timeout) and ready_timeout > 0):
+        raise ValueError(
+            f"ready_timeout is a finite number of seconds above 0, got {ready_timeout!r}"
+        )
     from kiln import _notebook_ipc
 
     request = _target(target)
     if title is None:
         title = f"kiln: {request.get('name') or getattr(target, '__name__', 'sketch')}"
     key = _identity(target, request)
-    replaced = [w for w in _windows if key is not None and w._key == key and w.alive]
-    carried = []  # the newest of them hands over its Parameter values
-    if replaced:
-        newest = replaced[-1]
-        carried = [(*entry, newest._values[entry[0]]) for entry in newest._entries]
-    context = multiprocessing.get_context("spawn")
-    conn, child = context.Pipe()
-    process = context.Process(
-        target=_notebook_ipc.window_main,
-        args=(child, request, (int(size[0]), int(size[1])), title, fps, seed, carried),
-        daemon=True,
-    )
-    try:
-        process.start()
-    finally:
-        child.close()
-    window = LiveWindow(process, conn, request["code"], title, key)
-    window._await_ready()
-    for old in replaced:
-        old.restarted_as = window
-        old._stop_own()
+    with _held(_launching):  # the choice of what to replace and the swap are one step
+        replaced = [w for w in list(_windows) if key is not None and w._key == key and w.alive]
+        carried = []  # the newest of them hands over its Parameter values
+        if replaced:
+            newest = replaced[-1]
+            carried = [(*entry, newest._values[entry[0]]) for entry in newest._entries]
+        context = multiprocessing.get_context("spawn")
+        conn, child = context.Pipe()
+        process = context.Process(
+            target=_notebook_ipc.window_main,
+            args=(child, request, (int(size[0]), int(size[1])), title, fps, seed, carried),
+            daemon=True,
+        )
+        try:
+            process.start()
+        finally:
+            child.close()
+        window = LiveWindow(process, conn, request["code"], title, key)
+        window._await_ready(ready_timeout)
+        for old in replaced:
+            old.restarted_as = window
+            old._stop_own()
     if window.dropped:
         warnings.warn(
             f"kiln.launch: the new code has no room for these Parameters of the window it "

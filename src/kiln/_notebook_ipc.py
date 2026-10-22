@@ -14,6 +14,7 @@ whenever a Parameter's value changes (whoever changed it: the Gui panel, the ske
 """
 
 import signal
+import threading
 from functools import partial
 from multiprocessing.connection import Connection
 from typing import Any
@@ -34,6 +35,7 @@ class _Link:
         self.seed = seed  # the record kept by notebook._seeding
         self.app: Any = None
         self.snapshots: list[int] = []
+        self.sending = threading.Lock()  # a Parameter may change on a thread of the sketch's
 
     def wrap(self, app: Any) -> None:
         """Attaches to ``app`` once its ``setup`` has run, and watches its ``draw``."""
@@ -45,28 +47,40 @@ class _Link:
             self.attach(app)
 
         def drawn() -> None:
+            began = kiln.clock.time if self.snapshots else 0.0  # the frame's time, not after it
             draw()
             if self.snapshots:
-                self.snapshot()
+                self.snapshot(began)
 
         app.__dict__["setup"] = set_up
         app.__dict__["draw"] = drawn
 
     def take_over(self, app: Any) -> None:
-        """Sets the Parameters the replaced window had, by label, then path, then name."""
+        """Sets the Parameters the replaced window had, by label, then path, then name.
+
+        A fallback (path or name) never lands on a Parameter that has a value of its own among
+        the carried ones. A Parameter that is no longer there, or cannot take the value (its
+        range, or its kind, changed), is dropped.
+        """
+        entries = notebook._entries(app)
+        carried_labels = {label for label, _, _, _ in self.carried}
         for label, path, name, value in self.carried:
             for candidate in (label, path, name):
                 try:
-                    notebook._set_parameter(app, candidate, value, required=True)
+                    found = entries[notebook._find(entries, candidate)][0]
+                    if found != label and found in carried_labels:
+                        continue
+                    notebook._set_parameter(app, found, value, required=True)
                     break
-                except ValueError:
+                except (ValueError, TypeError):
                     continue
             else:
                 self.dropped.append(label)
 
     def send(self, message: dict[str, Any]) -> None:
         try:
-            self.conn.send(message)
+            with self.sending:
+                self.conn.send(message)
         except OSError:  # the caller is gone
             kiln.exit()
 
@@ -92,8 +106,19 @@ class _Link:
         """Handles the caller's messages; runs every frame, on the window's thread."""
         try:
             while self.conn.poll(0):
-                self.handle(self.conn.recv())
-        except (EOFError, OSError):
+                message = self.conn.recv()
+                try:
+                    self.handle(message)
+                except Exception as error:  # a bad message must not leave the window deaf
+                    self.send(
+                        {
+                            "kind": "ack",
+                            "id": message.get("id"),
+                            "ok": False,
+                            "error": notebook._describe(error),
+                        }
+                    )
+        except Exception:  # the pipe is gone, or a message cannot be read
             kiln.exit()
 
     def handle(self, message: dict[str, Any]) -> None:
@@ -113,8 +138,9 @@ class _Link:
                 reply.update(ok=False, error=f"{type(error).__name__}: {error}")
             self.send(reply)
 
-    def snapshot(self) -> None:
-        """Reads back the frame just drawn (the art, without the Gui panels)."""
+    def snapshot(self, began: float) -> None:
+        """Reads back the frame just drawn (the art, without the Gui panels); ``began`` is the
+        clock's time at the start of the frame."""
         renderer = _state.renderer
         renderer.flush()
         pixels = renderer.read_pixels()
@@ -123,8 +149,10 @@ class _Link:
             "kind": "snapshot",
             "ok": True,
             "pixels": pixels,
-            "t": kiln.clock.time,
+            "t": began,
             "pixel_ratio": ratio,
+            "size": tuple(kiln.window.size),
+            "fps": kiln.clock.target_fps or None,
             "values": notebook._values(self.app),
             "seed": self.seed["seed"],
         }

@@ -88,3 +88,14 @@ class Noisy(kiln.App):
 class SeededNoisy(Noisy):
     def setup(self):
         kiln.random_seed(7)
+
+
+class InitRandom(kiln.App):
+    """A random red made in ``__init__``, before any setup: seeding has to come first."""
+
+    def __init__(self):
+        super().__init__()
+        self.red = kiln.random(255)
+
+    def draw(self):
+        kiln.background(int(self.red), 0, 0)

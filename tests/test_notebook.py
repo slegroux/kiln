@@ -319,6 +319,7 @@ def test_launch_a_window_that_closes_itself_is_not_alive(live):
     while window.alive and time.monotonic() < deadline:
         time.sleep(0.05)
     assert not window.alive and window._process.exitcode == 0
+    assert window not in notebook._windows  # a closed window is forgotten
 
 
 @gpu
@@ -335,12 +336,13 @@ def test_snapshot_is_the_live_frame_and_the_trace_renders_it_again(live):
     snap = window.snapshot()
     assert snap.params == {"Tuned/level": 0.5} and snap.seed == 5 and snap.t[0] > 0
     assert snap.arrays[0].shape[:2] == (48, 64) and snap.arrays[0][0, 0, 0] == 127
+    assert snap.size == (64, 48) and snap.fps is None
     assert Image.open(io.BytesIO(snap._repr_png_())).size[1] == 48 + 16
     again, error = in_cell(
         lambda: kiln.show(
             f"{SKETCH}:Tuned",
             at=snap.t,
-            size=(64, 48),
+            size=snap.size,
             params=snap.params,
             seed=snap.seed,
             pixel_ratio=snap.pixel_ratio,
@@ -358,8 +360,14 @@ def dialog():
     module = types.ModuleType("__solveit_reload__")
     sys.modules[module.__name__] = module
 
-    def define(green, gone=False):
+    def define(green, gone=False, mode=None):
         extra = 'self.gone = self.gui.slider("gone", 0.0, 0.0, 1.0)' if gone else "pass"
+        extra += {
+            None: "",
+            "slider": '\n        self.mode = self.gui.slider("mode", 0.0, 0.0, 1.0)',
+            "choice": '\n        self.mode = self.gui.choice("mode", ["a", "b"])',
+            "color": '\n        self.mode = self.gui.color("mode", (1, 0, 0))',
+        }[mode]
         exec(
             "import kiln\nclass Cell(kiln.App):\n"
             "    def setup(self):\n"
@@ -396,10 +404,24 @@ def test_reload_launch_again_keeps_the_params_and_runs_the_new_code(dialog, live
 
 
 @gpu
+@pytest.mark.parametrize("kind", ["choice", "color"])
+def test_reload_a_parameter_that_changes_kind_is_dropped_not_fatal(dialog, live, kind):
+    pytest.importorskip("cloudpickle")
+    old, error = live(dialog(0, mode="slider"))
+    assert error is None
+    old.params.mode = 0.5
+    old.params.level = 0.25
+    with pytest.warns(UserWarning, match="dropped"):
+        new, error = live(dialog(0, mode=kind))  # "mode" was a slider, now a choice or a colour
+    assert error is None and new.dropped == ["Cell/mode"] and new.params.level == 0.25
+
+
+@gpu
 def test_reload_a_different_sketch_gets_its_own_window(live):
-    one, _ = live("Tuned")
-    two, _ = live("Drifts")
-    assert one.alive and two.alive and one.restarted_as is None
+    one, error = live("Tuned")
+    assert error is None
+    two, error = live("Drifts")
+    assert error is None and one.alive and two.alive and one.restarted_as is None
 
 
 @gpu
@@ -422,3 +444,69 @@ def test_reload_show_runs_the_changed_cell_class_and_the_edited_files(dialog, tm
     assert tuple(read()[:3]) == (200, 0, 0)
     sketch.write_text(body.format("kiln.background(colour_mod.VALUE, 9, 0)"))  # same length
     assert tuple(read()[:3]) == (200, 9, 0)
+
+
+@gpu
+def test_launch_seed_comes_before_the_app_is_made_so_the_trace_renders_it_again(live):
+    window, error = live("InitRandom", seed=5)
+    assert error is None
+    snap = window.snapshot()
+    again, error = in_cell(
+        partial(
+            kiln.show,
+            f"{SKETCH}:InitRandom",
+            at=snap.t,
+            size=snap.size,
+            seed=snap.seed,
+            pixel_ratio=snap.pixel_ratio,
+        )
+    )
+    assert error is None and np.array_equal(again.arrays[0], snap.arrays[0])
+    assert again.arrays[0][0, 0, 0] > 0  # a random red, not a blank
+
+
+@gpu
+def test_launch_ready_timeout_is_an_argument_and_a_late_window_is_closed(live):
+    with pytest.raises(ValueError, match="ready_timeout"):
+        kiln.launch(f"{SKETCH}:Tuned", ready_timeout=0)
+    window, error = live("Tuned", ready_timeout=0.2)  # a window takes longer than that to open
+    assert window is None and isinstance(error, notebook.NotebookError)
+    assert "ready_timeout" in str(error) and not notebook._windows
+
+
+def test_code_hash_of_a_class_is_the_same_for_the_same_code(dialog):
+    pytest.importorskip("cloudpickle")
+    first, second = notebook._target(dialog(10))["code"], notebook._target(dialog(10))["code"]
+    assert first == second  # a cell run twice (a pickle would differ: it holds a fresh id)
+    assert notebook._target(dialog(11))["code"] != first  # a changed body
+    from _notebook_sketch import Fade  # a class whose source Python can find
+
+    assert notebook._target(Fade)["code"] == notebook._target(Fade)["code"]
+
+
+@gpu
+def test_reload_neighbours_of_two_sketch_folders_do_not_mix_and_load_once(tmp_path):
+    sketch = "import kiln\nimport helpers\nclass S(kiln.App):\n    def draw(self):\n"
+    sketch += "        kiln.background(helpers.VALUE, helpers.IMPORTS, 0)\n"
+    counted = "import builtins\n"
+    counted += "builtins._kiln_imports = getattr(builtins, '_kiln_imports', 0) + 1\n"
+    folders = {}
+    for name, value in (("a", 10), ("b", 20)):
+        folder = tmp_path / name
+        folder.mkdir()
+        (folder / "helpers.py").write_text(f"{counted}VALUE = {value}\nIMPORTS = _kiln_imports\n")
+        (folder / "s.py").write_text(sketch)
+        folders[name] = f"{folder / 's.py'}:S"
+
+    def pixel(name):
+        frames, error = in_cell(partial(kiln.show, folders[name], size=(8, 8)))
+        assert error is None
+        return tuple(frames.arrays[0][0, 0][:2])
+
+    a1, b1, a2, b2 = pixel("a"), pixel("b"), pixel("a"), pixel("b")
+    assert (a1[0], b1[0], a2[0], b2[0]) == (10, 20, 10, 20)  # each its own helpers.py
+    first = pixel("a")
+    assert pixel("a") == first  # nothing changed: the neighbour was not imported again
+    (tmp_path / "a" / "helpers.py").write_text(f"{counted}VALUE = 30\nIMPORTS = _kiln_imports\n")
+    changed = pixel("a")
+    assert changed[0] == 30 and changed[1] > first[1]  # edited: imported again
