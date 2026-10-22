@@ -302,12 +302,12 @@ if TYPE_CHECKING:
 if TYPE_CHECKING:
     from kiln.gui.synth_panel import SynthPanel  # noqa: F401
 
-# kiln.show, sweep and listen render in a worker process, so kiln.notebook loads on first use too.
+# kiln.show, sweep, listen and launch use worker processes, so kiln.notebook loads on first use.
 if TYPE_CHECKING:
-    from kiln.notebook import listen, show, sweep  # noqa: F401
+    from kiln.notebook import launch, listen, show, sweep  # noqa: F401
 
 _GUI_NAMES = ("SynthPanel",)
-_NOTEBOOK_NAMES = ("listen", "show", "sweep")
+_NOTEBOOK_NAMES = ("launch", "listen", "show", "sweep")
 _MIDI_NAMES = ("MidiClock", "MidiInput", "MidiMessage", "MidiOutput")
 _SOUND_NAMES = (
     "Clap",

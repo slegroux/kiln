@@ -39,7 +39,7 @@ import threading
 import time
 import traceback
 import wave
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from multiprocessing.connection import Connection
@@ -58,6 +58,9 @@ _WORKER_ENV = {"KILN_CAMERA": "none", "KILN_BACKGROUND": "1", "KILN_AUDIO": "off
 _POLL = 0.1
 # How long a cancelled render may take to answer before the next call replaces the worker.
 _SETTLE = 3.0
+# How long a launched window may take to come up, and to answer a set or a snapshot.
+_READY_TIMEOUT = 60.0
+_REPLY_TIMEOUT = 10.0
 
 Target = str | Callable[[], object]
 
@@ -68,22 +71,41 @@ class NotebookError(RuntimeError):
 
 @dataclass
 class Frames:
-    """Rendered frames, shown inline as one horizontal strip.
+    """Rendered frames, shown inline as one horizontal strip with a caption under it.
+
+    The caption and the fields below are the trace of how the frames were made: render
+    again with ``kiln.show(target, at=t, params=params, seed=seed)`` for the same pixels.
 
     Attributes:
         arrays: One (h, w, 4) uint8 RGBA array per frame, top row first.
         t: The time of each frame, in seconds.
-        params: The sketch's parameter values (not recorded yet).
-        seed: The random seed (not recorded yet).
+        params: The sketch's Parameter values when it rendered, by ``"<Gui title>/<path>"``;
+            ``{}`` when it has none.
+        seed: The seed the render started from (``seed=``), or the last one the sketch set
+            with ``kiln.random_seed``; None when neither, and then the random numbers differ
+            from render to render.
+        code: The first 12 hex digits of the SHA-1 of the sketch file's text, or of the
+            pickled class or function.
+        pixel_ratio: Pixels per point of the arrays.
     """
 
     arrays: list[np.ndarray]
     t: list[float]
     params: dict | None = None
     seed: int | None = None
+    code: str | None = None
+    pixel_ratio: float = 1.0
 
     def _repr_png_(self) -> bytes:
-        return _png(np.concatenate(self.arrays, axis=1))
+        times = ", ".join(f"{t:g}" for t in self.t)
+        return _png(np.concatenate(self.arrays, axis=1), _caption(f"t = {times} s", self))
+
+
+class Snapshot(Frames):
+    """The window's current frame and every Parameter value, from ``LiveWindow.snapshot``.
+
+    One frame; ``t`` holds the window's clock time, in seconds, when it was drawn.
+    """
 
 
 @dataclass
@@ -91,15 +113,17 @@ class Sweep:
     """Frames of one parameter swept over values, shown inline as a labelled contact sheet.
 
     One row per value and one column per time, each cell labelled with the value (and the
-    time, when there are several).
+    time, when there are several), with a caption under the sheet as for ``Frames``.
 
     Attributes:
         param: The swept parameter's name.
         values: The values it was set to, one row each.
         t: The time of each column, in seconds.
         arrays: ``arrays[row][column]``, an (h, w, 4) uint8 RGBA array.
-        params: The sketch's parameter values (not recorded yet).
-        seed: The random seed (not recorded yet).
+        params: The sketch's other Parameter values, as for ``Frames``.
+        seed: The seed, as for ``Frames``.
+        code: The code hash, as for ``Frames``.
+        pixel_ratio: Pixels per point of the arrays.
     """
 
     param: str
@@ -108,11 +132,13 @@ class Sweep:
     arrays: list[list[np.ndarray]]
     params: dict | None = None
     seed: int | None = None
+    code: str | None = None
+    pixel_ratio: float = 1.0
 
     def _repr_png_(self) -> bytes:
-        from PIL import Image, ImageDraw, ImageFont
+        from PIL import Image, ImageDraw
 
-        font = ImageFont.load_default(size=12)
+        font = _font()
         band, gap = 18, 4
         height, width = self.arrays[0][0].shape[:2]
         cell = (width + gap, height + band + gap)
@@ -126,9 +152,7 @@ class Sweep:
                 x, y = column * cell[0], row * cell[1]
                 draw.text((x + 3, y + 2), label, fill="white", font=font)
                 sheet.paste(Image.fromarray(pixels), (x, y + band))
-        out = io.BytesIO()
-        sheet.save(out, "PNG")
-        return out.getvalue()
+        return _png(np.asarray(sheet), _caption(f"sweep {self.param}", self))
 
 
 @dataclass
@@ -138,14 +162,16 @@ class Sound:
     Attributes:
         samples: A (frames, channels) float32 array.
         rate: The sample rate, in Hz.
-        params: The sketch's parameter values (not recorded yet).
-        seed: The random seed (not recorded yet).
+        params: The sketch's Parameter values, as for ``Frames``.
+        seed: The seed, as for ``Frames``.
+        code: The code hash, as for ``Frames``.
     """
 
     samples: np.ndarray
     rate: int
     params: dict | None = None
     seed: int | None = None
+    code: str | None = None
 
     def _repr_audio_wav_(self) -> str:
         """A base64 16-bit WAV file, which Dandelion's kernel plays."""
@@ -159,11 +185,41 @@ class Sound:
         return base64.b64encode(out.getvalue()).decode("ascii")
 
 
-def _png(pixels: np.ndarray) -> bytes:
-    from PIL import Image
+def _font():
+    from PIL import ImageFont
 
+    return ImageFont.load_default(size=11)
+
+
+def _caption(what: str, trace: Frames | Sweep) -> str:
+    """The one line under an image: what it shows, the seed, the code hash and the params."""
+    parts = [what, f"seed {trace.seed}" if trace.seed is not None else "no seed"]
+    parts.append(f"code {trace.code[:8]}" if trace.code else "no code hash")
+    if trace.params:
+        parts.append(
+            ", ".join(f"{name} = {_format(value)}" for name, value in trace.params.items())
+        )
+    return "  |  ".join(parts)
+
+
+def _png(pixels: np.ndarray, caption: str | None = None) -> bytes:
+    """A PNG of an (h, w, 4) array, with a band under it holding ``caption`` (cut to fit)."""
+    from PIL import Image, ImageDraw
+
+    image = Image.fromarray(pixels)
+    if caption is not None:
+        font = _font()
+        text = caption
+        while text and font.getlength(text) > image.width - 6:
+            text = text[:-1]
+        if text != caption:
+            caption = text[:-3] + "..."
+        captioned = Image.new("RGBA", (image.width, image.height + 16), "#202020")
+        captioned.paste(image, (0, 0))
+        ImageDraw.Draw(captioned).text((3, image.height + 2), caption, fill="#dddddd", font=font)
+        image = captioned
     out = io.BytesIO()
-    Image.fromarray(pixels).save(out, "PNG")
+    image.save(out, "PNG")
     return out.getvalue()
 
 
@@ -240,13 +296,41 @@ def _render(request: dict[str, Any], indices: list[int], app: App) -> list[np.nd
         count += 1
 
     with pinned_clock(request["fps"]):
-        render_frames(app, frames=max(wanted) + 1, size=request["size"], on_frame=keep)
+        render_frames(
+            app,
+            frames=max(wanted) + 1,
+            size=request["size"],
+            pixel_ratio=request.get("pixel_ratio", 1.0),
+            on_frame=keep,
+        )
     return [got[index] for index in indices]
 
 
-def _show(request: dict[str, Any]) -> dict[str, Any]:
-    factory = _load_target(request["target"])
-    return {"arrays": _render(request, request["indices"], factory())}
+@contextmanager
+def _seeding(seed: int | None) -> Iterator[dict[str, Any]]:
+    """Seeds ``kiln.random`` with ``seed`` (if given) and records the last seed set.
+
+    The record is ``{"seed": ...}``: ``seed`` itself, or the last ``kiln.random_seed`` the
+    sketch called, or None. Kiln's generator has no way to read its seed back, so the seed
+    is caught on its way in.
+    """
+    from kiln import math as kiln_math
+
+    record: dict[str, Any] = {"seed": None}
+    generator = kiln_math._rng
+    original = generator.seed
+
+    def seed_(value: Any = None, *args: Any, **kwargs: Any) -> None:
+        record["seed"] = value
+        original(value, *args, **kwargs)
+
+    generator.__dict__["seed"] = seed_
+    try:
+        if seed is not None:
+            kiln_math.random_seed(seed)
+        yield record
+    finally:
+        generator.__dict__.pop("seed", None)
 
 
 def _parameters(app: App) -> list[tuple[str, Any]]:
@@ -270,31 +354,50 @@ def _parameters(app: App) -> list[tuple[str, Any]]:
     return found
 
 
+def _find(entries: list[tuple[str, str, str]], name: str) -> int:
+    """The index of the (label, path, name) entry ``name`` means.
+
+    ``name`` is a label (``"Gui title/path"``), a path or a name, tried in that order; the
+    first that matches exactly one entry wins.
+
+    Raises:
+        ValueError: No entry matches, or several do.
+    """
+    matches = [i for i, (label, path, _) in enumerate(entries) if name in (label, path)]
+    if not matches:
+        matches = [i for i, (_, _, own) in enumerate(entries) if own == name]
+    if len(matches) == 1:
+        return matches[0]
+    labels = [label for label, _, _ in entries]
+    if matches:
+        raise ValueError(
+            f"the sketch has several parameters {name!r}: name one as "
+            f"'<Gui title>/<path>', from {labels}"
+        )
+    raise ValueError(
+        f"the sketch has no parameter {name!r}; it has {labels or 'none'} "
+        "(keep a kiln.Gui or Parameter on the app, as self.gui = kiln.Gui(...))"
+    )
+
+
+def _entries(app: App) -> list[tuple[str, str, str]]:
+    """The (label, path, name) of every Parameter the app holds."""
+    return [(label, p.path, p.name) for label, p in _parameters(app)]
+
+
 def _set_parameter(app: App, name: str, value: Any, *, required: bool) -> Any:
     """Sets the Parameter ``name`` to ``value`` and returns it; None if it is not there yet.
 
-    ``name`` is a label (``"Gui title/path"``), a path or a name, tried in that order; the
-    first that matches exactly one Parameter wins. With ``required`` False a missing or
-    ambiguous name returns None (the sketch makes its Parameters in ``setup``).
+    With ``required`` False a missing or ambiguous name returns None (the sketch makes its
+    Parameters in ``setup``).
     """
     found = _parameters(app)
-    matches = [p for label, p in found if name in (label, p.path)]
-    if not matches:
-        matches = [p for _, p in found if p.name == name]
-    if len(matches) != 1:
-        if not required:
-            return None
-        labels = [label for label, _ in found]
-        if matches:
-            raise ValueError(
-                f"the sketch has several parameters {name!r}: name one as "
-                f"'<Gui title>/<path>', from {labels}"
-            )
-        raise ValueError(
-            f"the sketch has no parameter {name!r}; it has {labels or 'none'} "
-            "(keep a kiln.Gui or Parameter on the app, as self.gui = kiln.Gui(...))"
-        )
-    parameter = matches[0]
+    try:
+        parameter = found[_find([(label, p.path, p.name) for label, p in found], name)][1]
+    except ValueError:
+        if required:
+            raise
+        return None
     if isinstance(value, numbers.Real) and not isinstance(value, bool):
         low, high = parameter.min, parameter.max
         if (low is not None and value < low) or (high is not None and value > high):
@@ -303,26 +406,57 @@ def _set_parameter(app: App, name: str, value: Any, *, required: bool) -> Any:
     return parameter
 
 
+def _configured(app: App, values: dict[str, Any]) -> dict[str, Any]:
+    """Makes ``app`` set each Parameter in ``values`` right after its ``setup``.
+
+    They are set before ``setup`` too if they already exist (a Gui made in ``__init__``).
+    Returns a dict that ``setup`` fills with each value as its Parameter holds it (an int
+    Parameter rounds, for instance).
+    """
+    applied: dict[str, Any] = {}
+    setup = app.setup
+
+    def set_up() -> None:
+        for name, value in values.items():
+            _set_parameter(app, name, value, required=False)
+        setup()
+        for name, value in values.items():
+            applied[name] = _set_parameter(app, name, value, required=True).value
+
+    app.__dict__["setup"] = set_up
+    return applied
+
+
+def _values(app: App, skip: str | None = None) -> dict[str, Any]:
+    """Each Parameter's value now, by label, leaving out the one ``skip`` names."""
+    found = _parameters(app)
+    left_out = found[_find(_entries(app), skip)][0] if skip is not None else None
+    return {label: p.value for label, p in found if label != left_out}
+
+
+def _show(request: dict[str, Any]) -> dict[str, Any]:
+    app = _load_target(request["target"])()
+    _configured(app, request.get("params") or {})
+    with _seeding(request.get("seed")) as record:
+        arrays = _render(request, request["indices"], app)
+    return {"arrays": arrays, "params": _values(app), "seed": record["seed"]}
+
+
 def _sweep(request: dict[str, Any]) -> dict[str, Any]:
     factory = _load_target(request["target"])
     name = request["param"]
     rows = []
-    applied = []  # each value as its Parameter holds it (an int one rounds, for instance)
-    for value in request["values"]:
-        _cancel.check()
-        app = factory()  # a new app per value: each row starts from the sketch's own setup
-        setup = app.setup
-
-        def set_up(app: App = app, setup: Callable[[], None] = setup, value: Any = value) -> None:
-            _set_parameter(app, name, value, required=False)  # before setup, if already made
-            setup()
-            parameter = _set_parameter(app, name, value, required=True)
-            if parameter is not None:
-                applied.append(parameter.value)
-
-        app.__dict__["setup"] = set_up
-        rows.append(_render(request, request["indices"], app))
-    return {"arrays": rows, "values": applied}
+    applied = []
+    others: dict[str, Any] = {}
+    with _seeding(None) as record:
+        for value in request["values"]:
+            _cancel.check()
+            app = factory()  # a new app per value: each row starts from the sketch's own setup
+            row = _configured(app, {name: value})
+            rows.append(_render(request, request["indices"], app))
+            applied.append(row[name])
+            others = _values(app, skip=name)
+    return {"arrays": rows, "values": applied, "params": others, "seed": record["seed"]}
 
 
 def _listen(request: dict[str, Any]) -> dict[str, Any]:
@@ -345,9 +479,15 @@ def _listen(request: dict[str, Any]) -> dict[str, Any]:
         start, frame = round(frame / fps * rate), frame + 1
         chunks.append(offline.render((round(frame / fps * rate) - start) / rate))
 
-    with pinned_clock(fps), offline.rendering():
-        render_frames(factory(), frames=math.ceil(seconds * fps), size=(64, 64), on_frame=sound)
-    return {"samples": np.concatenate(chunks)[: round(seconds * rate)], "rate": rate}
+    app = factory()
+    with _seeding(None) as record, pinned_clock(fps), offline.rendering():
+        render_frames(app, frames=math.ceil(seconds * fps), size=(64, 64), on_frame=sound)
+    return {
+        "samples": np.concatenate(chunks)[: round(seconds * rate)],
+        "rate": rate,
+        "params": _values(app),
+        "seed": record["seed"],
+    }
 
 
 _HANDLERS = {"show": _show, "sweep": _sweep, "listen": _listen}
@@ -576,9 +716,16 @@ _worker = _Worker()
 
 
 def shutdown() -> None:
-    """Ends the render worker. The next ``kiln.show`` starts a new one."""
+    """Ends the render worker (the next ``kiln.show`` starts a new one) and closes every window
+    ``kiln.launch`` opened."""
     with _worker.held():
         _worker.stop()
+    for window in list(_windows):
+        window.stop()
+
+
+def _hash(data: bytes) -> str:
+    return hashlib.sha1(data).hexdigest()[:12]
 
 
 def _target(target: Target) -> dict[str, Any]:
@@ -592,7 +739,7 @@ def _target(target: Target) -> dict[str, Any]:
             raise ValueError(f"a sketch file ends in .py, got {path!r}")
         if not file.is_file():
             raise FileNotFoundError(f"no sketch file {str(file)!r}")
-        return {"path": str(file), "name": name}
+        return {"path": str(file), "name": name, "code": _hash(file.read_bytes())}
     if not callable(target):
         raise TypeError(f"target is a 'file.py:factory' string or a callable, got {target!r}")
     try:
@@ -613,7 +760,8 @@ def _target(target: Target) -> dict[str, Any]:
     if by_value:
         cloudpickle.register_pickle_by_value(module)
     try:
-        return {"pickle": cloudpickle.dumps(target)}
+        data = cloudpickle.dumps(target)
+        return {"pickle": data, "code": _hash(data)}
     finally:
         if by_value:
             cloudpickle.unregister_pickle_by_value(module)
@@ -648,6 +796,9 @@ def show(
     frames: int | None = None,
     size: Sequence[int] = (320, 240),
     fps: float = 60,
+    params: Mapping[str, Any] | None = None,
+    seed: int | None = None,
+    pixel_ratio: float = 1.0,
 ) -> Frames:
     """Renders frames of a sketch in the warm worker process and returns them as ``Frames``.
 
@@ -664,9 +815,15 @@ def show(
             on (the frames at ``0``, ``1 / fps``, ...). One frame when neither is given.
         size: The window size in points, (width, height).
         fps: The pinned frames per second; a time in ``at`` rounds to the nearest frame.
+        params: Parameter values to set right after the sketch's ``setup``, by name, path
+            or ``"<Gui title>/<path>"`` as for ``kiln.sweep``: pass a ``Frames.params`` to
+            render those frames again.
+        seed: Seeds ``kiln.random`` before the sketch runs (the sketch may seed it again).
+        pixel_ratio: Pixels per point of the frames; 2 renders as a Retina window does.
 
     Returns:
-        The frames, one per time in ``at`` (or per frame).
+        The frames, one per time in ``at`` (or per frame), with their ``params``, ``seed``
+        and ``code`` hash.
 
     Raises:
         ValueError: Both ``at`` and ``frames`` are given, a time is negative or not finite,
@@ -679,8 +836,22 @@ def show(
             the render is cancelled at its next frame and the worker stays usable.
     """
     times, indices, size = _check_times(at, frames, size, fps)
-    reply = _worker.ask("show", target=_target(target), indices=indices, size=size, fps=fps)
-    return Frames(reply["arrays"], times)
+    if not (math.isfinite(pixel_ratio) and pixel_ratio > 0):
+        raise ValueError(f"pixel_ratio is a finite number above 0, got {pixel_ratio!r}")
+    request = _target(target)
+    reply = _worker.ask(
+        "show",
+        target=request,
+        indices=indices,
+        size=size,
+        fps=fps,
+        params=dict(params or {}),
+        seed=seed,
+        pixel_ratio=pixel_ratio,
+    )
+    return Frames(
+        reply["arrays"], times, reply["params"], reply["seed"], request["code"], pixel_ratio
+    )
 
 
 def sweep(
@@ -730,16 +901,25 @@ def sweep(
     if not values:
         raise ValueError(f"no values to sweep {name!r} over")
     times, indices, size = _check_times(at, None, size, fps)
+    request = _target(target)
     reply = _worker.ask(
         "sweep",
-        target=_target(target),
+        target=request,
         param=name,
         values=values,
         indices=indices,
         size=size,
         fps=fps,
     )
-    return Sweep(name, reply["values"], times, reply["arrays"])
+    return Sweep(
+        name,
+        reply["values"],
+        times,
+        reply["arrays"],
+        reply["params"],
+        reply["seed"],
+        request["code"],
+    )
 
 
 def listen(target: Target, *, seconds: float = 2.0, fps: float = 60) -> Sound:
@@ -767,8 +947,295 @@ def listen(target: Target, *, seconds: float = 2.0, fps: float = 60) -> Sound:
         raise ValueError(f"seconds is a finite number above 0, got {seconds!r}")
     if not (math.isfinite(fps) and fps > 0):
         raise ValueError(f"fps is a finite number above 0, got {fps!r}")
-    reply = _worker.ask("listen", target=_target(target), seconds=float(seconds), fps=fps)
-    return Sound(reply["samples"], reply["rate"])
+    request = _target(target)
+    reply = _worker.ask("listen", target=request, seconds=float(seconds), fps=fps)
+    return Sound(reply["samples"], reply["rate"], reply["params"], reply["seed"], request["code"])
 
 
-__all__ = ["Frames", "NotebookError", "Sound", "Sweep", "listen", "show", "shutdown", "sweep"]
+# --- the live window --------------------------------------------------------------------
+
+_windows: set[Any] = set()  # the windows launched and not yet stopped
+
+
+class _Params:
+    """A live window's Parameters: ``window.params.speed = 2`` sets one in the window.
+
+    Names are those of ``kiln.sweep``: ``"<Gui title>/<path>"``, a path or an unambiguous
+    name; ``params["Flow/speed"]`` takes names that are not identifiers. A read gives the last
+    value the window reported (a set returns after the window has applied it, so it reads back
+    at once; a change made in the Gui panel arrives within a frame).
+    """
+
+    def __init__(self, window: "LiveWindow") -> None:
+        object.__setattr__(self, "_window", window)
+
+    def __getattr__(self, name: str) -> Any:
+        if name.startswith("_"):  # IPython and the kernels probe for _repr_* and the like
+            raise AttributeError(name)
+        return self._window._get(name)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        self._window._set(name, value)
+
+    def __getitem__(self, name: str) -> Any:
+        return self._window._get(name)
+
+    def __setitem__(self, name: str, value: Any) -> None:
+        self._window._set(name, value)
+
+    def keys(self) -> list[str]:
+        return [label for label, _, _ in self._window._entries]
+
+    def __dir__(self) -> list[str]:
+        return sorted({*self.keys(), *(name for _, _, name in self._window._entries)})
+
+    def __repr__(self) -> str:
+        return repr(dict(self._window._values))
+
+
+class LiveWindow:
+    """A sketch running in its own window, from ``kiln.launch``.
+
+    Attributes:
+        params: The sketch's Parameters, as ``_Params`` describes: set one to change the
+            running sketch, read one to see what the window holds.
+        error: The error that ended the window, or None.
+    """
+
+    def __init__(self, process: BaseProcess, conn: Connection, code: str, title: str) -> None:
+        self._process = process
+        self._conn = conn
+        self._code = code
+        self._title = title
+        self._send = threading.Lock()
+        self._pending: dict[int, queue.Queue[dict[str, Any] | None]] = {}
+        self._next_id = 0
+        self._ready: queue.Queue[dict[str, Any] | None] = queue.Queue()
+        self._gone = threading.Event()
+        self._entries: list[tuple[str, str, str]] = []
+        self._values: dict[str, Any] = {}
+        self.error: str | None = None
+        self.params = _Params(self)
+        self._reader = threading.Thread(target=self._read, daemon=True)
+        self._reader.start()
+        _windows.add(self)
+
+    # what the window tells us, on a thread of ours
+
+    def _read(self) -> None:
+        try:
+            while True:
+                self._dispatch(self._conn.recv())
+        except Exception:  # EOFError, OSError: the window process is gone
+            pass
+        self._process.join(2.0)  # it is exiting: reap it, so a closed window leaves no zombie
+        self._gone.set()
+        self._ready.put(None)
+        for waiting in list(self._pending.values()):
+            waiting.put(None)
+
+    def _dispatch(self, message: dict[str, Any]) -> None:
+        kind = message["kind"]
+        if kind == "ready":
+            self._entries = [(label, path, name) for label, path, name in message["entries"]]
+            self._values.update(message["values"])
+            self._ready.put(message)
+        elif kind == "changed":
+            self._values[message["label"]] = message["value"]
+        elif kind == "died":
+            self.error = message["error"]
+            self._ready.put(None)
+        elif (waiting := self._pending.get(message["id"])) is not None:
+            waiting.put(message)
+
+    def _wait(self, replies: queue.Queue[dict[str, Any] | None], timeout: float) -> dict[str, Any]:
+        """The next message on ``replies``, waiting in short steps so an interrupt lands."""
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                reply = replies.get(timeout=_POLL)
+            except queue.Empty:
+                if self._process.is_alive() and time.monotonic() > deadline:
+                    raise NotebookError("the window did not answer in time") from None
+                if self._process.is_alive():
+                    continue
+                reply = None
+            if reply is None:
+                raise NotebookError(self.error or "the window has closed")
+            return reply
+
+    def _await_ready(self) -> None:
+        try:
+            self._wait(self._ready, _READY_TIMEOUT)
+        except BaseException as error:
+            self.stop()
+            if self.error:
+                raise NotebookError(f"the sketch failed in its window: {self.error}") from None
+            raise error from None
+
+    def _request(self, kind: str, **fields: Any) -> dict[str, Any]:
+        if not self.alive:
+            raise NotebookError(self.error or "the window has closed")
+        with self._send:
+            self._next_id += 1
+            request_id = self._next_id
+            replies: queue.Queue[dict[str, Any] | None] = queue.Queue()
+            self._pending[request_id] = replies
+            try:
+                self._conn.send({"id": request_id, "kind": kind, **fields})
+            except OSError:
+                self._pending.pop(request_id, None)
+                raise NotebookError("the window has closed") from None
+        try:
+            reply = self._wait(replies, _REPLY_TIMEOUT)
+        finally:
+            self._pending.pop(request_id, None)
+        if not reply["ok"]:
+            raise NotebookError(reply["error"])
+        return reply
+
+    # the Parameters
+
+    def _label(self, name: str) -> str:
+        try:
+            return self._entries[_find(self._entries, name)][0]
+        except ValueError as error:
+            raise AttributeError(str(error)) from None
+
+    def _get(self, name: str) -> Any:
+        return self._values[self._label(name)]
+
+    def _set(self, name: str, value: Any) -> None:
+        label = self._label(name)
+        reply = self._request("set", name=label, value=value)
+        self._values[label] = reply["value"]
+
+    # the handle
+
+    @property
+    def alive(self) -> bool:
+        """Whether the window is open: False once it is closed (ESC, its button, ``stop``)."""
+        return not self._gone.is_set() and self._process.is_alive()
+
+    def snapshot(self) -> Snapshot:
+        """Reads back the frame the window draws next, with every Parameter value.
+
+        The frame is the sketch's art, as ``kiln.show`` renders it (the Gui panels are left
+        out). It carries ``t``, the window's clock in seconds, the ``params`` and ``seed``;
+        for a sketch that draws from its Parameters and the time, ``kiln.show`` with them
+        gives the same pixels (pass ``pixel_ratio=snapshot.pixel_ratio``).
+
+        Raises:
+            NotebookError: The window has closed, or did not draw a frame (it is minimised).
+            KeyboardInterrupt: As for ``kiln.show``.
+        """
+        reply = self._request("snapshot")
+        return Snapshot(
+            [reply["pixels"]],
+            [reply["t"]],
+            reply["values"],
+            reply["seed"],
+            self._code,
+            reply["pixel_ratio"],
+        )
+
+    def stop(self) -> None:
+        """Closes the window and ends its process. Safe to call twice, or on a closed window."""
+        process = self._process
+        if process.pid is not None:  # not started, if an interrupt came early
+            if process.is_alive():
+                try:
+                    with self._send:
+                        self._conn.send({"kind": "stop"})
+                except (OSError, ValueError):
+                    pass
+                process.join(3.0)
+            if process.is_alive():
+                process.terminate()
+                process.join(2.0)
+            if process.is_alive():
+                process.kill()
+            process.join()  # reaps it
+        self._reader.join(1.0)
+        self._gone.set()
+        try:
+            self._conn.close()
+        except OSError:
+            pass
+        _windows.discard(self)
+
+    def __repr__(self) -> str:
+        return f"<kiln live window {self._title!r}, {'open' if self.alive else 'closed'}>"
+
+
+def launch(
+    target: Target,
+    *,
+    size: Sequence[int] = (1024, 768),
+    title: str | None = None,
+    fps: float | None = None,
+    seed: int | None = None,
+) -> LiveWindow:
+    """Opens a sketch in its own window and returns a handle to it.
+
+    The window runs in a separate process, on that process's main thread, and takes focus as
+    any Kiln window does (it is the one you asked for). The call returns once the window is
+    up and the sketch's ``setup`` has run, and does not wait for it to close. Each call opens
+    its own window. Set the handle's ``params`` to change the running sketch, which reads its
+    Parameters live (as the Gui does); a change made in the Gui panel shows in ``params``.
+    Parameters made after ``setup`` are not seen.
+
+    Args:
+        target: As for ``kiln.show``.
+        size: The window size in points, (width, height).
+        title: The window title; the sketch's name by default.
+        fps: The target frame rate, ``kiln.clock.target_fps``; None keeps Kiln's default.
+        seed: Seeds ``kiln.random`` before the sketch runs.
+
+    Returns:
+        The ``LiveWindow``: ``params``, ``snapshot()``, ``alive``, ``stop()``.
+
+    Raises:
+        ValueError: ``size`` or ``fps`` is wrong.
+        NotebookError: The window could not open or the sketch's ``setup`` failed; the
+            message is the sketch's, with its traceback frames.
+        KeyboardInterrupt: Raised while it waits for the window; the window is closed.
+    """
+    if len(size) != 2 or min(size) < 1:
+        raise ValueError(f"size is (width, height) above 0, got {size!r}")
+    if fps is not None and not (math.isfinite(fps) and fps > 0):
+        raise ValueError(f"fps is None or a finite number above 0, got {fps!r}")
+    from kiln import _notebook_ipc
+
+    request = _target(target)
+    if title is None:
+        title = f"kiln: {request.get('name') or getattr(target, '__name__', 'sketch')}"
+    context = multiprocessing.get_context("spawn")
+    conn, child = context.Pipe()
+    process = context.Process(
+        target=_notebook_ipc.window_main,
+        args=(child, request, (int(size[0]), int(size[1])), title, fps, seed),
+        daemon=True,
+    )
+    try:
+        process.start()
+    finally:
+        child.close()
+    window = LiveWindow(process, conn, request["code"], title)
+    window._await_ready()
+    return window
+
+
+__all__ = [
+    "Frames",
+    "LiveWindow",
+    "NotebookError",
+    "Snapshot",
+    "Sound",
+    "Sweep",
+    "launch",
+    "listen",
+    "show",
+    "shutdown",
+    "sweep",
+]

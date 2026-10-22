@@ -1,0 +1,141 @@
+"""The live window's side of ``kiln.launch``: it runs in the window's own process.
+
+The window is created and run on this process's main thread. The caller's messages are read
+once per frame by a frame hook, on that same thread, and every reply is sent from it:
+
+- ``{"kind": "set", "id", "name", "value"}``: sets a Parameter; answered with an ``ack``.
+- ``{"kind": "snapshot", "id"}``: the next frame is read back after it is drawn.
+- ``{"kind": "stop"}``: the window closes after the frame in progress.
+
+The window sends ``ready`` once ``setup`` has run, ``changed`` whenever a Parameter's value
+changes (whoever changed it: the Gui panel, the sketch or a ``set``), and ``died`` with the
+error if the sketch fails.
+"""
+
+import signal
+from functools import partial
+from multiprocessing.connection import Connection
+from typing import Any
+
+import kiln
+from kiln import _state, notebook
+
+
+class _Link:
+    """The window's end of the pipe, hooked into the app's frame."""
+
+    def __init__(self, conn: Connection, seed: dict[str, Any]) -> None:
+        self.conn = conn
+        self.seed = seed  # the record kept by notebook._seeding
+        self.app: Any = None
+        self.snapshots: list[int] = []
+
+    def wrap(self, app: Any) -> None:
+        """Attaches to ``app`` once its ``setup`` has run, and watches its ``draw``."""
+        setup, draw = app.setup, app.draw
+
+        def set_up() -> None:
+            setup()
+            self.attach(app)
+
+        def drawn() -> None:
+            draw()
+            if self.snapshots:
+                self.snapshot()
+
+        app.__dict__["setup"] = set_up
+        app.__dict__["draw"] = drawn
+
+    def send(self, message: dict[str, Any]) -> None:
+        try:
+            self.conn.send(message)
+        except OSError:  # the caller is gone
+            kiln.exit()
+
+    def attach(self, app: Any) -> None:
+        self.app = app
+        for label, parameter in notebook._parameters(app):
+            parameter.on_change(partial(self.changed, label))
+        _state.frame_hooks.append(self.poll)
+        self.send(
+            {
+                "kind": "ready",
+                "entries": notebook._entries(app),
+                "values": notebook._values(app),
+                "seed": self.seed["seed"],
+            }
+        )
+
+    def changed(self, label: str, value: Any) -> None:
+        self.send({"kind": "changed", "label": label, "value": value})
+
+    def poll(self) -> None:
+        """Handles the caller's messages; runs every frame, on the window's thread."""
+        try:
+            while self.conn.poll(0):
+                self.handle(self.conn.recv())
+        except (EOFError, OSError):
+            kiln.exit()
+
+    def handle(self, message: dict[str, Any]) -> None:
+        kind = message["kind"]
+        if kind == "stop":
+            kiln.exit()
+        elif kind == "snapshot":
+            self.snapshots.append(message["id"])
+        elif kind == "set":
+            reply: dict[str, Any] = {"kind": "ack", "id": message["id"], "ok": True}
+            try:
+                parameter = notebook._set_parameter(
+                    self.app, message["name"], message["value"], required=True
+                )
+                reply["value"] = parameter.value
+            except Exception as error:
+                reply.update(ok=False, error=f"{type(error).__name__}: {error}")
+            self.send(reply)
+
+    def snapshot(self) -> None:
+        """Reads back the frame just drawn (the art, without the Gui panels)."""
+        renderer = _state.renderer
+        renderer.flush()
+        pixels = renderer.read_pixels()
+        ratio = pixels.shape[1] / kiln.window.size[0]
+        message = {
+            "kind": "snapshot",
+            "ok": True,
+            "pixels": pixels,
+            "t": kiln.clock.time,
+            "pixel_ratio": ratio,
+            "values": notebook._values(self.app),
+            "seed": self.seed["seed"],
+        }
+        ids, self.snapshots = self.snapshots, []
+        for request_id in ids:
+            self.send({**message, "id": request_id})
+
+
+def window_main(
+    conn: Connection,
+    target: dict[str, Any],
+    size: tuple[int, int],
+    title: str,
+    fps: float | None,
+    seed: int | None,
+) -> None:
+    """The window process's main thread: runs the sketch in a real window until it closes."""
+    # Closing is the caller's stop message, the window's own close button or ESC; a Ctrl-C at
+    # the terminal reaches the whole process group and must not kill the window.
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    # No environment is set here: the window is the one the user asked for, focused, and a
+    # webcam sketch may use the camera.
+    try:
+        with notebook._seeding(seed) as record:
+            link = _Link(conn, record)
+            app = notebook._load_target(target)()
+            link.wrap(app)
+            kiln.run(app, size[0], size[1], title=title, fps=fps)
+    except BaseException as error:
+        try:
+            conn.send({"kind": "died", "error": notebook._describe(error)})
+        except OSError:
+            pass

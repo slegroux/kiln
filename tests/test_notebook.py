@@ -3,6 +3,7 @@ as a dialog's cell calls them (from a non-main thread)."""
 
 import base64
 import ctypes
+import hashlib
 import io
 import sys
 import threading
@@ -86,7 +87,7 @@ def test_show_from_a_thread_returns_frames_and_a_png_strip():
     assert frames.arrays[1][..., 0].mean() > frames.arrays[0][..., 0].mean() + 50
     png = frames._repr_png_()
     assert png[:8] == b"\x89PNG\r\n\x1a\n"
-    assert Image.open(io.BytesIO(png)).size == (128, 48)
+    assert Image.open(io.BytesIO(png)).size == (128, 48 + 16)  # and a caption line under it
 
 
 @gpu
@@ -171,7 +172,7 @@ def test_sweep_sets_the_parameter_per_row_and_labels_the_sheet():
     reds = [row[0][0, 0, 0] for row in sheet.arrays]
     assert reds[0] == 0 and 120 < reds[1] < 135 and reds[2] == 255
     image = Image.open(io.BytesIO(sheet._repr_png_()))
-    assert image.size[0] >= 2 * 48 and image.size[1] > 3 * 32  # cells plus their label bands
+    assert image.size[0] >= 2 * 48 and image.size[1] > 3 * 32 + 16  # cells, labels, a caption
 
 
 @gpu
@@ -219,3 +220,128 @@ def test_a_worker_that_dies_mid_request_raises_and_the_next_call_restarts_it():
     frames, error = in_cell(lambda: kiln.show(f"{SKETCH}:Fade", size=(16, 16)))
     assert error is None and len(frames.arrays) == 1
     assert notebook._worker.process.pid != pid
+
+
+# --- the trace: params, seed, t and code on everything rendered ---------------------------
+
+
+def test_the_caption_sits_under_the_image_and_is_cut_to_its_width():
+    arrays = [np.zeros((20, 30, 4), np.uint8)]
+    frames = notebook.Frames(arrays, [0.5], {"Gui/level": 0.5, "Gui/speed": 2}, 7, "a1b2c3d4e5f6")
+    assert Image.open(io.BytesIO(frames._repr_png_())).size == (30, 20 + 16)
+    assert "seed 7" in notebook._caption("t = 0.5 s", frames)
+    assert "no seed" in notebook._caption("t = 0.5 s", notebook.Frames(arrays, [0.5]))
+
+
+@gpu
+def test_trace_records_params_seed_t_and_code_and_they_render_the_same_frame():
+    target = f"{SKETCH}:Tuned"
+    first, error = in_cell(
+        lambda: kiln.show(target, at=[0.25], size=(32, 24), params={"level": 0.5}, seed=3)
+    )
+    assert error is None
+    assert first.params == {"Tuned/level": 0.5} and first.seed == 3 and first.t == [0.25]
+    assert first.code == hashlib.sha1(SKETCH.read_bytes()).hexdigest()[:12]
+    again, error = in_cell(
+        lambda: kiln.show(target, at=first.t, size=(32, 24), params=first.params, seed=first.seed)
+    )
+    assert error is None and np.array_equal(again.arrays[0], first.arrays[0])
+    sheet, _ = in_cell(lambda: kiln.sweep(target, level=[0, 1], at=[0], size=(32, 24)))
+    assert sheet.params == {} and sheet.code == first.code  # the swept one is not "other"
+
+
+@gpu
+def test_trace_seed_is_the_one_given_or_the_sketchs_own_or_none():
+    noisy = f"{SKETCH}:Noisy"
+    one, _ = in_cell(lambda: kiln.show(noisy, size=(8, 8), seed=3))
+    two, _ = in_cell(lambda: kiln.show(noisy, size=(8, 8), seed=3))
+    assert one.seed == 3 and np.array_equal(one.arrays[0], two.arrays[0])
+    seeded, _ = in_cell(lambda: kiln.show(f"{SKETCH}:SeededNoisy", size=(8, 8)))
+    assert seeded.seed == 7
+    unseeded, _ = in_cell(lambda: kiln.show(noisy, size=(8, 8)))
+    assert unseeded.seed is None
+
+
+# --- launch: the live window in its own process ----------------------------------------
+
+
+@pytest.fixture
+def live(monkeypatch):
+    """The windows a test launches, stopped afterwards; they open without taking focus."""
+    monkeypatch.setenv("KILN_BACKGROUND", "1")
+    windows = []
+
+    def launch(name, **options):
+        window, error = in_cell(lambda: kiln.launch(f"{SKETCH}:{name}", size=(64, 48), **options))
+        if window is not None:
+            windows.append(window)
+        return window, error
+
+    yield launch
+    for window in windows:
+        window.stop()
+
+
+@gpu
+def test_launch_params_go_both_ways_and_stop_leaves_no_process(live):
+    window, error = live("Tuned")
+    assert error is None and window.alive
+    assert window.params.level == 0.0 and window.params["Tuned/level"] == 0.0
+    _, error = in_cell(lambda: setattr(window.params, "level", 0.5))  # from a cell's thread
+    assert error is None and window.params.level == 0.5
+    with pytest.raises(AttributeError, match="no parameter 'nope'"):
+        window.params.nope = 1
+    with pytest.raises(notebook.NotebookError, match="outside its range"):
+        window.params.level = 5
+    assert not hasattr(window.params, "_repr_png_")  # a kernel probes for these
+    window.stop()
+    assert not window.alive and window._process.exitcode is not None
+    window.stop()  # twice is fine
+
+
+@gpu
+def test_launch_gui_changes_come_back_to_params(live):
+    window, error = live("Drifts")
+    assert error is None
+    deadline = time.monotonic() + 5
+    while window.params.level != 0.75 and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert window.params.level == 0.75
+
+
+@gpu
+def test_launch_a_window_that_closes_itself_is_not_alive(live):
+    window, error = live("Quits")
+    assert error is None
+    deadline = time.monotonic() + 5
+    while window.alive and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not window.alive and window._process.exitcode == 0
+
+
+@gpu
+def test_launch_a_failing_sketch_raises_with_its_error(live):
+    _, error = live("Broken")
+    assert isinstance(error, notebook.NotebookError) and "the sketch blew up" in str(error)
+
+
+@gpu
+def test_snapshot_is_the_live_frame_and_the_trace_renders_it_again(live):
+    window, error = live("Tuned", seed=5)
+    assert error is None
+    window.params.level = 0.5
+    snap = window.snapshot()
+    assert snap.params == {"Tuned/level": 0.5} and snap.seed == 5 and snap.t[0] > 0
+    assert snap.arrays[0].shape[:2] == (48, 64) and snap.arrays[0][0, 0, 0] == 127
+    assert Image.open(io.BytesIO(snap._repr_png_())).size[1] == 48 + 16
+    again, error = in_cell(
+        lambda: kiln.show(
+            f"{SKETCH}:Tuned",
+            at=snap.t,
+            size=(64, 48),
+            params=snap.params,
+            seed=snap.seed,
+            pixel_ratio=snap.pixel_ratio,
+        )
+    )
+    assert error is None and np.array_equal(again.arrays[0], snap.arrays[0])

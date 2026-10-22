@@ -53,3 +53,38 @@ class Broken(kiln.App):
 
     def explode(self):
         raise RuntimeError("the sketch blew up")
+
+
+class Drifts(kiln.App):
+    """Changes its own ``level`` slider on frame 5, as a drag on the Gui panel would."""
+
+    def setup(self):
+        self.gui = kiln.Gui("Drifts")
+        self.level = self.gui.slider("level", 0.0, 0.0, 1.0)
+
+    def update(self):
+        if kiln.clock.frame == 5:
+            self.level.value = 0.75
+
+    def draw(self):
+        kiln.background(int(255 * self.level), 0, 0)
+
+
+class Quits(kiln.App):
+    """Closes its window on frame 3, as ESC does."""
+
+    def update(self):
+        if kiln.clock.frame == 3:
+            kiln.exit()
+
+
+class Noisy(kiln.App):
+    """A random colour that depends on the seed."""
+
+    def draw(self):
+        kiln.background(int(kiln.random(255)), int(kiln.random(255)), 0)
+
+
+class SeededNoisy(Noisy):
+    def setup(self):
+        kiln.random_seed(7)
