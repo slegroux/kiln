@@ -103,3 +103,41 @@ def test_show_checks_its_arguments():
         kiln.show(f"{SKETCH}:Fade", at=[0], frames=1)
     with pytest.raises(ValueError, match="times"):
         kiln.show(f"{SKETCH}:Fade", at=[-1])
+
+
+def test_sweep_sets_the_parameter_per_row_and_labels_the_sheet():
+    sheet, error = in_cell(
+        lambda: kiln.sweep(f"{SKETCH}:Tuned", level=[0, 0.5, 1], at=[0, 0.1], size=(48, 32))
+    )
+    assert error is None
+    assert (len(sheet.arrays), len(sheet.arrays[0])) == (3, 2) and sheet.values == [0, 0.5, 1]
+    reds = [row[0][0, 0, 0] for row in sheet.arrays]
+    assert reds[0] == 0 and 120 < reds[1] < 135 and reds[2] == 255
+    import io
+
+    from PIL import Image
+
+    image = Image.open(io.BytesIO(sheet._repr_png_()))
+    assert image.size[0] >= 2 * 48 and image.size[1] > 3 * 32  # cells plus their label bands
+
+
+def test_sweep_unknown_parameter_and_range_raise_clearly():
+    _, error = in_cell(lambda: kiln.sweep(f"{SKETCH}:Tuned", levl=[0, 1], at=[0], size=(16, 16)))
+    assert isinstance(error, notebook.NotebookError)
+    assert "levl" in str(error) and "level" in str(error)
+    _, error = in_cell(lambda: kiln.sweep(f"{SKETCH}:Tuned", level=[2], at=[0], size=(16, 16)))
+    assert isinstance(error, notebook.NotebookError) and "outside its range" in str(error)
+    with pytest.raises(ValueError, match="one parameter"):
+        kiln.sweep(f"{SKETCH}:Tuned", at=[0])
+
+
+def test_listen_returns_a_wav_of_the_length_and_a_nonzero_level():
+    sound, error = in_cell(lambda: kiln.listen(f"{SKETCH}:Beep", seconds=0.5))
+    assert error is None
+    assert sound.samples.shape == (sound.rate // 2, 2) and np.abs(sound.samples).max() > 0.01
+    import base64
+    import io
+    import wave
+
+    with wave.open(io.BytesIO(base64.b64decode(sound._repr_audio_wav_()))) as file:
+        assert file.getnframes() == sound.rate // 2 and file.getframerate() == sound.rate

@@ -9,6 +9,7 @@ loads it on first use.
 A request is a dict with a ``kind``; the worker answers each one with a matching ``id``.
 """
 
+import base64
 import importlib.util
 import io
 import math
@@ -17,6 +18,7 @@ import os
 import signal
 import sys
 import threading
+import wave
 from collections.abc import Callable
 from dataclasses import dataclass
 from multiprocessing.connection import Connection
@@ -54,12 +56,96 @@ class Frames:
     seed: int | None = None
 
     def _repr_png_(self) -> bytes:
-        from PIL import Image
+        return _png(np.concatenate(self.arrays, axis=1))
 
-        strip = Image.fromarray(np.concatenate(self.arrays, axis=1))
+
+@dataclass
+class Sweep:
+    """Frames of one parameter swept over values, shown inline as a labelled contact sheet.
+
+    One row per value and one column per time, each cell labelled with the value (and the
+    time, when there are several).
+
+    Attributes:
+        param: The swept parameter's name.
+        values: The values it was set to, one row each.
+        t: The time of each column, in seconds.
+        arrays: ``arrays[row][column]``, an (h, w, 4) uint8 RGBA array.
+        params: The sketch's parameter values (not recorded yet).
+        seed: The random seed (not recorded yet).
+    """
+
+    param: str
+    values: list
+    t: list[float]
+    arrays: list[list[np.ndarray]]
+    params: dict | None = None
+    seed: int | None = None
+
+    def _repr_png_(self) -> bytes:
+        from PIL import Image, ImageDraw, ImageFont
+
+        font = ImageFont.load_default(size=12)
+        band, gap = 18, 4
+        height, width = self.arrays[0][0].shape[:2]
+        cell = (width + gap, height + band + gap)
+        sheet = Image.new("RGBA", (cell[0] * len(self.t), cell[1] * len(self.values)), "#202020")
+        draw = ImageDraw.Draw(sheet)
+        for row, (value, images) in enumerate(zip(self.values, self.arrays, strict=True)):
+            for column, (t, pixels) in enumerate(zip(self.t, images, strict=True)):
+                label = f"{self.param} = {_format(value)}"
+                if len(self.t) > 1:
+                    label += f"   t = {t:g} s"
+                x, y = column * cell[0], row * cell[1]
+                draw.text((x + 3, y + 2), label, fill="white", font=font)
+                sheet.paste(Image.fromarray(pixels), (x, y + band))
         out = io.BytesIO()
-        strip.save(out, "PNG")
+        sheet.save(out, "PNG")
         return out.getvalue()
+
+
+@dataclass
+class Sound:
+    """Rendered sound, played inline.
+
+    Attributes:
+        samples: A (frames, channels) float32 array.
+        rate: The sample rate, in Hz.
+        params: The sketch's parameter values (not recorded yet).
+        seed: The random seed (not recorded yet).
+    """
+
+    samples: np.ndarray
+    rate: int
+    params: dict | None = None
+    seed: int | None = None
+
+    def _repr_audio_wav_(self) -> str:
+        """A base64 16-bit WAV file, which Dandelion's kernel plays."""
+        pcm = (np.clip(self.samples, -1.0, 1.0) * 32767).astype("<i2")
+        out = io.BytesIO()
+        with wave.open(out, "wb") as file:
+            file.setnchannels(pcm.shape[1])
+            file.setsampwidth(2)
+            file.setframerate(self.rate)
+            file.writeframes(pcm.tobytes())
+        return base64.b64encode(out.getvalue()).decode("ascii")
+
+
+def _png(pixels: np.ndarray) -> bytes:
+    from PIL import Image
+
+    out = io.BytesIO()
+    Image.fromarray(pixels).save(out, "PNG")
+    return out.getvalue()
+
+
+def _format(value: object) -> str:
+    return (
+        f"{value:g}"
+        if isinstance(value, (int, float)) and not isinstance(value, bool)
+        else str(value)
+    )
 
 
 # --- the worker process -----------------------------------------------------------------
@@ -82,27 +168,103 @@ def _load_target(target: tuple[str, object]) -> Callable[[], object]:
     return getattr(module, name)
 
 
-def _show(request: dict) -> dict:
+def _render(request: dict, indices: list[int], app: object) -> list[np.ndarray]:
+    """Runs ``app`` under the pinned clock and returns the frames at ``indices``, in order."""
     from kiln.testing import pinned_clock, render_frames
 
-    fps = request["fps"]
-    wanted = {index for index in request["indices"]}
+    wanted = set(indices)
     got: dict[int, np.ndarray] = {}
     count = 0
 
-    def on_frame(pixels: np.ndarray) -> None:
+    def keep(pixels: np.ndarray) -> None:
         nonlocal count
         if count in wanted:
             got[count] = pixels.copy()
         count += 1
 
+    with pinned_clock(request["fps"]):
+        render_frames(app, frames=max(wanted) + 1, size=request["size"], on_frame=keep)
+    return [got[index] for index in indices]
+
+
+def _show(request: dict) -> dict:
     factory = _load_target(request["target"])
-    with pinned_clock(fps):
-        render_frames(factory(), frames=max(wanted) + 1, size=request["size"], on_frame=on_frame)
-    return {"arrays": [got[index] for index in request["indices"]]}
+    return {"arrays": _render(request, request["indices"], factory())}
 
 
-_HANDLERS = {"show": _show}
+def _parameters(app: object) -> dict:
+    """The Parameters an app holds, by path: those of its Guis and any it holds directly."""
+    from kiln.gui import Gui, Parameter
+
+    found = {}
+    for value in vars(app).values():
+        if isinstance(value, Gui):
+            for path, parameter in value._saved():
+                found.setdefault(path, parameter)
+        elif isinstance(value, Parameter):
+            found.setdefault(value.path, value)
+    return found
+
+
+def _set_parameter(app: object, name: str, value: object, required: bool) -> None:
+    """Sets the Parameter ``name`` (its path, or its name when that is unique) to ``value``."""
+    found = _parameters(app)
+    matches = [found[name]] if name in found else [p for p in found.values() if p.name == name]
+    if len(matches) != 1:
+        if not required:
+            return  # the sketch makes its Parameters in setup
+        kind = "has no" if not matches else "has several"
+        raise ValueError(
+            f"the sketch {kind} parameter {name!r}; it has {sorted(found) or 'none'} "
+            "(keep a kiln.Gui or Parameter on the app, as self.gui = kiln.Gui(...))"
+        )
+    parameter = matches[0]
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        low, high = parameter.min, parameter.max
+        if (low is not None and value < low) or (high is not None and value > high):
+            raise ValueError(f"{name} = {value} is outside its range [{low}, {high}]")
+    parameter.value = value
+
+
+def _sweep(request: dict) -> dict:
+    factory = _load_target(request["target"])
+    name = request["param"]
+    rows = []
+    for value in request["values"]:
+        app = factory()  # a new app per value: each row starts from the sketch's own setup
+        setup = app.setup
+
+        def set_up(app=app, setup=setup, value=value) -> None:
+            _set_parameter(app, name, value, required=False)  # before setup, if already made
+            setup()
+            _set_parameter(app, name, value, required=True)
+
+        app.setup = set_up
+        rows.append(_render(request, request["indices"], app))
+    return {"arrays": rows}
+
+
+def _listen(request: dict) -> dict:
+    from kiln.sound import offline
+    from kiln.sound._shared import H_SR, block
+    from kiln.testing import pinned_clock, render_frames
+
+    factory = _load_target(request["target"])
+    fps, seconds = request["fps"], request["seconds"]
+    offline._reset()  # every listen starts from silence at sample 0
+    chunks = []
+    with pinned_clock(fps), offline.rendering():
+        render_frames(
+            factory(),
+            frames=math.ceil(seconds * fps),
+            size=(64, 64),
+            on_frame=lambda _: chunks.append(offline.render(1 / fps)),
+        )
+    rate = int(block[H_SR])
+    return {"samples": np.concatenate(chunks)[: round(seconds * rate)], "rate": rate}
+
+
+_HANDLERS = {"show": _show, "sweep": _sweep, "listen": _listen}
 
 
 def _worker_main(conn: Connection) -> None:
@@ -246,6 +408,28 @@ def _target(target: Target) -> tuple[str, object]:
     return "pickle", cloudpickle.dumps(target)
 
 
+def _check_times(
+    at: list[float] | None, frames: int | None, size: tuple[int, int], fps: float
+) -> tuple[list[float], list[int], tuple[int, int]]:
+    """Checks show's and sweep's arguments. Returns the times, their frame indices and the size."""
+    if at is not None and frames is not None:
+        raise ValueError("give at or frames, not both")
+    if not (math.isfinite(fps) and fps > 0):
+        raise ValueError(f"fps is a finite number above 0, got {fps!r}")
+    if at is None:
+        count = 1 if frames is None else frames
+        if count < 1:
+            raise ValueError(f"frames is at least 1, got {frames!r}")
+        times = [index / fps for index in range(count)]
+    else:
+        times = [float(t) for t in at]
+        if not times or not all(math.isfinite(t) and t >= 0 for t in times):
+            raise ValueError(f"at is a list of times in seconds, 0 or more, got {at!r}")
+    if len(size) != 2 or min(size) < 1:
+        raise ValueError(f"size is (width, height) above 0, got {size!r}")
+    return times, [round(t * fps) for t in times], (int(size[0]), int(size[1]))
+
+
 def show(
     target: Target,
     *,
@@ -281,29 +465,93 @@ def show(
         KeyboardInterrupt: Raised into the calling thread while it waits (a dialog's Stop);
             the render is cancelled and the worker stays usable.
     """
-    if at is not None and frames is not None:
-        raise ValueError("give at or frames, not both")
-    if not (math.isfinite(fps) and fps > 0):
-        raise ValueError(f"fps is a finite number above 0, got {fps!r}")
-    if at is None:
-        count = 1 if frames is None else frames
-        if count < 1:
-            raise ValueError(f"frames is at least 1, got {frames!r}")
-        times = [index / fps for index in range(count)]
-    else:
-        times = [float(t) for t in at]
-        if not times or not all(math.isfinite(t) and t >= 0 for t in times):
-            raise ValueError(f"at is a list of times in seconds, 0 or more, got {at!r}")
-    if len(size) != 2 or min(size) < 1:
-        raise ValueError(f"size is (width, height) above 0, got {size!r}")
-    reply = _worker.ask(
-        "show",
-        target=_target(target),
-        indices=[round(t * fps) for t in times],
-        size=(int(size[0]), int(size[1])),
-        fps=fps,
-    )
+    times, indices, size = _check_times(at, frames, size, fps)
+    reply = _worker.ask("show", target=_target(target), indices=indices, size=size, fps=fps)
     return Frames(reply["arrays"], times)
 
 
-__all__ = ["Frames", "NotebookError", "show", "shutdown"]
+def sweep(
+    target: Target,
+    *,
+    at: list[float],
+    size: tuple[int, int] = (320, 240),
+    fps: float = 60,
+    **param: list,
+) -> Sweep:
+    """Renders a sketch once per value of one of its parameters, as a labelled contact sheet.
+
+    ``kiln.sweep("sketch.py:Fauna", at=[0.15, 0.35, 0.6], bend=[0, 0.5, 1])`` renders a
+    row per value of ``bend`` and a column per time. Each value is set on the sketch's
+    ``kiln.gui.Parameter`` of that name (or path, ``"Flow/speed"``, passed as
+    ``**{"Flow/speed": [...]}``) with a new app per row, so every row starts from the
+    sketch's own setup. The Parameters are found on the app: keep a ``kiln.Gui`` (or a
+    ``Parameter``) as an attribute, as ``self.gui = kiln.Gui(...)``. The sketch has to read
+    its Parameters live (as the Gui does), since the value is set right after ``setup``.
+    A sketch parameter named ``at``, ``size``, ``fps`` or ``target`` can't be swept.
+
+    Args:
+        target: As for ``kiln.show``.
+        at: The times, in seconds, to render a frame at: one column each.
+        size: The window size in points, (width, height).
+        fps: The pinned frames per second.
+        **param: The parameter and its values, as ``bend=[0, 0.5, 1]``.
+
+    Returns:
+        The contact sheet, with ``.arrays[row][column]``.
+
+    Raises:
+        ValueError: Not exactly one parameter with at least one value, a bad ``at``,
+            ``size`` or ``fps``, the sketch has no such parameter (the message lists the
+            ones it has), or a number is outside the parameter's range.
+        NotebookError: The worker failed; the message is the worker's.
+        KeyboardInterrupt: As for ``kiln.show``.
+    """
+    if len(param) != 1:
+        raise ValueError(f"sweep one parameter, as bend=[0, 0.5, 1]; got {sorted(param) or 'none'}")
+    ((name, values),) = param.items()
+    values = list(values)
+    if not values:
+        raise ValueError(f"no values to sweep {name!r} over")
+    times, indices, size = _check_times(at, None, size, fps)
+    reply = _worker.ask(
+        "sweep",
+        target=_target(target),
+        param=name,
+        values=values,
+        indices=indices,
+        size=size,
+        fps=fps,
+    )
+    return Sweep(name, values, times, reply["arrays"])
+
+
+def listen(target: Target, *, seconds: float = 2.0, fps: float = 60) -> Sound:
+    """Renders a sketch's sound offline, in the warm worker, and returns it to play inline.
+
+    The sketch runs under the pinned clock for ``seconds``, and the sound it makes (notes
+    it plays in ``setup`` or ``update``, a running ``Sequencer``) is rendered frame by
+    frame with ``kiln.sound.offline.render``, no audio device opened. Every listen starts
+    from silence.
+
+    Args:
+        target: As for ``kiln.show``.
+        seconds: How much sound to render.
+        fps: The pinned frames per second the sketch runs at.
+
+    Returns:
+        The sound, with ``.samples`` and ``.rate``.
+
+    Raises:
+        ValueError: ``seconds`` or ``fps`` is not above 0.
+        NotebookError: The worker failed; the message is the worker's.
+        KeyboardInterrupt: As for ``kiln.show``.
+    """
+    if not (math.isfinite(seconds) and seconds > 0):
+        raise ValueError(f"seconds is a finite number above 0, got {seconds!r}")
+    if not (math.isfinite(fps) and fps > 0):
+        raise ValueError(f"fps is a finite number above 0, got {fps!r}")
+    reply = _worker.ask("listen", target=_target(target), seconds=float(seconds), fps=fps)
+    return Sound(reply["samples"], reply["rate"])
+
+
+__all__ = ["Frames", "NotebookError", "Sound", "Sweep", "listen", "show", "shutdown", "sweep"]
