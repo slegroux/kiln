@@ -99,3 +99,26 @@ class InitRandom(kiln.App):
 
     def draw(self):
         kiln.background(int(self.red), 0, 0)
+
+
+class SoundBars(kiln.App):
+    """A synth whose cutoff is the slider, playing a note every 0.1 s; bars from the spectrum."""
+
+    def setup(self):
+        self.synth = kiln.Synth(polyphony=4)
+        self.gui = kiln.Gui("Bars")
+        self.cutoff = self.gui.slider("cutoff", 1400.0, 120.0, 9000.0)
+        self.synth.bind("cutoff", self.cutoff)
+        self.step = -1
+
+    def update(self):
+        step = int(kiln.clock.time * 10)
+        if step != self.step:
+            self.step = step
+            self.synth.note_on(110.0 * 2 ** (step % 3), 0.8)
+
+    def draw(self):
+        kiln.background(0, 0, 0)
+        for i, level in enumerate(kiln.master.spectrum(16)):
+            kiln.fill(255, 255, 255)
+            kiln.rect(i * 4, 32, 4, -float(level) * 32)

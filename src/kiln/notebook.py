@@ -17,6 +17,12 @@ How the two sides talk:
   worker's render stops at its next frame. The worker stays warm. A worker that does not
   answer within a few seconds of a cancel, or dies, is replaced by the next call.
 
+Sound: ``show`` and ``sweep`` render a sketch's sound alongside its frames, with no audio
+device (``kiln.sound.offline``), once the sketch has any instrument or effect, so a sketch
+that draws ``kiln.master.spectrum``, ``level`` or ``waveform`` shows what its instruments
+make at that time, for the Parameters it was given. A sketch that only draws pays nothing.
+Each render starts from silence at sample 0.
+
 Reloading: a sketch is run from its current text on every call, so an edit shows on the
 next ``show``, ``sweep``, ``listen`` or ``launch`` and the worker is never restarted for
 one. A path target is compiled from the file's text (not a cached ``.pyc``). Its folder goes
@@ -54,7 +60,7 @@ import types
 import warnings
 import wave
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import AbstractContextManager, ExitStack, contextmanager
 from dataclasses import dataclass
 from multiprocessing.connection import Connection
 from multiprocessing.process import BaseProcess
@@ -63,6 +69,7 @@ from typing import Any
 
 import numpy as np
 
+from kiln import _state
 from kiln.app import App
 
 # The worker's environment: no camera, no focus-stealing windows, no audio device.
@@ -385,6 +392,102 @@ def _load_target(target: dict[str, Any]) -> Callable[[], App]:
         raise AttributeError(f"{path} has no {name!r}") from None
 
 
+def _sound_slots_in_use() -> bool:
+    """Whether any instrument or effect exists (and so the sketch makes sound).
+
+    False while ``kiln.sound`` is not even imported, so a sketch that only draws never loads
+    it. This is the test the test suite uses for "an instrument still holds a slot".
+    """
+    shared = sys.modules.get("kiln.sound._shared")
+    return shared is not None and (
+        len(shared._free_slots) < shared.MAX_INSTR or len(shared._free_effects) < shared.FX_SLOTS
+    )
+
+
+def _forget_sound() -> None:
+    """Silences what an earlier render left, if it left any: its instruments and the sample
+    clock, so each render starts from silence at sample 0."""
+    if _sound_slots_in_use():
+        from kiln.sound import offline
+
+        offline._reset()
+
+
+class _SoundRenderer:
+    """A frame hook that renders the sound of each frame, so what a sketch draws from it
+    (``kiln.master.spectrum``, ``level``, ``waveform``) is what its instruments make.
+
+    It runs after ``update`` and before ``draw``, and renders the samples up to the end of
+    the frame, by cumulative rounding: when ``fps`` does not divide the sample rate the
+    frames' lengths differ by one but the total is exact. It does nothing until an
+    instrument or effect exists (a sketch that only draws pays nothing), then renders from
+    the start, silence included, so the clock of the sound is the clock of the frames.
+    """
+
+    def __init__(self, fps: float, *, always: bool = False, keep: bool = False) -> None:
+        self.fps = fps
+        self.always = always  # render even with no instrument: the caller wants the samples
+        self.keep = keep
+        self.chunks: list[np.ndarray] = []
+        self.frames = 0
+        self.done = 0  # samples rendered so far
+        self.on = False
+        self.stack = ExitStack()
+        self.error: Exception | None = None
+
+    def check(self) -> None:
+        """Starts rendering sound once the sketch has any (after ``setup``, or later)."""
+        if not self.on and (self.always or _sound_slots_in_use()):
+            from kiln.sound import offline
+
+            self.stack.enter_context(offline.rendering())  # sound counts as in use: Rhythm
+            self.on = True
+
+    def __call__(self) -> None:
+        _cancel.check()
+        try:
+            self.check()
+            self.frames += 1
+            if not self.on:
+                return
+            from kiln.sound import offline
+            from kiln.sound._shared import H_SR, block
+
+            rate = int(block[H_SR])
+            end = round(self.frames / self.fps * rate)
+            chunk = offline.render((end - self.done) / rate)
+            self.done = end
+            if self.keep:
+                self.chunks.append(chunk)
+        except Exception as error:  # a frame hook that raises is dropped with a warning:
+            self.error = error  # keep the error to raise it from the render
+            raise
+
+
+@contextmanager
+def _sound_alongside(
+    app: App, fps: float, *, always: bool = False, keep: bool = False
+) -> Iterator[_SoundRenderer]:
+    """Renders ``app``'s sound frame by frame while it runs (see ``_SoundRenderer``)."""
+    renderer = _SoundRenderer(fps, always=always, keep=keep)
+    setup = app.setup
+
+    def set_up() -> None:
+        setup()
+        renderer.check()  # so a Rhythm made in the first update already follows the sound
+
+    app.__dict__["setup"] = set_up
+    _state.frame_hooks.append(renderer)
+    try:
+        yield renderer
+    finally:
+        if renderer in _state.frame_hooks:
+            _state.frame_hooks.remove(renderer)
+        renderer.stack.close()
+    if renderer.error is not None:
+        raise renderer.error
+
+
 def _render(request: dict[str, Any], indices: list[int], app: App) -> list[np.ndarray]:
     """Runs ``app`` under the pinned clock and returns the frames at ``indices``, in order."""
     from kiln.testing import pinned_clock, render_frames
@@ -400,7 +503,7 @@ def _render(request: dict[str, Any], indices: list[int], app: App) -> list[np.nd
             got[count] = pixels.copy()
         count += 1
 
-    with pinned_clock(request["fps"]):
+    with _sound_alongside(app, request["fps"]), pinned_clock(request["fps"]):
         render_frames(
             app,
             frames=max(wanted) + 1,
@@ -541,6 +644,7 @@ def _values(app: App, skip: str | None = None) -> dict[str, Any]:
 
 def _show(request: dict[str, Any]) -> dict[str, Any]:
     with _seeding(request.get("seed")) as record:  # before the app is made: __init__ draws too
+        _forget_sound()
         app = _load_target(request["target"])()
         _configured(app, request.get("params") or {})
         arrays = _render(request, request["indices"], app)
@@ -556,6 +660,7 @@ def _sweep(request: dict[str, Any]) -> dict[str, Any]:
     with _seeding(None) as record:
         for value in request["values"]:
             _cancel.check()
+            _forget_sound()
             app = factory()  # a new app per value: each row starts from the sketch's own setup
             row = _configured(app, {name: value})
             rows.append(_render(request, request["indices"], app))
@@ -573,22 +678,12 @@ def _listen(request: dict[str, Any]) -> dict[str, Any]:
     fps, seconds = request["fps"], request["seconds"]
     rate = int(block[H_SR])
     offline._reset()  # every listen starts from silence at sample 0
-    chunks = []
-    frame = 0
-
-    def sound(_: np.ndarray) -> None:
-        # The samples up to the end of this frame, by cumulative rounding: when fps does not
-        # divide the rate, the frames' lengths differ by one but the total is exact.
-        nonlocal frame
-        _cancel.check()
-        start, frame = round(frame / fps * rate), frame + 1
-        chunks.append(offline.render((round(frame / fps * rate) - start) / rate))
-
     with _seeding(request.get("seed")) as record, pinned_clock(fps), offline.rendering():
         app = factory()
-        render_frames(app, frames=math.ceil(seconds * fps), size=(64, 64), on_frame=sound)
+        with _sound_alongside(app, fps, always=True, keep=True) as sound:
+            render_frames(app, frames=math.ceil(seconds * fps), size=(64, 64))
     return {
-        "samples": np.concatenate(chunks)[: round(seconds * rate)],
+        "samples": np.concatenate(sound.chunks)[: round(seconds * rate)],
         "rate": rate,
         "params": _values(app),
         "seed": record["seed"],
@@ -971,7 +1066,9 @@ def show(
     """Renders frames of a sketch in the warm worker process and returns them as ``Frames``.
 
     The last expression of a cell shows the frames inline. The clock is pinned (see
-    ``kiln.testing.pinned_clock``), so the same call gives the same pixels. The first call
+    ``kiln.testing.pinned_clock``), so the same call gives the same pixels. A sketch with
+    instruments has its sound rendered offline as the frames go, so what it draws from the
+    sound (``kiln.master.spectrum`` and the like) is what the sound makes. The first call
     starts the worker, about 2 s; later ones take well under a second.
 
     Args:

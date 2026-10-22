@@ -510,3 +510,43 @@ def test_reload_neighbours_of_two_sketch_folders_do_not_mix_and_load_once(tmp_pa
     (tmp_path / "a" / "helpers.py").write_text(f"{counted}VALUE = 30\nIMPORTS = _kiln_imports\n")
     changed = pixel("a")
     assert changed[0] == 30 and changed[1] > first[1]  # edited: imported again
+
+
+# --- sound drawn by a sketch: show and sweep render it alongside the frames ---------------
+
+
+@gpu
+def test_show_renders_the_sound_a_sketch_draws():
+    bars = f"{SKETCH}:SoundBars"
+    shown = {}
+    for cutoff in (200.0, 8000.0):
+        frames, error = in_cell(
+            partial(kiln.show, bars, at=[0.5], size=(64, 32), params={"cutoff": cutoff})
+        )
+        assert error is None
+        shown[cutoff] = frames.arrays[0]
+    assert shown[200.0][..., 0].sum() > 0  # the bars are there
+    assert not np.array_equal(shown[200.0], shown[8000.0])  # and follow the filter
+    again, _ = in_cell(partial(kiln.show, bars, at=[0.5], size=(64, 32), params={"cutoff": 200.0}))
+    assert np.array_equal(again.arrays[0], shown[200.0])  # the same call, the same sound
+
+
+@gpu
+def test_sweep_renders_the_sound_of_every_row():
+    sheet, error = in_cell(
+        partial(kiln.sweep, f"{SKETCH}:SoundBars", cutoff=[200.0, 8000.0], at=[0.5], size=(64, 32))
+    )
+    assert error is None
+    low, high = sheet.arrays[0][0], sheet.arrays[1][0]
+    assert low[..., 0].sum() > 0 and not np.array_equal(low, high)
+
+
+@gpu
+def test_show_of_a_sketch_that_only_draws_does_not_render_sound():
+    warm()
+    in_cell(partial(kiln.show, f"{SKETCH}:SoundBars", at=[0.2], size=(16, 16)))  # sound was used
+    frames, error = in_cell(partial(kiln.show, f"{SKETCH}:Fade", at=[0.5], size=(16, 16)))
+    assert error is None and len(frames.arrays) == 1
+    started = time.perf_counter()
+    in_cell(partial(kiln.show, f"{SKETCH}:Fade", at=[0.5], size=(16, 16)))
+    assert time.perf_counter() - started < 1.0  # 30 frames; sound for them would add more
