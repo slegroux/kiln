@@ -17,11 +17,18 @@ How the two sides talk:
   worker's render stops at its next frame. The worker stays warm. A worker that does not
   answer within a few seconds of a cancel, or dies, is replaced by the next call.
 
-Known limits: a sketch's own folder goes on the worker's ``sys.path`` and the sketch file is
-re-run on every call, but the modules it imports from there are not reloaded until the
-worker restarts (item 7 of the kiln-dandelion plan revisits this). The host script that
-starts the worker is imported again in it, so it needs an ``if __name__ == "__main__"``
-guard.
+Reloading: a sketch is run from its current text on every call, so an edit shows on the
+next ``show``, ``sweep``, ``listen`` or ``launch`` and the worker is never restarted for
+one. A path target is compiled from the file's text (not a cached ``.pyc``) and the modules
+sitting next to it are dropped from ``sys.modules`` first, so they are imported again. A
+class or function from a cell goes by value each time, so a changed cell is the new code.
+``launch`` of a target with the same name as a window that is still open replaces that
+window and keeps its Parameter values (see ``launch``). The worker restarts only when it
+dies or stays busy after a cancel.
+
+Known limits: only the modules directly in the sketch's folder are reloaded, not packages
+under it or modules elsewhere. The host script that starts the worker is imported again in
+it, so it needs an ``if __name__ == "__main__"`` guard.
 """
 
 import base64
@@ -38,6 +45,7 @@ import sys
 import threading
 import time
 import traceback
+import warnings
 import wave
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -261,6 +269,13 @@ def _load_target(target: dict[str, Any]) -> Callable[[], App]:
     folder = str(Path(path).parent)
     if folder not in sys.path:
         sys.path.insert(0, folder)  # a sketch imports its neighbours
+    # The modules next to the sketch are imported again, so an edit to one shows too.
+    for loaded, module in list(sys.modules.items()):
+        file = getattr(module, "__file__", None)
+        ours = loaded.startswith("__") or loaded.split(".")[0] == "kiln"  # not the host's or ours
+        if file and str(Path(file).parent) == folder and file != path and not ours:
+            del sys.modules[loaded]
+    importlib.invalidate_caches()
     # Registered in sys.modules while it runs, as an imported module is: dataclasses,
     # typing.get_type_hints, inspect.getsource and pickle look the module up by name.
     module_name = "_kiln_sketch_" + hashlib.sha1(path.encode()).hexdigest()[:12]
@@ -270,7 +285,9 @@ def _load_target(target: dict[str, Any]) -> Callable[[], App]:
     module = importlib.util.module_from_spec(spec)
     sys.modules[module_name] = module
     try:
-        spec.loader.exec_module(module)
+        # Compiled from the text, not loaded through a .pyc, which is checked by the file's
+        # time to the second and size: a quick edit of the same length would run the old code.
+        exec(compile(Path(path).read_bytes(), path, "exec"), module.__dict__)
     except BaseException:
         sys.modules.pop(module_name, None)
         raise
@@ -721,7 +738,7 @@ def shutdown() -> None:
     with _worker.held():
         _worker.stop()
     for window in list(_windows):
-        window.stop()
+        window._stop_own()
 
 
 def _hash(data: bytes) -> str:
@@ -954,7 +971,7 @@ def listen(target: Target, *, seconds: float = 2.0, fps: float = 60) -> Sound:
 
 # --- the live window --------------------------------------------------------------------
 
-_windows: set[Any] = set()  # the windows launched and not yet stopped
+_windows: list[Any] = []  # the windows launched and not yet stopped, oldest first
 
 
 class _Params:
@@ -972,25 +989,26 @@ class _Params:
     def __getattr__(self, name: str) -> Any:
         if name.startswith("_"):  # IPython and the kernels probe for _repr_* and the like
             raise AttributeError(name)
-        return self._window._get(name)
+        return self._window._current()._get(name)
 
     def __setattr__(self, name: str, value: Any) -> None:
-        self._window._set(name, value)
+        self._window._current()._set(name, value)
 
     def __getitem__(self, name: str) -> Any:
-        return self._window._get(name)
+        return self._window._current()._get(name)
 
     def __setitem__(self, name: str, value: Any) -> None:
-        self._window._set(name, value)
+        self._window._current()._set(name, value)
 
     def keys(self) -> list[str]:
-        return [label for label, _, _ in self._window._entries]
+        return [label for label, _, _ in self._window._current()._entries]
 
     def __dir__(self) -> list[str]:
-        return sorted({*self.keys(), *(name for _, _, name in self._window._entries)})
+        entries = self._window._current()._entries
+        return sorted({*self.keys(), *(name for _, _, name in entries)})
 
     def __repr__(self) -> str:
-        return repr(dict(self._window._values))
+        return repr(dict(self._window._current()._values))
 
 
 class LiveWindow:
@@ -1000,13 +1018,21 @@ class LiveWindow:
         params: The sketch's Parameters, as ``_Params`` describes: set one to change the
             running sketch, read one to see what the window holds.
         error: The error that ended the window, or None.
+        dropped: The Parameters of the window this one replaced that it could not take over
+            (they no longer exist, or their range changed), by label; ``[]`` otherwise.
+        restarted_as: The ``LiveWindow`` that replaced this one when its sketch was launched
+            again (see ``launch``), or None. This handle then forwards to it: ``params``,
+            ``snapshot``, ``alive`` and ``stop`` act on the newest window.
     """
 
-    def __init__(self, process: BaseProcess, conn: Connection, code: str, title: str) -> None:
+    def __init__(
+        self, process: BaseProcess, conn: Connection, code: str, title: str, key: Any = None
+    ) -> None:
         self._process = process
         self._conn = conn
         self._code = code
         self._title = title
+        self._key = key  # what launching the same sketch again is matched on
         self._send = threading.Lock()
         self._pending: dict[int, queue.Queue[dict[str, Any] | None]] = {}
         self._next_id = 0
@@ -1015,10 +1041,12 @@ class LiveWindow:
         self._entries: list[tuple[str, str, str]] = []
         self._values: dict[str, Any] = {}
         self.error: str | None = None
+        self.dropped: list[str] = []
+        self.restarted_as: LiveWindow | None = None
         self.params = _Params(self)
         self._reader = threading.Thread(target=self._read, daemon=True)
         self._reader.start()
-        _windows.add(self)
+        _windows.append(self)
 
     # what the window tells us, on a thread of ours
 
@@ -1039,6 +1067,7 @@ class LiveWindow:
         if kind == "ready":
             self._entries = [(label, path, name) for label, path, name in message["entries"]]
             self._values.update(message["values"])
+            self.dropped = message["dropped"]
             self._ready.put(message)
         elif kind == "changed":
             self._values[message["label"]] = message["value"]
@@ -1112,9 +1141,19 @@ class LiveWindow:
 
     # the handle
 
+    def _current(self) -> "LiveWindow":
+        """The newest window this handle was replaced by, or the handle itself."""
+        window = self
+        while window.restarted_as is not None:
+            window = window.restarted_as
+        return window
+
     @property
     def alive(self) -> bool:
         """Whether the window is open: False once it is closed (ESC, its button, ``stop``)."""
+        current = self._current()
+        if current is not self:
+            return current.alive
         return not self._gone.is_set() and self._process.is_alive()
 
     def snapshot(self) -> Snapshot:
@@ -1129,6 +1168,9 @@ class LiveWindow:
             NotebookError: The window has closed, or did not draw a frame (it is minimised).
             KeyboardInterrupt: As for ``kiln.show``.
         """
+        current = self._current()
+        if current is not self:
+            return current.snapshot()
         reply = self._request("snapshot")
         return Snapshot(
             [reply["pixels"]],
@@ -1140,7 +1182,13 @@ class LiveWindow:
         )
 
     def stop(self) -> None:
-        """Closes the window and ends its process. Safe to call twice, or on a closed window."""
+        """Closes the window and ends its process. Safe to call twice, or on a closed window.
+
+        A handle that was replaced stops the window that replaced it.
+        """
+        self._current()._stop_own()
+
+    def _stop_own(self) -> None:
         process = self._process
         if process.pid is not None:  # not started, if an interrupt came early
             if process.is_alive():
@@ -1162,10 +1210,21 @@ class LiveWindow:
             self._conn.close()
         except OSError:
             pass
-        _windows.discard(self)
+        if self in _windows:
+            _windows.remove(self)
 
     def __repr__(self) -> str:
+        if self.restarted_as is not None:
+            return f"<kiln live window {self._title!r}, replaced by {self._current()!r}>"
         return f"<kiln live window {self._title!r}, {'open' if self.alive else 'closed'}>"
+
+
+def _identity(target: Target, request: dict[str, Any]) -> tuple[str, ...] | None:
+    """What makes two launches the same sketch: its file and name, or its module and qualname."""
+    if "path" in request:
+        return ("path", request["path"], request["name"])
+    module, qualname = getattr(target, "__module__", None), getattr(target, "__qualname__", None)
+    return None if module is None or qualname is None else ("object", module, qualname)
 
 
 def launch(
@@ -1180,10 +1239,18 @@ def launch(
 
     The window runs in a separate process, on that process's main thread, and takes focus as
     any Kiln window does (it is the one you asked for). The call returns once the window is
-    up and the sketch's ``setup`` has run, and does not wait for it to close. Each call opens
-    its own window. Set the handle's ``params`` to change the running sketch, which reads its
-    Parameters live (as the Gui does); a change made in the Gui panel shows in ``params``.
-    Parameters made after ``setup`` are not seen.
+    up and the sketch's ``setup`` has run, and does not wait for it to close. Set the
+    handle's ``params`` to change the running sketch, which reads its Parameters live (as the
+    Gui does); a change made in the Gui panel shows in ``params``. Parameters made after
+    ``setup`` are not seen.
+
+    Launching a sketch again replaces its window: when a window of the same sketch is still
+    open (the same file and name, or a class or function with the same module and qualified
+    name, as when a cell that defines it runs again), the new window opens with the old
+    one's current Parameter values, then the old window closes. A Parameter the new code no
+    longer has, or whose range no longer holds the value, is dropped and listed in the new
+    handle's ``dropped`` (with a warning). The old handle forwards to the new one
+    (``restarted_as``). Other sketches get their own windows.
 
     Args:
         target: As for ``kiln.show``.
@@ -1210,19 +1277,34 @@ def launch(
     request = _target(target)
     if title is None:
         title = f"kiln: {request.get('name') or getattr(target, '__name__', 'sketch')}"
+    key = _identity(target, request)
+    replaced = [w for w in _windows if key is not None and w._key == key and w.alive]
+    carried = []  # the newest of them hands over its Parameter values
+    if replaced:
+        newest = replaced[-1]
+        carried = [(*entry, newest._values[entry[0]]) for entry in newest._entries]
     context = multiprocessing.get_context("spawn")
     conn, child = context.Pipe()
     process = context.Process(
         target=_notebook_ipc.window_main,
-        args=(child, request, (int(size[0]), int(size[1])), title, fps, seed),
+        args=(child, request, (int(size[0]), int(size[1])), title, fps, seed, carried),
         daemon=True,
     )
     try:
         process.start()
     finally:
         child.close()
-    window = LiveWindow(process, conn, request["code"], title)
+    window = LiveWindow(process, conn, request["code"], title, key)
     window._await_ready()
+    for old in replaced:
+        old.restarted_as = window
+        old._stop_own()
+    if window.dropped:
+        warnings.warn(
+            f"kiln.launch: the new code has no room for these Parameters of the window it "
+            f"replaced, dropped: {window.dropped}",
+            stacklevel=2,
+        )
     return window
 
 

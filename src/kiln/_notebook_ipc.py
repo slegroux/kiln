@@ -7,9 +7,10 @@ once per frame by a frame hook, on that same thread, and every reply is sent fro
 - ``{"kind": "snapshot", "id"}``: the next frame is read back after it is drawn.
 - ``{"kind": "stop"}``: the window closes after the frame in progress.
 
-The window sends ``ready`` once ``setup`` has run, ``changed`` whenever a Parameter's value
-changes (whoever changed it: the Gui panel, the sketch or a ``set``), and ``died`` with the
-error if the sketch fails.
+The window sends ``ready`` once ``setup`` has run (after taking over the Parameter values it
+was launched with, when it replaces an earlier window of the same sketch), ``changed``
+whenever a Parameter's value changes (whoever changed it: the Gui panel, the sketch or a
+``set``), and ``died`` with the error if the sketch fails.
 """
 
 import signal
@@ -24,8 +25,12 @@ from kiln import _state, notebook
 class _Link:
     """The window's end of the pipe, hooked into the app's frame."""
 
-    def __init__(self, conn: Connection, seed: dict[str, Any]) -> None:
+    def __init__(
+        self, conn: Connection, seed: dict[str, Any], carried: list[tuple[str, str, str, Any]]
+    ) -> None:
         self.conn = conn
+        self.carried = carried  # (label, path, name, value) from the window this one replaces
+        self.dropped: list[str] = []
         self.seed = seed  # the record kept by notebook._seeding
         self.app: Any = None
         self.snapshots: list[int] = []
@@ -36,6 +41,7 @@ class _Link:
 
         def set_up() -> None:
             setup()
+            self.take_over(app)
             self.attach(app)
 
         def drawn() -> None:
@@ -45,6 +51,18 @@ class _Link:
 
         app.__dict__["setup"] = set_up
         app.__dict__["draw"] = drawn
+
+    def take_over(self, app: Any) -> None:
+        """Sets the Parameters the replaced window had, by label, then path, then name."""
+        for label, path, name, value in self.carried:
+            for candidate in (label, path, name):
+                try:
+                    notebook._set_parameter(app, candidate, value, required=True)
+                    break
+                except ValueError:
+                    continue
+            else:
+                self.dropped.append(label)
 
     def send(self, message: dict[str, Any]) -> None:
         try:
@@ -63,6 +81,7 @@ class _Link:
                 "entries": notebook._entries(app),
                 "values": notebook._values(app),
                 "seed": self.seed["seed"],
+                "dropped": self.dropped,
             }
         )
 
@@ -121,6 +140,7 @@ def window_main(
     title: str,
     fps: float | None,
     seed: int | None,
+    carried: list[tuple[str, str, str, Any]],
 ) -> None:
     """The window process's main thread: runs the sketch in a real window until it closes."""
     # Closing is the caller's stop message, the window's own close button or ESC; a Ctrl-C at
@@ -130,7 +150,7 @@ def window_main(
     # webcam sketch may use the camera.
     try:
         with notebook._seeding(seed) as record:
-            link = _Link(conn, record)
+            link = _Link(conn, record, carried)
             app = notebook._load_target(target)()
             link.wrap(app)
             kiln.run(app, size[0], size[1], title=title, fps=fps)

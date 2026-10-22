@@ -10,6 +10,7 @@ import threading
 import time
 import types
 import wave
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -272,7 +273,8 @@ def live(monkeypatch):
     windows = []
 
     def launch(name, **options):
-        window, error = in_cell(lambda: kiln.launch(f"{SKETCH}:{name}", size=(64, 48), **options))
+        target = f"{SKETCH}:{name}" if isinstance(name, str) else name  # or a cell's class
+        window, error = in_cell(lambda: kiln.launch(target, size=(64, 48), **options))
         if window is not None:
             windows.append(window)
         return window, error
@@ -345,3 +347,78 @@ def test_snapshot_is_the_live_frame_and_the_trace_renders_it_again(live):
         )
     )
     assert error is None and np.array_equal(again.arrays[0], snap.arrays[0])
+
+
+# --- reload: running the cell that defines the sketch again ------------------------------
+
+
+@pytest.fixture
+def dialog():
+    """Defines a class ``Cell`` in a module with no file, as a Dandelion dialog's namespace is."""
+    module = types.ModuleType("__solveit_reload__")
+    sys.modules[module.__name__] = module
+
+    def define(green, gone=False):
+        extra = 'self.gone = self.gui.slider("gone", 0.0, 0.0, 1.0)' if gone else "pass"
+        exec(
+            "import kiln\nclass Cell(kiln.App):\n"
+            "    def setup(self):\n"
+            '        self.gui = kiln.Gui("Cell")\n'
+            '        self.level = self.gui.slider("level", 0.0, 0.0, 1.0)\n'
+            f"        {extra}\n"
+            "    def draw(self):\n"
+            f"        kiln.background(int(255 * self.level), {green}, 0)\n",
+            module.__dict__,
+        )
+        return module.Cell
+
+    yield define
+    del sys.modules[module.__name__]
+
+
+@gpu
+def test_reload_launch_again_keeps_the_params_and_runs_the_new_code(dialog, live):
+    pytest.importorskip("cloudpickle")
+    old, error = live(dialog(0, gone=True))
+    assert error is None
+    old.params.level = 0.5
+    old.params["gone"] = 0.3
+    assert tuple(old.snapshot().arrays[0][0, 0][:3]) == (127, 0, 0)
+    with pytest.warns(UserWarning, match="dropped"):
+        new, error = live(dialog(200))  # the cell runs again with a changed class
+    assert error is None and new is not old
+    assert new.dropped == ["Cell/gone"] and new.params.level == 0.5
+    assert old.restarted_as is new and old.alive and old.params.level == 0.5  # it forwards
+    assert old._process.exitcode is not None  # the first window's process is gone
+    assert tuple(old.snapshot().arrays[0][0, 0][:3]) == (127, 200, 0)  # new code, kept params
+    old.stop()  # a replaced handle stops the window that replaced it
+    assert not new.alive
+
+
+@gpu
+def test_reload_a_different_sketch_gets_its_own_window(live):
+    one, _ = live("Tuned")
+    two, _ = live("Drifts")
+    assert one.alive and two.alive and one.restarted_as is None
+
+
+@gpu
+def test_reload_show_runs_the_changed_cell_class_and_the_edited_files(dialog, tmp_path):
+    pytest.importorskip("cloudpickle")
+    for green in (10, 99):  # no stale class: each call sends the class as it is now
+        frames, error = in_cell(partial(kiln.show, dialog(green), size=(8, 8)))
+        assert error is None and frames.arrays[0][0, 0, 1] == green
+    (tmp_path / "colour_mod.py").write_text("VALUE = 5\n")
+    sketch = tmp_path / "sketch.py"
+    body = "import kiln\nimport colour_mod\nclass S(kiln.App):\n    def draw(self):\n        {}\n"
+    sketch.write_text(body.format("kiln.background(colour_mod.VALUE, 0, 0)"))
+
+    def read():
+        frames, _ = in_cell(lambda: kiln.show(f"{sketch}:S", size=(8, 8)))
+        return frames.arrays[0][0, 0]
+
+    assert tuple(read()[:3]) == (5, 0, 0)
+    (tmp_path / "colour_mod.py").write_text("VALUE = 200\n")  # a neighbour changes
+    assert tuple(read()[:3]) == (200, 0, 0)
+    sketch.write_text(body.format("kiln.background(colour_mod.VALUE, 9, 0)"))  # same length
+    assert tuple(read()[:3]) == (200, 9, 0)
