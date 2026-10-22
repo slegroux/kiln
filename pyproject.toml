@@ -51,6 +51,9 @@ video = [
 midi = [
     "python-rtmidi>=1.5.8",
 ]
+notebook = [
+    "cloudpickle>=3.0,<4",
+]
 
 [dependency-groups]
 dev = [
