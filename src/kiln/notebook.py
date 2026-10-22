@@ -396,21 +396,25 @@ def _sound_slots_in_use() -> bool:
     """Whether any instrument or effect exists (and so the sketch makes sound).
 
     False while ``kiln.sound`` is not even imported, so a sketch that only draws never loads
-    it. This is the test the test suite uses for "an instrument still holds a slot".
+    it.
     """
     shared = sys.modules.get("kiln.sound._shared")
-    return shared is not None and (
-        len(shared._free_slots) < shared.MAX_INSTR or len(shared._free_effects) < shared.FX_SLOTS
-    )
+    return shared is not None and shared.slot_in_use()
 
 
 def _forget_sound() -> None:
-    """Silences what an earlier render left, if it left any: its instruments and the sample
-    clock, so each render starts from silence at sample 0."""
-    if _sound_slots_in_use():
+    """Starts the sound from silence at sample 0, if an earlier render left any trace.
+
+    That is instruments (a collection frees those of a dropped app) or a sample clock that
+    moved: the instruments may be gone by now, collected on their own, with the clock still
+    where the last render left it. Every render then starts at sample 0, so a sketch that
+    reads ``kiln.master.time`` gets the same frames on every call.
+    """
+    shared = sys.modules.get("kiln.sound._shared")
+    if shared is not None and (shared.slot_in_use() or shared.block[shared.H_FRAMES] != 0):
         from kiln.sound import offline
 
-        offline._reset()
+        offline._reset(collect=shared.slot_in_use())
 
 
 class _SoundRenderer:
@@ -459,8 +463,11 @@ class _SoundRenderer:
             self.done = end
             if self.keep:
                 self.chunks.append(chunk)
-        except Exception as error:  # a frame hook that raises is dropped with a warning:
-            self.error = error  # keep the error to raise it from the render
+        except Exception as error:
+            # A frame hook that raises is dropped with a warning, so keep the error to raise
+            # from the render. The render is not stopped early: it runs on, without sound,
+            # and the error comes after its last frame.
+            self.error = error
             raise
 
 
@@ -657,9 +664,11 @@ def _sweep(request: dict[str, Any]) -> dict[str, Any]:
     rows = []
     applied = []
     others: dict[str, Any] = {}
+    app: App | None = None
     with _seeding(None) as record:
         for value in request["values"]:
             _cancel.check()
+            app = None  # the last row's instruments free their slots before this row's begin
             _forget_sound()
             app = factory()  # a new app per value: each row starts from the sketch's own setup
             row = _configured(app, {name: value})

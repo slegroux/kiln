@@ -541,12 +541,52 @@ def test_sweep_renders_the_sound_of_every_row():
     assert low[..., 0].sum() > 0 and not np.array_equal(low, high)
 
 
+def _request(sketch, *indices):
+    """What the worker's handlers are given for a ``show`` of ``sketch``."""
+    return {
+        "target": notebook._target(f"{SKETCH}:{sketch}"),
+        "indices": list(indices),
+        "size": (32, 16),
+        "fps": 60,
+    }
+
+
 @gpu
-def test_show_of_a_sketch_that_only_draws_does_not_render_sound():
-    warm()
-    in_cell(partial(kiln.show, f"{SKETCH}:SoundBars", at=[0.2], size=(16, 16)))  # sound was used
+def test_a_sketch_that_only_draws_renders_no_sound_and_leaves_the_clock_alone():
+    # In this process, as the worker's handler runs it: the behaviour, not a time.
+    from kiln.sound import _shared
+
+    clock = _shared.block[_shared.H_FRAMES]
+    shown = notebook._show(_request("Fade", 0, 9))
+    assert len(shown["arrays"]) == 2
+    assert _shared.block[_shared.H_FRAMES] == clock  # no sample was rendered for 10 frames
+    notebook._show(_request("SoundBars", 9))
+    assert _shared.block[_shared.H_FRAMES] > clock  # a sketch with an instrument is heard
+
+
+@gpu
+def test_every_render_starts_at_sample_0_even_when_the_last_apps_instruments_are_gone():
+    import gc
+
+    from kiln.sound import _shared
+    from kiln.sound import instrument as sound_instrument
+
+    request = _request("ClockSound", 29)
+    first = notebook._show(request)["arrays"][0]
+    assert _shared.block[_shared.H_FRAMES] > 0  # the first render moved the clock
+    gc.collect()  # the first app and its instruments are garbage now
+    for instrument in list(sound_instrument._live):  # (type checking keeps the app alive: do
+        instrument.__del__()  # what the collection does, so no slot is held, the clock moved)
+        sound_instrument._live.discard(instrument)
+    assert not _shared.slot_in_use()
+    second = notebook._show(request)["arrays"][0]
+    assert first[0, 0, 0] > 0 and np.array_equal(first, second)  # the same clock, the same pixels
+    notebook._forget_sound()
+    assert _shared.block[_shared.H_FRAMES] == 0
+
+
+@gpu
+def test_a_draw_only_show_after_a_sound_show_works():
+    in_cell(partial(kiln.show, f"{SKETCH}:SoundBars", at=[0.2], size=(16, 16)))
     frames, error = in_cell(partial(kiln.show, f"{SKETCH}:Fade", at=[0.5], size=(16, 16)))
     assert error is None and len(frames.arrays) == 1
-    started = time.perf_counter()
-    in_cell(partial(kiln.show, f"{SKETCH}:Fade", at=[0.5], size=(16, 16)))
-    assert time.perf_counter() - started < 1.0  # 30 frames; sound for them would add more

@@ -122,3 +122,14 @@ class SoundBars(kiln.App):
         for i, level in enumerate(kiln.master.spectrum(16)):
             kiln.fill(255, 255, 255)
             kiln.rect(i * 4, 32, 4, -float(level) * 32)
+
+
+class ClockSound(kiln.App):
+    """Red follows ``kiln.master.time``, the sound's clock; a synth makes it sound."""
+
+    def setup(self):
+        self.synth = kiln.Synth()
+        self.synth.note_on(220.0, 0.5)
+
+    def draw(self):
+        kiln.background(min(255, int(255 * kiln.master.time)), 0, 0)

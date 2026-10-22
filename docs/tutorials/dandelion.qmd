@@ -39,7 +39,7 @@ uv run --extra kernel --extra paper --with-editable "<kiln checkout>[sound,noteb
 
 This is a **local kernel on a Mac**. `show`, `sweep` and `listen` draw in a hidden window and
 `launch` opens a real one, and Kiln needs a screen and runs on macOS only. A kernel on a
-remote machine, such as the GPU one, has no screen: it cannot run these helpers.
+remote machine with no display cannot run these helpers.
 
 ## Stills: `kiln.show`
 
@@ -105,8 +105,14 @@ kiln.sweep(Dot, radius=[20, 40, 80], at=[0, 1])
 ```
 
 The result is a contact sheet, one row per value and one column per time, each cell labelled.
-`radius` is the name of a slider; `"Dot/radius"` (the panel's title and the name) works when two
-panels have a `radius`. Each row starts from the sketch's own `setup`, so rows don't leak into
+`radius` is the name of a slider. When two panels have a `radius`, name it with its panel,
+`"Dot/radius"`, which is not a Python name, so pass it as a dictionary:
+
+```python
+kiln.sweep(Dot, at=[0, 1], **{"Dot/radius": [20, 40, 80]})
+```
+
+Each row starts from the sketch's own `setup`, so rows don't leak into
 each other.
 
 A sketch that draws its own sound is swept the same way. This one plays an arpeggio through a
@@ -195,8 +201,9 @@ h.alive              # False once you close the window
 h.stop()             # closes it
 ```
 
-A name that doesn't exist raises an error that lists the names that do. Each call to
-`launch` opens its own window.
+A name that doesn't exist raises an error that lists the names that do. Launching a different
+sketch opens another window; launching the same one again replaces it, as
+[below](#change-the-code-keep-the-settings) explains.
 
 ## The trace: `h.snapshot()`
 
@@ -214,19 +221,22 @@ Every result of these helpers is a trace of the same kind:
 |---|---|
 | `.params` | the sketch's parameter values when it drew |
 | `.seed` | the seed `kiln.random` started from, or `None` if nothing set one |
-| `.t` | the time of each frame, in seconds |
 | `.code` | a hash of the sketch: its file, or its class or function |
-| `.pixel_ratio` | pixels per point |
+| `.t` | the time of each frame, in seconds (frames, sweeps and snapshots, not sound) |
+| `.pixel_ratio` | pixels per point (frames, sweeps and snapshots, not sound) |
 
 The caption in the picture is the same record, so a saved dialog says how each image was
-made. A trace renders again: for a sketch that draws from its parameters and the time,
+made. A trace renders again:
 
 ```python
 kiln.show(Dot, at=snap.t, size=snap.size, params=snap.params,
-          seed=snap.seed, pixel_ratio=snap.pixel_ratio)
+          seed=snap.seed, pixel_ratio=snap.pixel_ratio, fps=240)
 ```
 
-gives the same pixels as the snapshot. A sketch that never seeds `kiln.random` has seed
+For a sketch that draws from its parameters alone, this gives the same frame as the snapshot.
+A sketch that draws from the time, as `Dot` does, gets the frame nearest to `snap.t`:
+`show` rounds a time to a whole frame, so it is off by up to `1 / (2 * fps)` seconds, and a
+higher `fps` brings it closer. A sketch that never seeds `kiln.random` has seed
 `None`, and its random numbers differ from run to run; give `seed=` to `show` or `launch`
 to fix them.
 
@@ -253,8 +263,12 @@ The helpers that render, `show`, `sweep` and `listen`, always run the code as it
   kernel is.
 - `launch` returns after the sketch's `setup` has run, not at once; a sketch that takes a
   long time to set up needs `launch(..., ready_timeout=120)`.
-- The window is a daemon of the kernel. A sketch that starts processes of its own fails in
-  it. When the kernel exits, its windows close.
+- The window is a daemon of the kernel. A sketch that starts processes of its own with
+  `multiprocessing` fails in it (`subprocess` works). When the kernel exits, its windows close.
+- A relaunch opens the new window before it closes the old one, for a moment. A sketch that
+  holds a camera, an audio device or a MIDI port has two owners of it in that moment.
+- A minimised or hidden window may stop drawing. `h.params` still takes sets, but
+  `h.snapshot()` waits for a frame, and gives up after ten seconds.
 - A sketch's parameters are found on the app: keep the `kiln.Gui`, or a `Parameter`, as an
   attribute (`self.gui = kiln.Gui(...)`). Parameters made later than `setup` are not seen.
 - A sketch that imports its own modules from its folder sees edits to them: the folder's

@@ -775,6 +775,13 @@ block[LIM_OFF + LIM_REDUCTION] = 1.0
 _free_slots = list(range(MAX_INSTR))  # first in, first out: a slot is reused as late as possible
 _free_effects = list(range(FX_SLOTS))
 _free_memory = [(0, FX_MEM_LEN)]  # (offset, length) in the effect memory, sorted, merged
+
+
+def slot_in_use() -> bool:
+    """Whether an instrument or effect holds a slot (so a collection could release it)."""
+    return len(_free_slots) < MAX_INSTR or len(_free_effects) < FX_SLOTS
+
+
 # The sample pool: None until the first Sample.load, then kept for ever (its address is in
 # the header). Its free runs, and the runs of dropped Samples: (offset, length, H_FRAMES).
 pool: np.ndarray | None = None

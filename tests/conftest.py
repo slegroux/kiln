@@ -59,12 +59,7 @@ def _sound_starts_from_silence(request):
         return
     from kiln.sound.offline import _reset
 
-    _reset(collect=_slot_in_use(shared))
-
-
-def _slot_in_use(shared) -> bool:
-    """Whether an instrument or effect holds a slot, so a collection could release it."""
-    return len(shared._free_slots) < shared.MAX_INSTR or len(shared._free_effects) < shared.FX_SLOTS
+    _reset(collect=shared.slot_in_use())
 
 
 @pytest.fixture(autouse=True)
