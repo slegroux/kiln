@@ -25,3 +25,31 @@ class Beep(kiln.App):
     def setup(self):
         self.synth = kiln.Synth()
         self.synth.note_on(440)
+
+
+class TwoPanels(kiln.App):
+    """Two Guis with a ``level`` slider each: a name that is ambiguous."""
+
+    def setup(self):
+        self.a = kiln.Gui("A")
+        self.b = kiln.Gui("B")
+        self.level_a = self.a.slider("level", 0.0, 0.0, 1.0)
+        self.level_b = self.b.slider("level", 0.0, 0.0, 1.0)
+
+    def draw(self):
+        kiln.background(int(255 * self.level_a), int(255 * self.level_b), 0)
+
+
+class Crash(kiln.App):
+    def setup(self):
+        import os
+
+        os._exit(3)
+
+
+class Broken(kiln.App):
+    def setup(self):
+        self.explode()
+
+    def explode(self):
+        raise RuntimeError("the sketch blew up")
