@@ -68,6 +68,8 @@ website:
       text: Effects
     - href: reference/gui.qmd
       text: GUI
+    - href: reference/notebook.qmd
+      text: Notebook
     id: reference
   - contents: []
     id: dummy-sidebar

@@ -1,0 +1,592 @@
+"""kiln.show, sweep and listen: frames and sound rendered by the warm worker process, called
+as a dialog's cell calls them (from a non-main thread)."""
+
+import base64
+import ctypes
+import hashlib
+import io
+import sys
+import threading
+import time
+import types
+import wave
+from functools import partial
+from pathlib import Path
+
+import numpy as np
+import pytest
+from PIL import Image
+
+import kiln
+from kiln import notebook
+
+TESTS = Path(__file__).parent
+SKETCH = TESTS / "_notebook_sketch.py"
+gpu = pytest.mark.gpu  # the tests that render; the argument checks need no window
+
+
+@pytest.fixture(scope="module", autouse=True)
+def worker():
+    """One worker for the whole file, ended when it is done."""
+    yield
+    notebook.shutdown()
+
+
+def in_cell(function):
+    """Runs ``function`` on a non-main thread, as a dialog runs a cell. Returns (result, error)."""
+    out = {}
+
+    def run():
+        try:
+            out["result"] = function()
+        except BaseException as error:
+            out["error"] = error
+
+    thread = threading.Thread(target=run, name="cell")
+    thread.start()
+    thread.join(60)
+    assert not thread.is_alive()
+    return out.get("result"), out.get("error")
+
+
+def warm():
+    """Starts the worker (and loads Kiln in it) so a test's timing is not its cold start."""
+    _, error = in_cell(lambda: kiln.show(f"{SKETCH}:Fade", size=(16, 16)))
+    assert error is None
+
+
+# --- arguments, checked in the caller: no worker, no window -----------------------------
+
+
+def test_arguments_are_checked_before_the_worker_is_asked():
+    with pytest.raises(ValueError, match="not both"):
+        kiln.show(f"{SKETCH}:Fade", at=[0], frames=1)
+    with pytest.raises(ValueError, match="times"):
+        kiln.show(f"{SKETCH}:Fade", at=[-1])
+    with pytest.raises(ValueError, match="one parameter"):
+        kiln.sweep(f"{SKETCH}:Tuned", at=[0])
+    with pytest.raises(ValueError, match="seconds"):
+        kiln.listen(f"{SKETCH}:Beep", seconds=0)
+    with pytest.raises(FileNotFoundError, match="no_such_sketch"):
+        kiln.show("no_such_sketch.py:Fade")
+    with pytest.raises(ValueError, match=r"\.py"):
+        kiln.show(f"{TESTS / 'conftest.pyc'}:Fade")
+    with pytest.raises(ValueError, match="factory"):
+        kiln.show("sketch.py")
+
+
+# --- show -------------------------------------------------------------------------------
+
+
+@gpu
+def test_show_from_a_thread_returns_frames_and_a_png_strip():
+    frames, error = in_cell(lambda: kiln.show(f"{SKETCH}:Fade", at=[0, 0.5], size=(64, 48)))
+    assert error is None
+    assert len(frames.arrays) == 2 and frames.t == [0.0, 0.5]
+    assert all(a.shape == (48, 64, 4) and a.dtype == np.uint8 for a in frames.arrays)
+    # The sketch fades with the pinned clock: frame at 0.5 s is brighter than at 0 s.
+    assert frames.arrays[1][..., 0].mean() > frames.arrays[0][..., 0].mean() + 50
+    png = frames._repr_png_()
+    assert png[:8] == b"\x89PNG\r\n\x1a\n"
+    assert Image.open(io.BytesIO(png)).size == (128, 48 + 16)  # and a caption line under it
+
+
+@gpu
+def test_show_a_sketch_file_is_a_module_while_it_runs():
+    # A dataclass under `from __future__ import annotations` finds its module in sys.modules.
+    sketch = TESTS / "_notebook_sketch_dataclass.py"
+    frames, error = in_cell(lambda: kiln.show(f"{sketch}:Tinted", size=(16, 16)))
+    assert error is None and frames.arrays[0][0, 0, 0] == 200
+
+
+@gpu
+def test_show_a_class_from_a_dialog_module_goes_by_value():
+    pytest.importorskip("cloudpickle")
+    # Dandelion runs a cell in the dict of a module in sys.modules with no file behind it.
+    module = types.ModuleType("__solveit_test__")
+    sys.modules[module.__name__] = module
+    try:
+        exec(
+            "import kiln\nLEVEL = 255\nclass Cell(kiln.App):\n"
+            "    def draw(self):\n        kiln.background(LEVEL, 0, 0)\n",
+            module.__dict__,
+        )
+        frames, error = in_cell(lambda: kiln.show(module.Cell, frames=2, size=(16, 16)))
+    finally:
+        del sys.modules[module.__name__]
+    assert error is None
+    assert len(frames.arrays) == 2 and tuple(frames.arrays[0][0, 0]) == (255, 0, 0, 255)
+
+
+@gpu
+def test_show_error_raises_the_workers_message_and_the_sketchs_frames():
+    _, error = in_cell(lambda: kiln.show(f"{SKETCH}:Missing", size=(16, 16)))
+    assert isinstance(error, notebook.NotebookError) and "Missing" in str(error)
+    _, error = in_cell(lambda: kiln.show(f"{SKETCH}:Broken", size=(16, 16)))
+    assert isinstance(error, notebook.NotebookError)
+    text = str(error)
+    assert text.startswith("RuntimeError: the sketch blew up")
+    assert "in explode" in text and "in setup" in text  # the sketch's frames
+    assert "notebook.py" not in text  # not the plumbing's
+
+
+@gpu
+def test_show_keyboard_interrupt_stops_the_wait_and_keeps_the_worker():
+    warm()
+    pid = notebook._worker.process.pid
+    result = {}
+
+    def cell():
+        try:
+            kiln.show(f"{SKETCH}:Fade", at=[600], size=(64, 48))  # 36,000 frames
+        except KeyboardInterrupt:
+            result["stopped"] = time.perf_counter()
+
+    thread = threading.Thread(target=cell)
+    thread.start()
+    time.sleep(0.3)  # the render is under way
+    asked = time.perf_counter()
+    ctypes.pythonapi.PyThreadState_SetAsyncExc(
+        ctypes.c_ulong(thread.ident), ctypes.py_object(KeyboardInterrupt)
+    )
+    thread.join(5)
+    assert not thread.is_alive()
+    assert result["stopped"] - asked < 1.0
+    started = time.perf_counter()
+    frames, error = in_cell(lambda: kiln.show(f"{SKETCH}:Fade", at=[0], size=(16, 16)))
+    assert error is None and len(frames.arrays) == 1
+    # The render was cancelled, not waited out, and the same worker answered.
+    assert time.perf_counter() - started < 3.0
+    assert notebook._worker.process.pid == pid
+
+
+# --- sweep ------------------------------------------------------------------------------
+
+
+@gpu
+def test_sweep_sets_the_parameter_per_row_and_labels_the_sheet():
+    sheet, error = in_cell(
+        lambda: kiln.sweep(f"{SKETCH}:Tuned", level=[0, 0.5, 1], at=[0, 0.1], size=(48, 32))
+    )
+    assert error is None
+    assert (len(sheet.arrays), len(sheet.arrays[0])) == (3, 2) and sheet.values == [0, 0.5, 1]
+    reds = [row[0][0, 0, 0] for row in sheet.arrays]
+    assert reds[0] == 0 and 120 < reds[1] < 135 and reds[2] == 255
+    image = Image.open(io.BytesIO(sheet._repr_png_()))
+    assert image.size[0] >= 2 * 48 and image.size[1] > 3 * 32 + 16  # cells, labels, a caption
+
+
+@gpu
+def test_sweep_unknown_ambiguous_and_out_of_range_parameters_raise_clearly():
+    _, error = in_cell(lambda: kiln.sweep(f"{SKETCH}:Tuned", levl=[0, 1], at=[0], size=(16, 16)))
+    assert isinstance(error, notebook.NotebookError)
+    assert "levl" in str(error) and "Tuned/level" in str(error)
+    _, error = in_cell(lambda: kiln.sweep(f"{SKETCH}:Tuned", level=[2], at=[0], size=(16, 16)))
+    assert isinstance(error, notebook.NotebookError) and "outside its range" in str(error)
+    two = f"{SKETCH}:TwoPanels"
+    _, error = in_cell(lambda: kiln.sweep(two, level=[1], at=[0], size=(16, 16)))
+    assert isinstance(error, notebook.NotebookError) and "several" in str(error)
+    sheet, error = in_cell(lambda: kiln.sweep(two, at=[0], size=(16, 16), **{"B/level": [1.0]}))
+    assert error is None and tuple(sheet.arrays[0][0][0, 0][:3]) == (0, 255, 0)
+
+
+# --- listen -----------------------------------------------------------------------------
+
+
+@gpu
+def test_listen_returns_a_wav_of_the_length_and_a_nonzero_level():
+    sound, error = in_cell(lambda: kiln.listen(f"{SKETCH}:Beep", seconds=0.5))
+    assert error is None
+    assert sound.samples.shape == (sound.rate // 2, 2) and np.abs(sound.samples).max() > 0.01
+    wav = base64.b64decode(sound._repr_audio_wav_())
+    with wave.open(io.BytesIO(wav)) as file:
+        assert file.getnframes() == sound.rate // 2 and file.getframerate() == sound.rate
+
+
+@gpu
+def test_listen_is_as_long_as_asked_when_fps_does_not_divide_the_rate():
+    sound, error = in_cell(lambda: kiln.listen(f"{SKETCH}:Beep", seconds=0.5, fps=7))
+    assert error is None and len(sound.samples) == sound.rate // 2
+
+
+# --- the worker dying (last: it restarts the shared worker) ------------------------------
+
+
+@gpu
+def test_a_worker_that_dies_mid_request_raises_and_the_next_call_restarts_it():
+    warm()
+    pid = notebook._worker.process.pid
+    _, error = in_cell(lambda: kiln.show(f"{SKETCH}:Crash", size=(16, 16)))
+    assert isinstance(error, notebook.NotebookError) and "exit code 3" in str(error)
+    frames, error = in_cell(lambda: kiln.show(f"{SKETCH}:Fade", size=(16, 16)))
+    assert error is None and len(frames.arrays) == 1
+    assert notebook._worker.process.pid != pid
+
+
+# --- the trace: params, seed, t and code on everything rendered ---------------------------
+
+
+def test_the_caption_sits_under_the_image_and_is_cut_to_its_width():
+    arrays = [np.zeros((20, 30, 4), np.uint8)]
+    frames = notebook.Frames(arrays, [0.5], {"Gui/level": 0.5, "Gui/speed": 2}, 7, "a1b2c3d4e5f6")
+    assert Image.open(io.BytesIO(frames._repr_png_())).size == (30, 20 + 16)
+    assert "seed 7" in notebook._caption("t = 0.5 s", frames)
+    assert "no seed" in notebook._caption("t = 0.5 s", notebook.Frames(arrays, [0.5]))
+
+
+@gpu
+def test_trace_records_params_seed_t_and_code_and_they_render_the_same_frame():
+    target = f"{SKETCH}:Tuned"
+    first, error = in_cell(
+        lambda: kiln.show(target, at=[0.25], size=(32, 24), params={"level": 0.5}, seed=3)
+    )
+    assert error is None
+    assert first.params == {"Tuned/level": 0.5} and first.seed == 3 and first.t == [0.25]
+    assert first.code == hashlib.sha1(SKETCH.read_bytes()).hexdigest()[:12]
+    again, error = in_cell(
+        lambda: kiln.show(target, at=first.t, size=(32, 24), params=first.params, seed=first.seed)
+    )
+    assert error is None and np.array_equal(again.arrays[0], first.arrays[0])
+    sheet, _ = in_cell(lambda: kiln.sweep(target, level=[0, 1], at=[0], size=(32, 24)))
+    assert sheet.params == {} and sheet.code == first.code  # the swept one is not "other"
+
+
+@gpu
+def test_trace_seed_is_the_one_given_or_the_sketchs_own_or_none():
+    noisy = f"{SKETCH}:Noisy"
+    one, _ = in_cell(lambda: kiln.show(noisy, size=(8, 8), seed=3))
+    two, _ = in_cell(lambda: kiln.show(noisy, size=(8, 8), seed=3))
+    assert one.seed == 3 and np.array_equal(one.arrays[0], two.arrays[0])
+    seeded, _ = in_cell(lambda: kiln.show(f"{SKETCH}:SeededNoisy", size=(8, 8)))
+    assert seeded.seed == 7
+    unseeded, _ = in_cell(lambda: kiln.show(noisy, size=(8, 8)))
+    assert unseeded.seed is None
+
+
+# --- launch: the live window in its own process ----------------------------------------
+
+
+@pytest.fixture
+def live(monkeypatch):
+    """The windows a test launches, stopped afterwards; they open without taking focus."""
+    monkeypatch.setenv("KILN_BACKGROUND", "1")
+    windows = []
+
+    def launch(name, **options):
+        target = f"{SKETCH}:{name}" if isinstance(name, str) else name  # or a cell's class
+        window, error = in_cell(lambda: kiln.launch(target, size=(64, 48), **options))
+        if window is not None:
+            windows.append(window)
+        return window, error
+
+    yield launch
+    for window in windows:
+        window.stop()
+
+
+@gpu
+def test_launch_params_go_both_ways_and_stop_leaves_no_process(live):
+    window, error = live("Tuned")
+    assert error is None and window.alive
+    assert window.params.level == 0.0 and window.params["Tuned/level"] == 0.0
+    _, error = in_cell(lambda: setattr(window.params, "level", 0.5))  # from a cell's thread
+    assert error is None and window.params.level == 0.5
+    with pytest.raises(AttributeError, match="no parameter 'nope'"):
+        window.params.nope = 1
+    with pytest.raises(notebook.NotebookError, match="outside its range"):
+        window.params.level = 5
+    assert not hasattr(window.params, "_repr_png_")  # a kernel probes for these
+    window.stop()
+    assert not window.alive and window._process.exitcode is not None
+    window.stop()  # twice is fine
+
+
+@gpu
+def test_launch_gui_changes_come_back_to_params(live):
+    window, error = live("Drifts")
+    assert error is None
+    deadline = time.monotonic() + 5
+    while window.params.level != 0.75 and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert window.params.level == 0.75
+
+
+@gpu
+def test_launch_a_window_that_closes_itself_is_not_alive(live):
+    window, error = live("Quits")
+    assert error is None
+    deadline = time.monotonic() + 5
+    while window.alive and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not window.alive and window._process.exitcode == 0
+    assert window not in notebook._windows  # a closed window is forgotten
+
+
+@gpu
+def test_launch_a_failing_sketch_raises_with_its_error(live):
+    _, error = live("Broken")
+    assert isinstance(error, notebook.NotebookError) and "the sketch blew up" in str(error)
+
+
+@gpu
+def test_snapshot_is_the_live_frame_and_the_trace_renders_it_again(live):
+    window, error = live("Tuned", seed=5)
+    assert error is None
+    window.params.level = 0.5
+    snap = window.snapshot()
+    assert snap.params == {"Tuned/level": 0.5} and snap.seed == 5 and snap.t[0] > 0
+    assert snap.arrays[0].shape[:2] == (48, 64) and snap.arrays[0][0, 0, 0] == 127
+    assert snap.size == (64, 48) and snap.fps is None
+    assert Image.open(io.BytesIO(snap._repr_png_())).size[1] == 48 + 16
+    again, error = in_cell(
+        lambda: kiln.show(
+            f"{SKETCH}:Tuned",
+            at=snap.t,
+            size=snap.size,
+            params=snap.params,
+            seed=snap.seed,
+            pixel_ratio=snap.pixel_ratio,
+        )
+    )
+    assert error is None and np.array_equal(again.arrays[0], snap.arrays[0])
+
+
+# --- reload: running the cell that defines the sketch again ------------------------------
+
+
+@pytest.fixture
+def dialog():
+    """Defines a class ``Cell`` in a module with no file, as a Dandelion dialog's namespace is."""
+    module = types.ModuleType("__solveit_reload__")
+    sys.modules[module.__name__] = module
+
+    def define(green, gone=False, mode=None):
+        extra = 'self.gone = self.gui.slider("gone", 0.0, 0.0, 1.0)' if gone else "pass"
+        extra += {
+            None: "",
+            "slider": '\n        self.mode = self.gui.slider("mode", 0.0, 0.0, 1.0)',
+            "choice": '\n        self.mode = self.gui.choice("mode", ["a", "b"])',
+            "color": '\n        self.mode = self.gui.color("mode", (1, 0, 0))',
+        }[mode]
+        exec(
+            "import kiln\nclass Cell(kiln.App):\n"
+            "    def setup(self):\n"
+            '        self.gui = kiln.Gui("Cell")\n'
+            '        self.level = self.gui.slider("level", 0.0, 0.0, 1.0)\n'
+            f"        {extra}\n"
+            "    def draw(self):\n"
+            f"        kiln.background(int(255 * self.level), {green}, 0)\n",
+            module.__dict__,
+        )
+        return module.Cell
+
+    yield define
+    del sys.modules[module.__name__]
+
+
+@gpu
+def test_reload_launch_again_keeps_the_params_and_runs_the_new_code(dialog, live):
+    pytest.importorskip("cloudpickle")
+    old, error = live(dialog(0, gone=True))
+    assert error is None
+    old.params.level = 0.5
+    old.params["gone"] = 0.3
+    assert tuple(old.snapshot().arrays[0][0, 0][:3]) == (127, 0, 0)
+    with pytest.warns(UserWarning, match="dropped"):
+        new, error = live(dialog(200))  # the cell runs again with a changed class
+    assert error is None and new is not old
+    assert new.dropped == ["Cell/gone"] and new.params.level == 0.5
+    assert old.restarted_as is new and old.alive and old.params.level == 0.5  # it forwards
+    assert old._process.exitcode is not None  # the first window's process is gone
+    assert tuple(old.snapshot().arrays[0][0, 0][:3]) == (127, 200, 0)  # new code, kept params
+    old.stop()  # a replaced handle stops the window that replaced it
+    assert not new.alive
+
+
+@gpu
+@pytest.mark.parametrize("kind", ["choice", "color"])
+def test_reload_a_parameter_that_changes_kind_is_dropped_not_fatal(dialog, live, kind):
+    pytest.importorskip("cloudpickle")
+    old, error = live(dialog(0, mode="slider"))
+    assert error is None
+    old.params.mode = 0.5
+    old.params.level = 0.25
+    with pytest.warns(UserWarning, match="dropped"):
+        new, error = live(dialog(0, mode=kind))  # "mode" was a slider, now a choice or a colour
+    assert error is None and new.dropped == ["Cell/mode"] and new.params.level == 0.25
+
+
+@gpu
+def test_reload_a_different_sketch_gets_its_own_window(live):
+    one, error = live("Tuned")
+    assert error is None
+    two, error = live("Drifts")
+    assert error is None and one.alive and two.alive and one.restarted_as is None
+
+
+@gpu
+def test_reload_show_runs_the_changed_cell_class_and_the_edited_files(dialog, tmp_path):
+    pytest.importorskip("cloudpickle")
+    for green in (10, 99):  # no stale class: each call sends the class as it is now
+        frames, error = in_cell(partial(kiln.show, dialog(green), size=(8, 8)))
+        assert error is None and frames.arrays[0][0, 0, 1] == green
+    (tmp_path / "colour_mod.py").write_text("VALUE = 5\n")
+    sketch = tmp_path / "sketch.py"
+    body = "import kiln\nimport colour_mod\nclass S(kiln.App):\n    def draw(self):\n        {}\n"
+    sketch.write_text(body.format("kiln.background(colour_mod.VALUE, 0, 0)"))
+
+    def read():
+        frames, _ = in_cell(lambda: kiln.show(f"{sketch}:S", size=(8, 8)))
+        return frames.arrays[0][0, 0]
+
+    assert tuple(read()[:3]) == (5, 0, 0)
+    (tmp_path / "colour_mod.py").write_text("VALUE = 200\n")  # a neighbour changes
+    assert tuple(read()[:3]) == (200, 0, 0)
+    sketch.write_text(body.format("kiln.background(colour_mod.VALUE, 9, 0)"))  # same length
+    assert tuple(read()[:3]) == (200, 9, 0)
+
+
+@gpu
+def test_launch_seed_comes_before_the_app_is_made_so_the_trace_renders_it_again(live):
+    window, error = live("InitRandom", seed=5)
+    assert error is None
+    snap = window.snapshot()
+    again, error = in_cell(
+        partial(
+            kiln.show,
+            f"{SKETCH}:InitRandom",
+            at=snap.t,
+            size=snap.size,
+            seed=snap.seed,
+            pixel_ratio=snap.pixel_ratio,
+        )
+    )
+    assert error is None and np.array_equal(again.arrays[0], snap.arrays[0])
+    assert again.arrays[0][0, 0, 0] > 0  # a random red, not a blank
+
+
+@gpu
+def test_launch_ready_timeout_is_an_argument_and_a_late_window_is_closed(live):
+    with pytest.raises(ValueError, match="ready_timeout"):
+        kiln.launch(f"{SKETCH}:Tuned", ready_timeout=0)
+    window, error = live("Tuned", ready_timeout=0.2)  # a window takes longer than that to open
+    assert window is None and isinstance(error, notebook.NotebookError)
+    assert "ready_timeout" in str(error) and not notebook._windows
+
+
+def test_code_hash_of_a_class_is_the_same_for_the_same_code(dialog):
+    pytest.importorskip("cloudpickle")
+    first, second = notebook._target(dialog(10))["code"], notebook._target(dialog(10))["code"]
+    assert first == second  # a cell run twice (a pickle would differ: it holds a fresh id)
+    assert notebook._target(dialog(11))["code"] != first  # a changed body
+    from _notebook_sketch import Fade  # a class whose source Python can find
+
+    assert notebook._target(Fade)["code"] == notebook._target(Fade)["code"]
+
+
+@gpu
+def test_reload_neighbours_of_two_sketch_folders_do_not_mix_and_load_once(tmp_path):
+    sketch = "import kiln\nimport helpers\nclass S(kiln.App):\n    def draw(self):\n"
+    sketch += "        kiln.background(helpers.VALUE, helpers.IMPORTS, 0)\n"
+    counted = "import builtins\n"
+    counted += "builtins._kiln_imports = getattr(builtins, '_kiln_imports', 0) + 1\n"
+    folders = {}
+    for name, value in (("a", 10), ("b", 20)):
+        folder = tmp_path / name
+        folder.mkdir()
+        (folder / "helpers.py").write_text(f"{counted}VALUE = {value}\nIMPORTS = _kiln_imports\n")
+        (folder / "s.py").write_text(sketch)
+        folders[name] = f"{folder / 's.py'}:S"
+
+    def pixel(name):
+        frames, error = in_cell(partial(kiln.show, folders[name], size=(8, 8)))
+        assert error is None
+        return tuple(frames.arrays[0][0, 0][:2])
+
+    a1, b1, a2, b2 = pixel("a"), pixel("b"), pixel("a"), pixel("b")
+    assert (a1[0], b1[0], a2[0], b2[0]) == (10, 20, 10, 20)  # each its own helpers.py
+    first = pixel("a")
+    assert pixel("a") == first  # nothing changed: the neighbour was not imported again
+    (tmp_path / "a" / "helpers.py").write_text(f"{counted}VALUE = 30\nIMPORTS = _kiln_imports\n")
+    changed = pixel("a")
+    assert changed[0] == 30 and changed[1] > first[1]  # edited: imported again
+
+
+# --- sound drawn by a sketch: show and sweep render it alongside the frames ---------------
+
+
+@gpu
+def test_show_renders_the_sound_a_sketch_draws():
+    bars = f"{SKETCH}:SoundBars"
+    shown = {}
+    for cutoff in (200.0, 8000.0):
+        frames, error = in_cell(
+            partial(kiln.show, bars, at=[0.5], size=(64, 32), params={"cutoff": cutoff})
+        )
+        assert error is None
+        shown[cutoff] = frames.arrays[0]
+    assert shown[200.0][..., 0].sum() > 0  # the bars are there
+    assert not np.array_equal(shown[200.0], shown[8000.0])  # and follow the filter
+    again, _ = in_cell(partial(kiln.show, bars, at=[0.5], size=(64, 32), params={"cutoff": 200.0}))
+    assert np.array_equal(again.arrays[0], shown[200.0])  # the same call, the same sound
+
+
+@gpu
+def test_sweep_renders_the_sound_of_every_row():
+    sheet, error = in_cell(
+        partial(kiln.sweep, f"{SKETCH}:SoundBars", cutoff=[200.0, 8000.0], at=[0.5], size=(64, 32))
+    )
+    assert error is None
+    low, high = sheet.arrays[0][0], sheet.arrays[1][0]
+    assert low[..., 0].sum() > 0 and not np.array_equal(low, high)
+
+
+def _request(sketch, *indices):
+    """What the worker's handlers are given for a ``show`` of ``sketch``."""
+    return {
+        "target": notebook._target(f"{SKETCH}:{sketch}"),
+        "indices": list(indices),
+        "size": (32, 16),
+        "fps": 60,
+    }
+
+
+@gpu
+def test_a_sketch_that_only_draws_renders_no_sound_and_leaves_the_clock_alone():
+    # In this process, as the worker's handler runs it: the behaviour, not a time.
+    from kiln.sound import _shared
+
+    clock = _shared.block[_shared.H_FRAMES]
+    shown = notebook._show(_request("Fade", 0, 9))
+    assert len(shown["arrays"]) == 2
+    assert _shared.block[_shared.H_FRAMES] == clock  # no sample was rendered for 10 frames
+    notebook._show(_request("SoundBars", 9))
+    assert _shared.block[_shared.H_FRAMES] > clock  # a sketch with an instrument is heard
+
+
+@gpu
+def test_every_render_starts_at_sample_0_even_when_the_last_apps_instruments_are_gone():
+    import gc
+
+    from kiln.sound import _shared
+    from kiln.sound import instrument as sound_instrument
+
+    request = _request("ClockSound", 29)
+    first = notebook._show(request)["arrays"][0]
+    assert _shared.block[_shared.H_FRAMES] > 0  # the first render moved the clock
+    gc.collect()  # the first app and its instruments are garbage now
+    for instrument in list(sound_instrument._live):  # (type checking keeps the app alive: do
+        instrument.__del__()  # what the collection does, so no slot is held, the clock moved)
+        sound_instrument._live.discard(instrument)
+    assert not _shared.slot_in_use()
+    second = notebook._show(request)["arrays"][0]
+    assert first[0, 0, 0] > 0 and np.array_equal(first, second)  # the same clock, the same pixels
+    notebook._forget_sound()
+    assert _shared.block[_shared.H_FRAMES] == 0
+
+
+@gpu
+def test_a_draw_only_show_after_a_sound_show_works():
+    in_cell(partial(kiln.show, f"{SKETCH}:SoundBars", at=[0.2], size=(16, 16)))
+    frames, error = in_cell(partial(kiln.show, f"{SKETCH}:Fade", at=[0.5], size=(16, 16)))
+    assert error is None and len(frames.arrays) == 1

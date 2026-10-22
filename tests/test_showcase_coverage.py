@@ -12,10 +12,16 @@ panels = load_module("docs_showcase_coverage", DOCS / "_showcase.py")
 showcase = load_example("showcase.py")
 
 TAUGHT = {page for panel in panels.PANELS.values() for _, page in panel.tutorials}
+# Tutorials about working with Kiln rather than a feature the showcase can draw.
+NO_PANEL = {"dandelion"}
+
+
+def test_the_exemptions_are_tutorials_that_exist():
+    assert NO_PANEL <= set(themes.pages()), "NO_PANEL names a tutorial that is gone"
 
 
 def test_every_tutorial_has_a_showcase_panel():
-    missing = [page for page in themes.pages() if page not in TAUGHT]
+    missing = [page for page in themes.pages() if page not in TAUGHT | NO_PANEL]
     assert missing == [], f"tutorials with no showcase panel: {missing}"
 
 

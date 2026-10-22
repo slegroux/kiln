@@ -26,6 +26,7 @@ from pathlib import Path
 
 import kiln
 import kiln.agents
+import kiln.notebook
 import kiln.testing
 import kiln.typing
 
@@ -88,7 +89,7 @@ def table_names(text: str) -> list[str]:
 def resolve(dotted: str):
     """Looks a table name up in ``kiln``. Raises AttributeError if it is missing."""
     path = re.sub(r"\(.*\)$", "", dotted).removeprefix("kiln.").split(".")
-    if path[0] in ("testing", "typing", "agents", "sound"):
+    if path[0] in ("testing", "typing", "agents", "sound", "notebook"):
         obj = getattr(kiln, path[0])
         path = path[1:]
     else:
@@ -120,7 +121,13 @@ def agents_members() -> list[str]:
 
 def public_names() -> dict[str, str]:
     """Maps every public name to its key: ``X``, ``testing.X``, ``typing.X`` or ``agents.X``."""
-    lazy = (*kiln._GUI_NAMES, *kiln._MIDI_NAMES, *kiln._SOUND_NAMES, *kiln._EFFECT_NAMES)
+    lazy = (
+        *kiln._GUI_NAMES,
+        *kiln._MIDI_NAMES,
+        *kiln._NOTEBOOK_NAMES,
+        *kiln._SOUND_NAMES,
+        *kiln._EFFECT_NAMES,
+    )
     names = {n: n for n in (*kiln.__all__, *lazy)}
     names.update({f"agents.{n}": f"agents.{n}" for n in kiln.agents.__all__})
     names.update({f"typing.{n}": f"typing.{n}" for n in kiln.typing.__all__})
@@ -172,9 +179,10 @@ def main() -> int:
             problems.append(f"public but not in the oF table: {name}")
     for name in sorted(documented - set(public)):
         # A method of a public class (``Vbo.draw``) may have a section of its own,
-        # and so may a name in the ``kiln.sound`` module (``sound.note_to_freq``).
+        # and so may a name in the ``kiln.sound`` or ``kiln.notebook`` module
+        # (``sound.note_to_freq``, ``notebook.Frames``: what ``kiln.show`` returns).
         head = name.split(".")[0]
-        if "." in name and (head in public or head == "sound"):
+        if "." in name and (head in public or head in ("sound", "notebook")):
             try:
                 resolve(name)
                 continue

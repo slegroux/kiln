@@ -211,8 +211,6 @@ def test_reset_without_collect_zeroes_the_same_things():
 
 
 def test_the_fixture_gate_sees_a_live_instrument():
-    from conftest import _slot_in_use
-
     _reset()
     _synth = kiln.Synth()
-    assert _slot_in_use(_shared)
+    assert _shared.slot_in_use()

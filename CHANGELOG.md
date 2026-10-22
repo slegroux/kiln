@@ -12,6 +12,16 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 
 ### Added
 
+- Notebooks and dialogs: `kiln.show(Sketch, at=[...])` renders stills in a warm worker process and
+  returns a strip, `kiln.sweep(Sketch, radius=[20, 40, 80], at=[1])` a labelled contact sheet,
+  `kiln.listen(Sketch, seconds=4)` the sketch's sound for the cell to play, and
+  `kiln.launch(Sketch)` the sketch in its own window with a handle: `h.params.radius = 90`
+  reaches the running sketch's `Parameter`, a change in the Gui panel comes back, and
+  `h.snapshot()` reads the frame and every value. Each result carries what made it
+  (`.params`, `.seed`, `.t`, `.code`) and a caption under the image; launching a sketch again
+  replaces its window and keeps the values. `show` and `sweep` render the sound a sketch
+  draws from. It needs the new `notebook` extra (`pip install "kiln-gl[sound,notebook]"`), and
+  `import kiln` does not load it. The Design in Dandelion tutorial walks through it.
 - Juno-60 sound: four parts built from the Juno-60's circuits and published DSP papers, which
   the `"juno"` and `"sfc60"` panels now use. `filter_type="ir3109"` is the IR3109 four-pole
   filter with the BA662 resonance: the passband stays at unity as resonance rises, and it

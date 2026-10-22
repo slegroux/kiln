@@ -302,7 +302,12 @@ if TYPE_CHECKING:
 if TYPE_CHECKING:
     from kiln.gui.synth_panel import SynthPanel  # noqa: F401
 
+# kiln.show, sweep, listen and launch use worker processes, so kiln.notebook loads on first use.
+if TYPE_CHECKING:
+    from kiln.notebook import launch, listen, show, sweep  # noqa: F401
+
 _GUI_NAMES = ("SynthPanel",)
+_NOTEBOOK_NAMES = ("launch", "listen", "show", "sweep")
 _MIDI_NAMES = ("MidiClock", "MidiInput", "MidiMessage", "MidiOutput")
 _SOUND_NAMES = (
     "Clap",
@@ -352,8 +357,22 @@ def __getattr__(name: str):
         from kiln.gui import synth_panel
 
         return getattr(synth_panel, name)
+    if name in _NOTEBOOK_NAMES:
+        from kiln import notebook
+
+        return getattr(notebook, name)
     raise AttributeError(f"module 'kiln' has no attribute {name!r}")
 
 
 def __dir__() -> list[str]:
-    return sorted({*globals(), *_GUI_NAMES, *_MIDI_NAMES, *_SOUND_NAMES, *_EFFECT_NAMES, "sound"})
+    return sorted(
+        {
+            *globals(),
+            *_GUI_NAMES,
+            *_MIDI_NAMES,
+            *_NOTEBOOK_NAMES,
+            *_SOUND_NAMES,
+            *_EFFECT_NAMES,
+            "sound",
+        }
+    )
