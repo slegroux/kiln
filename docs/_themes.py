@@ -213,6 +213,13 @@ THEMES = {
             "Why Kiln is fast, the bulk numpy API for hundreds of thousands of shapes, and a stress scene that pushes it to the limit.",
         ),
     ],
+    "Notebooks": [
+        Tutorial(
+            "dandelion",
+            "Design in Dandelion",
+            "`kiln.show`, `kiln.sweep`, `kiln.listen` and `kiln.launch`: stills, contact sheets and sound inline in a dialog, a live window you steer from a cell, and the trace of how each picture was made.",
+        ),
+    ],
 }
 # fmt: on
 

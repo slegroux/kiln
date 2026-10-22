@@ -114,6 +114,10 @@ website:
           - text: "Performance"
           - text: "Performance"
             href: tutorials/performance.qmd
+          - text: "---"
+          - text: "Notebooks"
+          - text: "Design in Dandelion"
+            href: tutorials/dandelion.qmd
           # END tutorials menu
       - text: Gallery
         href: gallery.qmd
@@ -740,4 +744,31 @@ quartodoc:
             - Gui
             - Parameter
             - SynthPanel
+    - title: Notebook
+      desc: Stills, sweeps, sound and a live window from a notebook or dialog, rendered by worker processes.
+      contents:
+        - kind: page
+          path: notebook
+          summary:
+            name: Notebook
+            desc: Stills, sweeps, sound and a live window from a notebook or dialog, rendered by worker processes.
+          contents:
+            - show
+            - sweep
+            - listen
+            - launch
+            - name: notebook.Frames
+              package: kiln
+            - name: notebook.Sweep
+              package: kiln
+            - name: notebook.Sound
+              package: kiln
+            - name: notebook.Snapshot
+              package: kiln
+            - name: notebook.LiveWindow
+              package: kiln
+            - name: notebook.NotebookError
+              package: kiln
+            - name: notebook.shutdown
+              package: kiln
 
