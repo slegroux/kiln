@@ -27,7 +27,7 @@ app's ``glow`` attribute, so a live window takes a new one with ``h.material("gl
 The tank is ``W`` x ``H`` points whatever the window: ``draw`` scales it into an Fbo of every
 pixel of the window (twice the points on Retina), and the halo's reach with it.
 
-Keys    space pause   h caption   esc quit
+Keys    space pause the swimming   h caption   esc quit
 
 Run: uv run python examples/39_siphonophore.py [--frames N]
 """
@@ -55,6 +55,7 @@ CRUISE = 40.0  # points per second; below it a colony pulses faster
 CURRENT = 10.0  # the slow current, points per second squared
 SPACE = 170.0  # how close two colonies come before they push apart, in points
 TURN = 1.2  # how fast a colony turns its bell toward where it is going, per second
+MARGIN = 200.0  # the tank runs this far past each edge, so a colony wraps out of sight
 VOICED = 3  # how many colonies are heard at once: the ones working hardest
 # D minor, low: the notes the colonies sing, in Hz, one per colony.
 NOTES = 73.42 * 2.0 ** (np.array([0, 3, 7, 10, 12, 15, 19]) / 12)
@@ -149,11 +150,13 @@ class Colony(agents.Agent):
     cycle: float = 0.0  # where the bell is in its pulse, in cycles (from the rhythm)
     beat_rate: float = 0.6  # pulses a second, which the rhythm reads
     vigour: float = 1.0  # this colony's own pace, around 1
+    effort: float = 1.0  # how hard it is working: 0.6 coasting to 1.6 catching up
     pitch: float = 110.0  # its voice's note, Hz
     pan: float = 0.0  # where it is heard, -1 left to 1 right
 
     def step(self, dt, rate):
-        # The jet: while the bell contracts (the rising half of its cycle), push bell first.
+        # The jet: the bell squeezes while sin(phase) rises, that is while cos(phase) > 0;
+        # then it pushes the colony bell first.
         jet = JET * max(0.0, math.cos(math.tau * self.cycle))
         ahead_x, ahead_y = math.cos(self.heading), math.sin(self.heading)
         sx, sy = agents.separate(self, SPACE)
@@ -162,8 +165,9 @@ class Colony(agents.Agent):
         current_y = 0.4 * CURRENT * math.cos(self.pos[0] * 0.003)
         self.vel[0] += (jet * ahead_x + 1.5 * sx + wx + current_x - DRAG * self.vel[0]) * dt
         self.vel[1] += (jet * ahead_y + 1.5 * sy + wy + current_y - DRAG * self.vel[1]) * dt
-        self.pos[0] = (self.pos[0] + self.vel[0] * dt) % W
-        self.pos[1] = (self.pos[1] + self.vel[1] * dt) % H
+        # Wrap around a tank a margin larger than the view, so the jump is never seen.
+        self.pos[0] = (self.pos[0] + self.vel[0] * dt + MARGIN) % (W + 2 * MARGIN) - MARGIN
+        self.pos[1] = (self.pos[1] + self.vel[1] * dt + MARGIN) % (H + 2 * MARGIN) - MARGIN
         # The bell turns, slowly, toward where the colony is going.
         speed = math.hypot(self.vel[0], self.vel[1])
         if speed > 1.0:
@@ -171,8 +175,8 @@ class Colony(agents.Agent):
             turn = (turn + math.pi) % math.tau - math.pi  # the short way round
             self.heading += turn * min(1.0, TURN * dt)
         # Slower than cruising: work harder. The rate is what the rhythm, and the eye, follow.
-        effort = min(max(2.0 - speed / CRUISE, 0.6), 1.6)  # 1 at cruising speed
-        self.beat_rate = rate * self.vigour * effort
+        self.effort = min(max(2.0 - speed / CRUISE, 0.6), 1.6)  # 1 at cruising speed
+        self.beat_rate = rate * self.vigour * self.effort
         self.cycle += self.beat_rate * dt
 
 
@@ -184,7 +188,7 @@ class Siphonophores(kiln.App):
         self.gui = kiln.Gui("Colony", x=16, y=16, width=280)
         self.rate = self.gui.slider("rate", 0.6, 0.1, 2.0, format="{:.2f} /s")  # pulses a second
         self.pulse = self.gui.slider("pulse", 0.45, 0.0, 1.0)  # how deep a contraction is
-        self.strength = self.gui.slider("glow", 0.4, 0.0, 1.0)  # how bright the halo is
+        self.strength = self.gui.slider("strength", 0.4, 0.0, 1.0)  # how bright the halo is
         self.bright = self.gui.slider("bright", 1800.0, 300.0, 6000.0, format="{:.0f} Hz")
         self.glow = kiln.Shader(GLOW)
         self.glow["tint"] = (0.25, 0.8, 1.0)
@@ -201,10 +205,15 @@ class Siphonophores(kiln.App):
         )
         # Each in its own time; depth 0.6 swings a voice's loudness from 0.4 to 1.6.
         self.beat = agents.Rhythm(self.pop, rate="beat_rate", depth=0.6, rng=rng)
-        self.voices = agents.Voices(self.pop, voice=voice, foreground=VOICED, bank=0, crowd=False)
+        # Only the voiced few sound (no partial bank, no crowd). A colony keeps its voice at
+        # least 3 s, and a challenger must work 10 % harder to take it, so voices settle.
+        self.voices = agents.Voices(
+            self.pop, voice=voice, foreground=VOICED, bank=0, crowd=False, hold=3.0, margin=0.1
+        )
         self.bind_voices(self.bright.value)
         self.bright.on_change(self.bind_voices)
         self.length = rng.uniform(220.0, 360.0, N)
+        self.salience = self.pop.beat_rate.copy()
         self.paused = False
         self.caption = True
 
@@ -216,26 +225,31 @@ class Siphonophores(kiln.App):
         if self.paused:
             return
         pop = self.pop
-        pop.cycle[:] = self.beat.phase()  # where each bell is now, for the steps
+        # Where each bell is now, for the steps; within the frame a step advances it itself,
+        # so the jet runs at most a step or two ahead of the pulse drawn.
+        pop.cycle[:] = self.beat.phase()
         for dt in kiln.clock.fixed_steps(60):
             pop.sense(SPACE)
             Colony.run(pop, dt, self.rate.value, rng=self.rng)
         pop.pan[:] = np.clip(2 * pop.pos[:, 0] / W - 1, -1, 1) * 0.7  # heard where it is
-        self.voices.update(salience=pop.beat_rate)  # the hardest workers are heard
+        # The hardest workers are heard: effort eased over about two seconds, since it swings
+        # within every stroke, and a ranking that swings would hand the voices round.
+        self.salience += (pop.beat_rate - self.salience) * min(1.0, kiln.clock.dt / 2.0)
+        self.voices.update(salience=self.salience)
 
     def draw(self):
         w, h = kiln.window.size
         pw, ph = kiln.window.pixel_size
         if (self.scene.width, self.scene.height) != (pw, ph):
             self.scene.allocate(pw, ph)  # a new size only when the window's changes
-        zoom = min(pw / W, ph / H)  # the tank's points to the Fbo's pixels
+        zoom = max(pw / W, ph / H)  # the tank's points to the Fbo's pixels, covering it
         pop = self.pop
         phase = math.tau * self.beat.phase()  # radians, read once for this frame
-        effort = pop.beat_rate / (self.rate.value * pop.vigour)  # 0.6 to 1.6
         lit = 205 + 50 * (0.5 + 0.5 * np.sin(phase))  # brighter as the bell contracts
-        amp = np.clip(self.pulse.value * effort, 0, 1)  # working harder, deeper strokes
+        amp = np.clip(self.pulse.value * pop.effort, 0, 1)  # working harder, deeper strokes
         with self.scene, kiln.transform():
             kiln.background(*WATER)
+            kiln.translate((pw - W * zoom) / 2, (ph - H * zoom) / 2)  # centred
             kiln.scale(zoom)
             draw_colonies(self.parts, pop.pos, pop.heading, self.length, phase, amp, lit)
         self.glow["scene"] = self.scene.texture

@@ -643,7 +643,8 @@ def _swap_material(app: App, name: str, glsl: str) -> None:
     """Loads ``glsl`` as the material of the app's Shader attribute ``name``.
 
     The uniform values and textures the Shader holds carry over to each uniform the new
-    material still declares with the same type; the others are dropped quietly.
+    material still declares with the same type and array length; the others are dropped
+    quietly.
 
     Raises:
         ValueError: The app has no such Shader (the message lists the ones it has), it is
@@ -1172,8 +1173,8 @@ def show(
             the app holds, as ``LiveWindow.material`` takes it. Pass a ``Snapshot.materials``
             to render that window's frame again. Each is GLSL text, not a file name (read a
             file with ``Path(...).read_text()``). Uniform values the sketch set carry over
-            to the uniforms the new material still declares; new uniforms start at their
-            defaults.
+            to the uniforms the new material still declares with the same type and array
+            length; new uniforms start at their defaults.
         seed: Seeds ``kiln.random`` before the sketch runs (the sketch may seed it again).
         pixel_ratio: Pixels per point of the frames; 2 renders as a Retina window does.
 
@@ -1534,7 +1535,9 @@ class LiveWindow:
             glsl: The material's GLSL text, not a file name (read a file with
                 ``Path(...).read_text()``). The uniform values and textures the Shader holds
                 carry over to the uniforms the new material still declares with the same
-                type; uniforms it newly declares start at their defaults.
+                type and array length; uniforms it newly declares start at their defaults. A
+                uniform the sketch sets in ``draw`` must keep its type: the window fails on
+                its next frame if it doesn't.
 
         Raises:
             ValueError: ``glsl`` is not GLSL text (a file name, or not a str).
