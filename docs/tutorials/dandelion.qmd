@@ -18,6 +18,10 @@ Kiln has four helpers for this, and they are the whole of this page:
 Each returns something the dialog shows when it is the last line of a cell. Each result
 also carries what made it: the parameters, the seed, the time and a hash of the code.
 
+The dialog adds two more steps around them. The AI in the dialog sees the pictures these
+cells returned, so you can [ask it about what you rendered](#ask-the-ai-about-what-you-render);
+and when the piece is done, you can [export the dialog](#export-the-dialog) as a folder.
+
 ## Set up
 
 Dandelion runs your cells in a kernel, and the kernel needs Kiln. Install it into the
@@ -163,6 +167,47 @@ kiln.sweep(Arp, cutoff=[300, 1400, 6000], at=[1.5])
 `show` and `sweep` render the sound a sketch makes alongside its frames, with no audio device,
 whenever the sketch has an instrument. A sketch that only draws pays nothing for it.
 
+## Ask the AI about what you render
+
+The AI in the dialog sees the pictures that cells above its prompt returned: a `show`
+strip, a `sweep` sheet, a snapshot. It sees them with the code that made them, so after the
+sweep above you can ask it about the rows:
+
+> Which of these rows looks best, and why?
+
+It reads the sheet as an image and the cell as code, and can answer in terms of the numbers
+you swept.
+
+An example, from Dandelion's own check of this feature, which used two plain grey images in
+place of Kiln renders. The question was which of them was darker, and the reply:
+
+> render_b is darker. It's a near-black gray (about #1a1a1a), while render_a is a light gray
+> (about #e8e8e8).
+
+Which models see pictures:
+
+| Model in the picker | Sees the pictures? |
+|---|---|
+| Claude CLI models (`claude-*`) | Yes |
+| Codex CLI | No: it sees the code and text around a picture, and its reply starts with a line saying how many pictures it did not get |
+| Claude API (`claude`) and GLM | No, and they do not say so |
+
+What is sent is limited, so that a dialog full of renders does not fill the AI's context:
+
+- At most **5 pictures** go with a prompt: the 5 newest, or pinned ones first. A turn says
+  how many were left out.
+- A picture is PNG or JPEG, at most **3.5 MB** and **8000 px** on a side. A larger one is
+  left out, with a note in the turn. `show`, `sweep` and snapshots are PNG.
+- SVG is not sent.
+
+**Mute** and **Pin** on a cell work for its pictures as they do for its text. Mute a cell,
+and the AI no longer sees its picture; Pin it, and the picture stays among the 5. The
+**Above** menu's **Start fresh here** mutes every cell above (pinned cells stay), which is
+the quick way to ask about one sweep alone.
+
+The AI sees pictures, not windows or sound: for a sketch you launched, ask about
+`h.snapshot()`, below, and `listen` returns sound the AI does not hear.
+
 ## Sound: `kiln.listen`
 
 To hear the same sketch:
@@ -252,6 +297,44 @@ no longer fits, that value is dropped and listed in the new handle's `dropped`, 
 warning.
 
 The helpers that render, `show`, `sweep` and `listen`, always run the code as it is now.
+
+## Export the dialog
+
+The download menu in the dialog's top bar has **Export folder...**. It opens the macOS
+folder picker, only when you use Dandelion on the Mac it runs on, and writes the dialog
+there. For a dialog called `Dot study` the folder holds:
+
+```text
+dot_study.md
+dot_study.ipynb
+dot_study_files/
+    cell-2-1.png
+    cell-3-1.png
+```
+
+- `dot_study.md` has every cell's code and text output, in order, the notes, and each prompt
+  with the AI's answer. Each picture is a link to a file in `dot_study_files/`, such as
+  `![output](dot_study_files/cell-2-1.png)`.
+- `cell-2-1.png` is the first picture of the dialog's second cell. Pictures are `.png`,
+  `.jpg` or `.svg`, as the cell made them.
+- `dot_study.ipynb` is the same dialog as a notebook, with its PNG and JPEG outputs inside.
+
+The folder above is what Dandelion's export wrote for a small dialog of a note, two cells
+that returned pictures and one question to the AI.
+
+The pictures are files, linked by relative paths, so the Markdown shows them in any viewer
+that shows a folder, and on GitHub. A `data:` image inside the Markdown would not show
+there, which is why the plain **Markdown (.md)** download, which embeds its images, is not
+the one to put in a repository.
+
+The first line of the `.md` is a marker, `<!-- exported by Dandelion -->`. Exporting the same
+dialog into the same folder again replaces the files; a file of that name that Dandelion
+did not write is refused, not overwritten.
+
+This is the page's theme closed: the dialog is the record of how the piece got there. Exported,
+the record is a folder you can commit beside the sketch: the stills, the sweeps, the questions
+and the answers, and for each picture the caption with the parameters and the seed that
+made it.
 
 ## What to know
 
