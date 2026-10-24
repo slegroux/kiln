@@ -4,11 +4,15 @@ The window is created and run on this process's main thread. The caller's messag
 once per frame by a frame hook, on that same thread, and every reply is sent from it:
 
 - ``{"kind": "set", "id", "name", "value"}``: sets a Parameter; answered with an ``ack``.
+- ``{"kind": "material", "id", "name", "glsl"}``: loads the material of the app's Shader
+  attribute ``name``; answered with an ``ack``, whose error names the user's lines when the code
+  does not compile (the window keeps the material it had).
 - ``{"kind": "snapshot", "id"}``: the next frame is read back after it is drawn.
 - ``{"kind": "stop"}``: the window closes after the frame in progress.
 
 The window sends ``ready`` once ``setup`` has run (after taking over the Parameter values it
-was launched with, when it replaces an earlier window of the same sketch), ``changed``
+was launched with, and the materials, when it replaces an earlier window of the same sketch),
+``changed``
 whenever a Parameter's value changes (whoever changed it: the Gui panel, the sketch or a
 ``set``), and ``died`` with the error if the sketch fails.
 """
@@ -27,10 +31,15 @@ class _Link:
     """The window's end of the pipe, hooked into the app's frame."""
 
     def __init__(
-        self, conn: Connection, seed: dict[str, Any], carried: list[tuple[str, str, str, Any]]
+        self,
+        conn: Connection,
+        seed: dict[str, Any],
+        carried: list[tuple[str, str, str, Any]],
+        materials: dict[str, str],
     ) -> None:
         self.conn = conn
         self.carried = carried  # (label, path, name, value) from the window this one replaces
+        self.materials = materials  # {Shader attribute: GLSL}; the carried ones, then the swapped
         self.dropped: list[str] = []
         self.seed = seed  # the record kept by notebook._seeding
         self.app: Any = None
@@ -76,6 +85,13 @@ class _Link:
                     continue
             else:
                 self.dropped.append(label)
+        carried_materials, self.materials = self.materials, {}
+        for name, glsl in carried_materials.items():
+            try:
+                notebook._swap_material(app, name, glsl)
+                self.materials[name] = glsl
+            except Exception:  # the Shader is gone, or the material no longer compiles
+                self.dropped.append(f"material {name}")
 
     def send(self, message: dict[str, Any]) -> None:
         try:
@@ -95,6 +111,7 @@ class _Link:
                 "entries": notebook._entries(app),
                 "values": notebook._values(app),
                 "seed": self.seed["seed"],
+                "materials": self.materials,
                 "dropped": self.dropped,
             }
         )
@@ -127,6 +144,14 @@ class _Link:
             kiln.exit()
         elif kind == "snapshot":
             self.snapshots.append(message["id"])
+        elif kind == "material":
+            reply = {"kind": "ack", "id": message["id"], "ok": True}
+            try:
+                notebook._swap_material(self.app, message["name"], message["glsl"])
+                self.materials[message["name"]] = message["glsl"]
+            except Exception as error:
+                reply.update(ok=False, error=f"{type(error).__name__}: {error}")
+            self.send(reply)
         elif kind == "set":
             reply: dict[str, Any] = {"kind": "ack", "id": message["id"], "ok": True}
             try:
@@ -154,6 +179,7 @@ class _Link:
             "size": tuple(kiln.window.size),
             "fps": kiln.clock.target_fps or None,
             "values": notebook._values(self.app),
+            "materials": self.materials,
             "seed": self.seed["seed"],
         }
         ids, self.snapshots = self.snapshots, []
@@ -169,6 +195,7 @@ def window_main(
     fps: float | None,
     seed: int | None,
     carried: list[tuple[str, str, str, Any]],
+    materials: dict[str, str],
 ) -> None:
     """The window process's main thread: runs the sketch in a real window until it closes."""
     # Closing is the caller's stop message, the window's own close button or ESC; a Ctrl-C at
@@ -178,7 +205,7 @@ def window_main(
     # webcam sketch may use the camera.
     try:
         with notebook._seeding(seed) as record:
-            link = _Link(conn, record, carried)
+            link = _Link(conn, record, carried, materials)
             app = notebook._load_target(target)()
             link.wrap(app)
             kiln.run(app, size[0], size[1], title=title, fps=fps)

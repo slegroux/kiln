@@ -590,3 +590,69 @@ def test_a_draw_only_show_after_a_sound_show_works():
     in_cell(partial(kiln.show, f"{SKETCH}:SoundBars", at=[0.2], size=(16, 16)))
     frames, error = in_cell(partial(kiln.show, f"{SKETCH}:Fade", at=[0.5], size=(16, 16)))
     assert error is None and len(frames.arrays) == 1
+
+
+# --- materials: swapping a Shader's GLSL in a running window ------------------------------
+
+BLUE = "vec4 shade(Material m) { return vec4(0.0, 0.0, 1.0, 1.0); }"
+RED = "vec4 shade(Material m) { return vec4(1.0, 0.0, 0.0, 1.0); }"
+BROKEN = "vec4 shade(Material m) {\n    return vec4(1.0, nope, 0.0, 1.0);\n}"
+
+
+def centre(snapshot):
+    height, width = snapshot.arrays[0].shape[:2]
+    return tuple(snapshot.arrays[0][height // 2, width // 2][:3])
+
+
+@gpu
+def test_material_a_swap_shows_in_the_next_snapshot_and_is_in_its_trace(live):
+    window, error = live("Glows")
+    assert error is None
+    assert centre(window.snapshot()) == (0, 255, 0)
+    _, error = in_cell(lambda: window.material("glow", BLUE))
+    assert error is None
+    snap = window.snapshot()
+    assert centre(snap) == (0, 0, 255) and snap.materials == {"glow": BLUE}
+    assert f"glow {notebook._hash(BLUE.encode())[:8]}" in notebook._caption("x", snap)
+    with pytest.raises(notebook.NotebookError, match=r"no shader 'nope'.*\['glow'\]"):
+        window.material("nope", BLUE)
+
+
+@gpu
+def test_material_broken_glsl_raises_with_its_line_and_the_old_material_keeps_drawing(live):
+    window, error = live("Glows")
+    assert error is None
+    window.material("glow", BLUE)
+    with pytest.raises(notebook.NotebookError, match=r"(?s)ShaderError.*line 2:") as caught:
+        window.material("glow", BROKEN)
+    assert "nope" in str(caught.value)
+    snap = window.snapshot()
+    assert centre(snap) == (0, 0, 255) and snap.materials == {"glow": BLUE}
+
+
+@gpu
+def test_material_a_relaunch_keeps_the_swapped_material_and_drops_one_that_is_gone(live):
+    old, error = live("Glows")
+    assert error is None
+    old.material("glow", RED)
+    new, error = live("Glows")
+    assert error is None and new.dropped == []
+    snap = new.snapshot()
+    assert centre(snap) == (255, 0, 0) and snap.materials == {"glow": RED}
+    new._materials["lamp"] = RED  # a swap the next code has no Shader for
+    with pytest.warns(UserWarning, match="material lamp"):
+        newest, error = live("Glows")
+    assert error is None and newest.dropped == ["material lamp"]
+    assert centre(newest.snapshot()) == (255, 0, 0)
+
+
+@gpu
+def test_material_show_applies_materials_and_sweep_and_the_trace_say_so():
+    shown, error = in_cell(
+        lambda: kiln.show(f"{SKETCH}:Glows", size=(16, 16), materials={"glow": BLUE})
+    )
+    assert error is None and centre(shown) == (0, 0, 255) and shown.materials == {"glow": BLUE}
+    _, error = in_cell(
+        lambda: kiln.show(f"{SKETCH}:Glows", size=(16, 16), materials={"nope": BLUE})
+    )
+    assert isinstance(error, notebook.NotebookError) and "no shader 'nope'" in str(error)

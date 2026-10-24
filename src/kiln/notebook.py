@@ -61,7 +61,7 @@ import warnings
 import wave
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, ExitStack, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from multiprocessing.connection import Connection
 from multiprocessing.process import BaseProcess
 from pathlib import Path
@@ -109,6 +109,8 @@ class Frames:
             objects. It leaves out the modules the sketch imports and the globals a class
             from a cell reads, so it names the sketch's own code only.
         pixel_ratio: Pixels per point of the arrays.
+        materials: The shader materials swapped in (``materials=`` of ``kiln.show``, or
+            ``LiveWindow.material``), as ``{attribute name: GLSL}``; ``{}`` when none.
     """
 
     arrays: list[np.ndarray]
@@ -117,6 +119,7 @@ class Frames:
     seed: int | None = None
     code: str | None = None
     pixel_ratio: float = 1.0
+    materials: dict[str, str] = field(default_factory=dict)
 
     def _repr_png_(self) -> bytes:
         times = ", ".join(f"{t:g}" for t in self.t)
@@ -155,6 +158,7 @@ class Sweep:
         seed: The seed, as for ``Frames``.
         code: The code hash, as for ``Frames``.
         pixel_ratio: Pixels per point of the arrays.
+        materials: The shader materials swapped in, as for ``Frames``.
     """
 
     param: str
@@ -165,6 +169,7 @@ class Sweep:
     seed: int | None = None
     code: str | None = None
     pixel_ratio: float = 1.0
+    materials: dict[str, str] = field(default_factory=dict)
 
     def _repr_png_(self) -> bytes:
         from PIL import Image, ImageDraw
@@ -229,6 +234,12 @@ def _caption(what: str, trace: Frames | Sweep) -> str:
     if trace.params:
         parts.append(
             ", ".join(f"{name} = {_format(value)}" for name, value in trace.params.items())
+        )
+    if trace.materials:
+        parts.append(
+            ", ".join(
+                f"{name} {_hash(glsl.encode())[:8]}" for name, glsl in trace.materials.items()
+            )
         )
     return "  |  ".join(parts)
 
@@ -621,8 +632,34 @@ def _set_parameter(app: App, name: str, value: Any, *, required: bool) -> Any:
     return parameter
 
 
-def _configured(app: App, values: dict[str, Any]) -> dict[str, Any]:
-    """Makes ``app`` set each Parameter in ``values`` right after its ``setup``.
+def _shaders(app: App) -> list[tuple[str, Any]]:
+    """The (attribute name, Shader) of every ``kiln.Shader`` the app holds directly."""
+    from kiln.graphics.shader import Shader
+
+    return [(name, value) for name, value in vars(app).items() if isinstance(value, Shader)]
+
+
+def _swap_material(app: App, name: str, glsl: str) -> None:
+    """Loads ``glsl`` as the material of the app's Shader attribute ``name``.
+
+    Raises:
+        ValueError: The app has no such Shader (the message lists the ones it has).
+        ShaderError: The code does not compile; the Shader keeps the material it had.
+    """
+    found = dict(_shaders(app))
+    if name not in found:
+        raise ValueError(
+            f"the sketch has no shader {name!r}; it has {sorted(found) or 'none'} "
+            "(keep a kiln.Shader on the app, as self.glow = kiln.Shader(...))"
+        )
+    found[name].load_material(glsl)
+
+
+def _configured(
+    app: App, values: dict[str, Any], materials: Mapping[str, str] | None = None
+) -> dict[str, Any]:
+    """Makes ``app`` set each Parameter in ``values`` right after its ``setup``, then swap
+    in each of ``materials`` (``{Shader attribute: GLSL}``).
 
     They are set before ``setup`` too if they already exist (a Gui made in ``__init__``).
     Returns a dict that ``setup`` fills with each value as its Parameter holds it (an int
@@ -637,6 +674,8 @@ def _configured(app: App, values: dict[str, Any]) -> dict[str, Any]:
         setup()
         for name, value in values.items():
             applied[name] = _set_parameter(app, name, value, required=True).value
+        for name, glsl in (materials or {}).items():
+            _swap_material(app, name, glsl)
 
     app.__dict__["setup"] = set_up
     return applied
@@ -653,7 +692,7 @@ def _show(request: dict[str, Any]) -> dict[str, Any]:
     with _seeding(request.get("seed")) as record:  # before the app is made: __init__ draws too
         _forget_sound()
         app = _load_target(request["target"])()
-        _configured(app, request.get("params") or {})
+        _configured(app, request.get("params") or {}, request.get("materials"))
         arrays = _render(request, request["indices"], app)
     return {"arrays": arrays, "params": _values(app), "seed": record["seed"]}
 
@@ -671,7 +710,7 @@ def _sweep(request: dict[str, Any]) -> dict[str, Any]:
             app = None  # the last row's instruments free their slots before this row's begin
             _forget_sound()
             app = factory()  # a new app per value: each row starts from the sketch's own setup
-            row = _configured(app, {name: value})
+            row = _configured(app, {name: value}, request.get("materials"))
             rows.append(_render(request, request["indices"], app))
             applied.append(row[name])
             others = _values(app, skip=name)
@@ -991,7 +1030,7 @@ def _code_hash(target: Callable[..., Any], pickled: bytes) -> str:
     pickle, which differs from run to run."""
     try:
         return _hash(inspect.getsource(target).encode())
-    except (OSError, TypeError):
+    except Exception:  # OSError, TypeError, and tokenize errors on source it cannot parse
         pass
     if isinstance(target, (type, types.FunctionType)):
         digest = hashlib.sha1()
@@ -1069,6 +1108,7 @@ def show(
     size: Sequence[int] = (320, 240),
     fps: float = 60,
     params: Mapping[str, Any] | None = None,
+    materials: Mapping[str, str] | None = None,
     seed: int | None = None,
     pixel_ratio: float = 1.0,
 ) -> Frames:
@@ -1092,6 +1132,10 @@ def show(
         params: Parameter values to set right after the sketch's ``setup``, by name, path
             or ``"<Gui title>/<path>"`` as for ``kiln.sweep``: pass a ``Frames.params`` to
             render those frames again.
+        materials: Shader materials to swap in right after the sketch's ``setup`` (and its
+            ``params``), as ``{attribute name: GLSL}``: the name is that of a ``kiln.Shader``
+            the app holds, as ``LiveWindow.material`` takes it. Pass a ``Snapshot.materials``
+            to render that window's frame again.
         seed: Seeds ``kiln.random`` before the sketch runs (the sketch may seed it again).
         pixel_ratio: Pixels per point of the frames; 2 renders as a Retina window does.
 
@@ -1104,8 +1148,9 @@ def show(
             or ``frames``, ``size`` or ``fps`` is not above 0; a path target that does
             not end in ``.py``.
         FileNotFoundError: A path target is not a file.
-        NotebookError: The worker failed to load the sketch or render it; the message is
-            the worker's, with the frames of its traceback.
+        NotebookError: The worker failed to load the sketch or render it, or the sketch has
+            no Shader of a name in ``materials``, or a material does not compile (the message
+            names its lines); the message is the worker's, with the frames of its traceback.
         KeyboardInterrupt: Raised into the calling thread while it waits (a dialog's Stop);
             the render is cancelled at its next frame and the worker stays usable.
     """
@@ -1113,6 +1158,7 @@ def show(
     if not (math.isfinite(pixel_ratio) and pixel_ratio > 0):
         raise ValueError(f"pixel_ratio is a finite number above 0, got {pixel_ratio!r}")
     request = _target(target)
+    swapped = dict(materials or {})
     reply = _worker.ask(
         "show",
         target=request,
@@ -1120,11 +1166,18 @@ def show(
         size=size,
         fps=fps,
         params=dict(params or {}),
+        materials=swapped,
         seed=seed,
         pixel_ratio=pixel_ratio,
     )
     return Frames(
-        reply["arrays"], times, reply["params"], reply["seed"], request["code"], pixel_ratio
+        reply["arrays"],
+        times,
+        reply["params"],
+        reply["seed"],
+        request["code"],
+        pixel_ratio,
+        swapped,
     )
 
 
@@ -1134,6 +1187,7 @@ def sweep(
     at: Sequence[float],
     size: Sequence[int] = (320, 240),
     fps: float = 60,
+    materials: Mapping[str, str] | None = None,
     **param: Iterable[Any],
 ) -> Sweep:
     """Renders a sketch once per value of one of its parameters, as a labelled contact sheet.
@@ -1147,13 +1201,14 @@ def sweep(
     are found on the app: keep a ``kiln.Gui`` (or a ``Parameter``) as an attribute, as
     ``self.gui = kiln.Gui(...)``. The sketch has to read its Parameters live (as the Gui does),
     since the value is set right after ``setup``. A sketch parameter named ``at``, ``size``,
-    ``fps`` or ``target`` can't be swept.
+    ``fps``, ``materials`` or ``target`` can't be swept.
 
     Args:
         target: As for ``kiln.show``.
         at: The times, in seconds, to render a frame at: one column each.
         size: The window size in points, (width, height).
         fps: The pinned frames per second.
+        materials: Shader materials to swap in on every row, as for ``kiln.show``.
         **param: The parameter and its values, as ``bend=[0, 0.5, 1]``.
 
     Returns:
@@ -1176,11 +1231,13 @@ def sweep(
         raise ValueError(f"no values to sweep {name!r} over")
     times, indices, size = _check_times(at, None, size, fps)
     request = _target(target)
+    swapped = dict(materials or {})
     reply = _worker.ask(
         "sweep",
         target=request,
         param=name,
         values=values,
+        materials=swapped,
         indices=indices,
         size=size,
         fps=fps,
@@ -1193,6 +1250,7 @@ def sweep(
         reply["params"],
         reply["seed"],
         request["code"],
+        materials=swapped,
     )
 
 
@@ -1276,8 +1334,10 @@ class LiveWindow:
         params: The sketch's Parameters, as ``_Params`` describes: set one to change the
             running sketch, read one to see what the window holds.
         error: The error that ended the window, or None.
-        dropped: The Parameters of the window this one replaced that it could not take over
-            (they no longer exist, or their range changed), by label; ``[]`` otherwise.
+        dropped: The Parameters and materials of the window this one replaced that it could
+            not take over (a Parameter no longer exists or its range changed; a material's
+            Shader is gone or the material no longer compiles), by label (``"material glow"``
+            for a material); ``[]`` otherwise.
         restarted_as: The ``LiveWindow`` that replaced this one when its sketch was launched
             again (see ``launch``), or None. This handle then forwards to it: ``params``,
             ``snapshot``, ``alive`` and ``stop`` act on the newest window.
@@ -1298,6 +1358,7 @@ class LiveWindow:
         self._gone = threading.Event()
         self._entries: list[tuple[str, str, str]] = []
         self._values: dict[str, Any] = {}
+        self._materials: dict[str, str] = {}  # the materials swapped in, by Shader attribute
         self.error: str | None = None
         self.dropped: list[str] = []
         self.restarted_as: LiveWindow | None = None
@@ -1333,6 +1394,7 @@ class LiveWindow:
         if kind == "ready":
             self._entries = [(label, path, name) for label, path, name in message["entries"]]
             self._values.update(message["values"])
+            self._materials = dict(message["materials"])
             self.dropped = message["dropped"]
             self._ready.put(message)
         elif kind == "changed":
@@ -1414,6 +1476,35 @@ class LiveWindow:
         )
         self._request("set", busy, name=label, value=value)
 
+    def material(self, name: str, glsl: str) -> None:
+        """Swaps the material of one of the sketch's shaders, in the running window.
+
+        ``name`` is the attribute the sketch holds a ``kiln.Shader`` under, as
+        ``self.glow = kiln.Shader(...)`` is ``"glow"`` (as a Parameter is found on the app).
+        The window loads ``glsl`` with ``Shader.load_material`` between frames, so the next
+        frame draws with it; no restart. The swap is part of the window's state: a
+        ``snapshot`` records it, and launching the sketch again carries it over.
+
+        Args:
+            name: The attribute name of a ``kiln.Shader`` on the sketch's app.
+            glsl: The material's GLSL, as ``Shader.load_material`` takes it.
+
+        Raises:
+            NotebookError: The sketch has no such Shader (the message lists the ones it
+                has), or the code does not compile (the message names your lines; the
+                window keeps drawing the material it had), or the window has closed or
+                did not answer.
+        """
+        current = self._current()
+        if current is not self:
+            return current.material(name, glsl)
+        busy = (
+            f"the window did not answer in {_REPLY_TIMEOUT:g} s; it is busy, and will still "
+            f"swap {name!r} when it gets to it"
+        )
+        self._request("material", busy, name=name, glsl=glsl)
+        self._materials[name] = glsl
+
     # the handle
 
     def _current(self) -> "LiveWindow":
@@ -1436,9 +1527,10 @@ class LiveWindow:
 
         The frame is the sketch's art, as ``kiln.show`` renders it (the Gui panels are left
         out). It carries ``t``, the window's clock in seconds when the frame began, the
-        ``params``, ``seed``, ``size`` and ``fps``; for a sketch that draws from its
-        Parameters and the time, ``kiln.show`` with them gives the same pixels (pass
-        ``size``, ``pixel_ratio`` and ``fps`` of the snapshot too).
+        ``params``, ``materials`` (those swapped in with ``material``), ``seed``, ``size``
+        and ``fps``; for a sketch that draws from its Parameters, materials and the time,
+        ``kiln.show`` with them gives the same pixels (pass ``size``, ``pixel_ratio`` and
+        ``fps`` of the snapshot too).
 
         Raises:
             NotebookError: The window has closed, or drew no frame in 10 s (a minimised
@@ -1457,6 +1549,7 @@ class LiveWindow:
             reply["seed"],
             self._code,
             reply["pixel_ratio"],
+            dict(reply["materials"]),
             reply["size"],
             reply["fps"],
         )
@@ -1522,7 +1615,8 @@ def launch(
     any Kiln window does (it is the one you asked for). The call returns once the window is
     up and the sketch's ``setup`` has run, and does not wait for it to close. Set the
     handle's ``params`` to change the running sketch, which reads its Parameters live (as the
-    Gui does); a change made in the Gui panel shows in ``params``. Parameters made after
+    Gui does); a change made in the Gui panel shows in ``params``. ``material`` swaps the
+    GLSL of one of its shaders. Parameters made after
     ``setup`` are not seen.
 
     Launching a sketch again replaces its window: when a window of the same sketch is still
@@ -1530,7 +1624,9 @@ def launch(
     name, as when a cell that defines it runs again), the new window opens with the old
     one's current Parameter values, then the old window closes. A Parameter the new code no
     longer has, or whose range no longer holds the value, is dropped and listed in the new
-    handle's ``dropped`` (with a warning). The old handle forwards to the new one
+    handle's ``dropped`` (with a warning). The materials swapped in with ``material`` are
+    carried the same way: loaded after ``setup``, and dropped when the Shader is gone or the
+    material no longer compiles with the new code. The old handle forwards to the new one
     (``restarted_as``). Other sketches get their own windows. The new window opens while the
     old one is still up, so a sketch that holds a camera or an audio or MIDI port briefly
     has two owners of it.
@@ -1548,7 +1644,7 @@ def launch(
             seconds; a sketch with a long first compile may need more.
 
     Returns:
-        The ``LiveWindow``: ``params``, ``snapshot()``, ``alive``, ``stop()``.
+        The ``LiveWindow``: ``params``, ``material()``, ``snapshot()``, ``alive``, ``stop()``.
 
     Raises:
         ValueError: ``size`` or ``fps`` is wrong.
@@ -1572,15 +1668,26 @@ def launch(
     key = _identity(target, request)
     with _held(_launching):  # the choice of what to replace and the swap are one step
         replaced = [w for w in list(_windows) if key is not None and w._key == key and w.alive]
-        carried = []  # the newest of them hands over its Parameter values
+        carried = []  # the newest of them hands over its Parameter values and materials
+        materials: dict[str, str] = {}
         if replaced:
             newest = replaced[-1]
             carried = [(*entry, newest._values[entry[0]]) for entry in newest._entries]
+            materials = dict(newest._materials)
         context = multiprocessing.get_context("spawn")
         conn, child = context.Pipe()
         process = context.Process(
             target=_notebook_ipc.window_main,
-            args=(child, request, (int(size[0]), int(size[1])), title, fps, seed, carried),
+            args=(
+                child,
+                request,
+                (int(size[0]), int(size[1])),
+                title,
+                fps,
+                seed,
+                carried,
+                materials,
+            ),
             daemon=True,
         )
         try:
@@ -1594,8 +1701,8 @@ def launch(
             old._stop_own()
     if window.dropped:
         warnings.warn(
-            f"kiln.launch: the new code has no room for these Parameters of the window it "
-            f"replaced, dropped: {window.dropped}",
+            f"kiln.launch: the new code has no room for these Parameters and materials of the "
+            f"window it replaced, dropped: {window.dropped}",
             stacklevel=2,
         )
     return window

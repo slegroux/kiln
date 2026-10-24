@@ -133,3 +133,18 @@ class ClockSound(kiln.App):
 
     def draw(self):
         kiln.background(min(255, int(255 * kiln.master.time)), 0, 0)
+
+
+GREEN = "vec4 shade(Material m) { return vec4(0.0, 1.0, 0.0, 1.0); }"
+
+
+class Glows(kiln.App):
+    """A rectangle over the window in the material of its ``glow`` Shader (green)."""
+
+    def setup(self):
+        self.glow = kiln.Shader(GREEN)
+
+    def draw(self):
+        kiln.background(0, 0, 0)
+        with self.glow:
+            kiln.rect(0, 0, kiln.window.width, kiln.window.height)
