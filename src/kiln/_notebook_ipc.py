@@ -14,7 +14,8 @@ The window sends ``ready`` once ``setup`` has run (after taking over the Paramet
 was launched with, and the materials, when it replaces an earlier window of the same sketch),
 ``changed``
 whenever a Parameter's value changes (whoever changed it: the Gui panel, the sketch or a
-``set``), and ``died`` with the error if the sketch fails.
+``set``), ``swapped`` (name, glsl) after a ``material`` swap landed, and ``died`` with the
+error if the sketch fails.
 """
 
 import signal
@@ -90,8 +91,8 @@ class _Link:
             try:
                 notebook._swap_material(app, name, glsl)
                 self.materials[name] = glsl
-            except Exception:  # the Shader is gone, or the material no longer compiles
-                self.dropped.append(f"material {name}")
+            except Exception as e:  # the Shader is gone, or the material no longer compiles
+                self.dropped.append(f"material {name} ({type(e).__name__}: {e})")
 
     def send(self, message: dict[str, Any]) -> None:
         try:
@@ -149,6 +150,7 @@ class _Link:
             try:
                 notebook._swap_material(self.app, message["name"], message["glsl"])
                 self.materials[message["name"]] = message["glsl"]
+                self.send({"kind": "swapped", "name": message["name"], "glsl": message["glsl"]})
             except Exception as error:
                 reply.update(ok=False, error=f"{type(error).__name__}: {error}")
             self.send(reply)

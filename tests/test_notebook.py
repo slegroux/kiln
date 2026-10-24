@@ -642,12 +642,13 @@ def test_material_a_relaunch_keeps_the_swapped_material_and_drops_one_that_is_go
     new._materials["lamp"] = RED  # a swap the next code has no Shader for
     with pytest.warns(UserWarning, match="material lamp"):
         newest, error = live("Glows")
-    assert error is None and newest.dropped == ["material lamp"]
+    assert error is None and newest.dropped[0].startswith("material lamp (")
+    assert "no shader 'lamp'" in newest.dropped[0]
     assert centre(newest.snapshot()) == (255, 0, 0)
 
 
 @gpu
-def test_material_show_applies_materials_and_sweep_and_the_trace_say_so():
+def test_material_show_applies_materials_and_the_trace_says_so():
     shown, error = in_cell(
         lambda: kiln.show(f"{SKETCH}:Glows", size=(16, 16), materials={"glow": BLUE})
     )
@@ -656,3 +657,59 @@ def test_material_show_applies_materials_and_sweep_and_the_trace_say_so():
         lambda: kiln.show(f"{SKETCH}:Glows", size=(16, 16), materials={"nope": BLUE})
     )
     assert isinstance(error, notebook.NotebookError) and "no shader 'nope'" in str(error)
+
+
+@gpu
+def test_material_sweep_applies_materials_and_the_trace_says_so():
+    sheet, error = in_cell(
+        lambda: kiln.sweep(
+            f"{SKETCH}:Tinted", at=[0.1], size=(16, 16), materials={"glow": BLUE}, amount=[0.2, 0.8]
+        )
+    )
+    assert error is None and sheet.materials == {"glow": BLUE}
+    assert all(tuple(row[0][8, 8][:3]) == (0, 0, 255) for row in sheet.arrays)
+
+
+TINT_RED = "uniform vec3 tint; vec4 shade(Material m) { return vec4(tint.g, 0.0, 0.0, 1.0); }"
+
+
+@gpu
+def test_material_a_swap_keeps_the_uniforms_the_sketch_set(live):
+    window, error = live("Tinted")  # setup sets tint = (0, 1, 0) once
+    assert error is None
+    assert centre(window.snapshot()) == (0, 255, 0)
+    window.material("glow", TINT_RED)
+    assert centre(window.snapshot()) == (255, 0, 0)  # tint.g carried: 1, not 0
+    shown, error = in_cell(
+        lambda: kiln.show(f"{SKETCH}:Tinted", size=(16, 16), materials={"glow": TINT_RED})
+    )
+    assert error is None and centre(shown) == (255, 0, 0)
+
+
+@gpu
+def test_material_a_swap_whose_reply_is_lost_is_still_carried_on_relaunch(live):
+    old, error = live("Glows")
+    assert error is None
+    old._conn.send({"id": 10_000, "kind": "material", "name": "glow", "glsl": RED})  # no waiter
+    deadline = time.monotonic() + 10
+    while old._materials != {"glow": RED} and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert old._materials == {"glow": RED}
+    new, error = live("Glows")
+    assert error is None and new.dropped == []
+    assert centre(new.snapshot()) == (255, 0, 0)
+
+
+@gpu
+def test_material_takes_glsl_text_only_and_never_replaces_a_raw_program(live):
+    window, error = live("RawShader")
+    assert error is None
+    for bad in ("glow.frag", "  "):
+        with pytest.raises(ValueError, match="read_text"):
+            window.material("post", bad)
+    with pytest.raises(notebook.NotebookError, match="raw program"):
+        window.material("post", BLUE)
+    with pytest.raises(ValueError, match="read_text"):
+        kiln.show(f"{SKETCH}:Glows", materials={"glow": "glow.frag"})
+    with pytest.raises(ValueError, match="read_text"):
+        kiln.sweep(f"{SKETCH}:Tinted", at=[0.1], materials={"glow": "glow.frag"}, amount=[0.1])

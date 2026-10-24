@@ -119,7 +119,7 @@ class Frames:
     seed: int | None = None
     code: str | None = None
     pixel_ratio: float = 1.0
-    materials: dict[str, str] = field(default_factory=dict)
+    materials: dict[str, str] = field(default_factory=dict, kw_only=True)
 
     def _repr_png_(self) -> bytes:
         times = ", ".join(f"{t:g}" for t in self.t)
@@ -642,17 +642,52 @@ def _shaders(app: App) -> list[tuple[str, Any]]:
 def _swap_material(app: App, name: str, glsl: str) -> None:
     """Loads ``glsl`` as the material of the app's Shader attribute ``name``.
 
+    The uniform values and textures the Shader holds carry over to each uniform the new
+    material still declares with the same type; the others are dropped quietly.
+
     Raises:
-        ValueError: The app has no such Shader (the message lists the ones it has).
+        ValueError: The app has no such Shader (the message lists the ones it has), it is
+            a raw program (``Shader.load``), or ``glsl`` is not GLSL text.
         ShaderError: The code does not compile; the Shader keeps the material it had.
     """
+    _check_glsl(glsl)
     found = dict(_shaders(app))
     if name not in found:
         raise ValueError(
             f"the sketch has no shader {name!r}; it has {sorted(found) or 'none'} "
             "(keep a kiln.Shader on the app, as self.glow = kiln.Shader(...))"
         )
-    found[name].load_material(glsl)
+    shader = found[name]
+    if shader._raw:
+        raise ValueError(
+            f"shader {name!r} is a raw program (Shader.load); a material swap replaces "
+            "only a material (Shader.load_material)"
+        )
+    old = shader._state
+    before = None
+    if old is not None:
+        before = (old.program, dict(old.values), dict(old.textures))
+    shader.load_material(glsl)
+    if before is None or shader._state is None:
+        return
+    program, values, textures = before
+    new_program = shader._state.program
+    for uniform, data in values.items():
+        declared = new_program.uniforms.get(uniform)
+        if declared is not None and declared == program.uniforms.get(uniform):
+            shader._writable_state().values[uniform] = data
+    for sampler, texture in textures.items():
+        if sampler in new_program.samplers:
+            shader[sampler] = texture
+
+
+def _check_glsl(glsl: Any) -> None:
+    """Raises ValueError unless ``glsl`` is GLSL text (not a path ``load_material`` would read)."""
+    if not isinstance(glsl, str) or not any(c in glsl for c in "{;\n"):
+        raise ValueError(
+            "a material is GLSL text, as a str with its code; to use a file, pass "
+            "Path(...).read_text()"
+        )
 
 
 def _configured(
@@ -1135,7 +1170,10 @@ def show(
         materials: Shader materials to swap in right after the sketch's ``setup`` (and its
             ``params``), as ``{attribute name: GLSL}``: the name is that of a ``kiln.Shader``
             the app holds, as ``LiveWindow.material`` takes it. Pass a ``Snapshot.materials``
-            to render that window's frame again.
+            to render that window's frame again. Each is GLSL text, not a file name (read a
+            file with ``Path(...).read_text()``). Uniform values the sketch set carry over
+            to the uniforms the new material still declares; new uniforms start at their
+            defaults.
         seed: Seeds ``kiln.random`` before the sketch runs (the sketch may seed it again).
         pixel_ratio: Pixels per point of the frames; 2 renders as a Retina window does.
 
@@ -1146,7 +1184,7 @@ def show(
     Raises:
         ValueError: Both ``at`` and ``frames`` are given, a time is negative or not finite,
             or ``frames``, ``size`` or ``fps`` is not above 0; a path target that does
-            not end in ``.py``.
+            not end in ``.py``; a material that is not GLSL text.
         FileNotFoundError: A path target is not a file.
         NotebookError: The worker failed to load the sketch or render it, or the sketch has
             no Shader of a name in ``materials``, or a material does not compile (the message
@@ -1159,6 +1197,8 @@ def show(
         raise ValueError(f"pixel_ratio is a finite number above 0, got {pixel_ratio!r}")
     request = _target(target)
     swapped = dict(materials or {})
+    for glsl in swapped.values():
+        _check_glsl(glsl)
     reply = _worker.ask(
         "show",
         target=request,
@@ -1177,7 +1217,7 @@ def show(
         reply["seed"],
         request["code"],
         pixel_ratio,
-        swapped,
+        materials=swapped,
     )
 
 
@@ -1232,6 +1272,8 @@ def sweep(
     times, indices, size = _check_times(at, None, size, fps)
     request = _target(target)
     swapped = dict(materials or {})
+    for glsl in swapped.values():
+        _check_glsl(glsl)
     reply = _worker.ask(
         "sweep",
         target=request,
@@ -1399,6 +1441,8 @@ class LiveWindow:
             self._ready.put(message)
         elif kind == "changed":
             self._values[message["label"]] = message["value"]
+        elif kind == "swapped":
+            self._materials[message["name"]] = message["glsl"]
         elif kind == "died":
             self.error = message["error"]
             self._ready.put(None)
@@ -1487,13 +1531,17 @@ class LiveWindow:
 
         Args:
             name: The attribute name of a ``kiln.Shader`` on the sketch's app.
-            glsl: The material's GLSL, as ``Shader.load_material`` takes it.
+            glsl: The material's GLSL text, not a file name (read a file with
+                ``Path(...).read_text()``). The uniform values and textures the Shader holds
+                carry over to the uniforms the new material still declares with the same
+                type; uniforms it newly declares start at their defaults.
 
         Raises:
+            ValueError: ``glsl`` is not GLSL text (a file name, or not a str).
             NotebookError: The sketch has no such Shader (the message lists the ones it
-                has), or the code does not compile (the message names your lines; the
-                window keeps drawing the material it had), or the window has closed or
-                did not answer.
+                has), it is a raw program, or the code does not compile (the message names
+                your lines; the window keeps drawing the material it had), or the window
+                has closed or did not answer.
         """
         current = self._current()
         if current is not self:
@@ -1502,8 +1550,8 @@ class LiveWindow:
             f"the window did not answer in {_REPLY_TIMEOUT:g} s; it is busy, and will still "
             f"swap {name!r} when it gets to it"
         )
+        _check_glsl(glsl)
         self._request("material", busy, name=name, glsl=glsl)
-        self._materials[name] = glsl
 
     # the handle
 
@@ -1549,9 +1597,9 @@ class LiveWindow:
             reply["seed"],
             self._code,
             reply["pixel_ratio"],
-            dict(reply["materials"]),
             reply["size"],
             reply["fps"],
+            materials=dict(reply["materials"]),
         )
 
     def stop(self) -> None:

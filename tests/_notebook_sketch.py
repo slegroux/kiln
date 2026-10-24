@@ -135,6 +135,7 @@ class ClockSound(kiln.App):
         kiln.background(min(255, int(255 * kiln.master.time)), 0, 0)
 
 
+TINT = "uniform vec3 tint; vec4 shade(Material m) { return vec4(tint, 1.0); }"
 GREEN = "vec4 shade(Material m) { return vec4(0.0, 1.0, 0.0, 1.0); }"
 
 
@@ -148,3 +149,31 @@ class Glows(kiln.App):
         kiln.background(0, 0, 0)
         with self.glow:
             kiln.rect(0, 0, kiln.window.width, kiln.window.height)
+
+
+class Tinted(kiln.App):
+    """A rectangle in the colour its ``tint`` uniform holds, set once in ``setup``; a slider."""
+
+    def setup(self):
+        self.glow = kiln.Shader(TINT)
+        self.glow["tint"] = (0.0, 1.0, 0.0)
+        self.gui = kiln.Gui("Tinted")
+        self.amount = self.gui.slider("amount", 0.5, 0.0, 1.0)
+
+    def draw(self):
+        kiln.background(0, 0, 0)
+        with self.glow:
+            kiln.rect(0, 0, kiln.window.width, kiln.window.height)
+
+
+class RawShader(kiln.App):
+    """Holds a raw-program Shader under ``post``."""
+
+    def setup(self):
+        self.post = kiln.Shader(
+            vertex="in vec4 position;\nvoid main() { gl_Position = position; }",
+            fragment="out vec4 color;\nvoid main() { color = vec4(1.0); }",
+        )
+
+    def draw(self):
+        kiln.background(0, 0, 0)
