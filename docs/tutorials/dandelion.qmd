@@ -6,7 +6,7 @@ Dandelion is a dialog: you write a cell of Python, run it, and the dialog keeps 
 what it showed. Designing a piece in it leaves a record of how the piece got there: every
 still, every sweep of a number, every parameter you settled on is a cell you can read again.
 
-Kiln has four helpers for this, and they are the whole of this page:
+Kiln has four helpers for this:
 
 | Call | What it gives the dialog |
 |---|---|
@@ -17,6 +17,11 @@ Kiln has four helpers for this, and they are the whole of this page:
 
 Each returns something the dialog shows when it is the last line of a cell. Each result
 also carries what made it: the parameters, the seed, the time and a hash of the code.
+
+The dialog adds two more steps around them. With a Claude model chosen, the AI in the dialog
+sees the pictures these cells returned, so you can
+[ask it about what you rendered](#ask-the-ai-about-what-you-render); and when the piece is
+done, you can [export the dialog](#export-the-dialog) as a folder.
 
 ## Set up
 
@@ -163,6 +168,52 @@ kiln.sweep(Arp, cutoff=[300, 1400, 6000], at=[1.5])
 `show` and `sweep` render the sound a sketch makes alongside its frames, with no audio device,
 whenever the sketch has an instrument. A sketch that only draws pays nothing for it.
 
+## Ask the AI about what you render
+
+Pick a **Claude** model in the dialog's model picker, and the AI sees the pictures that cells
+above its prompt returned: a `show` strip, a `sweep` sheet, a snapshot. Dandelion starts on a
+Codex model, which does not see pictures (see the table below), so change it first.
+
+The AI gets the pictures with the code that made them. After the radius sweep above, you can
+ask it about the rows:
+
+> Which of these rows looks best, and why?
+
+It reads the sheet as an image and the cell as code, so it can answer in terms of the radii
+you swept.
+
+An example, from Dandelion's own check of this feature, which used two plain grey images in
+place of Kiln renders. The question was which of them was darker, and the reply:
+
+> render_b is darker. It's a near-black gray (about #1a1a1a), while render_a is a light gray
+> (about #e8e8e8).
+
+Which models see pictures:
+
+| Model in the picker | Sees the pictures? |
+|---|---|
+| Claude · Fable, Sonnet and Opus (every effort level) | Yes |
+| Codex · GPT-5.5 and GPT-5.6 Luna (the default is Codex · GPT-5.5 high) | No: it sees the code and text around a picture, and its reply starts with a line saying how many pictures were not sent |
+| Claude API and GLM | No, and they do not say so |
+
+What is sent is limited, so that a dialog full of renders does not fill the AI's context:
+
+- At most **5 pictures** go with a prompt: pinned cells' pictures first, then the newest. If
+  some are left out, the AI is told how many in the prompt; the dialog does not show it.
+- A picture is PNG or JPEG, at most **3.5 MB** and **8000 px** on a side. A larger one is
+  left out, and the AI is told. `show`, `sweep` and snapshots are PNG. A `show` strip is one
+  picture as wide as its frames side by side, so at 320 px a strip of more than 25 frames
+  is over 8000 px and is not sent.
+- SVG is not sent.
+
+**Mute** and **Pin** on a cell work for its pictures as they do for its text. Mute a cell,
+and the AI no longer sees its picture; Pin it, and the picture stays among the 5. The
+**Above** menu's **Start fresh here** mutes every cell above (pinned cells stay), which is
+the quick way to ask about one sweep alone.
+
+The AI sees pictures, not windows or sound: for a sketch you launched, ask about
+`h.snapshot()`, below, and `listen` returns sound the AI does not hear.
+
 ## Sound: `kiln.listen`
 
 To hear the same sketch:
@@ -252,6 +303,47 @@ no longer fits, that value is dropped and listed in the new handle's `dropped`, 
 warning.
 
 The helpers that render, `show`, `sweep` and `listen`, always run the code as it is now.
+
+## Export the dialog
+
+The download menu in the dialog's top bar has **Export folder…**. It opens the macOS folder
+picker and writes the dialog into the folder you choose. This works only when you use
+Dandelion on the Mac it runs on; from another machine it says so and writes nothing. For a
+dialog called `Dot study` the folder holds:
+
+```text
+dot_study.md
+dot_study.ipynb
+dot_study_files/
+    cell-2-1.png
+    cell-3-1.png
+```
+
+- `dot_study.md` has every cell's code and text output, in order, the notes, and each prompt
+  with the AI's answer. Each picture is a link to a file in `dot_study_files/`, such as
+  `![output](dot_study_files/cell-2-1.png)`.
+- `cell-2-1.png` is the first picture of the dialog's second cell; notes and prompts count
+  as cells, as they do in the dialog. Pictures are `.png`, `.jpg` or `.svg`, as the cell
+  made them.
+- `dot_study.ipynb` is the same dialog as a notebook, with its PNG and JPEG outputs inside.
+
+The folder above is what Dandelion's export wrote for a small dialog of a note, two cells
+that returned pictures and one question to the AI. Sound from `listen` is in neither file.
+
+The pictures are files, linked by relative paths, so an editor's Markdown preview shows
+them, and so does GitHub, which a `data:` image inside the Markdown would not. The plain
+**Markdown (.md)** download embeds its images in that way, so it is not the one to put in a
+repository.
+
+The first line of the `.md` is a marker, `<!-- exported by Dandelion -->`. Export a dialog
+with the same name into the same folder again and the files of the earlier export are
+replaced, old picture files included. A same-named file that Dandelion did not write is
+refused, not overwritten.
+
+The dialog is the record of how the piece got there, and exported it is a folder you can
+commit beside the sketch: the stills, the sweeps, the questions and the answers. The
+pictures from `show`, `sweep` and `snapshot` keep the caption drawn under them with the
+parameters and the seed, shortened when it does not fit the picture's width.
 
 ## What to know
 
