@@ -7,6 +7,7 @@ import functools
 import operator
 import os
 import sys
+import threading
 from typing import Any
 
 import glfw
@@ -55,6 +56,16 @@ def _platform() -> str:
     """sys.platform, read at call time. A direct `sys.platform != "darwin"` check lets a
     type checker running on Linux mark the rest of the caller unreachable."""
     return sys.platform
+
+
+def _require_main_thread() -> None:
+    """Raises RuntimeError off the main thread: GLFW aborts the whole process there."""
+    if threading.current_thread() is not threading.main_thread():
+        raise RuntimeError(
+            "a Kiln window opens only on the main thread (GLFW aborts the process "
+            "anywhere else). In a notebook or a server, draw with kiln.show(...) or "
+            "kiln.launch(...), which run the sketch in a worker process."
+        )
 
 
 def _acquire_glfw(background: bool = False) -> None:
@@ -178,6 +189,7 @@ class GlfwWindow:
         pixel_ratio: float | None = None,
     ) -> None:
         self._handle = None
+        _require_main_thread()
         if (platform := _platform()) != "darwin":
             raise RuntimeError(_PLATFORM_MESSAGE.format(platform=platform))
         # Background windows never take focus: hidden ones always, and visible

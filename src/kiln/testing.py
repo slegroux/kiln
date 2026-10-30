@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from kiln import _state, utils
-from kiln._window import GlfwWindow
+from kiln._window import GlfwWindow, _require_main_thread
 from kiln.app import App, start_values
 from kiln.color import ColorLike
 from kiln.events import MouseButton
@@ -322,8 +322,10 @@ def render_frames(
     Raises:
         ValueError: ``frames`` is less than 1, or an event names an unknown
             event, has the wrong arguments, or a frame outside ``range(frames)``.
-        RuntimeError: No OpenGL 4.1 context is available (no GUI session).
+        RuntimeError: Called off the main thread (use ``kiln.show``), or no OpenGL 4.1
+            context is available (no GUI session).
     """
+    _require_main_thread()
     if frames < 1:
         raise ValueError(f"render_frames needs at least 1 frame, got {frames}")
     schedule: dict[int, list] = {}
