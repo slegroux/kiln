@@ -109,8 +109,11 @@ class Frames:
     Attributes:
         arrays: One (h, w, 4) uint8 RGBA array per frame, top row first.
         t: The time of each frame, in seconds.
-        params: The sketch's Parameter values when it rendered, by ``"<Gui title>/<path>"``;
-            ``{}`` when it has none.
+        params: The sketch's Parameter values right after its ``setup``, which is what frame 0
+            starts from (a sketch that moves its own Parameters has moved them by the later
+            frames), by ``"<Gui title>/<path>"``; ``{}`` when it has none. The knobs of a
+            ``kiln.SynthPanel`` are listed too, and a Gui title that repeats is numbered from
+            its second Gui on (``"Controls (2)/size"``).
         seed: The seed the render started from (``seed=``), or the last one the sketch set
             with ``kiln.random_seed``; None when neither, and then the random numbers differ
             from render to render.
@@ -559,23 +562,39 @@ def _seeding(seed: int | None) -> Iterator[dict[str, Any]]:
 
 
 def _parameters(app: App) -> list[tuple[str, Any]]:
-    """The Parameters an app holds, as (label, Parameter): those of its Guis, labelled
-    ``"<Gui title>/<path>"``, and any it holds directly, labelled by path."""
+    """The Parameters an app holds, as (label, Parameter): those of its Guis (and of its
+    ``SynthPanel``'s), labelled ``"<Gui title>/<path>"``, and any it holds directly, labelled
+    by path. A title that repeats gets a number from its second Gui on (``"Controls (2)"``),
+    so every label names one Parameter and a trace's params can be set again."""
     from kiln.gui import Gui, Parameter
+    from kiln.gui.synth_panel import SynthPanel
 
     found: list[tuple[str, Any]] = []
     seen: set[int] = set()
+    titles: dict[str, int] = {}
+
+    def add(label: str, parameter: Any) -> None:
+        if id(parameter) not in seen:  # the same Gui held under two names
+            seen.add(id(parameter))
+            found.append((label, parameter))
+
+    def add_gui(gui: Gui) -> None:
+        if id(gui) in seen:
+            return
+        seen.add(id(gui))
+        titles[gui.title] = number = titles.get(gui.title, 0) + 1
+        title = gui.title if number == 1 else f"{gui.title} ({number})"
+        for path, parameter in gui._saved():
+            add(f"{title}/{path}", parameter)
+
     for value in vars(app).values():
         if isinstance(value, Gui):
-            held = [(f"{value.title}/{path}", parameter) for path, parameter in value._saved()]
+            add_gui(value)
+        elif isinstance(value, SynthPanel):
+            for gui in value.panels:
+                add_gui(gui)
         elif isinstance(value, Parameter):
-            held = [(value.path, value)]
-        else:
-            continue
-        for label, parameter in held:
-            if id(parameter) not in seen:  # the same Gui held under two names
-                seen.add(id(parameter))
-                found.append((label, parameter))
+            add(value.path, value)
     return found
 
 
@@ -631,14 +650,18 @@ def _set_parameter(app: App, name: str, value: Any, *, required: bool) -> Any:
     return parameter
 
 
-def _configured(app: App, values: dict[str, Any]) -> dict[str, Any]:
+def _configured(
+    app: App, values: dict[str, Any], skip: str | None = None
+) -> tuple[dict[str, Any], dict[str, Any]]:
     """Makes ``app`` set each Parameter in ``values`` right after its ``setup``.
 
     They are set before ``setup`` too if they already exist (a Gui made in ``__init__``).
-    Returns a dict that ``setup`` fills with each value as its Parameter holds it (an int
-    Parameter rounds, for instance).
+    Returns two dicts that ``setup`` fills: each value as its Parameter holds it (an int
+    Parameter rounds, for instance), and every Parameter's value once that is done (leaving
+    out the one ``skip`` names), which is what frame 0 starts from: the values a replay sets.
     """
     applied: dict[str, Any] = {}
+    started: dict[str, Any] = {}
     setup = app.setup
 
     def set_up() -> None:
@@ -647,9 +670,10 @@ def _configured(app: App, values: dict[str, Any]) -> dict[str, Any]:
         setup()
         for name, value in values.items():
             applied[name] = _set_parameter(app, name, value, required=True).value
+        started.update(_values(app, skip))
 
     app.__dict__["setup"] = set_up
-    return applied
+    return applied, started
 
 
 def _values(app: App, skip: str | None = None) -> dict[str, Any]:
@@ -663,9 +687,9 @@ def _show(request: dict[str, Any]) -> dict[str, Any]:
     with _seeding(request.get("seed")) as record:  # before the app is made: __init__ draws too
         _forget_sound()
         app = _load_target(request["target"])()
-        _configured(app, request.get("params") or {})
+        _, started = _configured(app, request.get("params") or {})
         arrays = _render(request, request["indices"], app)
-    return {"arrays": arrays, "params": _values(app), "seed": record["seed"]}
+    return {"arrays": arrays, "params": started, "seed": record["seed"]}
 
 
 def _sweep(request: dict[str, Any]) -> dict[str, Any]:
@@ -683,10 +707,9 @@ def _sweep(request: dict[str, Any]) -> dict[str, Any]:
             # module as well as its own setup: a step that read a module global when it was
             # frozen on the class would otherwise keep the first row's value in every row.
             app = _load_target(request["target"])()
-            row = _configured(app, {name: value})
+            row, others = _configured(app, {name: value}, skip=name)
             rows.append(_render(request, request["indices"], app))
             applied.append(row[name])
-            others = _values(app, skip=name)
     return {"arrays": rows, "values": applied, "params": others, "seed": record["seed"]}
 
 
@@ -701,12 +724,13 @@ def _listen(request: dict[str, Any]) -> dict[str, Any]:
     offline._reset()  # every listen starts from silence at sample 0
     with _seeding(request.get("seed")) as record, pinned_clock(fps), offline.rendering():
         app = factory()
+        _, started = _configured(app, {})
         with _sound_alongside(app, fps, always=True, keep=True) as sound:
             render_frames(app, frames=math.ceil(seconds * fps), size=(64, 64))
     return {
         "samples": np.concatenate(sound.chunks)[: round(seconds * rate)],
         "rate": rate,
-        "params": _values(app),
+        "params": started,
         "seed": record["seed"],
     }
 
