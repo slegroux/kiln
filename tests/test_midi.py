@@ -382,6 +382,21 @@ def test_app_end_closes_every_open_input(fake):
     assert midi._open == set()
 
 
+def test_close_all_closes_every_port_when_one_close_raises(fake, monkeypatch):
+    a, b = MidiInput("SFC-60"), MidiInput("IAC")
+
+    def refuse():
+        raise OSError("the device went away")
+
+    monkeypatch.setattr(fake.ports[0], "close", refuse)
+    midi._mailbox.append((a, None))  # a message not yet delivered
+    monkeypatch.setattr(midi, "_pending", True)
+    with pytest.warns(RuntimeWarning, match="SFC-60"):
+        midi._close_all()
+    assert a.closed and b.closed and fake.ports[1].closed
+    assert midi._open == set() and not midi._mailbox and not midi._pending
+
+
 @pytest.mark.gpu
 def test_a_run_closes_the_inputs_it_ends_with(fake):
     app = Recorder()
