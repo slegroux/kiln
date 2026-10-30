@@ -34,12 +34,14 @@ cell goes by value each time, so a changed cell is the new code. ``launch`` of a
 the same name as a window that is still open replaces that window and keeps its Parameter
 values (see ``launch``). The worker restarts only when it dies or stays busy after a cancel.
 
-Known limits: only modules inside the sketch's folder (and its subfolders) reload, not ones
-elsewhere. The host script that starts the worker is imported again in it, so it needs an
-``if __name__ == "__main__"`` guard. ``kiln.launch`` returns once the sketch's ``setup`` has
-run, not at once.
+Modules that the sketch imports from outside its folder (a project package on ``sys.path``)
+reload when they change too, and the ones another sketch imported are dropped, as for folders.
+Known limits: only pure-Python modules reload. The host script that starts the worker is
+imported again in it, so it needs an ``if __name__ == "__main__"`` guard. ``kiln.launch``
+returns once the sketch's ``setup`` has run, not at once.
 """
 
+import atexit
 import base64
 import hashlib
 import importlib.util
@@ -50,9 +52,11 @@ import multiprocessing
 import numbers
 import os
 import queue
+import shutil
 import signal
 import sys
 import sysconfig
+import tempfile
 import threading
 import time
 import traceback
@@ -72,8 +76,15 @@ import numpy as np
 from kiln import _state
 from kiln.app import App
 
-# The worker's environment: no camera, no focus-stealing windows, no audio device.
-_WORKER_ENV = {"KILN_CAMERA": "none", "KILN_BACKGROUND": "1", "KILN_AUDIO": "offline"}
+# The worker's environment: no camera, no focus-stealing windows, no audio device, no real
+# MIDI port. Its controller memory goes to a throwaway folder (see _worker_main), so a
+# SynthPanel in a render neither reads nor writes the user's saved knob positions.
+_WORKER_ENV = {
+    "KILN_CAMERA": "none",
+    "KILN_BACKGROUND": "1",
+    "KILN_AUDIO": "offline",
+    "KILN_MIDI_BACKEND": "fake",
+}
 # Waits poll the pipe in steps this long, so a KeyboardInterrupt raised into the calling
 # thread (a dialog's Stop) lands within a step.
 _POLL = 0.1
@@ -99,15 +110,21 @@ class Frames:
     Attributes:
         arrays: One (h, w, 4) uint8 RGBA array per frame, top row first.
         t: The time of each frame, in seconds.
-        params: The sketch's Parameter values when it rendered, by ``"<Gui title>/<path>"``;
-            ``{}`` when it has none.
+        params: The sketch's Parameter values right after its ``setup``, which is what frame 0
+            starts from (a sketch that moves its own Parameters has moved them by the later
+            frames), by ``"<Gui title>/<path>"``; ``{}`` when it has none. The knobs of a
+            ``kiln.SynthPanel`` are listed too, and a Gui title that repeats is numbered from
+            its second Gui on (``"Controls (2)/size"``).
         seed: The seed the render started from (``seed=``), or the last one the sketch set
             with ``kiln.random_seed``; None when neither, and then the random numbers differ
             from render to render.
-        code: The first 12 hex digits of the SHA-1 of the sketch file's text, or, for a class
-            or function, of its source (when Python can find it) or else of its code
-            objects. It leaves out the modules the sketch imports and the globals a class
-            from a cell reads, so it names the sketch's own code only.
+        code: The first 12 hex digits of a SHA-1 of the sketch file's text, or, for a class
+            or function, of its source (when Python can find it) or else of its code objects,
+            with the text of every module the worker had loaded for it that is not Kiln's, the
+            standard library's or site-packages' (the sketch folder's neighbours and the
+            project packages on ``sys.path``), so an edit to any of them gives a new hash. It
+            leaves out the globals a class from a cell reads. A sketch that imports no such
+            module has the hash of its own text.
         pixel_ratio: Pixels per point of the arrays.
     """
 
@@ -289,6 +306,10 @@ _cancel = _Cancel()
 
 _folders: list[str] = []  # the sketch folders put on sys.path, so their modules can be told apart
 _fingerprints: dict[str, tuple[int, int]] = {}  # (mtime_ns, size) of their modules when last run
+# The modules outside every sketch folder (a project package on sys.path) that the last render
+# of a target left loaded, by name: the target's key, as _key gives it.
+_claimed: dict[str, str] = {}
+_compiled: dict[str, str] = {}  # sketch path -> hash of the text this worker last compiled
 _STDLIB = os.path.realpath(sysconfig.get_path("stdlib"))
 
 
@@ -321,13 +342,48 @@ def _sketch_modules(roots: list[str]) -> list[tuple[str, str]]:
     return [m for m in _loaded_modules() if any(m[1].startswith(root + os.sep) for root in roots)]
 
 
-def _prepare_folder(folder: str) -> None:
+def _key(target: dict[str, Any]) -> str:
+    """What names a target in ``_claimed``: its path, or one key for every pickled class."""
+    return target.get("path", "<pickle>")
+
+
+def _outside_modules() -> list[tuple[str, str]]:
+    """The loaded pure-Python modules that are in no sketch folder: a project package that is
+    on ``sys.path`` without being next to the sketch."""
+    return [
+        (name, file)
+        for name, file in _loaded_modules()
+        if file.endswith(".py") and not any(file.startswith(root + os.sep) for root in _folders)
+    ]
+
+
+def _refresh_outside(key: str) -> bool:
+    """Drops the outside modules another target left loaded, and this target's own when one of
+    their files changed (modification time or size). Returns whether one changed, so the
+    caller can drop the sketch folder's modules too, which hold references to the old ones."""
+    outside = _outside_modules()
+    for name, _ in outside:
+        if _claimed.get(name, key) != key:  # another target's helper: this one imports its own
+            sys.modules.pop(name, None)
+    own = [(name, file) for name, file in outside if _claimed.get(name) == key]
+    changed = any(
+        (old := _fingerprints.get(file)) is not None and _fingerprint(file) != old
+        for _, file in own
+    )
+    if changed:
+        for name, _ in own:
+            sys.modules.pop(name, None)
+    return changed
+
+
+def _prepare_folder(folder: str, key: str) -> None:
     """Puts ``folder`` first on ``sys.path`` and drops the modules a sketch there must not reuse.
 
     A module of another sketch folder is dropped (two sketches may each have a ``helpers.py``),
     and so is one that shares a top-level name with a module of this folder. This folder's
     own modules stay loaded until one of their files changes (modification time or size), when
-    they all go, so a module never keeps a reference to an older version of another.
+    they all go, so a module never keeps a reference to an older version of another. The same
+    holds for the modules this sketch imports from outside its folder (``_refresh_outside``).
     """
     while folder in sys.path:
         sys.path.remove(folder)
@@ -342,19 +398,23 @@ def _prepare_folder(folder: str) -> None:
         name for name, _ in _loaded_modules() if name.split(".")[0] in top
     }
     drop = elsewhere - mine_names
-    if any(_fingerprint(file) != _fingerprints.get(file) for _, file in mine):
+    outside_changed = _refresh_outside(key)
+    if outside_changed or any(_fingerprint(file) != _fingerprints.get(file) for _, file in mine):
         drop |= mine_names
     for name in drop:
         sys.modules.pop(name, None)
     importlib.invalidate_caches()
 
 
-def _record_fingerprints() -> None:
-    """Notes each sketch-folder module's (mtime_ns, size), for the next call's check."""
-    for _, file in _sketch_modules(_folders):
+def _record_fingerprints(key: str) -> None:
+    """Notes each loaded module's (mtime_ns, size), for the next call's check, and which of the
+    modules outside the sketch folders ``key``'s render left loaded."""
+    for _, file in _loaded_modules():
         fingerprint = _fingerprint(file)
         if fingerprint is not None:
             _fingerprints[file] = fingerprint
+    for name, _ in _outside_modules():
+        _claimed[name] = key
 
 
 def _load_target(target: dict[str, Any]) -> Callable[[], App]:
@@ -362,9 +422,10 @@ def _load_target(target: dict[str, Any]) -> Callable[[], App]:
     if "pickle" in target:
         import cloudpickle  # pyright: ignore[reportMissingImports]
 
+        _refresh_outside(_key(target))
         return cloudpickle.loads(target["pickle"])
     path, name = target["path"], target["name"]
-    _prepare_folder(str(Path(path).parent))
+    _prepare_folder(str(Path(path).parent), _key(target))
     # Registered in sys.modules while it runs, as an imported module is: dataclasses,
     # typing.get_type_hints, inspect.getsource and pickle look the module up by name.
     module_name = "_kiln_sketch_" + hashlib.sha1(path.encode()).hexdigest()[:12]
@@ -380,7 +441,9 @@ def _load_target(target: dict[str, Any]) -> Callable[[], App]:
         # The modules it imports are loaded as usual (after _prepare_folder dropped the stale
         # ones), but write no .pyc of their own for the same reason.
         sys.dont_write_bytecode = True
-        exec(compile(Path(path).read_bytes(), path, "exec"), module.__dict__)
+        source = Path(path).read_bytes()
+        _compiled[path] = _hash(source)
+        exec(compile(source, path, "exec"), module.__dict__)
     except BaseException:
         sys.modules.pop(module_name, None)
         raise
@@ -390,6 +453,26 @@ def _load_target(target: dict[str, Any]) -> Callable[[], App]:
         return getattr(module, name)
     except AttributeError:
         raise AttributeError(f"{path} has no {name!r}") from None
+
+
+def _code(target: dict[str, Any]) -> str:
+    """The trace's code hash for a render of ``target``, from what this worker compiled and
+    loaded: the sketch's text (for a class or function, the hash the caller made) and the text
+    of every pure-Python module the render has loaded that is not Kiln's, the standard
+    library's or site-packages': the sketch folder's neighbours and the project packages on
+    ``sys.path``. A sketch that imports none keeps the hash of its own text."""
+    base = _compiled.get(target["path"], target["code"]) if "path" in target else target["code"]
+    digest = hashlib.sha1(base.encode())
+    helpers = 0
+    for name, file in sorted(_loaded_modules()):
+        if file.endswith(".py"):
+            try:
+                data = Path(file).read_bytes()
+            except OSError:
+                continue
+            digest.update(name.encode() + hashlib.sha1(data).digest())
+            helpers += 1
+    return digest.hexdigest()[:12] if helpers else base
 
 
 def _sound_slots_in_use() -> bool:
@@ -549,23 +632,39 @@ def _seeding(seed: int | None) -> Iterator[dict[str, Any]]:
 
 
 def _parameters(app: App) -> list[tuple[str, Any]]:
-    """The Parameters an app holds, as (label, Parameter): those of its Guis, labelled
-    ``"<Gui title>/<path>"``, and any it holds directly, labelled by path."""
+    """The Parameters an app holds, as (label, Parameter): those of its Guis (and of its
+    ``SynthPanel``'s), labelled ``"<Gui title>/<path>"``, and any it holds directly, labelled
+    by path. A title that repeats gets a number from its second Gui on (``"Controls (2)"``),
+    so every label names one Parameter and a trace's params can be set again."""
     from kiln.gui import Gui, Parameter
+    from kiln.gui.synth_panel import SynthPanel
 
     found: list[tuple[str, Any]] = []
     seen: set[int] = set()
+    titles: dict[str, int] = {}
+
+    def add(label: str, parameter: Any) -> None:
+        if id(parameter) not in seen:  # the same Gui held under two names
+            seen.add(id(parameter))
+            found.append((label, parameter))
+
+    def add_gui(gui: Gui) -> None:
+        if id(gui) in seen:
+            return
+        seen.add(id(gui))
+        titles[gui.title] = number = titles.get(gui.title, 0) + 1
+        title = gui.title if number == 1 else f"{gui.title} ({number})"
+        for path, parameter in gui._saved():
+            add(f"{title}/{path}", parameter)
+
     for value in vars(app).values():
         if isinstance(value, Gui):
-            held = [(f"{value.title}/{path}", parameter) for path, parameter in value._saved()]
+            add_gui(value)
+        elif isinstance(value, SynthPanel):
+            for gui in value.panels:
+                add_gui(gui)
         elif isinstance(value, Parameter):
-            held = [(value.path, value)]
-        else:
-            continue
-        for label, parameter in held:
-            if id(parameter) not in seen:  # the same Gui held under two names
-                seen.add(id(parameter))
-                found.append((label, parameter))
+            add(value.path, value)
     return found
 
 
@@ -621,14 +720,18 @@ def _set_parameter(app: App, name: str, value: Any, *, required: bool) -> Any:
     return parameter
 
 
-def _configured(app: App, values: dict[str, Any]) -> dict[str, Any]:
+def _configured(
+    app: App, values: dict[str, Any], skip: str | None = None
+) -> tuple[dict[str, Any], dict[str, Any]]:
     """Makes ``app`` set each Parameter in ``values`` right after its ``setup``.
 
     They are set before ``setup`` too if they already exist (a Gui made in ``__init__``).
-    Returns a dict that ``setup`` fills with each value as its Parameter holds it (an int
-    Parameter rounds, for instance).
+    Returns two dicts that ``setup`` fills: each value as its Parameter holds it (an int
+    Parameter rounds, for instance), and every Parameter's value once that is done (leaving
+    out the one ``skip`` names), which is what frame 0 starts from: the values a replay sets.
     """
     applied: dict[str, Any] = {}
+    started: dict[str, Any] = {}
     setup = app.setup
 
     def set_up() -> None:
@@ -637,9 +740,10 @@ def _configured(app: App, values: dict[str, Any]) -> dict[str, Any]:
         setup()
         for name, value in values.items():
             applied[name] = _set_parameter(app, name, value, required=True).value
+        started.update(_values(app, skip))
 
     app.__dict__["setup"] = set_up
-    return applied
+    return applied, started
 
 
 def _values(app: App, skip: str | None = None) -> dict[str, Any]:
@@ -653,13 +757,17 @@ def _show(request: dict[str, Any]) -> dict[str, Any]:
     with _seeding(request.get("seed")) as record:  # before the app is made: __init__ draws too
         _forget_sound()
         app = _load_target(request["target"])()
-        _configured(app, request.get("params") or {})
+        _, started = _configured(app, request.get("params") or {})
         arrays = _render(request, request["indices"], app)
-    return {"arrays": arrays, "params": _values(app), "seed": record["seed"]}
+    return {
+        "arrays": arrays,
+        "params": started,
+        "seed": record["seed"],
+        "code": _code(request["target"]),
+    }
 
 
 def _sweep(request: dict[str, Any]) -> dict[str, Any]:
-    factory = _load_target(request["target"])
     name = request["param"]
     rows = []
     applied = []
@@ -670,12 +778,20 @@ def _sweep(request: dict[str, Any]) -> dict[str, Any]:
             _cancel.check()
             app = None  # the last row's instruments free their slots before this row's begin
             _forget_sound()
-            app = factory()  # a new app per value: each row starts from the sketch's own setup
-            row = _configured(app, {name: value})
+            # The sketch is loaded again per row, so each row starts from the sketch's own
+            # module as well as its own setup: a step that read a module global when it was
+            # frozen on the class would otherwise keep the first row's value in every row.
+            app = _load_target(request["target"])()
+            row, others = _configured(app, {name: value}, skip=name)
             rows.append(_render(request, request["indices"], app))
             applied.append(row[name])
-            others = _values(app, skip=name)
-    return {"arrays": rows, "values": applied, "params": others, "seed": record["seed"]}
+    return {
+        "arrays": rows,
+        "values": applied,
+        "params": others,
+        "seed": record["seed"],
+        "code": _code(request["target"]),
+    }
 
 
 def _listen(request: dict[str, Any]) -> dict[str, Any]:
@@ -689,13 +805,15 @@ def _listen(request: dict[str, Any]) -> dict[str, Any]:
     offline._reset()  # every listen starts from silence at sample 0
     with _seeding(request.get("seed")) as record, pinned_clock(fps), offline.rendering():
         app = factory()
+        _, started = _configured(app, {})
         with _sound_alongside(app, fps, always=True, keep=True) as sound:
             render_frames(app, frames=math.ceil(seconds * fps), size=(64, 64))
     return {
         "samples": np.concatenate(sound.chunks)[: round(seconds * rate)],
         "rate": rate,
-        "params": _values(app),
+        "params": started,
         "seed": record["seed"],
+        "code": _code(request["target"]),
     }
 
 
@@ -727,7 +845,7 @@ def _answer(request: dict[str, Any]) -> dict[str, Any]:
     finally:
         _cancel.ids.discard(request["id"])
         _cancel.current = None
-        _record_fingerprints()
+        _record_fingerprints(_key(request["target"]))
     return reply
 
 
@@ -737,6 +855,9 @@ def _worker_main(conn: Connection) -> None:
     # whole process group, and must not kill the warm worker.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     os.environ.update(_WORKER_ENV)
+    controllers = tempfile.mkdtemp(prefix="kiln-notebook-controllers-")
+    atexit.register(shutil.rmtree, controllers, ignore_errors=True)
+    os.environ["KILN_CONTROLLERS_DIR"] = controllers
     try:
         import kiln.testing  # noqa: F401  # load Kiln before the first request
     except BaseException as error:
@@ -820,6 +941,7 @@ class _Worker:
         finally:
             child.close()
         self.process, self.conn = process, conn
+        _close_at_exit_once()
         threading.Thread(target=_read_replies, args=(conn, self.replies), daemon=True).start()
         try:
             ready = self._wait(None, starting=True)
@@ -928,6 +1050,25 @@ class _Worker:
 
 
 _worker = _Worker()
+_exit_hook = False
+
+
+def _close_at_exit() -> None:
+    """Ends the worker and closes the windows when the caller exits. The caller's
+    ``multiprocessing`` exit handler would SIGTERM them first (and wait for them with no
+    limit); this runs ahead of it, since handlers run last registered first. It does not wait
+    for a request in progress: the process is ending."""
+    _worker.stop()
+    for window in list(_windows):
+        window._stop_own()
+
+
+def _close_at_exit_once() -> None:
+    """Registers ``_close_at_exit`` with ``atexit``, when the first process has started."""
+    global _exit_hook
+    if not _exit_hook:
+        _exit_hook = True
+        atexit.register(_close_at_exit)
 
 
 def shutdown() -> None:
@@ -1124,7 +1265,7 @@ def show(
         pixel_ratio=pixel_ratio,
     )
     return Frames(
-        reply["arrays"], times, reply["params"], reply["seed"], request["code"], pixel_ratio
+        reply["arrays"], times, reply["params"], reply["seed"], reply["code"], pixel_ratio
     )
 
 
@@ -1192,7 +1333,7 @@ def sweep(
         reply["arrays"],
         reply["params"],
         reply["seed"],
-        request["code"],
+        reply["code"],
     )
 
 
@@ -1223,7 +1364,7 @@ def listen(target: Target, *, seconds: float = 2.0, fps: float = 60) -> Sound:
         raise ValueError(f"fps is a finite number above 0, got {fps!r}")
     request = _target(target)
     reply = _worker.ask("listen", target=request, seconds=float(seconds), fps=fps)
-    return Sound(reply["samples"], reply["rate"], reply["params"], reply["seed"], request["code"])
+    return Sound(reply["samples"], reply["rate"], reply["params"], reply["seed"], reply["code"])
 
 
 # --- the live window --------------------------------------------------------------------
@@ -1333,6 +1474,7 @@ class LiveWindow:
         if kind == "ready":
             self._entries = [(label, path, name) for label, path, name in message["entries"]]
             self._values.update(message["values"])
+            self._code = message["code"]  # the window's own hash, with the modules it loaded
             self.dropped = message["dropped"]
             self._ready.put(message)
         elif kind == "changed":
@@ -1587,6 +1729,7 @@ def launch(
             process.start()
         finally:
             child.close()
+        _close_at_exit_once()
         window = LiveWindow(process, conn, request["code"], title, key)
         window._await_ready(ready_timeout)
         for old in replaced:

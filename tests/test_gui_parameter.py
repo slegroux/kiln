@@ -258,3 +258,19 @@ def test_trunc_floor_and_ceil_read_the_value():
     assert math.floor(Parameter("y", -2.5, -5.0, 5.0)) == -3
     with pytest.raises(TypeError):
         math.floor(Parameter("s", "text"))
+
+
+def test_a_raising_listener_is_warned_about_and_the_others_still_run():
+    p = Parameter("speed", 1.0, 0.0, 10.0)
+    seen = []
+
+    def broken(value):
+        raise RuntimeError("sketch listener failed")
+
+    p.on_change(broken)
+    p.on_change(seen.append)
+    with pytest.warns(RuntimeWarning, match="broken.*sketch listener failed") as caught:
+        p.value = 5.0
+    assert len(caught) == 1
+    assert p.value == 5.0
+    assert seen == [5.0]

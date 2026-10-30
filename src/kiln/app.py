@@ -289,7 +289,8 @@ def run(
     those properties: ``kiln.window.title = "..."``.
 
     Raises:
-        RuntimeError: No OpenGL 4.1 core context is available (no GUI session).
+        RuntimeError: Called off the main thread (use ``kiln.show`` or ``kiln.launch``),
+            or no OpenGL 4.1 core context is available (no GUI session).
     """
     window = GlfwWindow(width, height, title=title, fullscreen=fullscreen, vsync=vsync)
     try:
