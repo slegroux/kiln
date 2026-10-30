@@ -771,6 +771,10 @@ block[LIM_OFF + LIM_CEILING] = LIMITER_CEILING_DB
 block[LIM_OFF + LIM_RELEASE] = LIMITER_RELEASE_S
 block[LIM_OFF + LIM_LOOKAHEAD] = LIMITER_LOOKAHEAD_S
 block[LIM_OFF + LIM_REDUCTION] = 1.0
+# One reference no module owns, never dropped: a stream given up in its stop (#46), or one
+# left running at exit, may call back into the block while the interpreter clears the
+# modules (here and the engine's _stream_block and _stuck).
+ctypes.pythonapi.Py_IncRef(ctypes.py_object(block))
 
 _free_slots = list(range(MAX_INSTR))  # first in, first out: a slot is reused as late as possible
 _free_effects = list(range(FX_SLOTS))
@@ -1012,9 +1016,8 @@ def _make_pool() -> None:
     pool = np.empty(SAMPLE_POOL_LEN, dtype=np.float32)
     pool.fill(0.0)  # every page now, so the audio thread never takes a page fault on it
     block[H_POOL_LEN] = SAMPLE_POOL_LEN
-    # One reference no module owns, never dropped: a stream given up in its stop (#46) may
-    # call back while the interpreter clears the modules, and ``block`` is held by the engine
-    # as well as here, but the pool only by this module.
+    # One reference no module owns, never dropped, as the block has: the callback reads
+    # the pool by its address.
     ctypes.pythonapi.Py_IncRef(ctypes.py_object(pool))
     publish(block, H_POOL, float(pool.ctypes.data))  # 48-bit addresses: exact in float64
 
