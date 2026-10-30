@@ -742,3 +742,41 @@ def test_duplicate_titles_get_distinct_labels_that_replay(tmp_path):
     again, error = in_cell(lambda: kiln.show(target, params=shown.params, size=(16, 16)))
     assert error is None and np.array_equal(again.arrays[0], shown.arrays[0])
     assert centre(shown.arrays[0]) == (25, 229, 0)
+
+
+# --- the code hash and reloading cover the helper modules too ---------------------------
+
+
+@gpu
+def test_helper_module_outside_the_sketch_folder_reloads_and_changes_the_hash(tmp_path):
+    helpers = tmp_path / "libs"
+    folder = tmp_path / "sketch"
+    helpers.mkdir()
+    folder.mkdir()
+    helper = helpers / "outside_helper.py"
+    helper.write_text("RGB = (255, 0, 0)\n")
+    sketch = folder / "sketch.py"
+    sketch.write_text(
+        "import sys\nimport kiln\n"
+        f"sys.path.insert(0, {str(helpers)!r})\n"  # a project package: importable, not in the folder
+        "import outside_helper\n"
+        "class S(kiln.App):\n"
+        "    def draw(self):\n"
+        "        kiln.background(*outside_helper.RGB)\n"
+    )
+    target = f"{sketch}:S"
+
+    def render():
+        frames, error = in_cell(lambda: kiln.show(target, size=(8, 8)))
+        assert error is None
+        return centre(frames.arrays[0]), frames.code
+
+    red, red_code = render()
+    assert red == (255, 0, 0) and red_code != hashlib.sha1(sketch.read_bytes()).hexdigest()[:12]
+    assert render() == (red, red_code)  # unchanged: the same pixels and the same hash
+    helper.write_text("RGB = (0, 0, 255)\n")  # same length
+    blue, blue_code = render()
+    assert blue == (0, 0, 255) and blue_code != red_code
+    # Another sketch is not named by this one's helpers.
+    other, error = in_cell(lambda: kiln.show(f"{SKETCH}:Fade", size=(8, 8)))
+    assert error is None and other.code == hashlib.sha1(SKETCH.read_bytes()).hexdigest()[:12]
