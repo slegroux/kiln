@@ -5,6 +5,7 @@ import base64
 import ctypes
 import hashlib
 import io
+import os
 import sys
 import threading
 import time
@@ -590,3 +591,66 @@ def test_a_draw_only_show_after_a_sound_show_works():
     in_cell(partial(kiln.show, f"{SKETCH}:SoundBars", at=[0.2], size=(16, 16)))
     frames, error = in_cell(partial(kiln.show, f"{SKETCH}:Fade", at=[0.5], size=(16, 16)))
     assert error is None and len(frames.arrays) == 1
+
+
+# --- the worker's environment and sweep's rows --------------------------------------------
+
+
+@gpu
+def test_worker_env_fakes_midi_and_keeps_controller_memory_in_a_throwaway_folder(tmp_path):
+    # The sketch shows what the worker's environment says: red when MIDI is the fake backend,
+    # green when the controllers folder is a real, empty one that is not the caller's.
+    sketch = tmp_path / "env_sketch.py"
+    sketch.write_text(
+        "import os\nimport kiln\n"
+        f"CALLERS = {os.environ.get('KILN_CONTROLLERS_DIR', '<unset>')!r}\n"
+        "class Env(kiln.App):\n"
+        "    def draw(self):\n"
+        "        folder = os.environ.get('KILN_CONTROLLERS_DIR', '')\n"
+        "        fake = os.environ.get('KILN_MIDI_BACKEND') == 'fake'\n"
+        "        own = os.path.isdir(folder) and not os.listdir(folder) and folder != CALLERS\n"
+        "        kiln.background(255 if fake else 0, 255 if own else 0, 0)\n"
+    )
+    frames, error = in_cell(lambda: kiln.show(f"{sketch}:Env", size=(8, 8)))
+    assert error is None and tuple(frames.arrays[0][0, 0][:3]) == (255, 255, 0)
+
+
+SWEEP_MODULE_SKETCH = """\
+import kiln
+from kiln import agents
+
+K = 0.0  # the step reads this module global; update copies the slider into it
+
+
+class Mover(agents.Agent):
+    y: float = 0.0
+
+    def step(self):
+        self.y = K
+
+
+class Sweepy(kiln.App):
+    def setup(self):
+        self.gui = kiln.Gui("G")
+        self.k = self.gui.slider("k", 10.0, 0.0, 250.0)
+        self.pop = Mover.population(4)
+
+    def update(self):
+        global K
+        K = self.k.value
+        Mover.run(self.pop)
+
+    def draw(self):
+        kiln.background(int(self.pop.y[0]), 0, 0)
+"""
+
+
+@gpu
+def test_sweep_module_globals_are_read_afresh_for_every_row(tmp_path):
+    sketch = tmp_path / "sweepglobal.py"
+    sketch.write_text(SWEEP_MODULE_SKETCH)
+    sheet, error = in_cell(
+        lambda: kiln.sweep(f"{sketch}:Sweepy", at=[0.1], size=(16, 16), k=[50.0, 200.0])
+    )
+    assert error is None
+    assert [int(row[0][8, 8, 0]) for row in sheet.arrays] == [50, 200]
