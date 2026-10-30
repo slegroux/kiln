@@ -564,7 +564,6 @@ def test_a_huge_world_with_a_tiny_radius_still_finds_its_pairs():
     assert sorted(zip(i.tolist(), j.tolist(), strict=True)) == [(0, 1), (2, 3)]
 
 
-
 @pytest.mark.parametrize(("dim", "far"), [(2, 1e7), (3, 1e12)])
 def test_the_grid_stays_small_with_one_outlier_and_finds_the_same_pairs(dim, far):
     # One agent far from the rest made the cells grow until the crowd sat in one or two,
