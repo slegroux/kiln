@@ -564,6 +564,27 @@ def test_a_huge_world_with_a_tiny_radius_still_finds_its_pairs():
     assert sorted(zip(i.tolist(), j.tolist(), strict=True)) == [(0, 1), (2, 3)]
 
 
+
+@pytest.mark.parametrize(("dim", "far"), [(2, 1e7), (3, 1e12)])
+def test_the_grid_stays_small_with_one_outlier_and_finds_the_same_pairs(dim, far):
+    # One agent far from the rest made the cells grow until the crowd sat in one or two,
+    # and every pair in them was a candidate: 501 MB and 196 ms at 5,000 agents.
+    import tracemalloc
+
+    pos = np.random.default_rng(1).uniform(0, 800, (5000, dim))
+    i, j, d = grid.pairs(pos, 20.0)
+    tracemalloc.start()
+    try:
+        oi, oj, od = grid.pairs(np.vstack([pos, np.full((1, dim), far)]), 20.0)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert len(oi) == len(i) > 0  # the outlier is near no one
+    found = sorted(zip(oi.tolist(), oj.tolist(), od.tolist(), strict=True))
+    assert found == sorted(zip(i.tolist(), j.tolist(), d.tolist(), strict=True))
+    assert peak < 20e6, f"{peak / 1e6:.0f} MB"
+
+
 # Steering.
 
 
