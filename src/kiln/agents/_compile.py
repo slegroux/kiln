@@ -855,19 +855,27 @@ def _unset_after(
         elif isinstance(node, (ast.Break, ast.Continue)):
             return None
         else:  # a loop, or a statement the walk doesn't follow: what it sets counts as set
+            decides = None  # a loop's iterable or test
             if isinstance(node, ast.Assert):
                 _unset_read(node.test, unset, depth)
             elif isinstance(node, ast.For):
                 _unset_read(node.iter, unset, depth)
+                decides = node.iter
             elif isinstance(node, ast.While):
                 _unset_read(node.test, unset, depth)
+                decides = node.test if _constant(node.test, glob, local) is None else None
             ends = any(isinstance(n, _ENDS) for n in ast.walk(node))
             bound = _binds(node)
+            # A loop whose iterable or test reads the agent may run no time for some agents:
+            # a local no path set before it, which only the loop sets, stays unset for them.
+            read = {n.id for n in ast.walk(decides or ast.Pass()) if isinstance(n, ast.Name)}
+            skipped = {k for k in bound if unset.get(k) == _NEVER} if read & varying else set()
             unset = {
                 k: _TIED if ends and isinstance(v, tuple) else v
                 for k, v in unset.items()
                 if k not in bound
             }
+            unset.update(dict.fromkeys(skipped, (depth, node.lineno)))
     return unset
 
 
@@ -883,11 +891,15 @@ def maybe_unset(step: Step) -> tuple[str, int, int] | None:
     from it, or set where it decides, ``_varying``): a test of the module's values and
     run's arguments is the same for every agent, worked out where it can be (``WIND > 0``
     takes its branch, and a local only the other sets is never set), and otherwise may
-    always take its branch. A loop may run any number of times, so what it sets counts as
-    set after it. So no step the walk of ``spliceable`` accepts is refused here.
+    always take its branch. A loop may run any number of times: what it sets counts as set
+    after it, unless its iterable or test reads the agent (``for j in range(self.n)``,
+    ``for other in self.neighbours``), so that it may run no time for some agents, and
+    a local no path set before it is first set inside it. So no step the walk of
+    ``spliceable`` accepts is refused here.
 
     Returns:
-        The local's name, the line that reads it and the line of the ``if``; None if none.
+        The local's name, the line that reads it and the line of the ``if`` or the loop;
+        None if none.
     """
     fn = step.tree
     if fn is None:

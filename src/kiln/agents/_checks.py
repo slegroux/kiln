@@ -798,7 +798,8 @@ def calls(step: kiln.agents._rewrite.Step) -> None:
 
 
 def unset(step: kiln.agents._rewrite.Step) -> None:
-    """Refuses a local that an ``if`` sets on some of its paths only, read after it.
+    """Refuses a local that an ``if`` sets on some of its paths only, or a loop an agent may
+    skip sets only inside, read after it.
 
     Plain Python stops at the read for an agent whose path left it unset, and compiled
     code reads the value the agent before it left; so it is refused, compiled or not.
@@ -813,11 +814,17 @@ def unset(step: kiln.agents._rewrite.Step) -> None:
         return
     name, line, at = found
     code = step.source[line - step.first].strip()
+    loop = step.source[at - step.first].lstrip().startswith(("for ", "while "))
+    why = (
+        f"the loop on line {at} may run no time for some agents, and sets it only inside"
+        if loop
+        else f"the if on line {at} sets it on some paths only"
+    )
+    where = "" if loop else ", or on every path through the if"
     raise TypeError(
-        f"{step.where}, line {line}: `{code}`: {name} may not be set here, since the if on "
-        f"line {at} sets it on some paths only. Plain Python would stop with "
-        f"UnboundLocalError, and a compiled step would read the {name} the agent before left; "
-        f"give {name} a value before line {at}, or on every path through the if"
+        f"{step.where}, line {line}: `{code}`: {name} may not be set here, since {why}. "
+        f"Plain Python would stop with UnboundLocalError, and a compiled step would read the "
+        f"{name} the agent before left; give {name} a value before line {at}{where}"
     )
 
 
