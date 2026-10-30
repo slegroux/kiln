@@ -40,6 +40,7 @@ elsewhere. The host script that starts the worker is imported again in it, so it
 run, not at once.
 """
 
+import atexit
 import base64
 import hashlib
 import importlib.util
@@ -50,9 +51,11 @@ import multiprocessing
 import numbers
 import os
 import queue
+import shutil
 import signal
 import sys
 import sysconfig
+import tempfile
 import threading
 import time
 import traceback
@@ -72,8 +75,15 @@ import numpy as np
 from kiln import _state
 from kiln.app import App
 
-# The worker's environment: no camera, no focus-stealing windows, no audio device.
-_WORKER_ENV = {"KILN_CAMERA": "none", "KILN_BACKGROUND": "1", "KILN_AUDIO": "offline"}
+# The worker's environment: no camera, no focus-stealing windows, no audio device, no real
+# MIDI port. Its controller memory goes to a throwaway folder (see _worker_main), so a
+# SynthPanel in a render neither reads nor writes the user's saved knob positions.
+_WORKER_ENV = {
+    "KILN_CAMERA": "none",
+    "KILN_BACKGROUND": "1",
+    "KILN_AUDIO": "offline",
+    "KILN_MIDI_BACKEND": "fake",
+}
 # Waits poll the pipe in steps this long, so a KeyboardInterrupt raised into the calling
 # thread (a dialog's Stop) lands within a step.
 _POLL = 0.1
@@ -659,7 +669,6 @@ def _show(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def _sweep(request: dict[str, Any]) -> dict[str, Any]:
-    factory = _load_target(request["target"])
     name = request["param"]
     rows = []
     applied = []
@@ -670,7 +679,10 @@ def _sweep(request: dict[str, Any]) -> dict[str, Any]:
             _cancel.check()
             app = None  # the last row's instruments free their slots before this row's begin
             _forget_sound()
-            app = factory()  # a new app per value: each row starts from the sketch's own setup
+            # The sketch is loaded again per row, so each row starts from the sketch's own
+            # module as well as its own setup: a step that read a module global when it was
+            # frozen on the class would otherwise keep the first row's value in every row.
+            app = _load_target(request["target"])()
             row = _configured(app, {name: value})
             rows.append(_render(request, request["indices"], app))
             applied.append(row[name])
@@ -737,6 +749,9 @@ def _worker_main(conn: Connection) -> None:
     # whole process group, and must not kill the warm worker.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     os.environ.update(_WORKER_ENV)
+    controllers = tempfile.mkdtemp(prefix="kiln-notebook-controllers-")
+    atexit.register(shutil.rmtree, controllers, ignore_errors=True)
+    os.environ["KILN_CONTROLLERS_DIR"] = controllers
     try:
         import kiln.testing  # noqa: F401  # load Kiln before the first request
     except BaseException as error:
