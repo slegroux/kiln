@@ -654,3 +654,91 @@ def test_sweep_module_globals_are_read_afresh_for_every_row(tmp_path):
     )
     assert error is None
     assert [int(row[0][8, 8, 0]) for row in sheet.arrays] == [50, 200]
+
+
+# --- a trace is replayable ----------------------------------------------------------------
+
+MOVING_SKETCH = """\
+import kiln
+
+
+class Moving(kiln.App):
+    \"\"\"Steps its own slider by 10 every frame, as an animated control would.\"\"\"
+
+    def setup(self):
+        self.gui = kiln.Gui("G")
+        self.x = self.gui.slider("x", 0.0, 0.0, 100.0)
+
+    def update(self):
+        self.x.value = min(self.x.value + 10.0, 100.0)
+
+    def draw(self):
+        kiln.background(int(self.x.value * 2.55), 0, 0)
+
+
+class Panelled(kiln.App):
+    def setup(self):
+        self.synth = kiln.Synth()
+        self.panel = kiln.SynthPanel(self.synth)
+
+    def draw(self):
+        kiln.background(int(self.panel["cutoff"].value) // 40, 0, 0)
+
+
+class TwoGuis(kiln.App):
+    \"\"\"Two untitled Guis, each with a ``size`` slider.\"\"\"
+
+    def setup(self):
+        self.a = kiln.Gui()
+        self.b = kiln.Gui()
+        self.sa = self.a.slider("size", 10.0, 0.0, 100.0)
+        self.sb = self.b.slider("size", 90.0, 0.0, 100.0)
+
+    def draw(self):
+        kiln.background(int(self.sa.value * 2.55), int(self.sb.value * 2.55), 0)
+"""
+
+
+def centre(pixels):
+    """The RGB of the middle pixel of an (h, w, 4) frame."""
+    return tuple(int(v) for v in pixels[pixels.shape[0] // 2, pixels.shape[1] // 2, :3])
+
+
+@gpu
+def test_trace_params_are_the_values_frame_0_started_from(tmp_path):
+    sketch = tmp_path / "moving.py"
+    sketch.write_text(MOVING_SKETCH)
+    target = f"{sketch}:Moving"
+    shown, error = in_cell(lambda: kiln.show(target, frames=3, size=(16, 16)))
+    assert error is None and shown.params == {"G/x": 0.0}
+    again, error = in_cell(lambda: kiln.show(target, at=shown.t, params=shown.params, size=(16, 16)))
+    assert error is None
+    assert all(np.array_equal(a, b) for a, b in zip(shown.arrays, again.arrays, strict=True))
+
+
+@gpu
+def test_synth_panel_knobs_are_in_params_and_can_be_swept(tmp_path):
+    sketch = tmp_path / "panelled.py"
+    sketch.write_text(MOVING_SKETCH)
+    target = f"{sketch}:Panelled"
+    shown, error = in_cell(lambda: kiln.show(target, size=(16, 16)))
+    assert error is None
+    assert any(label.endswith("/cutoff") for label in shown.params), shown.params
+    sheet, error = in_cell(
+        lambda: kiln.sweep(target, at=[0], size=(16, 16), cutoff=[200.0, 2000.0])
+    )
+    assert error is None and len(sheet.arrays) == 2
+    assert centre(sheet.arrays[0][0])[0] < centre(sheet.arrays[1][0])[0]
+
+
+@gpu
+def test_duplicate_titles_get_distinct_labels_that_replay(tmp_path):
+    sketch = tmp_path / "twoguis.py"
+    sketch.write_text(MOVING_SKETCH)
+    target = f"{sketch}:TwoGuis"
+    shown, error = in_cell(lambda: kiln.show(target, size=(16, 16)))
+    assert error is None and len(shown.params) == 2, shown.params
+    assert sorted(shown.params.values()) == [10.0, 90.0]
+    again, error = in_cell(lambda: kiln.show(target, params=shown.params, size=(16, 16)))
+    assert error is None and np.array_equal(again.arrays[0], shown.arrays[0])
+    assert centre(shown.arrays[0]) == (25, 229, 0)
