@@ -5,7 +5,9 @@ import base64
 import ctypes
 import hashlib
 import io
+import multiprocessing
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -780,3 +782,86 @@ def test_helper_module_outside_the_sketch_folder_reloads_and_changes_the_hash(tm
     # Another sketch is not named by this one's helpers.
     other, error = in_cell(lambda: kiln.show(f"{SKETCH}:Fade", size=(8, 8)))
     assert error is None and other.code == hashlib.sha1(SKETCH.read_bytes()).hexdigest()[:12]
+
+
+# --- a window closes in order when the caller goes away -------------------------------------
+
+
+def marker_sketch(tmp_path):
+    """A sketch whose ``exit`` writes a marker file; returns (target, marker)."""
+    marker = tmp_path / "exit_marker.txt"
+    sketch = tmp_path / "marker_sketch.py"
+    sketch.write_text(
+        "import pathlib\nimport kiln\n"
+        "class Sketch(kiln.App):\n"
+        "    def draw(self):\n        kiln.circle(20, 20, 5)\n"
+        "    def exit(self):\n"
+        f"        pathlib.Path({str(marker)!r}).write_text('App.exit ran')\n"
+    )
+    return f"{sketch}:Sketch", marker
+
+
+@gpu
+def test_sigterm_closes_a_launched_window_through_app_exit(tmp_path):
+    target, marker = marker_sketch(tmp_path)
+    window, error = in_cell(lambda: kiln.launch(target, size=(64, 48)))
+    assert error is None and window.alive
+    try:
+        window._process.terminate()  # what multiprocessing does to a daemon child at exit
+        window._process.join(15)
+        assert window._process.exitcode == 0 and marker.read_text() == "App.exit ran"
+    finally:
+        window.stop()
+
+
+LAUNCH_AND_RETURN = """\
+import sys
+import kiln
+
+
+def main():
+    window = kiln.launch(sys.argv[1], size=(64, 48))
+    print("alive", window.alive, flush=True)  # then returns, without kiln.notebook.shutdown()
+
+
+if __name__ == "__main__":
+    main()
+"""
+
+
+@gpu
+def test_sigterm_at_exit_a_caller_that_returns_without_shutdown_still_closes_the_window(tmp_path):
+    target, marker = marker_sketch(tmp_path)
+    script = tmp_path / "caller.py"
+    script.write_text(LAUNCH_AND_RETURN)
+    env = dict(os.environ, KILN_BACKGROUND="1")
+    done = subprocess.run(
+        [sys.executable, str(script), target],
+        capture_output=True,
+        text=True,
+        timeout=90,
+        env=env,
+    )
+    assert done.returncode == 0 and "alive True" in done.stdout, done.stderr[-2000:]
+    assert marker.read_text() == "App.exit ran"
+
+
+def test_link_send_to_a_caller_that_is_gone_never_raises():
+    from kiln import _notebook_ipc
+
+    here, there = multiprocessing.Pipe()
+    there.close()  # the caller is gone: a send raises OSError
+    link = _notebook_ipc._Link(here, {}, {"seed": None}, [])
+    link.send({"kind": "changed"})  # no window is open: kiln.exit() would raise RuntimeError
+    errors = []
+    thread = threading.Thread(target=lambda: _call(link, errors))
+    thread.start()
+    thread.join(10)
+    assert errors == []
+
+
+def _call(link, errors):
+    try:
+        link.send({"kind": "changed"})
+    except BaseException as error:
+        errors.append(error)
