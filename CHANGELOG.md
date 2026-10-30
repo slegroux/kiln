@@ -170,6 +170,27 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   again after faders moved while Kiln was closed.
 ### Changed
 
+- A `gui.Parameter` listener that raises no longer stops the others: each `on_change` listener
+  runs on its own, a failure gives one `RuntimeWarning` naming the listener and its error, and
+  the value stays set. It used to propagate out of the setter with the value already changed and
+  the later listeners (the notebook's change feed, `Synth.bind`) skipped, and a slider drag ended
+  `kiln.run`.
+- Assigning an array to a population field (`pop.home = pop.pos`) stores a copy, whatever its
+  dtype. It used to share memory when the dtypes matched, until the next `spawn` or `kill`.
+- An agent step that reads a local set only inside a loop some agents may skip is refused with a
+  `TypeError` naming the loop's line, as plain Python would stop with `UnboundLocalError`.
+  Compiled, it used to read the value the previous agent left.
+- A uniform array set with fewer values than its length zero-fills the rest on the GPU, as a new
+  pipeline always did; the old tail used to stay.
+- After a stop that had to be given up (a stuck device), a new instrument no longer opens a fresh
+  default stream; `start()` reopens it. After `close()`, the next instrument still opens the
+  defaults.
+- `kiln.show`, `sweep` and `listen` render with fake MIDI and their own controller memory, so
+  they never take live CCs or read or write a SynthPanel's saved state. `kiln.launch` keeps real
+  MIDI. The warm worker reloads every pure-Python module the sketch imports from outside
+  site-packages and the standard library when it changes, not only the sketch's folder, and the
+  trace's `.code` covers them.
+
 - `gui.Parameter` (sliders, toggles, colours, choices) is unhashable. It compares by value
   (`slider == 0.5`), so two equal parameters used to coexist as different set members or dict
   keys, against Python's rule. `hash(p)`, a set member or a dict key now raises `TypeError`: key
@@ -190,6 +211,27 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 
 ### Fixed
 
+- Codebase review (round 4):
+  - A Kiln window opened off the main thread (`kiln.run` or `kiln.testing.render_frames` from a
+    thread, as a Dandelion cell does) raises a `RuntimeError` that points to `kiln.show` and
+    `kiln.launch`. It used to kill the process with no Python error.
+  - Neighbour search stays small when one agent is far from the rest: 5,000 agents plus one
+    outlier peaked at 501 MB and now at under 4 MB, with the same pairs.
+  - A stuck audio device no longer freezes the sketch: the watchdog stops the lost stream outside
+    the engine lock, so `stop`, `close`, `start` and new instruments return. An instrument made
+    while the stream reopens keeps the device and sample rate the sketch asked for, and the
+    shared sound memory outlives a stream still running at exit.
+  - One-core and all-cores runs of an agent class agree: module arrays and attributes a step
+    reads are copied at its first run, so the all-cores kernel and the disk cache bake the same
+    values; an argument that shares memory with a field the step writes is copied first.
+  - An Fbo's filter or wrap changed after the first draw reaches a material that samples it.
+  - `kiln.sweep` loads the sketch afresh for each row, so a step that reads a swept value through
+    a module global gets each row's value. A trace's `.params` are the values right after setup;
+    a SynthPanel's knobs appear in `.params` and can be swept; repeated Gui titles get numbered
+    labels (`Controls (2)`) that replay.
+  - A launched window closes through `App.exit` when the notebook's kernel exits or terminates
+    it, so saves in `exit` and the SynthPanel's controller state are kept.
+  - `kiln.midi` closes every port at the end of a run even when one fails to close.
 - External review (round 3):
   - MIDI: a `MidiInput` keeps held notes per channel, so a note-off or all-notes-off on one channel
     no longer ends the same pitch held on another. `notes` holds a pitch while any channel holds
