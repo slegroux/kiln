@@ -713,7 +713,9 @@ def test_trace_params_are_the_values_frame_0_started_from(tmp_path):
     target = f"{sketch}:Moving"
     shown, error = in_cell(lambda: kiln.show(target, frames=3, size=(16, 16)))
     assert error is None and shown.params == {"G/x": 0.0}
-    again, error = in_cell(lambda: kiln.show(target, at=shown.t, params=shown.params, size=(16, 16)))
+    again, error = in_cell(
+        lambda: kiln.show(target, at=shown.t, params=shown.params, size=(16, 16))
+    )
     assert error is None
     assert all(np.array_equal(a, b) for a, b in zip(shown.arrays, again.arrays, strict=True))
 
@@ -760,7 +762,8 @@ def test_helper_module_outside_the_sketch_folder_reloads_and_changes_the_hash(tm
     sketch = folder / "sketch.py"
     sketch.write_text(
         "import sys\nimport kiln\n"
-        f"sys.path.insert(0, {str(helpers)!r})\n"  # a project package: importable, not in the folder
+        # a project package: importable, though not in the sketch's folder
+        f"sys.path.insert(0, {str(helpers)!r})\n"
         "import outside_helper\n"
         "class S(kiln.App):\n"
         "    def draw(self):\n"

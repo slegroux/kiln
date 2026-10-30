@@ -457,9 +457,10 @@ class Parameter:
             try:
                 listener(_own(value))
             except Exception as error:
+                name = getattr(listener, "__qualname__", listener)
                 warnings.warn(
-                    f"Parameter {self._name!r}: listener {getattr(listener, '__qualname__', listener)} "
-                    f"raised {error!r}; the value is set and the other listeners still ran",
+                    f"Parameter {self._name!r}: listener {name} raised {error!r}; "
+                    "the value is set and the other listeners still ran",
                     RuntimeWarning,
                     stacklevel=2,
                 )
