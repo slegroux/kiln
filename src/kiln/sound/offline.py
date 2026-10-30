@@ -126,8 +126,8 @@ def _reset(collect: bool = True) -> None:
     sample clock, the note counter and the analysis ring restart at 0. Instruments,
     effects and their settings stay, so they can play on. Call it before a cell's
     first engine call. A ``Sequencer`` is stopped (its notes released first); one
-    started again afterwards runs on the new clock.
-    The ``heard()`` hits a ``Sequencer`` has not yet returned are dropped.
+    started again afterwards runs on the new clock. An effect fading out of its fx list
+    leaves it at once. The ``heard()`` hits a ``Sequencer`` has not yet returned are dropped.
 
     Everything a render hears is as just imported. Not reset: ``H_CALLS``, the stats
     counters (steals, budget fades, admit waits, underflows), ``H_CTRL_SEQ`` and
@@ -150,6 +150,9 @@ def _reset(collect: bool = True) -> None:
     # keep alive, so their voices and slots are released before the block is zeroed.
     if collect:
         gc.collect()
+    # Their tails are zeroed below: an effect fading out of its list leaves it now, rather
+    # than fade on a clock the reset rewinds (it would hold its slot until then).
+    effects._cut_fading()
     _shared.reclaim_effects()
     sequencer = sys.modules.get("kiln.sound.sequencer")
     if sequencer is not None:
