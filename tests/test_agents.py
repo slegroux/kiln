@@ -201,6 +201,27 @@ def test_kill_takes_only_a_mask_or_valid_indices():
     assert pop.id.tolist() == [2, 3, 4]
 
 
+def test_assigning_a_field_copies_the_array_whatever_its_dtype():
+    # pop.home = pop.pos used to share pos's memory when the dtypes matched, so homes moved
+    # with the agents until the next spawn rebuilt each field apart.
+    pop = agents.Population(3, pos=np.arange(6.0).reshape(3, 2), home=np.zeros((3, 2)))
+    pop.home = pop.pos
+    start = pop.pos.copy()
+    pop.pos += 1.0
+    np.testing.assert_array_equal(pop.home, start)
+    pop.spawn(1)
+    pop.home = pop.pos
+    start = pop.pos.copy()
+    pop.pos += 1.0
+    np.testing.assert_array_equal(pop.home, start)
+    mine = np.full(4, 2, np.int64)  # a sketch's own array, changed later
+    for dtype in (np.int64, np.int8):
+        pop.add_field(f"level_{np.dtype(dtype).name}", np.zeros(4, dtype))
+        setattr(pop, f"level_{np.dtype(dtype).name}", mine)
+    mine[:] = 9
+    assert pop.level_int64.tolist() == pop.level_int8.tolist() == [2] * 4
+
+
 def test_assigning_a_field_casts_to_its_dtype_and_checks_kinds():
     pop = agents.Population(3, kinds=("a", "b"), mode=np.zeros(3, np.int8))
     pop.pos = np.ones((3, 2), int)
