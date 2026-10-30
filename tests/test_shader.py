@@ -366,6 +366,27 @@ def test_changing_a_uniform_between_two_draws_gives_each_draw_its_value():
 
 
 @pytest.mark.gpu
+def test_a_shorter_array_zeroes_the_elements_it_leaves_out():
+    material = "uniform float v[2]; vec4 shade(Material m) { return vec4(v[1], 0.0, 0.0, 1.0); }"
+
+    def setup(app):
+        app.shader = kiln.Shader(material)
+        app.frame = 0
+
+    def draw(app):
+        # (0, 1) on the first frame, then (0,): the cached pipeline must not keep v[1] = 1.
+        app.shader["v"] = (0.0, 1.0) if app.frame == 0 else (0.0,)
+        app.frame += 1
+        kiln.stroke(None)
+        with app.shader:
+            kiln.rect(0, 0, 32, 32)
+
+    pixels, app = render(draw, setup, size=(32, 32), frames=3)
+    assert app.shader["v"] == 0.0
+    assert int(pixels[16, 16, 0]) == 0  # as (0,) draws from the start
+
+
+@pytest.mark.gpu
 def test_uniforms_set_outside_with_and_kept_across_frames():
     material = "uniform float k; vec4 shade(Material m) { return vec4(k, 0.0, 0.0, 1.0); }"
 
