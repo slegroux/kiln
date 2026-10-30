@@ -48,6 +48,18 @@ from kiln.gui.widgets import (
 )
 
 
+def _read_umask() -> int:
+    """The process umask, read once at import: reading it sets it, for a moment."""
+    umask = os.umask(0)
+    os.umask(umask)
+    return umask
+
+
+# The mode a new file gets. Read here, not at each write: os.umask(0) is process-wide, so a
+# file another thread creates between the two calls would be made world-writable.
+_NEW_FILE_MODE = 0o666 & ~_read_umask()
+
+
 def _write_atomic(path: Path, text: str) -> None:
     """Writes ``text`` to ``path`` whole or not at all.
 
@@ -61,9 +73,7 @@ def _write_atomic(path: Path, text: str) -> None:
         try:
             mode = path.stat().st_mode & 0o7777
         except OSError:
-            umask = os.umask(0)
-            os.umask(umask)
-            mode = 0o666 & ~umask
+            mode = _NEW_FILE_MODE
         with os.fdopen(fd, "w") as f:
             f.write(text)
         os.chmod(temp, mode)
