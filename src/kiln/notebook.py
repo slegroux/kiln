@@ -941,6 +941,7 @@ class _Worker:
         finally:
             child.close()
         self.process, self.conn = process, conn
+        _close_at_exit_once()
         threading.Thread(target=_read_replies, args=(conn, self.replies), daemon=True).start()
         try:
             ready = self._wait(None, starting=True)
@@ -1049,6 +1050,25 @@ class _Worker:
 
 
 _worker = _Worker()
+_exit_hook = False
+
+
+def _close_at_exit() -> None:
+    """Ends the worker and closes the windows when the caller exits. The caller's
+    ``multiprocessing`` exit handler would SIGTERM them first (and wait for them with no
+    limit); this runs ahead of it, since handlers run last registered first. It does not wait
+    for a request in progress: the process is ending."""
+    _worker.stop()
+    for window in list(_windows):
+        window._stop_own()
+
+
+def _close_at_exit_once() -> None:
+    """Registers ``_close_at_exit`` with ``atexit``, when the first process has started."""
+    global _exit_hook
+    if not _exit_hook:
+        _exit_hook = True
+        atexit.register(_close_at_exit)
 
 
 def shutdown() -> None:
@@ -1709,6 +1729,7 @@ def launch(
             process.start()
         finally:
             child.close()
+        _close_at_exit_once()
         window = LiveWindow(process, conn, request["code"], title, key)
         window._await_ready(ready_timeout)
         for old in replaced:
