@@ -196,6 +196,18 @@ _ZEROED = [  # the block ranges _reset puts back to silence
 ]
 
 
+def test_reset_ends_the_fade_of_an_effect_leaving_its_list():
+    synth = kiln.Synth()
+    delay = kiln.Delay()
+    synth.fx = [delay]
+    synth.fx = []  # the delay fades out of the list
+    assert delay._fading_since is not None
+    _reset()
+    # Its tail is silenced: it is out of the list, not fading on the clock before the reset.
+    assert delay._fading_since is None and delay._owner is None
+    del synth
+
+
 def test_reset_without_collect_zeroes_the_same_things():
     """``collect=False`` skips only ``gc.collect()``; the block ends up the same."""
     kept = synth_with_delay()

@@ -848,8 +848,12 @@ class ShaderState:
         for name, data in self.values.items():
             view = uniforms.get(name)
             if view is not None:
-                n = min(len(view), len(data))
-                view[:n] = data[:n]
+                size, n = len(view), len(data)
+                if n < size:  # a shorter array: the elements it leaves out are zero
+                    view[:n] = data
+                    view[n:] = bytes(size - n)
+                else:
+                    view[:] = data[:size]
         program = self.program
         view = None if program.time_name in self.values else uniforms.get(program.time_name)
         if view is not None:
@@ -1278,8 +1282,9 @@ class Shader:
         The values must match the uniform's declared GLSL type: one number
         for ``float``/``int``/``bool``, 2-4 for vectors, 4/9/16 for
         ``mat2``/``mat3``/``mat4``, or that many times the length of an
-        array. Pass them as numbers, a sequence, a numpy array or a
-        ``kiln.Color`` (0-255, sent as 0-1). A 2-D numpy array is a matrix in
+        array; an array may get fewer elements, and the rest are zero. Pass
+        them as numbers, a sequence, a numpy array or a ``kiln.Color`` (0-255,
+        sent as 0-1). A 2-D numpy array is a matrix in
         maths order (``m[row, col]``), so ``M * v`` in GLSL equals ``m @ v``;
         flat values are in GLSL's column order.
 

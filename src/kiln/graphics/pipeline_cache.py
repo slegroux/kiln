@@ -179,10 +179,19 @@ class PipelineCache:
     def release_sampling(self, k: int) -> None:
         """Releases the pipelines that sample the texture slot keyed ``k``.
 
-        Pipelines bake in the slot's sampler, so they go when it changes.
-        Pipelines that draw into the slot stay.
+        Pipelines bake in the slot's sampler, so they go when it changes: those that
+        draw with it as their texture, and those of a shader that samples it (the slot
+        keys after the shader's own, in the shader part). Pipelines that draw into the
+        slot stay.
         """
-        self.release_where(lambda key: key[3] == k or (type(key[3]) is tuple and key[3][1] == k))
+
+        def samples(key: tuple) -> bool:
+            texture, shader = key[3], key[4]
+            if texture == k or (type(texture) is tuple and texture[1] == k):
+                return True
+            return type(shader) is tuple and k in shader[1:]
+
+        self.release_where(samples)
 
     def release_owner(self, owner) -> None:
         """Releases every pipeline that draws into, samples or runs ``owner``.

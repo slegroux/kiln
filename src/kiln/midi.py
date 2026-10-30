@@ -29,6 +29,7 @@ from a thread of its own. Inputs, outputs and clocks close when the App ends.
 import os
 import threading
 import time
+import warnings
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -321,12 +322,28 @@ def _get_backend() -> _Backend:
 
 
 def _close_all() -> None:
-    """Closes every open input, output and clock; runs when an App ends."""
+    """Closes every open input, output and clock; runs when an App ends.
+
+    One whose close raises doesn't keep the others open: they are all closed, then one
+    warning names those that failed.
+    """
     global _pending
-    for port in tuple(_open):
-        port.close()
-    _mailbox.clear()
-    _pending = False  # the App's end drops the queued drain with the other calls
+    failed = []
+    try:
+        for port in tuple(_open):
+            try:
+                port.close()
+            except Exception as error:  # the next ports still close; warned below
+                failed.append(f"{port!r} ({error!r})")
+        if failed:
+            warnings.warn(
+                f"could not close MIDI port(s) at the end of the run: {', '.join(failed)}",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+    finally:
+        _mailbox.clear()
+        _pending = False  # the App's end drops the queued drain with the other calls
 
 
 # Before the instruments release their notes (instrument._release_all, order 0): a note an

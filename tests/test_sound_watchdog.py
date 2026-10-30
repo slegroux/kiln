@@ -5,6 +5,9 @@ times instead of waiting, and the fake stands in for the ctypes library. The las
 stop streams whose PortAudio stop hangs, fails, or has to be aborted.
 """
 
+import subprocess
+import sys
+import textwrap
 import threading
 import time
 import types
@@ -16,6 +19,7 @@ from kiln.sound import _engine, _shared
 from kiln.sound._shared import H_CALLS
 from kiln.sound.effects import master
 from kiln.sound.offline import render
+from kiln.sound.stream import OFFLINE_ENV, SoundStream, _ensure_output
 
 SETTINGS = (48000, 256, 2, 0)
 
@@ -544,6 +548,128 @@ def test_stopping_a_stream_that_ended_itself_is_not_an_error(hanging):
     _engine.open_stream(*SETTINGS, None)
     _engine.close()
     assert hanging.calls[-2:] == ["stop", "close"] and not _engine.is_open()
+
+
+# --- A reopen stuck in PortAudio, and what the main thread does meanwhile ---------------
+
+
+def finishes_within(function, seconds: float) -> bool:
+    """Runs ``function`` on a daemon thread; True if it returned (or raised) in ``seconds``."""
+    thread = threading.Thread(target=lambda: _quietly(function), daemon=True)
+    thread.start()
+    thread.join(seconds)
+    return not thread.is_alive()
+
+
+def _quietly(function) -> None:
+    try:
+        function()
+    except RuntimeError:  # "no stream is open": the reopen has the stream
+        pass
+
+
+class StuckAbortPortAudio(FakePortAudio):
+    """A PortAudio whose streams never stop by themselves, and whose abort blocks."""
+
+    def __init__(self):
+        super().__init__()
+        self.release = threading.Event()
+        self.aborting = threading.Event()
+
+    def Pa_IsStreamStopped(self, stream):  # noqa: N802 (PortAudio's C names)
+        return 0  # still running: the watchdog aborts it first
+
+    def Pa_AbortStream(self, stream):  # noqa: N802 (PortAudio's C names)
+        self.aborting.set()
+        self.release.wait(30.0)  # CoreAudio's stop that never returns
+        return super().Pa_AbortStream(stream)
+
+
+def test_a_reopen_stuck_in_its_abort_never_holds_the_engine(fake, monkeypatch):
+    pa = StuckAbortPortAudio()
+    monkeypatch.setattr(_engine, "_pa", pa)
+    monkeypatch.setattr(_engine, "STOP_S", 0.2)
+    monkeypatch.setattr(_engine, "ABORT_S", 0.2)
+    _engine.open_stream(*SETTINGS, None)
+    pa.lose_device()
+    watchdog = threading.Thread(target=_engine._tick, args=(100.0,), daemon=True)
+    watchdog.start()
+    try:
+        assert pa.aborting.wait(5.0)
+        assert finishes_within(SoundStream().stop, _engine.STOP_S + _engine.ABORT_S + 0.5)
+        assert finishes_within(_engine.stream_time, 0.5)
+        watchdog.join(5.0)
+        # Given up: no longer the engine's, never closed while its abort may still run.
+        assert not watchdog.is_alive() and not _engine.is_open()
+        assert len(_engine._stuck) == 1 and _engine._busy()
+    finally:
+        pa.release.set()
+        watchdog.join(5.0)
+        for _, _, calls in _engine._stuck:
+            for call in calls:
+                call.join(5.0)
+    _engine._tick(200.0)  # the abort returned: the stream is closed, and nothing reopens
+    assert not _engine._stuck and not pa.active and pa.opened == 1
+
+
+class SlowInitPortAudio(FakePortAudio):
+    """A PortAudio whose initialisation blocks until ``release`` is set."""
+
+    def __init__(self):
+        super().__init__()
+        self.release = threading.Event()
+        self.initialising = threading.Event()
+
+    def Pa_Initialize(self):  # noqa: N802 (PortAudio's C names)
+        self.initialising.set()
+        self.release.wait(30.0)  # 50 to 200 ms in life, held here
+        return super().Pa_Initialize()
+
+
+def test_an_instrument_made_during_a_reopen_keeps_the_users_stream(fake, monkeypatch):
+    pa = SlowInitPortAudio()
+    monkeypatch.setattr(_engine, "_pa", pa)
+    monkeypatch.delenv(OFFLINE_ENV, raising=False)  # the fake stands in for the device
+    _engine.open_stream(96000, 128, 2, 0, "Fake Out")
+    pa.lose_device()
+    watchdog = threading.Thread(target=_engine._tick, args=(100.0,), daemon=True)
+    made = threading.Thread(target=_ensure_output, daemon=True)  # what Synth() does
+    try:
+        with pytest.warns(RuntimeWarning, match="reopening"):
+            watchdog.start()
+            assert pa.initialising.wait(5.0)
+            made.start()
+            made.join(1.0)
+            pa.release.set()
+            watchdog.join(5.0)
+            made.join(5.0)
+        assert not watchdog.is_alive() and not made.is_alive()
+        assert _engine._settings == (96000, 128, 2, 0, "Fake Out")
+        assert _engine.is_open() and pa.opened == 2  # reopened once, nothing else opened
+    finally:
+        pa.release.set()
+        _engine.close()
+        _shared.apply_settings(48000, 256, 2, 0)
+
+
+def test_a_stuck_stream_never_frees_the_shared_block_at_exit():
+    # A stream given up in its stop may call back into the block while the interpreter
+    # clears the modules; a weakref kept in a parked thread's frame sees it freed.
+    code = textwrap.dedent(
+        """
+        import os, threading, weakref
+        from kiln.sound import _shared
+
+        def park(ref):
+            threading.Event().wait()
+
+        ref = weakref.ref(_shared.block, lambda r, write=os.write: write(2, b"FREED\\n"))
+        threading.Thread(target=park, args=(ref,), daemon=True).start()
+        """
+    )
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, timeout=120)
+    assert done.returncode == 0, done.stderr.decode()
+    assert b"FREED" not in done.stderr
 
 
 # --- A device with fewer output channels than asked (AirPods in hands-free mode) --------

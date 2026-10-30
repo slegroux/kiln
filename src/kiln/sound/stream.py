@@ -39,21 +39,25 @@ def _preload_output() -> None:
 def _ensure_output() -> None:
     """Opens the default stream when an instrument first needs one.
 
-    Does nothing when a stream is already open (even a stopped one), and nothing
-    under ``KILN_AUDIO=offline``.
+    Only while no stream was asked for (none opened since the last ``close``): a stream
+    that is stopped, given up in its stop, or being reopened after a device loss keeps
+    its settings. Nothing under ``KILN_AUDIO=offline``.
     """
     if _offline():
         return
     from kiln.sound import _engine
 
-    if not _engine.is_open():
-        _engine.open_stream(
-            _shared.DEFAULT_SAMPLE_RATE,
-            _shared.DEFAULT_BUFFER_SIZE,
-            _shared.DEFAULT_OUTPUT_CHANNELS,
-            0,
-            None,
-        )
+    if _engine._settings is not None:  # the common case, decided without waiting
+        return
+    with _engine._op_lock:  # every change to the settings holds it
+        if _engine._settings is None:
+            _engine.open_stream(
+                _shared.DEFAULT_SAMPLE_RATE,
+                _shared.DEFAULT_BUFFER_SIZE,
+                _shared.DEFAULT_OUTPUT_CHANNELS,
+                0,
+                None,
+            )
 
 
 class SoundStream:

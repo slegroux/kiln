@@ -149,9 +149,10 @@ _wanted = False  # the stream should be running: the watchdog reopens it if it s
 _device_name = ""
 device_losses = 0  # streams reopened by the watchdog since import
 _lock = threading.RLock()  # the main thread and the watchdog; never the audio thread
-# Serialises opening, starting, stopping and closing (never taken by the watchdog). A stop
-# holds it, but not _lock, while PortAudio stops the stream: nobody starts, closes or stops
-# the stream under it, and nobody waits longer than STOP_S + ABORT_S.
+# Serialises opening, starting, stopping, closing and the watchdog's reopen (which takes it
+# without waiting, see _recover). A stop holds it, but not _lock, while PortAudio stops the
+# stream: nobody starts, closes or stops the stream under it, and nobody waits longer than
+# STOP_S + ABORT_S. Every change to _settings holds it.
 _op_lock = threading.RLock()
 # Given-up streams: (stream, block, the _Call threads still on it). Closed once those end;
 # meanwhile the engine is busy and PortAudio is never terminated.
@@ -327,8 +328,8 @@ def stop() -> None:
     """Stops the stream after the buffers already queued have played; it can start again.
 
     Never hangs: see ``_halt``. A stream that won't stop is given up, with a warning; once
-    its stop returns, ``start`` (through the watchdog) or the next instrument opens a new
-    one. A failed stop still leaves the stream marked stopped, and raises.
+    its stop returns, ``start`` (through the watchdog) opens a new one. A failed stop
+    still leaves the stream marked stopped, and raises.
     """
     global _running, _wanted, _stream, _stream_block
     with _op_lock:
@@ -510,9 +511,10 @@ def _tick(now: float) -> None:
                 return
         elif now < _retry_at or _busy():  # busy: no second stream on the block
             return
-        try:
-            _recover()
-        except Exception as error:
+    try:
+        reopened = _recover()  # outside _lock: an abort may hang in PortAudio
+    except Exception as error:
+        with _lock:
             _retry_at = now + _backoff
             _backoff = min(2.0 * _backoff, MAX_BACKOFF_S)
             if not _failing:
@@ -522,8 +524,10 @@ def _tick(now: float) -> None:
                     RuntimeWarning,
                     stacklevel=1,
                 )
-            return
-        _watch_reset(now)
+        return
+    if reopened:
+        with _lock:
+            _watch_reset(now)
 
 
 def _initialise() -> None:
@@ -538,35 +542,61 @@ def _initialise() -> None:
     _pa_ready = True
 
 
-def _recover() -> None:
+def _recover() -> bool:
     """Closes a stream whose device is gone and opens the same settings again.
 
-    Raises whatever stops it; the watchdog retries later.
+    Holds ``_op_lock``, taken without waiting: while the main thread opens, starts, stops
+    or closes the stream, the watchdog looks again next time. The stream is detached under
+    ``_lock`` and aborted outside it through ``_halt``, as ``stop`` does, so an abort stuck
+    in PortAudio never holds the lock. An abort that doesn't return is given up to
+    ``_stuck``, and the reopen waits until it has (``_tick`` skips a busy engine).
+
+    Returns True once the stream is open again. Raises whatever stops the reopen; the
+    watchdog retries later.
     """
     global _stream, _stream_block, _running, device_losses
-    if _stream is not None:
-        device_losses += 1
-        warnings.warn(
-            f"audio device {_device_name!r} stopped; reopening the stream",
-            RuntimeWarning,
-            stacklevel=1,
-        )
-        if _pa.Pa_IsStreamStopped(_stream) != 1:  # aborting a stopped stream only logs noise
-            _pa.Pa_AbortStream(_stream)  # errors ignored: the device may already be gone
-        _pa.Pa_CloseStream(_stream)
-        _stream = None
-        _stream_block = None
-        _running = False
-    _initialise()
-    assert _settings is not None  # _tick, under the same lock, returns while there are none
-    sample_rate, buffer_size, output_channels, input_channels, device = _settings
+    if not _op_lock.acquire(blocking=False):
+        return False
     try:
-        _open(_pa, sample_rate, buffer_size, output_channels, input_channels, device)
-    except (RuntimeError, ValueError):
-        if device is None:
-            raise
-        # The device asked for is gone: play on the default one rather than not at all.
-        _open(_pa, sample_rate, buffer_size, output_channels, input_channels, None)
+        with _lock:
+            if not _wanted or _settings is None or _busy():  # changed since _tick looked
+                return False
+            stream, block, stopped = _stream, _stream_block, True
+            if stream is not None:
+                device_losses += 1
+                warnings.warn(
+                    f"audio device {_device_name!r} stopped; reopening the stream",
+                    RuntimeWarning,
+                    stacklevel=1,
+                )
+                stopped = _pa.Pa_IsStreamStopped(stream) == 1
+                _stream = None
+                _stream_block = None
+                _running = False
+        if stream is not None:
+            calls: list[_Call] = []
+            # Aborting a stopped stream only logs noise; the abort's errors are ignored
+            # (the device may already be gone).
+            if not stopped and _halt(stream, False, calls) is None:
+                with _lock:
+                    _stuck.append((stream, block, calls))
+                return False
+            _pa.Pa_CloseStream(stream)
+        with _lock:
+            if not _wanted or _settings is None:
+                return False
+            _initialise()
+            sample_rate, buffer_size, output_channels, input_channels, device = _settings
+            try:
+                _open(_pa, sample_rate, buffer_size, output_channels, input_channels, device)
+            except (RuntimeError, ValueError):
+                if device is None:
+                    raise
+                # The device asked for is gone: play on the default one rather than not at all.
+                _open(_pa, sample_rate, buffer_size, output_channels, input_channels, None)
+        return True
+    finally:
+        _op_lock.release()
 
 
 def is_open() -> bool:
