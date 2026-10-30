@@ -446,7 +446,9 @@ class Agent:
         Args:
             pop: The agents, a population with the class's fields (``population``).
             *args: The step's parameters after ``self``, or for a tree the longest of its
-                leaves' and its step's.
+                leaves' and its step's. An array that is one of the population's fields, or
+                part of one (``pop.pos``), is read as the run found it, as a neighbour's
+                field is, unless the step writes into it.
             rng: The sketch's random generator, such as ``np.random.default_rng(seed)``,
                 made once and passed at every run: a step that draws (``self.random()``,
                 ``self.normal()``, ``agents.wander(self, ...)``) needs it. ``run`` takes
@@ -586,7 +588,10 @@ class Agent:
             lists = (*lists, pop.senses.radius)
         if step.drawn is not None and rng is not None:  # the run's key: each run draws afresh
             lists = (*lists, rng.integers(2**64, dtype=np.uint64), np.zeros(len(pop), np.int64))
-        shared = args if step.writes or step.debug else tuple(_read_only(a) for a in args)
+        # An argument that is a column is read as the run found it; one the step writes
+        # into is the caller's own array.
+        given = args if step.writes else tuple(_unshared(a, columns) for a in args)
+        shared = given if step.writes or step.debug else tuple(_read_only(a) for a in given)
         kernel = step.kernel_cores if cores else step.kernel
         if kernel is None:
             kernel = _compile.build(step, cores, pinned)
@@ -611,8 +616,8 @@ class Agent:
                     if not cores or all_done or not _checks.dropped(error):
                         raise
         except Exception as error:
-            if shared is args or not _has_array(args) or not _checks.writes_shared(error):
-                _raise(cls, step, error, n, _failing(pop, step, done, kept), arrays, args, done)
+            if shared is given or not _has_array(args) or not _checks.writes_shared(error):
+                _raise(cls, step, error, n, _failing(pop, step, done, kept), arrays, given, done)
             # numba refused a write into an array the agents share. If it is one passed
             # to run(), the step runs on one core from now on, agent by agent, with the
             # arrays writable; if not, the same refusal comes back and is said.
@@ -921,6 +926,21 @@ def _has_array(value) -> bool:
     if isinstance(value, tuple):
         return any(_has_array(v) for v in value)
     return isinstance(value, np.ndarray)
+
+
+def _unshared(value, columns: list):  # list[X] would make beartype draw from random
+    """``value``, or a copy of it where it shares memory with one of ``columns``, in tuples too.
+
+    A column the step is given may be written by any agent (by its lines, or by steering
+    through ``self``), and on all cores in any order: an argument that is that column, as in
+    ``Follower.run(pop, pop.pos)``, is read as the run found it, as ``other.<field>`` is.
+    The test compares the arrays' address ranges, so it costs no copy when none is shared.
+    """
+    if isinstance(value, tuple):
+        return tuple(_unshared(v, columns) for v in value)
+    if isinstance(value, np.ndarray) and any(np.may_share_memory(value, c) for c in columns):
+        return value.copy()
+    return value
 
 
 def _read_only(value):

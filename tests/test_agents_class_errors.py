@@ -816,3 +816,57 @@ def test_correct_step_runs(results, name, debug):
 @pytest.mark.parametrize(("name", "debug"), tiered_modes(REFUSED))
 def test_other_mistakes_are_refused_on_their_line(results, name, debug):
     check_refused(results["refused", name, debug], REFUSED[name], debug)
+
+
+# A loop that may run no time for some agents leaves what only it sets unset for them:
+# plain Python stops at the read, and compiled code read the agent before's k.
+LOOP_LOCALS = {
+    "for": dict(
+        body="        for j in range(int(self.energy) - 1):\n            k = self.energy + j\n"
+        "        self.energy = k  # here",
+        says="k may not be set here, since the loop on line \\d+ may run no time",
+    ),
+    "while": dict(
+        body="        j = 0.0\n        while j < self.energy - 1.0:\n            k = j\n"
+        "            j += 1.0\n        self.energy = k  # here",
+        says="k may not be set here, since the loop on line \\d+ may run no time",
+    ),
+    "for's own name": dict(
+        body="        for j in range(int(self.energy) - 1):\n            pass\n"
+        "        self.energy = j  # here",
+        says="j may not be set here, since the loop on line \\d+ may run no time",
+    ),
+}
+LOOP_LOCALS_RUN = {  # every agent loops as often: what the loop sets is set
+    "a constant range": "        for j in range(3):\n            k = self.energy + j\n"
+    "        self.energy = k",
+    "a loop of run's arguments": "        for j in range(TARGET):\n            k = dt * j\n"
+    "        self.energy -= k",
+}
+
+
+def _loop_local_run(tmp_path, body: str, debug: bool):
+    text, line = sketch({"body": body}, debug)
+    path = tmp_path / f"loop_local{'_debug' if debug else ''}.py"
+    path.write_text(text)
+    (tmp_path / "helpers.py").write_text(HELPERS)
+    inherited = {k: v for k, v in os.environ.items() if k != "KILN_AGENTS_CACHE"}
+    env = dict(inherited, PYTHONDONTWRITEBYTECODE="1", NUMBA_CACHE_DIR=str(tmp_path / "cache"))
+    done = subprocess.run(
+        [sys.executable, str(path)], env=env, capture_output=True, text=True, timeout=120
+    )
+    return done.returncode, done.stdout, done.stderr, path.name, line
+
+
+@pytest.mark.parametrize("debug", MODES)
+@pytest.mark.parametrize("name", list(LOOP_LOCALS))
+def test_loop_local_set_only_in_a_loop_an_agent_may_skip_is_refused(tmp_path, name, debug):
+    result = _loop_local_run(tmp_path, LOOP_LOCALS[name]["body"], debug)
+    check_refused(result, LOOP_LOCALS[name], debug)
+
+
+@pytest.mark.parametrize("name", list(LOOP_LOCALS_RUN))
+def test_loop_local_set_in_a_loop_every_agent_runs_alike_runs(tmp_path, name):
+    rc, stdout, stderr, _, _ = _loop_local_run(tmp_path, LOOP_LOCALS_RUN[name], False)
+    assert rc == 0, stderr[-3000:]
+    assert stdout.startswith("ran"), stdout

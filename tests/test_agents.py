@@ -201,6 +201,27 @@ def test_kill_takes_only_a_mask_or_valid_indices():
     assert pop.id.tolist() == [2, 3, 4]
 
 
+def test_assigning_a_field_copies_the_array_whatever_its_dtype():
+    # pop.home = pop.pos used to share pos's memory when the dtypes matched, so homes moved
+    # with the agents until the next spawn rebuilt each field apart.
+    pop = agents.Population(3, pos=np.arange(6.0).reshape(3, 2), home=np.zeros((3, 2)))
+    pop.home = pop.pos
+    start = pop.pos.copy()
+    pop.pos += 1.0
+    np.testing.assert_array_equal(pop.home, start)
+    pop.spawn(1)
+    pop.home = pop.pos
+    start = pop.pos.copy()
+    pop.pos += 1.0
+    np.testing.assert_array_equal(pop.home, start)
+    mine = np.full(4, 2, np.int64)  # a sketch's own array, changed later
+    for dtype in (np.int64, np.int8):
+        pop.add_field(f"level_{np.dtype(dtype).name}", np.zeros(4, dtype))
+        setattr(pop, f"level_{np.dtype(dtype).name}", mine)
+    mine[:] = 9
+    assert pop.level_int64.tolist() == pop.level_int8.tolist() == [2] * 4
+
+
 def test_assigning_a_field_casts_to_its_dtype_and_checks_kinds():
     pop = agents.Population(3, kinds=("a", "b"), mode=np.zeros(3, np.int8))
     pop.pos = np.ones((3, 2), int)
@@ -562,6 +583,26 @@ def test_a_huge_world_with_a_tiny_radius_still_finds_its_pairs():
     assert sorted(zip(i.tolist(), j.tolist(), strict=True)) == [(0, 1)]
     i, j, _ = grid.pairs(pos, 2.0)
     assert sorted(zip(i.tolist(), j.tolist(), strict=True)) == [(0, 1), (2, 3)]
+
+
+@pytest.mark.parametrize(("dim", "far"), [(2, 1e7), (3, 1e12)])
+def test_the_grid_stays_small_with_one_outlier_and_finds_the_same_pairs(dim, far):
+    # One agent far from the rest made the cells grow until the crowd sat in one or two,
+    # and every pair in them was a candidate: 501 MB and 196 ms at 5,000 agents.
+    import tracemalloc
+
+    pos = np.random.default_rng(1).uniform(0, 800, (5000, dim))
+    i, j, d = grid.pairs(pos, 20.0)
+    tracemalloc.start()
+    try:
+        oi, oj, od = grid.pairs(np.vstack([pos, np.full((1, dim), far)]), 20.0)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert len(oi) == len(i) > 0  # the outlier is near no one
+    found = sorted(zip(oi.tolist(), oj.tolist(), od.tolist(), strict=True))
+    assert found == sorted(zip(i.tolist(), j.tolist(), d.tolist(), strict=True))
+    assert peak < 20e6, f"{peak / 1e6:.0f} MB"
 
 
 # Steering.

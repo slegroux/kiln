@@ -1619,3 +1619,37 @@ def test_drift_in_a_step_is_the_flow_where_the_agent_is(monkeypatch, mode, edge)
     np.testing.assert_allclose(np.column_stack([pop.dx, pop.dy]), drift, rtol=1e-12, atol=1e-12)
     np.testing.assert_allclose(pop.pos, pos + (vel + drift) * 0.1, rtol=1e-12, atol=1e-12)
     np.testing.assert_array_equal(agents.drift(pop, water), water.sample(pop.pos))
+
+
+class ReadsAhead(agents.Agent):
+    x: float = 0.0
+
+    def step(self, xs, n):
+        self.x = xs[(self.id + 1) % n] + 1000.0
+
+
+class ReadsAheadInATuple(agents.Agent):
+    x: float = 0.0
+
+    def step(self, pair):
+        self.x = pair[0][(self.id + 1) % pair[1]] + 1000.0
+
+
+@pytest.mark.parametrize("cls", [ReadsAhead, ReadsAheadInATuple])
+def test_an_argument_alias_of_a_written_field_reads_it_as_the_run_found_it(cls, monkeypatch):
+    # pop.x passed to run while the step writes x: each agent reads its neighbour's x as
+    # the run found it, as through other.x, so one core and all cores agree row for row.
+    n = 200_000
+    found = (np.arange(n) + 1) % n + 1000.0
+
+    def once(cores_from):
+        monkeypatch.setattr(agent_module, "_CORES_FROM", cores_from)
+        pop = cls.population(n)
+        pop.x[:] = np.arange(n, dtype=float)
+        cls.run(pop, *((pop.x, n) if cls is ReadsAhead else ((pop.x, n),)))
+        return pop.x.copy()
+
+    one, many = once(10**12), once(5_000)
+    # Today one row reads a written value on one core, and about a dozen rows differ on
+    # all cores, at the edges of the threads' chunks.
+    assert (int((one != found).sum()), int((many != one).sum())) == (0, 0)
