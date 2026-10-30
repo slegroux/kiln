@@ -27,9 +27,14 @@ class _Link:
     """The window's end of the pipe, hooked into the app's frame."""
 
     def __init__(
-        self, conn: Connection, seed: dict[str, Any], carried: list[tuple[str, str, str, Any]]
+        self,
+        conn: Connection,
+        target: dict[str, Any],
+        seed: dict[str, Any],
+        carried: list[tuple[str, str, str, Any]],
     ) -> None:
         self.conn = conn
+        self.target = target
         self.carried = carried  # (label, path, name, value) from the window this one replaces
         self.dropped: list[str] = []
         self.seed = seed  # the record kept by notebook._seeding
@@ -95,6 +100,7 @@ class _Link:
                 "entries": notebook._entries(app),
                 "values": notebook._values(app),
                 "seed": self.seed["seed"],
+                "code": notebook._code(self.target),
                 "dropped": self.dropped,
             }
         )
@@ -178,7 +184,7 @@ def window_main(
     # webcam sketch may use the camera.
     try:
         with notebook._seeding(seed) as record:
-            link = _Link(conn, record, carried)
+            link = _Link(conn, target, record, carried)
             app = notebook._load_target(target)()
             link.wrap(app)
             kiln.run(app, size[0], size[1], title=title, fps=fps)

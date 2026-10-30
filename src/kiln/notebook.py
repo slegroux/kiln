@@ -34,10 +34,11 @@ cell goes by value each time, so a changed cell is the new code. ``launch`` of a
 the same name as a window that is still open replaces that window and keeps its Parameter
 values (see ``launch``). The worker restarts only when it dies or stays busy after a cancel.
 
-Known limits: only modules inside the sketch's folder (and its subfolders) reload, not ones
-elsewhere. The host script that starts the worker is imported again in it, so it needs an
-``if __name__ == "__main__"`` guard. ``kiln.launch`` returns once the sketch's ``setup`` has
-run, not at once.
+Modules that the sketch imports from outside its folder (a project package on ``sys.path``)
+reload when they change too, and the ones another sketch imported are dropped, as for folders.
+Known limits: only pure-Python modules reload. The host script that starts the worker is
+imported again in it, so it needs an ``if __name__ == "__main__"`` guard. ``kiln.launch``
+returns once the sketch's ``setup`` has run, not at once.
 """
 
 import atexit
@@ -117,10 +118,13 @@ class Frames:
         seed: The seed the render started from (``seed=``), or the last one the sketch set
             with ``kiln.random_seed``; None when neither, and then the random numbers differ
             from render to render.
-        code: The first 12 hex digits of the SHA-1 of the sketch file's text, or, for a class
-            or function, of its source (when Python can find it) or else of its code
-            objects. It leaves out the modules the sketch imports and the globals a class
-            from a cell reads, so it names the sketch's own code only.
+        code: The first 12 hex digits of a SHA-1 of the sketch file's text, or, for a class
+            or function, of its source (when Python can find it) or else of its code objects,
+            with the text of every module the worker had loaded for it that is not Kiln's, the
+            standard library's or site-packages' (the sketch folder's neighbours and the
+            project packages on ``sys.path``), so an edit to any of them gives a new hash. It
+            leaves out the globals a class from a cell reads. A sketch that imports no such
+            module has the hash of its own text.
         pixel_ratio: Pixels per point of the arrays.
     """
 
@@ -302,6 +306,10 @@ _cancel = _Cancel()
 
 _folders: list[str] = []  # the sketch folders put on sys.path, so their modules can be told apart
 _fingerprints: dict[str, tuple[int, int]] = {}  # (mtime_ns, size) of their modules when last run
+# The modules outside every sketch folder (a project package on sys.path) that the last render
+# of a target left loaded, by name: the target's key, as _key gives it.
+_claimed: dict[str, str] = {}
+_compiled: dict[str, str] = {}  # sketch path -> hash of the text this worker last compiled
 _STDLIB = os.path.realpath(sysconfig.get_path("stdlib"))
 
 
@@ -334,13 +342,48 @@ def _sketch_modules(roots: list[str]) -> list[tuple[str, str]]:
     return [m for m in _loaded_modules() if any(m[1].startswith(root + os.sep) for root in roots)]
 
 
-def _prepare_folder(folder: str) -> None:
+def _key(target: dict[str, Any]) -> str:
+    """What names a target in ``_claimed``: its path, or one key for every pickled class."""
+    return target.get("path", "<pickle>")
+
+
+def _outside_modules() -> list[tuple[str, str]]:
+    """The loaded pure-Python modules that are in no sketch folder: a project package that is
+    on ``sys.path`` without being next to the sketch."""
+    return [
+        (name, file)
+        for name, file in _loaded_modules()
+        if file.endswith(".py") and not any(file.startswith(root + os.sep) for root in _folders)
+    ]
+
+
+def _refresh_outside(key: str) -> bool:
+    """Drops the outside modules another target left loaded, and this target's own when one of
+    their files changed (modification time or size). Returns whether one changed, so the
+    caller can drop the sketch folder's modules too, which hold references to the old ones."""
+    outside = _outside_modules()
+    for name, _ in outside:
+        if _claimed.get(name, key) != key:  # another target's helper: this one imports its own
+            sys.modules.pop(name, None)
+    own = [(name, file) for name, file in outside if _claimed.get(name) == key]
+    changed = any(
+        (old := _fingerprints.get(file)) is not None and _fingerprint(file) != old
+        for _, file in own
+    )
+    if changed:
+        for name, _ in own:
+            sys.modules.pop(name, None)
+    return changed
+
+
+def _prepare_folder(folder: str, key: str) -> None:
     """Puts ``folder`` first on ``sys.path`` and drops the modules a sketch there must not reuse.
 
     A module of another sketch folder is dropped (two sketches may each have a ``helpers.py``),
     and so is one that shares a top-level name with a module of this folder. This folder's
     own modules stay loaded until one of their files changes (modification time or size), when
-    they all go, so a module never keeps a reference to an older version of another.
+    they all go, so a module never keeps a reference to an older version of another. The same
+    holds for the modules this sketch imports from outside its folder (``_refresh_outside``).
     """
     while folder in sys.path:
         sys.path.remove(folder)
@@ -355,19 +398,23 @@ def _prepare_folder(folder: str) -> None:
         name for name, _ in _loaded_modules() if name.split(".")[0] in top
     }
     drop = elsewhere - mine_names
-    if any(_fingerprint(file) != _fingerprints.get(file) for _, file in mine):
+    outside_changed = _refresh_outside(key)
+    if outside_changed or any(_fingerprint(file) != _fingerprints.get(file) for _, file in mine):
         drop |= mine_names
     for name in drop:
         sys.modules.pop(name, None)
     importlib.invalidate_caches()
 
 
-def _record_fingerprints() -> None:
-    """Notes each sketch-folder module's (mtime_ns, size), for the next call's check."""
-    for _, file in _sketch_modules(_folders):
+def _record_fingerprints(key: str) -> None:
+    """Notes each loaded module's (mtime_ns, size), for the next call's check, and which of the
+    modules outside the sketch folders ``key``'s render left loaded."""
+    for _, file in _loaded_modules():
         fingerprint = _fingerprint(file)
         if fingerprint is not None:
             _fingerprints[file] = fingerprint
+    for name, _ in _outside_modules():
+        _claimed[name] = key
 
 
 def _load_target(target: dict[str, Any]) -> Callable[[], App]:
@@ -375,9 +422,10 @@ def _load_target(target: dict[str, Any]) -> Callable[[], App]:
     if "pickle" in target:
         import cloudpickle  # pyright: ignore[reportMissingImports]
 
+        _refresh_outside(_key(target))
         return cloudpickle.loads(target["pickle"])
     path, name = target["path"], target["name"]
-    _prepare_folder(str(Path(path).parent))
+    _prepare_folder(str(Path(path).parent), _key(target))
     # Registered in sys.modules while it runs, as an imported module is: dataclasses,
     # typing.get_type_hints, inspect.getsource and pickle look the module up by name.
     module_name = "_kiln_sketch_" + hashlib.sha1(path.encode()).hexdigest()[:12]
@@ -393,7 +441,9 @@ def _load_target(target: dict[str, Any]) -> Callable[[], App]:
         # The modules it imports are loaded as usual (after _prepare_folder dropped the stale
         # ones), but write no .pyc of their own for the same reason.
         sys.dont_write_bytecode = True
-        exec(compile(Path(path).read_bytes(), path, "exec"), module.__dict__)
+        source = Path(path).read_bytes()
+        _compiled[path] = _hash(source)
+        exec(compile(source, path, "exec"), module.__dict__)
     except BaseException:
         sys.modules.pop(module_name, None)
         raise
@@ -403,6 +453,26 @@ def _load_target(target: dict[str, Any]) -> Callable[[], App]:
         return getattr(module, name)
     except AttributeError:
         raise AttributeError(f"{path} has no {name!r}") from None
+
+
+def _code(target: dict[str, Any]) -> str:
+    """The trace's code hash for a render of ``target``, from what this worker compiled and
+    loaded: the sketch's text (for a class or function, the hash the caller made) and the text
+    of every pure-Python module the render has loaded that is not Kiln's, the standard
+    library's or site-packages': the sketch folder's neighbours and the project packages on
+    ``sys.path``. A sketch that imports none keeps the hash of its own text."""
+    base = _compiled.get(target["path"], target["code"]) if "path" in target else target["code"]
+    digest = hashlib.sha1(base.encode())
+    helpers = 0
+    for name, file in sorted(_loaded_modules()):
+        if file.endswith(".py"):
+            try:
+                data = Path(file).read_bytes()
+            except OSError:
+                continue
+            digest.update(name.encode() + hashlib.sha1(data).digest())
+            helpers += 1
+    return digest.hexdigest()[:12] if helpers else base
 
 
 def _sound_slots_in_use() -> bool:
@@ -689,7 +759,12 @@ def _show(request: dict[str, Any]) -> dict[str, Any]:
         app = _load_target(request["target"])()
         _, started = _configured(app, request.get("params") or {})
         arrays = _render(request, request["indices"], app)
-    return {"arrays": arrays, "params": started, "seed": record["seed"]}
+    return {
+        "arrays": arrays,
+        "params": started,
+        "seed": record["seed"],
+        "code": _code(request["target"]),
+    }
 
 
 def _sweep(request: dict[str, Any]) -> dict[str, Any]:
@@ -710,7 +785,13 @@ def _sweep(request: dict[str, Any]) -> dict[str, Any]:
             row, others = _configured(app, {name: value}, skip=name)
             rows.append(_render(request, request["indices"], app))
             applied.append(row[name])
-    return {"arrays": rows, "values": applied, "params": others, "seed": record["seed"]}
+    return {
+        "arrays": rows,
+        "values": applied,
+        "params": others,
+        "seed": record["seed"],
+        "code": _code(request["target"]),
+    }
 
 
 def _listen(request: dict[str, Any]) -> dict[str, Any]:
@@ -732,6 +813,7 @@ def _listen(request: dict[str, Any]) -> dict[str, Any]:
         "rate": rate,
         "params": started,
         "seed": record["seed"],
+        "code": _code(request["target"]),
     }
 
 
@@ -763,7 +845,7 @@ def _answer(request: dict[str, Any]) -> dict[str, Any]:
     finally:
         _cancel.ids.discard(request["id"])
         _cancel.current = None
-        _record_fingerprints()
+        _record_fingerprints(_key(request["target"]))
     return reply
 
 
@@ -1163,7 +1245,7 @@ def show(
         pixel_ratio=pixel_ratio,
     )
     return Frames(
-        reply["arrays"], times, reply["params"], reply["seed"], request["code"], pixel_ratio
+        reply["arrays"], times, reply["params"], reply["seed"], reply["code"], pixel_ratio
     )
 
 
@@ -1231,7 +1313,7 @@ def sweep(
         reply["arrays"],
         reply["params"],
         reply["seed"],
-        request["code"],
+        reply["code"],
     )
 
 
@@ -1262,7 +1344,7 @@ def listen(target: Target, *, seconds: float = 2.0, fps: float = 60) -> Sound:
         raise ValueError(f"fps is a finite number above 0, got {fps!r}")
     request = _target(target)
     reply = _worker.ask("listen", target=request, seconds=float(seconds), fps=fps)
-    return Sound(reply["samples"], reply["rate"], reply["params"], reply["seed"], request["code"])
+    return Sound(reply["samples"], reply["rate"], reply["params"], reply["seed"], reply["code"])
 
 
 # --- the live window --------------------------------------------------------------------
@@ -1372,6 +1454,7 @@ class LiveWindow:
         if kind == "ready":
             self._entries = [(label, path, name) for label, path, name in message["entries"]]
             self._values.update(message["values"])
+            self._code = message["code"]  # the window's own hash, with the modules it loaded
             self.dropped = message["dropped"]
             self._ready.put(message)
         elif kind == "changed":
