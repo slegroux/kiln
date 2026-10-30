@@ -38,6 +38,10 @@ class Population:
         pop.pos[:] = rng.uniform(0, 800, (500, 2))
         pop.kind[:50] = pop.kinds.index("predator")
 
+    Assigning a whole field (``pop.home = pop.pos``) stores a copy, cast to the field's
+    dtype, so the field never shares memory with the array it came from: moving the
+    agents later leaves their homes where they were.
+
     Agents are spawned at the end and killed anywhere: ``kill`` closes the gaps, keeping
     the survivors in order, so an agent's index can change. Its ``id`` never does, and an
     id is never given to another agent, so code outside the frame loop refers to agents by
@@ -235,7 +239,7 @@ class Population:
     def __setattr__(self, name: str, value) -> None:
         shapes = self._shapes
         if name in shapes:
-            value = self._cast(name, value)
+            value = self._cast(name, value).copy()  # never another array's memory
             if value.shape != (len(self), *shapes[name]):
                 raise ValueError(
                     f"pop.{name} needs shape {(len(self), *shapes[name])}, got {value.shape}; "
