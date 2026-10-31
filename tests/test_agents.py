@@ -608,9 +608,7 @@ def test_the_grid_stays_small_with_one_outlier_and_finds_the_same_pairs(dim, far
 @pytest.mark.parametrize(
     ("n", "dim", "box", "radius"), [(50_000, 3, 1000.0, 5.0), (50_000, 2, 20000.0, 3.0)]
 )
-def test_a_big_sparse_world_without_an_outlier_keeps_the_direct_table(
-    monkeypatch, n, dim, box, radius
-):
+def test_an_evenly_spread_big_world_keeps_the_direct_table(monkeypatch, n, dim, box, radius):
     # More one-radius cells than 4n, but spread evenly: wider cells and a table of them find
     # the pairs as fast as before. The per-key search is for crowds, and was twice as slow here.
     searches = []
@@ -622,6 +620,33 @@ def test_a_big_sparse_world_without_an_outlier_keeps_the_direct_table(
     # The same crowd with one agent far away is what the search is for.
     grid.pairs(np.vstack([pos, np.full((1, dim), 1e7)]), radius)
     assert searches
+
+
+def test_a_flock_in_a_big_world_with_two_stragglers_searches_instead_of_widening(monkeypatch):
+    # Half of each axis filled and one agent at each corner: the wider cells hold hundreds of
+    # candidates per agent (294 MB and 56 ms at 50,000 agents), the search a tenth of that.
+    searches = []
+    search = np.searchsorted
+    monkeypatch.setattr(np, "searchsorted", lambda *a, **k: searches.append(1) or search(*a, **k))
+    rng = np.random.default_rng(4)
+    flock = rng.uniform(0, 1170 * 0.55, (50_000, 3))
+    stragglers = np.array([[0.0] * 3, [1170.0] * 3])
+    grid.pairs(np.vstack([flock, stragglers]), 5.0)
+    assert searches
+
+
+def test_the_candidate_estimate_counts_the_pairs_the_table_checks():
+    # Cells of a 4 x 5 padded table: pairs in a cell, and between a cell and the cells around it.
+    rng = np.random.default_rng(5)
+    per_cell = np.zeros((4, 5), np.int64)
+    per_cell[1:-1, 1:-1] = rng.integers(0, 6, (2, 3))
+    want = 0
+    for (x, y), c in np.ndenumerate(per_cell):
+        want += c * (c - 1) // 2
+        for dx, dy in [(0, 1), (1, -1), (1, 0), (1, 1)]:
+            if 0 <= x + dx < 4 and 0 <= y + dy < 5:
+                want += c * per_cell[x + dx, y + dy]
+    assert grid._candidates(per_cell.ravel(), np.array([4, 5])) == want
 
 
 # Steering.

@@ -31,6 +31,29 @@ def _empty() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     return np.empty(0, np.intp), np.empty(0, np.intp), np.empty(0, np.float64)
 
 
+# Wider cells are fine while the agents they hold have this many candidate pairs each or
+# fewer; above it, cells one radius wide with a search for each cell are faster.
+_CANDIDATES_PER_AGENT = 32
+
+
+def _candidates(per_cell: np.ndarray, extent: np.ndarray) -> int:
+    """About how many pairs a table of cells with ``per_cell`` agents each would check.
+
+    Each cell's agents against the agents of the cells around it, from sums along each axis,
+    without sorting or gathering anything.
+    """
+    near = per_cell.reshape(extent)
+    for axis in range(len(extent)):  # the padding cells make room for the shorter result
+        take = [slice(None)] * len(extent)
+        sums = 0
+        for step in range(3):
+            take[axis] = slice(step, near.shape[axis] - 2 + step)
+            sums = sums + near[tuple(take)]
+        near = sums
+    inner = per_cell.reshape(extent)[(slice(1, -1),) * len(extent)]
+    return (int((inner * near).sum()) - int(per_cell.sum())) // 2
+
+
 def pairs(pos: np.ndarray, radius: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Finds every pair of points closer than ``radius`` to each other.
 
@@ -66,7 +89,7 @@ def pairs(pos: np.ndarray, radius: float) -> tuple[np.ndarray, np.ndarray, np.nd
     # radius, so that rounding can't put two points less than a radius apart into cells
     # two apart.
     size = float(radius) * (1 + 1e-6)
-    wide = False
+    narrow, wide = size, False
 
     def keys_of(places: list[np.ndarray], extent: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         strides = np.ones(dim, np.int64)
@@ -89,18 +112,24 @@ def pairs(pos: np.ndarray, radius: float) -> tuple[np.ndarray, np.ndarray, np.nd
     keys, strides = keys_of(places, extent)
     cells = int(np.prod(extent))
     sparse = False
-    counts = np.bincount(keys, minlength=cells) if wide else None
-    if counts is not None and np.square(counts, dtype=np.float64).sum() > 16 * n:
-        # The agents crowd into a few of the wider cells, as when one agent is far from the
-        # rest and the cells grew to hold it: every pair in a crowded cell is a candidate
-        # (501 MB at 5,000 agents). The cells stay one radius wide instead; along each axis,
-        # a gap of empty cells shrinks to one, which keeps cells next to each other next to
-        # each other and the others apart, and the keys small. A cell's start is then found
+    per_cell = np.bincount(keys, minlength=cells) if wide else None
+    limit = _CANDIDATES_PER_AGENT * n
+    # No cell has more than 3**dim / 2 times its square in candidates (a pair of cells
+    # shares c_i * c_j <= (c_i**2 + c_j**2) / 2), which settles an even spread of agents.
+    if (
+        per_cell is not None
+        and 3**dim * int(per_cell @ per_cell) > 2 * limit
+        and _candidates(per_cell, extent) > limit
+    ):
+        # The agents crowd into a few of the wider cells, as when a few agents far from the
+        # rest made the cells grow: every pair in a crowded cell is a candidate (501 MB at
+        # 5,000 agents). The cells stay one radius wide instead; along each axis, a gap of
+        # empty cells shrinks to one, which keeps cells next to each other next to each
+        # other and the others apart, and the keys small. A cell's start is then found
         # among the sorted keys rather than in a table.
-        size = float(radius) * (1 + 1e-6)
         sparse_places = []
         for c, column in enumerate(columns):
-            cell, which = np.unique(np.floor((column - lo[c]) / size), return_inverse=True)
+            cell, which = np.unique(np.floor((column - lo[c]) / narrow), return_inverse=True)
             steps = np.minimum(np.diff(cell), 2).astype(np.int64)
             sparse_places.append(np.concatenate([[0], np.cumsum(steps)])[which])
         sparse_extent = np.array([place.max() for place in sparse_places]) + 3
@@ -125,9 +154,9 @@ def pairs(pos: np.ndarray, radius: float) -> tuple[np.ndarray, np.ndarray, np.nd
             return np.searchsorted(keys, key)
     else:
         table = np.zeros(cells + 1, np.int64)
-        if counts is None:
-            counts = np.bincount(keys, minlength=cells)
-        np.cumsum(counts, out=table[1:])
+        if per_cell is None:
+            per_cell = np.bincount(keys, minlength=cells)
+        np.cumsum(per_cell, out=table[1:])
 
         def start(key: np.ndarray) -> np.ndarray:
             return table[key]
@@ -141,10 +170,10 @@ def pairs(pos: np.ndarray, radius: float) -> tuple[np.ndarray, np.ndarray, np.nd
         starts.append(start(keys + (row - 1)))
         ends.append(start(keys + (row + 2)))
     starts = np.column_stack(starts).ravel()
-    counts = np.column_stack(ends).ravel() - starts
-    total = int(counts.sum())
-    a = np.repeat(np.repeat(here, len(rows) + 1), counts)
-    b = np.repeat(starts - (np.cumsum(counts) - counts), counts) + np.arange(total)
+    runs = np.column_stack(ends).ravel() - starts
+    total = int(runs.sum())
+    a = np.repeat(np.repeat(here, len(rows) + 1), runs)
+    b = np.repeat(starts - (np.cumsum(runs) - runs), runs) + np.arange(total)
 
     d2 = np.zeros(total)
     for column in columns:
