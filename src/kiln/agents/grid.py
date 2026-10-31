@@ -45,10 +45,11 @@ def _candidates(per_cell: np.ndarray, extent: np.ndarray) -> int:
     near = per_cell.reshape(extent)
     for axis in range(len(extent)):  # the padding cells make room for the shorter result
         take = [slice(None)] * len(extent)
-        sums = 0
-        for step in range(3):
+        take[axis] = slice(0, near.shape[axis] - 2)
+        sums = near[tuple(take)].copy()
+        for step in (1, 2):
             take[axis] = slice(step, near.shape[axis] - 2 + step)
-            sums = sums + near[tuple(take)]
+            sums += near[tuple(take)]
         near = sums
     inner = per_cell.reshape(extent)[(slice(1, -1),) * len(extent)]
     return (int((inner * near).sum()) - int(per_cell.sum())) // 2
