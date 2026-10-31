@@ -18,8 +18,9 @@
 # Quarto; GitHub's runners can't open a window, so CI failed there. This Mac can, so instead
 # a render that changes any _freeze file fails the docs step.
 #
-# The test steps also print a `WARN  slow test:` line for each test that isn't marked `slow`
-# and took over a second, unless tests/over_one_second.py allows it (it never fails the gate).
+# The test steps print a `WARN  slow test:` line for each test that isn't marked `slow` and took
+# over a second, unless tests/over_one_second.py allows it. In `tests-checked-3.13` (the logs that
+# allow-list was built from) a test over 1.5 s also fails the step, as a `SLOW  test:` line.
 #
 #   scripts/ci_local.sh                  # check HEAD
 #   scripts/ci_local.sh 1a2b3c4          # check another commit
@@ -125,14 +126,20 @@ step() {  # name, command...: runs one step, quietly, logging to $logs/<name>.lo
   local name=$1; shift
   local log="$logs/$name.log"
   local start=$SECONDS
-  if "$@" >"$log" 2>&1; then
+  local ok=1
+  "$@" >"$log" 2>&1 || ok=0
+  # The creep guard (tests/_slow_report.py, on with KILN_SLOW_REPORT): one line per test that
+  # isn't marked `slow`, isn't in tests/over_one_second.py, and took over a second. WARN lines
+  # never fail a step; FAIL lines (KILN_SLOW_REPORT=fail, set on one step) do, and are repeated
+  # here, where a long failure tail would hide them.
+  local slow
+  slow=$(grep -h '^SLOW-REPORT FAIL ' "$log" | sed 's/^SLOW-REPORT FAIL /SLOW  test: /' || true)
+  if (( ok )); then
     print "ok    $name ($(( SECONDS - start )) s)"
-    # The creep guard (tests/_slow_report.py, on with KILN_SLOW_REPORT=1): one line per test
-    # that isn't marked `slow`, isn't in tests/over_one_second.py, and took over a second.
-    # A warning only; it never fails the gate.
     grep -h '^SLOW-REPORT WARN ' "$log" | sed 's/^SLOW-REPORT WARN /WARN  slow test: /' || true
   else
     print "FAIL  $name ($(( SECONDS - start )) s): see $log"
+    [[ -z $slow ]] || print -r -- "$slow"
     tail -n 25 "$log" | sed 's/^/      /'
     post_status failure "$name failed on this Mac"
     exit 1
@@ -162,7 +169,7 @@ cd "$work"
 # PR every GL-free test still runs on 3.11 once, in the mode sketches run in.
 ci="not gpu and not audio and not slow"
 if (( tests )); then
-  export KILN_SLOW_REPORT=1  # the tests' creep guard: names any non-slow test over 1 s
+  export KILN_SLOW_REPORT=1  # the tests' creep guard: names any non-slow test over 1 s (reports only)
   for py in 3.13 3.11; do
     # Numba's caches outlive the run, one per Python: a cold cache costs every
     # gate about 2 minutes of compiling. A cache built from other sources is never used, as
@@ -181,8 +188,14 @@ if (( tests )); then
     else
       mode=(unchecked env KILN_TYPECHECK=0)
     fi
+    # Compile the sound engine once, here, in this environment: six xdist workers would otherwise
+    # each compile it inside their first sound test (about 20 s each), and the creep guard
+    # would name those tests. Importing _engine and rendering once covers what the tests load.
+    step "warm-$py" "${(@)mode[2,-1]}" env KILN_AUDIO=offline uv run --no-sync python -c \
+      "import kiln; kiln.Synth(); from kiln.sound import _engine, offline; offline.render(0.05)"
     if [[ $py == 3.13 ]]; then
-      step "tests-${mode[1]}-$py" "${(@)mode[2,-1]}" uv run --no-sync pytest -q \
+      # Only this step fails on a new slow test: the allow-list was built from its logs.
+      step "tests-${mode[1]}-$py" "${(@)mode[2,-1]}" env KILN_SLOW_REPORT=fail uv run --no-sync pytest -q \
         -m "$ci and not perf" -n "$workers" --dist loadfile
     else
       step "collect-$py" "${(@)mode[2,-1]}" uv run --no-sync pytest -q --collect-only \
