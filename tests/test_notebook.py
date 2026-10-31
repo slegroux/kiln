@@ -1154,6 +1154,41 @@ def test_pickled_by_reference(tmp_path):
     assert _host_script(tmp_path, BY_REFERENCE_HOST) == [[50, 200], [50, 200], 201]
 
 
+NAME_CLASH_HOST = """\
+import json
+import sys
+from pathlib import Path
+
+import kiln
+
+HERE = Path(__file__).parent
+sys.path.insert(0, str(HERE / "proj"))
+import creatures  # noqa: E402,F401  # the host imports one of the two creatures.py
+
+if __name__ == "__main__":
+    pixels = [
+        int(kiln.show(f"{HERE / folder / 'sketch.py'}:S", size=(16, 16)).arrays[0][8, 8, 0])
+        for folder in ("proj", "other", "proj")
+    ]
+    kiln.notebook.shutdown()
+    print(json.dumps(pixels))
+"""
+
+
+@gpu
+def test_name_clash(tmp_path):
+    """Two sketches that each have a creatures.py do not share one through the host."""
+    for folder, who in (("proj", 1), ("other", 77)):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "creatures.py").write_text(f"WHO = {who}\n")
+        (tmp_path / folder / "sketch.py").write_text(
+            "import kiln\nimport creatures\n"
+            "class S(kiln.App):\n"
+            "    def draw(self):\n        kiln.background(creatures.WHO, 0, 0)\n"
+        )
+    assert _host_script(tmp_path, NAME_CLASH_HOST) == [1, 77, 1]
+
+
 # --- a window closes in order when the caller goes away -------------------------------------
 
 
