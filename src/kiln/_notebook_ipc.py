@@ -200,6 +200,7 @@ def window_main(
     signal.signal(signal.SIGTERM, _on_sigterm)
     # No environment is set here: the window is the one the user asked for, focused, and a
     # webcam sketch may use the camera.
+    notebook._snapshot_host()
     try:
         with notebook._seeding(seed) as record:
             link = _Link(conn, target, record, carried)
