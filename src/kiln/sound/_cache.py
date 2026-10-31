@@ -15,6 +15,7 @@ later subpackage) has its own. All of them are cleared together: a unit in
 otherwise leave the cached ``lfo`` running the old ``osc`` code.
 """
 
+import sys
 import types
 from pathlib import Path
 
@@ -51,7 +52,11 @@ def _cache_folders() -> list[Path]:
 
 
 def clear_stale() -> None:
-    """Deletes kiln.sound's cached compiled code if it was built from other sources."""
+    """Deletes kiln.sound's cached compiled code if it was built from other sources.
+
+    Prints one line to stderr when it does (and the cache is writable), so the wait
+    for the compile that follows is not silent; a warm start prints nothing.
+    """
     try:
         folders = _cache_folders()
         stamp = folders[0] / STAMP_NAME
@@ -63,5 +68,7 @@ def clear_stale() -> None:
                 path.unlink(missing_ok=True)
         folders[0].mkdir(parents=True, exist_ok=True)
         stamp.write_text(current)
+        # Nothing was cached for these sources: the first sound compiles for a while.
+        print("kiln: compiling the sound engine, about 20 s the first time", file=sys.stderr)
     except Exception:  # noqa: BLE001 - best effort; the stamp in the block is the guarantee
         pass  # read-only cache or a changed Numba internal: the stamp still refuses stale code

@@ -396,9 +396,11 @@ class Instrument(Bindable):
         polyphony = _check_polyphony(polyphony)
         _preload_output()
         _shared.require_sound_extra()
+        from kiln.sound import _fntable
         from kiln.sound._atomics import publish
         from kiln.sound._events import push_event
 
+        _fntable.install_builtin()  # every effect, the bank and the crowd, before a click needs one
         self._push_event = push_event
         slot = _shared.alloc_slot()
         block = _shared.block
