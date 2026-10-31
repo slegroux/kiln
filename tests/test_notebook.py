@@ -1120,6 +1120,40 @@ def test_host_outside_package(tmp_path):
     assert host == plain  # the same code hash, with or without the host's import
 
 
+BY_REFERENCE_HOST = """\
+import json
+from pathlib import Path
+
+import kiln
+from sketch import Sweepy  # the host script imports the sketch's class; it is pickled by reference
+
+
+def rows(sheet):
+    return [int(row[0][8, 8, 0]) for row in sheet.arrays]
+
+
+if __name__ == "__main__":
+    cold = rows(kiln.sweep(Sweepy, at=[0.1], size=(16, 16), k=[50.0, 200.0]))
+    kiln.show(Sweepy, size=(16, 16))
+    warm = rows(kiln.sweep(Sweepy, at=[0.1], size=(16, 16), k=[50.0, 200.0]))
+    helper = Path(__file__).with_name("creatures.py")  # an edit of its helper reaches the render
+    helper.write_text(helper.read_text().replace("self.y = K", "self.y = K + 1"))
+    edited = int(kiln.show(Sweepy, size=(16, 16), params={"k": 200.0}).arrays[0][8, 8, 0])
+    kiln.notebook.shutdown()
+    print(json.dumps([cold, warm, edited]))
+"""
+
+
+@gpu
+def test_pickled_by_reference(tmp_path):
+    """A class the host script imported (so pickled by reference) sweeps per row, cold and
+    after a warm show, and a helper edit reaches it."""
+    pytest.importorskip("cloudpickle")
+    (tmp_path / "sketch.py").write_text(SWEEP_HELPER_SKETCH)
+    (tmp_path / "creatures.py").write_text(SWEEP_HELPER_MODULE)
+    assert _host_script(tmp_path, BY_REFERENCE_HOST) == [[50, 200], [50, 200], 201]
+
+
 # --- a window closes in order when the caller goes away -------------------------------------
 
 
