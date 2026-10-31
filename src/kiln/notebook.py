@@ -29,12 +29,15 @@ one. A path target is compiled from the file's text (not a cached ``.pyc``). Its
 first on ``sys.path``; the modules in other sketch folders, or sharing a top-level name with
 one in this folder, are dropped, so two sketches can each have a ``helpers.py``; and this
 folder's modules are dropped too. Each comes back as the sketch imports it: the module the
-worker already loaded if its file and the modules it imports are unchanged, or else imported
-again, so an edited helper shows on the next ``show``, ``sweep`` row, ``listen`` or ``launch``
-and an unchanged one is not imported (nor its ``@njit`` kernels compiled) again. An Agent
-step frozen on a class from a kept helper freezes again for each render, so it reads that
-render's values. They write no ``.pyc`` while they load. A class or function from a cell
-goes by value each time, so a changed cell is the new code.
+worker already loaded if its text, the files its top level read (``open``,
+``Path.read_text``, numpy's and PIL's loaders) and the modules it imports are unchanged, or
+else imported again, so an edited helper or data file shows on the next ``show``, ``sweep``
+row, ``listen`` or ``launch`` and an unchanged helper is not imported (nor its ``@njit``
+kernels compiled) again; ``importlib.reload`` of one runs it again. An Agent step frozen on a
+class from a kept helper freezes again for each render, and an ``@njit`` helper it calls
+compiles again when a global the helper reads changed, so the step reads that render's
+values. Helpers are compiled from their text, never a ``.pyc``, and write none. A class or
+function from a cell goes by value each time, so a changed cell is the new code.
 ``launch`` of a sketch with the same name as a window that is still open replaces that window
 and keeps its Parameter values (see ``launch``). The worker restarts only when it dies or stays
 busy after a cancel.
@@ -48,10 +51,14 @@ Known limits: only pure-Python modules reload. The host script that starts the w
 imported again in it, so it needs an ``if __name__ == "__main__"`` guard. A module the host
 script imports is reloaded like any other in the worker, which keeps its own copy of it: a
 class the host passes by reference is the worker's reloaded one. A kept helper's module-level
-values are the ones the last render left (a list it appends to, a generator it draws from):
-keep state that a render changes on the app, and side effects out of a module's top level,
-which runs again when the file changes. ``kiln.launch``
-returns once the sketch's ``setup`` has run, not at once.
+values are the ones the last render left (a list it appends to, a generator it draws from),
+so the same sketch, seed and params can render differently after another render: keep state
+that a render changes on the app, and side effects out of a module's top level, which runs
+again when the file changes. A file a helper reads later than its import (in a function), or
+through a module that is never loaded again (one in site-packages), is not watched; nor is a
+dependency a helper's top level reaches without importing it or holding it as a value. The
+code hash covers the modules' text, not the data files they read.
+``kiln.launch`` returns once the sketch's ``setup`` has run, not at once.
 """
 
 import atexit

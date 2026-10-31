@@ -190,11 +190,14 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   MIDI. Each call runs the sketch from its current text, and a helper module it imports (from
   its folder, or a project package outside site-packages and the standard library, also when the
   script that starts the worker imports it too) comes back as the call imports it: kept if its
-  file and the modules it imports are unchanged, imported again if not. An edited helper, or a
-  swept value a helper reads, reaches the render; an unchanged helper is not imported again, nor
-  its `@njit` kernels compiled again, and an Agent step on a class from it freezes again for each
+  text, the files its top level read (`open`, `Path.read_text`, `np.load`, `np.loadtxt`, PIL) and
+  the modules it imports are unchanged, imported again if not; `importlib.reload` of one runs it
+  again. An edited helper or data file, or a swept value a helper reads (an `@njit` helper's
+  module global too), reaches the render; an unchanged helper is not imported again, nor its
+  `@njit` kernels compiled again, and an Agent step on a class from it freezes again for each
   render. The trace's `.code` covers these modules whatever the worker rendered before. A
-  helper's module-level values carry over from one render to the next until its file changes.
+  helper's module-level values carry over from one render to the next until its file changes,
+  so a helper that keeps state (a generator, a list) can render differently on a second call.
 
 - `gui.Parameter` (sliders, toggles, colours, choices) is unhashable. It compares by value
   (`slider == 0.5`), so two equal parameters used to coexist as different set members or dict
@@ -232,8 +235,9 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
     reaches a kernel compiled later); an argument that shares memory with one of the population's
     columns is copied first, unless the step writes into an argument and runs on one core.
   - An Fbo's filter or wrap changed after the first draw reaches a material that samples it.
-  - `kiln.sweep` loads the sketch afresh for each row, so a step that reads a swept value through
-    a module global gets each row's value, in a helper from outside the sketch's folder too.
+  - `kiln.sweep` loads the sketch afresh for each row and arms every Agent step again, so a step
+    that reads a swept value through a module global (or through an `@njit` helper that reads
+    one) gets each row's value, in a helper from outside the sketch's folder too.
     A trace's `.params` are the values right after setup;
     a SynthPanel's knobs appear in `.params` and can be swept; repeated Gui titles get numbered
     labels (`Controls (2)`) that replay.
