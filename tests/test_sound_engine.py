@@ -115,10 +115,20 @@ def test_the_layout_stamp_is_exact_in_float64():
 
 def test_cache_hygiene_says_so_once_when_the_cache_was_rebuilt(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(_cache, "_cache_folders", lambda: [tmp_path])
+    monkeypatch.delenv("KILN_AUDIO", raising=False)
     _cache.clear_stale()  # no stamp yet: the next compile is a cold one
     assert "compiling the sound engine" in capsys.readouterr().err
     _cache.clear_stale()  # the stamp matches: a warm start is silent
     assert capsys.readouterr() == ("", "")
+
+
+def test_cache_hygiene_is_silent_offline(tmp_path, monkeypatch, capsys):
+    # Tests, docs renders and CI run offline: nobody waits, and a docs cell would freeze the line.
+    monkeypatch.setattr(_cache, "_cache_folders", lambda: [tmp_path])
+    monkeypatch.setenv("KILN_AUDIO", "offline")
+    _cache.clear_stale()  # rebuilt, but silent
+    assert capsys.readouterr() == ("", "")
+    assert (tmp_path / _cache.STAMP_NAME).is_file()
 
 
 def test_the_first_instrument_installs_every_built_in_cfunc(monkeypatch):
