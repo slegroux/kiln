@@ -8,6 +8,7 @@ import io
 import json
 import multiprocessing
 import os
+import py_compile
 import subprocess
 import sys
 import threading
@@ -1052,6 +1053,72 @@ def test_importlib_reload_of_a_kept_helper_runs_it_again(tmp_path):
         return int(frames.arrays[0][4, 4, 0])
 
     assert [red(), red(), red()] == [10, 10, 10]
+
+
+@gpu
+def test_a_data_file_a_kept_helper_read_at_import_is_read_again_when_it_changes(tmp_path):
+    (tmp_path / "value.txt").write_text("10")
+    (tmp_path / "table.txt").write_text("30\n")
+    (tmp_path / "data_h.py").write_text(
+        "from pathlib import Path\nimport numpy as np\n"
+        "HERE = Path(__file__).parent\n"
+        "VALUE = int((HERE / 'value.txt').read_text())\n"
+        "TABLE = int(np.loadtxt(HERE / 'table.txt'))  # numpy opens it its own way\n"
+    )
+    sketch = tmp_path / "reads.py"
+    sketch.write_text(
+        "import kiln\nimport data_h\nclass S(kiln.App):\n    def draw(self):\n"
+        "        kiln.background(data_h.VALUE, data_h.TABLE, 0)\n"
+    )
+
+    def pixel():
+        frames, error = in_cell(lambda: kiln.show(f"{sketch}:S", size=(8, 8)))
+        assert error is None, error
+        return [int(v) for v in frames.arrays[0][4, 4, :2]]
+
+    assert pixel() == [10, 30]
+    (tmp_path / "value.txt").write_text("20")
+    assert pixel() == [20, 30]
+    (tmp_path / "table.txt").write_text("40\n")
+    assert pixel() == [20, 40]
+
+
+@gpu
+def test_a_module_a_kept_helper_got_from_import_module_counts_as_imported(tmp_path):
+    (tmp_path / "dep.py").write_text("V = 10\n")
+    (tmp_path / "imp_h.py").write_text("import importlib\ndep = importlib.import_module('dep')\n")
+    sketch = tmp_path / "imports_dep.py"
+    sketch.write_text(  # dep is loaded before imp_h's import_module gets it
+        "import kiln\nimport dep\nimport imp_h\nclass S(kiln.App):\n    def draw(self):\n"
+        "        kiln.background(imp_h.dep.V, 0, 0)\n"
+    )
+
+    def red():
+        frames, error = in_cell(lambda: kiln.show(f"{sketch}:S", size=(8, 8)))
+        assert error is None, error
+        return int(frames.arrays[0][4, 4, 0])
+
+    assert red() == 10
+    (tmp_path / "dep.py").write_text("V = 20\n")
+    assert red() == 20
+
+
+@gpu
+def test_a_helper_is_run_from_its_text_not_a_stale_pyc(tmp_path):
+    helper = tmp_path / "pyc_h.py"
+    helper.write_text("V = 10\n")
+    py_compile.compile(str(helper))  # a .pyc for V = 10, stamped with the file's second and size
+    stamp = helper.stat()
+    helper.write_text("V = 20\n")  # the same size, then the same time: the .pyc still matches
+    os.utime(helper, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    sketch = tmp_path / "uses_pyc.py"
+    sketch.write_text(
+        "import kiln\nimport pyc_h\nclass S(kiln.App):\n    def draw(self):\n"
+        "        kiln.background(pyc_h.V, 0, 0)\n"
+    )
+    frames, error = in_cell(lambda: kiln.show(f"{sketch}:S", size=(8, 8)))
+    assert error is None, error
+    assert int(frames.arrays[0][4, 4, 0]) == 20
 
 
 def _pickled_importer(folder, module):

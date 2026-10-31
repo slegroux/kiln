@@ -722,6 +722,7 @@ from kiln import agents
 from kiln.agents import agent
 
 TABLE = np.array([1.0])
+agent.rearm()  # kiln.notebook arms the classes before every render, the first one too
 
 
 class Reader(agents.Agent):
@@ -779,3 +780,7 @@ def test_rearm_freezes_both_kernels_again_and_the_cache_keys_follow(tmp_path):
     fresh = child(script, cache, tmp_path, REARM_START="3.0")
     assert fresh[:-2] == [threes] * 7 + [fours]
     assert all(int(hit) > 0 for hit in fresh[-2:]), fresh
+    # With the cache off, a step armed again that reads the same keeps its kernels too
+    # (the script checks it), and the values follow as with the cache on.
+    off = child(script, tmp_path / "cache_off", tmp_path, REARM_START="1.0", KILN_AGENTS_CACHE="0")
+    assert off[:-2] == first[:-2]
