@@ -321,17 +321,13 @@ _cancel = _Cancel()
 
 _folders: list[str] = []  # the sketch folders put on sys.path, so their modules can be told apart
 _compiled: dict[str, str] = {}  # sketch path -> hash of the text this worker last compiled
-# The modules the process had loaded once it started (the host script's imports among them).
-# They are never dropped on another target's behalf and never counted for the hash of a
-# class or function; one under the folder of the sketch being loaded is that sketch's own.
-_host: set[str] = set()
 _STDLIB = os.path.realpath(sysconfig.get_path("stdlib"))
 
 
 def _snapshot_host() -> None:
-    """Notes the modules loaded now as the host's, and from now on keeps the modules a sketch
-    imports (``_Unchanged``). Called once a worker or window has started."""
-    _host.update(sys.modules)
+    """From now on keeps the modules a sketch imports (``_Unchanged``). Called once a worker or
+    window has started. Those the host script imported before count as any other: dropped
+    and imported again with the sketch (the host's own copy in ``__main__`` is left alone)."""
     if not any(isinstance(finder, _Unchanged) for finder in sys.meta_path):
         at = sys.meta_path.index(importlib.machinery.PathFinder)
         sys.meta_path.insert(at, _Unchanged())
@@ -347,13 +343,12 @@ def _reloadable(name: str, file: str) -> bool:
     return not ("site-packages" in parts or "dist-packages" in parts or file.startswith(_STDLIB))
 
 
-def _loaded_modules(host: bool = False) -> list[tuple[str, str]]:
-    """The (name, file) of the loaded modules a sketch could have brought in (``_reloadable``),
-    not the host's unless ``host``."""
+def _loaded_modules() -> list[tuple[str, str]]:
+    """The (name, file) of the loaded modules a sketch could have brought in (``_reloadable``)."""
     found = []
     for name, module in list(sys.modules.items()):
         file = getattr(module, "__file__", None)
-        if not file or not _reloadable(name, file) or (name in _host and not host):
+        if not file or not _reloadable(name, file):
             continue
         found.append((name, file))
     return found
@@ -529,18 +524,18 @@ class _Restore(importlib.abc.Loader):
         _note(self.name, module)
 
 
-def _sketch_modules(roots: list[str], host: bool = False) -> list[tuple[str, str]]:
+def _sketch_modules(roots: list[str]) -> list[tuple[str, str]]:
     """The loaded modules whose file is under one of the folders ``roots``."""
-    found = _loaded_modules(host)
+    found = _loaded_modules()
     return [m for m in found if any(m[1].startswith(root + os.sep) for root in roots)]
 
 
-def _outside_modules(host: bool = False) -> list[tuple[str, str]]:
+def _outside_modules() -> list[tuple[str, str]]:
     """The loaded pure-Python modules that are in no sketch folder: a project package that is
     on ``sys.path`` without being next to the sketch."""
     return [
         (name, file)
-        for name, file in _loaded_modules(host)
+        for name, file in _loaded_modules()
         if file.endswith(".py") and not any(file.startswith(root + os.sep) for root in _folders)
     ]
 
@@ -562,10 +557,9 @@ def _prepare_folder(folder: str) -> None:
         _folders.append(folder)
     top = {p.stem for p in Path(folder).glob("*.py")}
     top |= {p.parent.name for p in Path(folder).glob("*/__init__.py")}
-    drop = {name for name, _ in _sketch_modules([folder], host=True)}
-    drop |= {name for name, _ in _sketch_modules(_folders)}
+    drop = {name for name, _ in _sketch_modules(_folders)}
     drop |= {name for name, _ in _loaded_modules() if name.split(".")[0] in top}
-    drop |= {name for name, _ in _outside_modules(host=True)}
+    drop |= {name for name, _ in _outside_modules()}
     for name in drop:
         sys.modules.pop(name, None)
     importlib.invalidate_caches()
@@ -581,9 +575,7 @@ def _load_target(target: dict[str, Any]) -> Callable[[], App]:
         import cloudpickle  # pyright: ignore[reportMissingImports]
 
         # Every module the class brings in is loaded now, whichever sketch ran before.
-        for name in {n for n, _ in _sketch_modules(_folders, host=True)} | {
-            n for n, _ in _outside_modules(host=True)
-        }:
+        for name in {n for n, _ in _sketch_modules(_folders)} | {n for n, _ in _outside_modules()}:
             sys.modules.pop(name, None)
         return cloudpickle.loads(target["pickle"])
     path, name = target["path"], target["name"]
@@ -626,10 +618,9 @@ def _code(target: dict[str, Any]) -> str:
     dropped what another one left, so these are the target's own, and the hash is the same on a
     warm worker as on a fresh one, whether or not the host script imported them too."""
     base: str = target["code"]
-    used = dict(_loaded_modules(host=True))
+    used = dict(_loaded_modules())
     if "path" in target:
         base = _compiled.get(target["path"], base)
-        used.update(_sketch_modules([str(Path(target["path"]).parent)], host=True))
     digest = hashlib.sha1(base.encode())
     helpers = 0
     for name, file in sorted(used.items()):
