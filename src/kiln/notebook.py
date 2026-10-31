@@ -461,7 +461,9 @@ def _code(target: dict[str, Any]) -> str:
     of every pure-Python module the render has loaded that is not Kiln's, the standard
     library's or site-packages': the sketch folder's neighbours and the project packages on
     ``sys.path``. A sketch that imports none keeps the hash of its own text."""
-    base = _compiled.get(target["path"], target["code"]) if "path" in target else target["code"]
+    base: str = target["code"]
+    if "path" in target:
+        base = _compiled.get(target["path"], base)
     digest = hashlib.sha1(base.encode())
     helpers = 0
     for name, file in sorted(_loaded_modules()):
