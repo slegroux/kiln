@@ -187,9 +187,10 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   defaults.
 - `kiln.show`, `sweep` and `listen` render with fake MIDI and their own controller memory, so
   they never take live CCs or read or write a SynthPanel's saved state. `kiln.launch` keeps real
-  MIDI. The warm worker reloads every pure-Python module the sketch imports from outside
-  site-packages and the standard library when it changes, not only the sketch's folder, and the
-  trace's `.code` covers them.
+  MIDI. Each call loads the sketch's own modules afresh, so a helper module edited between
+  calls, or a swept value a helper reads, always reaches the render. That covers every pure-Python
+  module the sketch imports from outside site-packages and the standard library, not only its
+  folder, and the trace's `.code` covers them whatever the worker rendered before.
 
 - `gui.Parameter` (sliders, toggles, colours, choices) is unhashable. It compares by value
   (`slider == 0.5`), so two equal parameters used to coexist as different set members or dict
@@ -223,7 +224,9 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
     shared sound memory outlives a stream still running at exit.
   - One-core and all-cores runs of an agent class agree: module arrays and attributes a step
     reads are copied at its first run, so the all-cores kernel and the disk cache bake the same
-    values; an argument that shares memory with a field the step writes is copied first.
+    values (an in-place change to a module array or attribute after a step's first run no longer
+    reaches a kernel compiled later); an argument that shares memory with one of the population's
+    columns is copied first, unless the step writes into an argument and runs on one core.
   - An Fbo's filter or wrap changed after the first draw reaches a material that samples it.
   - `kiln.sweep` loads the sketch afresh for each row, so a step that reads a swept value through
     a module global gets each row's value. A trace's `.params` are the values right after setup;
