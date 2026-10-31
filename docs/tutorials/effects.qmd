@@ -61,9 +61,11 @@ Times are in seconds, so a tempo is one line of arithmetic: `60 / bpm` is a beat
 (each one is that much quieter), and `mix` goes from 0, the dry sound alone, to 1,
 the effect alone.
 
-The first effect of each kind is compiled the first time you create one: a few
-seconds, once (it is cached after that). In a sketch, create your effects in
-`setup()`, not in `draw()` or when a key is pressed.
+Every built-in effect is compiled along with the sound engine when you create your
+first instrument: about 20 seconds, once (it is cached on disk, and again after you
+upgrade Kiln), and Kiln says so while it works. Creating an effect after that is
+instant. In a sketch, still create your effects in `setup()`, not in `draw()` or when
+a key is pressed.
 
 Effects run in list order: `synth.fx = [kiln.Drive(), kiln.Delay()]` drives the
 sound, then echoes it. Assign a new list whenever you like, even while notes play:
