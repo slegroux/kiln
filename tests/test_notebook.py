@@ -5,6 +5,7 @@ import base64
 import ctypes
 import hashlib
 import io
+import json
 import multiprocessing
 import os
 import subprocess
@@ -785,6 +786,113 @@ def test_helper_module_outside_the_sketch_folder_reloads_and_changes_the_hash(tm
     # Another sketch is not named by this one's helpers.
     other, error = in_cell(lambda: kiln.show(f"{SKETCH}:Fade", size=(8, 8)))
     assert error is None and other.code == hashlib.sha1(SKETCH.read_bytes()).hexdigest()[:12]
+
+
+HOST_CALLER = """\
+import json
+import sys
+
+import hostlib  # imported by the host script, so also by the worker at its start
+import kiln
+
+if __name__ == "__main__":
+    codes = [kiln.show(target, size=(8, 8)).code for target in sys.argv[1:]]
+    kiln.notebook.shutdown()
+    print(json.dumps(codes), hostlib.VALUE)
+"""
+
+
+def _code_trace(tmp_path, *names):
+    """The code hashes a fresh host script gets from showing sketches ``names``, in order."""
+    (tmp_path / "hostlib.py").write_text("VALUE = 1\n")
+    (tmp_path / "libs").mkdir(exist_ok=True)
+    (tmp_path / "libs" / "outside_lib.py").write_text("OUTSIDE = 1\n")
+    targets = []
+    for name in ("a", "b"):
+        folder = tmp_path / name
+        folder.mkdir(exist_ok=True)
+        (folder / f"helper_{name}.py").write_text(f"NAME = {name!r}\n")
+        (folder / "sketch.py").write_text(
+            "import sys\nimport kiln\n"
+            f"sys.path.insert(0, {str(tmp_path / 'libs')!r})\n"
+            f"import outside_lib\nimport helper_{name}\n"
+            "class S(kiln.App):\n    def draw(self):\n        kiln.background(1, 2, 3)\n"
+        )
+        targets.append(f"{folder / 'sketch.py'}:S")
+    script = tmp_path / "caller.py"
+    script.write_text(HOST_CALLER)
+    done = subprocess.run(
+        [sys.executable, str(script), *(targets["ab".index(n)] for n in names)],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        env=dict(os.environ, KILN_BACKGROUND="1", KILN_CAMERA="none"),
+        cwd=tmp_path,
+    )
+    assert done.returncode == 0, done.stderr[-2000:]
+    return json.loads(done.stdout.splitlines()[-1].rsplit(" ", 1)[0]), targets
+
+
+@gpu
+def test_code_hash_does_not_depend_on_what_the_worker_rendered_before(tmp_path):
+    warm_codes, targets = _code_trace(tmp_path, "a", "b", "a")
+    fresh_codes, _ = _code_trace(tmp_path, "a")
+    text = Path(targets[0].rpartition(":")[0]).read_bytes()
+    assert warm_codes[0] != hashlib.sha1(text).hexdigest()[:12]  # helpers count
+    assert warm_codes[0] != warm_codes[1]  # another sketch, another helpers
+    assert warm_codes[2] == warm_codes[0]  # A again after B: the same unchanged sketch
+    assert fresh_codes[0] == warm_codes[0]  # a fresh worker's A is the warm worker's A
+
+
+SWEEP_HELPER_SKETCH = """\
+import kiln
+import creatures
+
+
+class Sweepy(kiln.App):
+    def setup(self):
+        self.gui = kiln.Gui("G")
+        self.k = self.gui.slider("k", 10.0, 0.0, 250.0)
+        self.pop = creatures.Mover.population(4)
+
+    def update(self):
+        creatures.K = self.k.value
+        creatures.Mover.run(self.pop)
+
+    def draw(self):
+        kiln.background(int(self.pop.y[0]), 0, 0)
+"""
+
+SWEEP_HELPER_MODULE = """\
+from kiln import agents
+
+K = 0.0  # the step reads this module global; the sketch's update copies the slider into it
+
+
+class Mover(agents.Agent):
+    y: float = 0.0
+
+    def step(self):
+        self.y = K
+"""
+
+
+@gpu
+@pytest.mark.parametrize("worker_is_warm", [False, True])
+def test_sweep_reloads_a_helper_module_for_every_row_on_a_cold_and_a_warm_worker(
+    tmp_path, worker_is_warm
+):
+    (tmp_path / "creatures.py").write_text(SWEEP_HELPER_MODULE)
+    sketch = tmp_path / "sweephelper.py"
+    sketch.write_text(SWEEP_HELPER_SKETCH)
+    target = f"{sketch}:Sweepy"
+    notebook.shutdown()  # a new worker, whose first request is the one under test
+    if worker_is_warm:
+        _, error = in_cell(lambda: kiln.show(target, size=(16, 16)))
+        assert error is None
+    sheet, error = in_cell(lambda: kiln.sweep(target, at=[0.1], size=(16, 16), k=[50.0, 200.0]))
+    assert error is None
+    assert [int(row[0][8, 8, 0]) for row in sheet.arrays] == [50, 200]
 
 
 # --- a window closes in order when the caller goes away -------------------------------------
