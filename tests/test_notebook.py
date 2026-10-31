@@ -815,7 +815,7 @@ def _code_trace(tmp_path, *names):
         (folder / "sketch.py").write_text(
             "import sys\nimport kiln\n"
             f"sys.path.insert(0, {str(tmp_path / 'libs')!r})\n"
-            f"import outside_lib\nimport helper_{name}\n"
+            f"import hostlib\nimport outside_lib\nimport helper_{name}\n"
             "class S(kiln.App):\n    def draw(self):\n        kiln.background(1, 2, 3)\n"
         )
         targets.append(f"{folder / 'sketch.py'}:S")
@@ -842,6 +842,140 @@ def test_code_hash_does_not_depend_on_what_the_worker_rendered_before(tmp_path):
     assert warm_codes[0] != warm_codes[1]  # another sketch, another helpers
     assert warm_codes[2] == warm_codes[0]  # A again after B: the same unchanged sketch
     assert fresh_codes[0] == warm_codes[0]  # a fresh worker's A is the warm worker's A
+
+
+HOST_FOLDER_SKETCH = """\
+import kiln
+import colour
+import creatures
+
+
+class Sweepy(kiln.App):
+    def setup(self):
+        self.gui = kiln.Gui("G")
+        self.k = self.gui.slider("k", 10.0, 0.0, 250.0)
+        self.pop = creatures.Mover.population(4)
+
+    def update(self):
+        creatures.K = self.k.value
+        creatures.Mover.run(self.pop)
+
+    def draw(self):
+        kiln.background(int(self.pop.y[0]), colour.RED, 0)
+"""
+
+HOST_FOLDER_CALLER = """\
+import json
+from pathlib import Path
+
+import colour  # the host script imports the sketch's helpers too
+import creatures  # noqa: F401
+import kiln
+
+HERE = Path(__file__).parent
+
+
+def pixel(frames):
+    return [int(frames.arrays[0][8, 8, 0]), int(frames.arrays[0][8, 8, 1])]
+
+
+if __name__ == "__main__":
+    target = f"{HERE / 'sketch.py'}:Sweepy"
+    first = kiln.show(target, size=(16, 16))
+    (HERE / "colour.py").write_text("RED = 99\\n")
+    edited = kiln.show(target, size=(16, 16))
+    sheet = kiln.sweep(target, at=[0.1], size=(16, 16), k=[50.0, 200.0])
+    kiln.notebook.shutdown()
+    rows = [int(row[0][8, 8, 0]) for row in sheet.arrays]
+    print(json.dumps([pixel(first), first.code, pixel(edited), edited.code, rows]))
+"""
+
+
+@gpu
+def test_a_helper_the_host_script_imported_in_the_sketch_folder_reloads_and_is_hashed(tmp_path):
+    (tmp_path / "sketch.py").write_text(HOST_FOLDER_SKETCH)
+    (tmp_path / "creatures.py").write_text(SWEEP_HELPER_MODULE)
+    (tmp_path / "colour.py").write_text("RED = 10\n")
+    (tmp_path / "run.py").write_text(HOST_FOLDER_CALLER)
+    done = subprocess.run(
+        [sys.executable, str(tmp_path / "run.py")],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        env=dict(os.environ, KILN_BACKGROUND="1", KILN_CAMERA="none"),
+        cwd=tmp_path,
+    )
+    assert done.returncode == 0, done.stderr[-2000:]
+    first, first_code, edited, edited_code, rows = json.loads(done.stdout.splitlines()[-1])
+    assert first == [10, 10] and edited == [10, 99]  # the edited helper shows
+    assert first_code != edited_code
+    assert first_code != hashlib.sha1((tmp_path / "sketch.py").read_bytes()).hexdigest()[:12]
+    assert rows == [50, 200]  # every sweep row has the helper class afresh
+
+
+@gpu
+def test_a_show_after_a_sweep_or_a_show_reads_its_helper_modules_afresh(tmp_path):
+    (tmp_path / "creatures.py").write_text(SWEEP_HELPER_MODULE)
+    sketch = tmp_path / "showhelper.py"
+    sketch.write_text(SWEEP_HELPER_SKETCH)
+    target = f"{sketch}:Sweepy"
+
+    def red(frames):
+        return int(frames.arrays[0][8, 8, 0])
+
+    def run():
+        first, error = in_cell(lambda: kiln.show(target, size=(16, 16)))
+        assert error is None
+        second, error = in_cell(lambda: kiln.show(target, size=(16, 16), params={"k": 200.0}))
+        assert error is None
+        swept, error = in_cell(lambda: kiln.sweep(target, at=[0.1], size=(16, 16), k=[120.0]))
+        assert error is None
+        last, error = in_cell(lambda: kiln.show(target, size=(16, 16), params={"k": 200.0}))
+        assert error is None
+        return [red(first), red(second), int(swept.arrays[0][0][8, 8, 0]), red(last)]
+
+    assert run() == [10, 200, 120, 200]
+
+
+def _pickled_importer(folder, module):
+    """A class made in this test (so pickled by value) whose setup imports ``module`` from
+    ``folder``, a sketch folder of the worker's."""
+
+    class Pickled(kiln.App):
+        def setup(self):
+            import importlib
+            import sys
+
+            sys.path.insert(0, folder)
+            importlib.import_module(module)
+
+        def draw(self):
+            kiln.background(1, 2, 3)
+
+    return Pickled
+
+
+@gpu
+def test_a_pickled_targets_hash_does_not_depend_on_the_path_sketch_rendered_between(tmp_path):
+    pytest.importorskip("cloudpickle")
+    folder = tmp_path / "x"
+    folder.mkdir()
+    (folder / "pickled_neighbour_x.py").write_text("VALUE = 1\n")
+    sketch = folder / "sketch.py"
+    sketch.write_text(
+        "import kiln\nclass S(kiln.App):\n    def draw(self):\n        kiln.background(1, 2, 3)\n"
+    )
+    pickled = _pickled_importer(str(folder), "pickled_neighbour_x")
+
+    def code(target):
+        frames, error = in_cell(lambda: kiln.show(target, size=(8, 8)))
+        assert error is None
+        return frames.code
+
+    p1 = code(pickled)
+    code(f"{sketch}:S")  # a path sketch in the folder the pickle imports from
+    p2 = code(pickled)
+    assert p1 == p2 != notebook._target(pickled)["code"]  # equal, and the helper counts
 
 
 SWEEP_HELPER_SKETCH = """\
