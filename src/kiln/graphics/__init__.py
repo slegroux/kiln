@@ -6,7 +6,9 @@ its batches, which are flushed once per frame.
 
 import math
 import numbers
+import struct
 from collections.abc import Iterable, Sequence
+from itertools import accumulate, repeat
 from typing import cast, overload
 
 import numpy as np
@@ -52,6 +54,10 @@ from kiln.graphics.renderer import (
     STROKE_FILL,
 )
 from kiln.graphics.truetype import Font
+
+_PACK_MATRIX = struct.Struct("6f").pack  # a glyph record: the matrix, then x, y, code, scale,
+_PACK_GLYPH = struct.Struct("4f").pack  # then the colour half
+_PACK_COLOR = struct.Struct("10f").pack
 
 
 def _unit(c) -> tuple[float, float, float, float]:
@@ -820,6 +826,51 @@ _TAB_COLUMNS = 8
 _QUESTION_MARK = ord("?")
 
 
+_LAYOUTS: dict[tuple[str, float], tuple[int, list[tuple[float, int, int]]]] = {}
+_LAYOUTS_MAX = 1024  # strings; changing text (a counter, a log) mustn't grow it forever
+_LAYOUT_GLYPHS_MAX = 65536
+_layout_glyphs = 0
+
+
+def _bitmap_layout(s: str, scale: float) -> tuple[int, list[tuple[float, int, int]]]:
+    """Lays ``s`` out in the 8x8 font: its line count and each visible glyph's (dx, line, code).
+
+    ``dx`` is the glyph's offset from the text's x; the layout depends on nothing else, so
+    strings drawn again (labels, a HUD) are laid out once.
+    """
+    global _layout_glyphs
+    layout = _LAYOUTS.get((s, scale))
+    if layout is not None:
+        return layout
+    step = _FONT_SIZE * scale
+    sx = 0.0
+    row = 0
+    column = 0
+    glyphs = []
+    for ch in s:
+        code = ord(ch)
+        if code == 10:
+            row += 1
+            sx = 0.0
+            column = 0
+        elif code == 9:
+            out = column + _TAB_COLUMNS - column % _TAB_COLUMNS
+            sx += step * (out - column)
+            column = out
+        elif code >= 32:
+            if code != 32:
+                glyphs.append((sx, row, code if code < 128 else _QUESTION_MARK))
+            sx += step
+            column += 1
+    layout = row + 1, glyphs
+    if len(_LAYOUTS) >= _LAYOUTS_MAX or _layout_glyphs >= _LAYOUT_GLYPHS_MAX:
+        _LAYOUTS.clear()
+        _layout_glyphs = 0
+    _LAYOUTS[s, scale] = layout
+    _layout_glyphs += len(glyphs)
+    return layout
+
+
 def _box(r, left: float, top: float, right: float, bottom: float, color) -> None:
     """A filled rectangle in ``color`` (0-1 floats), whatever the current fill and stroke."""
     if r.open_batch != SDF:
@@ -944,41 +995,18 @@ def text(
         return
     if r.open_batch != SDF:
         r.open_segment(SDF)
+    rows, glyphs = _bitmap_layout(s, scale)
     m = r.matrix
-    sx = x = float(int(x))
-    sy = float(int(y)) - _FONT_SIZE * scale
-    step = _FONT_SIZE * scale
-    line = _LINE_HEIGHT * scale
-    column = 0
+    x = float(int(x))
+    y = float(int(y)) - _FONT_SIZE * scale
+    # Each line's y is accumulated the way the lines were laid out one by one, so a
+    # fraction cannot move a glyph by a point.
+    ys = [float(int(v)) for v in accumulate(repeat(_LINE_HEIGHT * scale, rows - 1), initial=y)]
+    head = _PACK_MATRIX(*m)
+    tail = _PACK_COLOR(0.0, 0.0, 0.0, 0.0, *c, KIND_GLYPH, STROKE_FILL)
     buf = bytearray()
-    for ch in s:
-        code = ord(ch)
-        if code == 10:
-            sy += line
-            sx = x
-            column = 0
-        elif code == 9:
-            out = column + _TAB_COLUMNS - column % _TAB_COLUMNS
-            sx += step * (out - column)
-            column = out
-        elif code >= 32:
-            if code != 32:
-                buf += _PACK(
-                    *m,
-                    sx,
-                    float(int(sy)),
-                    code if code < 128 else _QUESTION_MARK,
-                    scale,
-                    0.0,
-                    0.0,
-                    0.0,
-                    0.0,
-                    *c,
-                    KIND_GLYPH,
-                    STROKE_FILL,
-                )
-            sx += step
-            column += 1
+    for dx, row, code in glyphs:
+        buf += head + _PACK_GLYPH(x + dx, ys[row], code, scale) + tail
     r.instances.frombytes(buf)
 
 

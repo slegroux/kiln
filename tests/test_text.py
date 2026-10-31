@@ -206,3 +206,60 @@ def test_glyphs_stay_above_the_baseline():
     pixels = render(lambda: (kiln.fill(255), kiln.text("gjpqyAQ", 8, 40)))
     assert lit(pixels, 0, 32, None, 40).any()
     assert not lit(pixels, 0, 40).any()
+
+
+def test_cached_layout_matches_a_glyph_by_glyph_walk():
+    """The layout cache changes no record: lines, tabs, odd scales and truncation included."""
+
+    def walk(s, x, y, scale):
+        """The records laid out glyph by glyph from the call's own x and y."""
+        step, line = 8.0 * scale, 8.0 * 1.7 * scale
+        sx = x = float(int(x))
+        sy = float(int(y)) - step
+        column = 0
+        out = []
+        for ch in s:
+            code = ord(ch)
+            if code == 10:
+                sy += line
+                sx = x
+                column = 0
+            elif code == 9:
+                nxt = column + 8 - column % 8
+                sx += step * (nxt - column)
+                column = nxt
+            elif code >= 32:
+                if code != 32:
+                    out += [1, 0, 0, 1, 0, 0, sx, float(int(sy)), code if code < 128 else 63, scale]
+                    out += [0, 0, 0, 0, 1, 1, 1, 1, KIND_GLYPH, -1]
+                sx += step
+                column += 1
+        return np.array(out, np.float32).tobytes()
+
+    def draw():
+        r = _state.renderer
+        kiln.fill(255)
+        cases = [
+            ("a\tb\nlines\n\n\ntail é", 10.7, 20.3, 1.0),
+            ("1\n2\n3\n4\n5\n6", -5.5, -50.2, 0.3),
+            ("ab c", 3, 4, 2),
+        ]
+        for _ in range(2):  # the second round is served from the cache
+            for s, x, y, scale in cases:
+                del r.instances[:]
+                kiln.text(s, x, y, scale=scale)
+                assert bytes(r.instances) == walk(s, x, y, scale)
+
+    render(draw)
+
+
+def test_bitmap_layout_cache_is_bounded():
+    from kiln import graphics
+
+    def draw():
+        for i in range(graphics._LAYOUTS_MAX + 50):
+            kiln.text(f"score {i}", 0, 20)
+            del _state.renderer.instances[:]
+        assert len(graphics._LAYOUTS) <= graphics._LAYOUTS_MAX
+
+    render(draw)
