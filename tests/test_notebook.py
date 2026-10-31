@@ -1032,6 +1032,28 @@ def test_an_njit_helper_of_a_kept_module_reads_each_requests_global_and_caches_i
     assert red(200.0) == 200
 
 
+@gpu
+def test_importlib_reload_of_a_kept_helper_runs_it_again(tmp_path):
+    (tmp_path / "reset_h.py").write_text("SEEN = []\n")
+    sketch = tmp_path / "resets.py"
+    sketch.write_text(
+        "import importlib\nimport kiln\nimport reset_h\n"
+        "importlib.reload(reset_h)  # the sketch resets its helper's state on purpose\n"
+        "assert type(reset_h.__loader__).__name__ == 'SourceFileLoader', reset_h.__loader__\n"
+        "reset_h.SEEN.append(1)\n"
+        "class S(kiln.App):\n"
+        "    def draw(self):\n"
+        "        kiln.background(len(reset_h.SEEN) * 10, 0, 0)\n"
+    )
+
+    def red():
+        frames, error = in_cell(lambda: kiln.show(f"{sketch}:S", size=(8, 8)))
+        assert error is None, error
+        return int(frames.arrays[0][4, 4, 0])
+
+    assert [red(), red(), red()] == [10, 10, 10]
+
+
 def _pickled_importer(folder, module):
     """A class made in this test (so pickled by value) whose setup imports ``module`` from
     ``folder``, a sketch folder of the worker's."""
