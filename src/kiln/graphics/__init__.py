@@ -38,6 +38,9 @@ from kiln.graphics._style import (
 from kiln.graphics.bulk import circles, ellipses, images, lines, rects
 from kiln.graphics.renderer import (
     _INV255,
+    _PACK,
+    _PACK_HEAD,
+    _PACK_TAIL,
     KIND_CIRCLE,
     KIND_ELLIPSE,
     KIND_GLYPH,
@@ -250,22 +253,21 @@ def _stroked(r, s, kind, g0, g1, g2, g3, g4, g5, g6, g7) -> None:
 
     The SDF draw functions' path when a stroke colour is set: two records
     (the fill, then the stroke over it) or one (the outline). The stroke
-    record repeats the fill record's matrix and geometry, copied from the
-    array itself, which is cheaper than converting those 14 floats again.
+    record repeats the fill record's matrix and geometry, reusing the
+    packed bytes, which is cheaper than converting those 14 floats again.
     """
     if r.open_batch != SDF:
         r.open_segment(SDF)
-    inst = r.instances
+    head = _PACK_HEAD(*r.matrix, g0, g1, g2, g3, g4, g5, g6, g7)
     if s._fill_rgba is not None:
-        inst.extend((*r.matrix, g0, g1, g2, g3, g4, g5, g6, g7, *s._fill_rgba, kind, STROKE_FILL))
-        # The fill record is the last 20 floats: nothing may append or flush
-        # between the two extends.
-        inst.extend(inst[-20:-6])
-        inst.extend((*s._stroke_rgba, kind, s.stroke_width))
-    else:
-        inst.extend(
-            (*r.matrix, g0, g1, g2, g3, g4, g5, g6, g7, *s._stroke_rgba, kind, s.stroke_width)
+        r.instances.frombytes(
+            head
+            + _PACK_TAIL(*s._fill_rgba, kind, STROKE_FILL)
+            + head
+            + _PACK_TAIL(*s._stroke_rgba, kind, s.stroke_width)
         )
+    else:
+        r.instances.frombytes(head + _PACK_TAIL(*s._stroke_rgba, kind, s.stroke_width))
 
 
 def clear(
@@ -348,21 +350,8 @@ def circle(x: float, y: float, radius: float) -> None:
         return
     if r.open_batch != SDF:
         r.open_segment(SDF)
-    r.instances.extend(
-        (
-            *r.matrix,
-            x,
-            y,
-            radius,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            *f,
-            KIND_CIRCLE,
-            STROKE_FILL,
-        )
+    r.instances.frombytes(
+        _PACK(*r.matrix, x, y, radius, 0.0, 0.0, 0.0, 0.0, 0.0, *f, KIND_CIRCLE, STROKE_FILL)
     )
 
 
@@ -391,21 +380,8 @@ def ellipse(x: float, y: float, rx: float, ry: float) -> None:
         return
     if r.open_batch != SDF:
         r.open_segment(SDF)
-    r.instances.extend(
-        (
-            *r.matrix,
-            x,
-            y,
-            rx,
-            ry,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            *f,
-            KIND_ELLIPSE,
-            STROKE_FILL,
-        )
+    r.instances.frombytes(
+        _PACK(*r.matrix, x, y, rx, ry, 0.0, 0.0, 0.0, 0.0, *f, KIND_ELLIPSE, STROKE_FILL)
     )
 
 
@@ -470,8 +446,8 @@ def rect(
     if r.open_batch != SDF:
         r.open_segment(SDF)
     # pyright narrows ``isinstance(radius, numbers.Real)`` to "a tuple that is also a Real".
-    record = (*r.matrix, x, y, hw, hh, tl, tr, br, bl, *f, kind, STROKE_FILL)
-    r.instances.extend(record)  # pyright: ignore[reportArgumentType]
+    record = _PACK(*r.matrix, x, y, hw, hh, tl, tr, br, bl, *f, kind, STROKE_FILL)  # pyright: ignore[reportArgumentType]
+    r.instances.frombytes(record)
 
 
 def line(x1: float, y1: float, x2: float, y2: float) -> None:
@@ -495,21 +471,8 @@ def line(x1: float, y1: float, x2: float, y2: float) -> None:
         return
     if r.open_batch != SDF:
         r.open_segment(SDF)
-    r.instances.extend(
-        (
-            *r.matrix,
-            x1,
-            y1,
-            x2,
-            y2,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            *c,
-            KIND_LINE,
-            s.stroke_width,
-        )
+    r.instances.frombytes(
+        _PACK(*r.matrix, x1, y1, x2, y2, 0.0, 0.0, 0.0, 0.0, *c, KIND_LINE, s.stroke_width)
     )
 
 
@@ -537,21 +500,8 @@ def triangle(x1: float, y1: float, x2: float, y2: float, x3: float, y3: float) -
         return
     if r.open_batch != SDF:
         r.open_segment(SDF)
-    r.instances.extend(
-        (
-            *r.matrix,
-            x1,
-            y1,
-            x2,
-            y2,
-            x3,
-            y3,
-            0.0,
-            0.0,
-            *f,
-            KIND_TRIANGLE,
-            STROKE_FILL,
-        )
+    r.instances.frombytes(
+        _PACK(*r.matrix, x1, y1, x2, y2, x3, y3, 0.0, 0.0, *f, KIND_TRIANGLE, STROKE_FILL)
     )
 
 
@@ -871,8 +821,21 @@ def _box(r, left: float, top: float, right: float, bottom: float, color) -> None
         r.open_segment(SDF)
     hw = (right - left) * 0.5
     hh = (bottom - top) * 0.5
-    r.instances.extend(
-        (*r.matrix, left + hw, top + hh, hw, hh, 0.0, 0.0, 0.0, 0.0, *color, KIND_RECT, STROKE_FILL)
+    r.instances.frombytes(
+        _PACK(
+            *r.matrix,
+            left + hw,
+            top + hh,
+            hw,
+            hh,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            *color,
+            KIND_RECT,
+            STROKE_FILL,
+        )
     )
 
 
@@ -982,7 +945,7 @@ def text(
     step = _FONT_SIZE * scale
     line = _LINE_HEIGHT * scale
     column = 0
-    buf = []
+    buf = bytearray()
     for ch in s:
         code = ord(ch)
         if code == 10:
@@ -995,13 +958,23 @@ def text(
             column = out
         elif code >= 32:
             if code != 32:
-                buf.extend(
-                    (*m, sx, float(int(sy)), code if code < 128 else _QUESTION_MARK, scale)
-                    + (0.0, 0.0, 0.0, 0.0, *c, KIND_GLYPH, STROKE_FILL)
+                buf += _PACK(
+                    *m,
+                    sx,
+                    float(int(sy)),
+                    code if code < 128 else _QUESTION_MARK,
+                    scale,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    *c,
+                    KIND_GLYPH,
+                    STROKE_FILL,
                 )
             sx += step
             column += 1
-    r.instances.extend(buf)
+    r.instances.frombytes(buf)
 
 
 __all__ = [

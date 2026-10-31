@@ -339,6 +339,7 @@ what was shown.
 """
 
 import re
+import struct
 import warnings
 import weakref
 from array import array
@@ -409,6 +410,11 @@ _KINDS = {
 }
 
 FLOATS_PER_INSTANCE = 20
+# Packs one record (or its 14-float matrix + geometry head and 6-float colour tail) for
+# ``array.frombytes``: one C loop, about twice as fast as ``array.extend`` of a tuple.
+_PACK = struct.Struct(f"{FLOATS_PER_INSTANCE}f").pack
+_PACK_HEAD = struct.Struct("14f").pack
+_PACK_TAIL = struct.Struct("6f").pack
 FLOATS_PER_MESH_VERTEX = 8
 _TEXELS_PER_RECORD = FLOATS_PER_INSTANCE // 4
 # GL 4.1 guarantees textures at least 16384 texels wide; 2048 records use 10240.
