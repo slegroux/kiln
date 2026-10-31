@@ -7,7 +7,9 @@ a row (along the last axis) next to each other, so the three cells of a row hold
 of sorted agents, found in a table of where each cell starts. A world with many more
 cells than agents, such as one agent far from the rest, keeps only the cells that hold
 agents, with each axis's gaps of empty cells shrunk to one, and finds a cell's start
-among the sorted keys instead (``np.searchsorted``), so the work stays linear.
+among the sorted keys instead (``np.searchsorted``), so the work stays linear. That is for
+a crowd in a much bigger world; agents spread evenly over a big world use wider cells and
+the table, which is faster.
 
 Each agent is then checked against the agents after it in its own cell, the next cell
 of its row, and the three cells of every row after its own (one row in 2D, four in 3D):
@@ -64,37 +66,49 @@ def pairs(pos: np.ndarray, radius: float) -> tuple[np.ndarray, np.ndarray, np.nd
     # radius, so that rounding can't put two points less than a radius apart into cells
     # two apart.
     size = float(radius) * (1 + 1e-6)
-    sparse = np.prod(np.floor(span / size) + 3) > 4 * n + 64
-    if sparse:
-        # More cells than about four per agent, as when one agent is far from the rest: a
-        # table of every cell would be too big, and wider cells would put the crowd in one
-        # (every pair a candidate: 501 MB at 5,000 agents). The cells stay one radius
-        # wide; along each axis, a gap of empty cells shrinks to one, which keeps cells
-        # next to each other next to each other and the others apart, and the keys small.
-        # A cell's start is then found among the sorted keys rather than in a table.
-        places = []
+    wide = False
+
+    def keys_of(places: list[np.ndarray], extent: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        strides = np.ones(dim, np.int64)
+        for d in range(dim - 2, -1, -1):
+            strides[d] = strides[d + 1] * extent[d + 1]
+        keys = np.zeros(n, np.int64)
+        for c, place in enumerate(places):
+            keys += (place + 1) * strides[c]
+        return keys, strides
+
+    # A table of every cell; if it has more than about four per agent (a big world and a
+    # small radius), wider cells, which find the same pairs after checking a few more.
+    while np.prod(np.floor(span / size) + 3) > 4 * n + 64:
+        size *= 2.0
+        wide = True
+    extent = np.floor(span / size).astype(np.int64) + 3
+    places = [
+        np.floor((column - lo[c]) / size).astype(np.int64) for c, column in enumerate(columns)
+    ]
+    keys, strides = keys_of(places, extent)
+    cells = int(np.prod(extent))
+    sparse = False
+    counts = np.bincount(keys, minlength=cells) if wide else None
+    if counts is not None and np.square(counts, dtype=np.float64).sum() > 16 * n:
+        # The agents crowd into a few of the wider cells, as when one agent is far from the
+        # rest and the cells grew to hold it: every pair in a crowded cell is a candidate
+        # (501 MB at 5,000 agents). The cells stay one radius wide instead; along each axis,
+        # a gap of empty cells shrinks to one, which keeps cells next to each other next to
+        # each other and the others apart, and the keys small. A cell's start is then found
+        # among the sorted keys rather than in a table.
+        size = float(radius) * (1 + 1e-6)
+        sparse_places = []
         for c, column in enumerate(columns):
             cell, which = np.unique(np.floor((column - lo[c]) / size), return_inverse=True)
             steps = np.minimum(np.diff(cell), 2).astype(np.int64)
-            places.append(np.concatenate([[0], np.cumsum(steps)])[which])
-        extent = np.array([place.max() for place in places]) + 3
-        sparse = np.prod(extent.astype(np.float64)) <= 2.0**62  # else past an int64's keys
-    if not sparse:
-        # A table of every cell; if it has more than about four per agent (in many axes
-        # only), wider cells, which find the same pairs after checking a few more.
-        while np.prod(np.floor(span / size) + 3) > 4 * n + 64:
-            size *= 2.0
-        extent = np.floor(span / size).astype(np.int64) + 3
-        places = [
-            np.floor((column - lo[c]) / size).astype(np.int64) for c, column in enumerate(columns)
-        ]
-    cells = int(np.prod(extent))
-    strides = np.ones(dim, np.int64)
-    for d in range(dim - 2, -1, -1):
-        strides[d] = strides[d + 1] * extent[d + 1]
-    keys = np.zeros(n, np.int64)
-    for c, place in enumerate(places):
-        keys += (place + 1) * strides[c]
+            sparse_places.append(np.concatenate([[0], np.cumsum(steps)])[which])
+        sparse_extent = np.array([place.max() for place in sparse_places]) + 3
+        # Else the keys would pass an int64, and the wider cells stay.
+        if np.prod(sparse_extent.astype(np.float64)) <= 2.0**62:
+            sparse, extent, cells = True, sparse_extent, int(np.prod(sparse_extent))
+            keys, strides = keys_of(sparse_places, extent)
+
     # Neighbour rows differ by -1, 0 or 1 cell along each axis but the last. Each stride
     # is more than twice the sum of the strides after it, so a row offset's key has the
     # sign of its first non-zero step: the positive ones are the rows after.
@@ -111,7 +125,9 @@ def pairs(pos: np.ndarray, radius: float) -> tuple[np.ndarray, np.ndarray, np.nd
             return np.searchsorted(keys, key)
     else:
         table = np.zeros(cells + 1, np.int64)
-        np.cumsum(np.bincount(keys, minlength=cells), out=table[1:])
+        if counts is None:
+            counts = np.bincount(keys, minlength=cells)
+        np.cumsum(counts, out=table[1:])
 
         def start(key: np.ndarray) -> np.ndarray:
             return table[key]

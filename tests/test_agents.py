@@ -605,6 +605,25 @@ def test_the_grid_stays_small_with_one_outlier_and_finds_the_same_pairs(dim, far
     assert peak < 20e6, f"{peak / 1e6:.0f} MB"
 
 
+@pytest.mark.parametrize(
+    ("n", "dim", "box", "radius"), [(50_000, 3, 1000.0, 5.0), (50_000, 2, 20000.0, 3.0)]
+)
+def test_a_big_sparse_world_without_an_outlier_keeps_the_direct_table(
+    monkeypatch, n, dim, box, radius
+):
+    # More one-radius cells than 4n, but spread evenly: wider cells and a table of them find
+    # the pairs as fast as before. The per-key search is for crowds, and was twice as slow here.
+    searches = []
+    search = np.searchsorted
+    monkeypatch.setattr(np, "searchsorted", lambda *a, **k: searches.append(1) or search(*a, **k))
+    pos = np.random.default_rng(3).uniform(0, box, (n, dim))
+    grid.pairs(pos, radius)
+    assert not searches
+    # The same crowd with one agent far away is what the search is for.
+    grid.pairs(np.vstack([pos, np.full((1, dim), 1e7)]), radius)
+    assert searches
+
+
 # Steering.
 
 
