@@ -28,16 +28,23 @@ next ``show``, ``sweep``, ``listen`` or ``launch`` and the worker is never resta
 one. A path target is compiled from the file's text (not a cached ``.pyc``). Its folder goes
 first on ``sys.path``; the modules in other sketch folders, or sharing a top-level name with
 one in this folder, are dropped, so two sketches can each have a ``helpers.py``; and this
-folder's modules are imported again when any of their files changed (modification time or
-size) and kept otherwise. They write no ``.pyc`` while they load. A class or function from a
-cell goes by value each time, so a changed cell is the new code. ``launch`` of a sketch with
-the same name as a window that is still open replaces that window and keeps its Parameter
-values (see ``launch``). The worker restarts only when it dies or stays busy after a cancel.
+folder's modules are dropped too, so they are imported again for every ``show``, every
+``sweep`` row, ``listen`` and ``launch``, edited or not (a class in a helper module is new each
+time, with nothing frozen from an earlier render). They write no ``.pyc`` while they load. A
+class or function from a cell goes by value each time, so a changed cell is the new code.
+``launch`` of a sketch with the same name as a window that is still open replaces that window
+and keeps its Parameter values (see ``launch``). The worker restarts only when it dies or stays
+busy after a cancel.
 
 Modules that the sketch imports from outside its folder (a project package on ``sys.path``)
-reload when they change too, and the ones another sketch imported are dropped, as for folders.
+reload on every call too, as for folders. The same holds for a class or function from a cell:
+the modules it imports are loaded afresh. The trace's code hash covers the sketch's text, its
+folder's modules and the outside modules the render loaded, and is the same on a warm worker
+as on a fresh one.
 Known limits: only pure-Python modules reload. The host script that starts the worker is
-imported again in it, so it needs an ``if __name__ == "__main__"`` guard. ``kiln.launch``
+imported again in it, so it needs an ``if __name__ == "__main__"`` guard. Modules the host
+imported at the worker's start are not reloaded or hashed, except those in the sketch's own
+folder. ``kiln.launch``
 returns once the sketch's ``setup`` has run, not at once.
 """
 
@@ -305,15 +312,11 @@ _cancel = _Cancel()
 
 
 _folders: list[str] = []  # the sketch folders put on sys.path, so their modules can be told apart
-_fingerprints: dict[str, tuple[int, int]] = {}  # (mtime_ns, size) of their modules when last run
-# The modules outside every sketch folder (a project package on sys.path) that the last render
-# of a target left loaded, by name: the target's key, as _key gives it.
-_claimed: dict[str, str] = {}
 _compiled: dict[str, str] = {}  # sketch path -> hash of the text this worker last compiled
-# The modules the process had loaded once it started (the host script's imports among them):
-# never claimed, dropped or hashed, so what a render hashes does not depend on the history.
+# The modules the process had loaded once it started (the host script's imports among them).
+# They are never dropped on another target's behalf and never counted for the hash of a
+# class or function; one under the folder of the sketch being loaded is that sketch's own.
 _host: set[str] = set()
-_before: set[str] = set()  # the modules loaded before the last pickled class was unpickled
 _STDLIB = os.path.realpath(sysconfig.get_path("stdlib"))
 
 
@@ -322,24 +325,16 @@ def _snapshot_host() -> None:
     _host.update(sys.modules)
 
 
-def _fingerprint(file: str) -> tuple[int, int] | None:
-    try:
-        stat = os.stat(file)
-    except OSError:
-        return None
-    return stat.st_mtime_ns, stat.st_size
-
-
-def _loaded_modules() -> list[tuple[str, str]]:
+def _loaded_modules(host: bool = False) -> list[tuple[str, str]]:
     """The (name, file) of the loaded modules a sketch could have brought in: not Kiln's, the
-    host's, the standard library's or site-packages', and not the sketch files themselves,
-    which are loaded afresh each call."""
+    standard library's or site-packages', not the sketch files themselves, which are loaded
+    afresh each call, and not the host's unless ``host``."""
     found = []
     for name, module in list(sys.modules.items()):
         file = getattr(module, "__file__", None)
         if not file or name.startswith(("__", "_kiln_sketch_")) or name.split(".")[0] == "kiln":
             continue
-        if name in _host:
+        if name in _host and not host:
             continue
         parts = Path(file).parts
         if "site-packages" in parts or "dist-packages" in parts or file.startswith(_STDLIB):
@@ -348,14 +343,10 @@ def _loaded_modules() -> list[tuple[str, str]]:
     return found
 
 
-def _sketch_modules(roots: list[str]) -> list[tuple[str, str]]:
+def _sketch_modules(roots: list[str], host: bool = False) -> list[tuple[str, str]]:
     """The loaded modules whose file is under one of the folders ``roots``."""
-    return [m for m in _loaded_modules() if any(m[1].startswith(root + os.sep) for root in roots)]
-
-
-def _key(target: dict[str, Any]) -> str:
-    """What names a target in ``_claimed``: its path, or one key for every pickled class."""
-    return target.get("path", "<pickle>")
+    found = _loaded_modules(host)
+    return [m for m in found if any(m[1].startswith(root + os.sep) for root in roots)]
 
 
 def _outside_modules() -> list[tuple[str, str]]:
@@ -368,35 +359,14 @@ def _outside_modules() -> list[tuple[str, str]]:
     ]
 
 
-def _refresh_outside(key: str, fresh: bool = False) -> bool:
-    """Drops the outside modules another target left loaded, and this target's own when one of
-    their files changed (modification time or size), or always when ``fresh``. Returns whether
-    it dropped any, so the caller can drop the sketch folder's modules too, which hold
-    references to the old ones."""
-    outside = _outside_modules()
-    for name, _ in outside:
-        if _claimed.get(name, key) != key:  # another target's helper: this one imports its own
-            sys.modules.pop(name, None)
-    own = [(name, file) for name, file in outside if _claimed.get(name, key) == key]
-    changed = fresh or any(
-        (old := _fingerprints.get(file)) is not None and _fingerprint(file) != old
-        for _, file in own
-    )
-    if changed:
-        for name, _ in own:
-            sys.modules.pop(name, None)
-    return changed
+def _prepare_folder(folder: str) -> None:
+    """Puts ``folder`` first on ``sys.path`` and drops every module a sketch there must not reuse.
 
-
-def _prepare_folder(folder: str, key: str, fresh: bool = False) -> None:
-    """Puts ``folder`` first on ``sys.path`` and drops the modules a sketch there must not reuse.
-
-    A module of another sketch folder is dropped (two sketches may each have a ``helpers.py``),
-    and so is one that shares a top-level name with a module of this folder. This folder's
-    own modules stay loaded until one of their files changes (modification time or size), when
-    they all go, so a module never keeps a reference to an older version of another. The same
-    holds for the modules this sketch imports from outside its folder (``_refresh_outside``).
-    With ``fresh`` they all go, changed or not: a sweep row starts from modules of its own.
+    Dropped are the modules of this folder (the host script's too), of other sketch folders,
+    sharing a top-level name with one of this folder (two sketches may each have a
+    ``helpers.py``), and of project packages outside the folders. They all load again as the
+    sketch imports them, so a class defined in one is new each time: a step compiled and frozen
+    on an old class would otherwise keep the values it read in an earlier render.
     """
     while folder in sys.path:
         sys.path.remove(folder)
@@ -405,47 +375,27 @@ def _prepare_folder(folder: str, key: str, fresh: bool = False) -> None:
         _folders.append(folder)
     top = {p.stem for p in Path(folder).glob("*.py")}
     top |= {p.parent.name for p in Path(folder).glob("*/__init__.py")}
-    mine = _sketch_modules([folder])
-    mine_names = {name for name, _ in mine}
-    elsewhere = {name for name, _ in _sketch_modules(_folders)} | {
-        name for name, _ in _loaded_modules() if name.split(".")[0] in top
-    }
-    drop = elsewhere - mine_names
-    outside_changed = _refresh_outside(key, fresh)
-    if (
-        fresh
-        or outside_changed
-        or any(_fingerprint(file) != _fingerprints.get(file) for _, file in mine)
-    ):
-        drop |= mine_names
+    drop = {name for name, _ in _sketch_modules([folder], host=True)}
+    drop |= {name for name, _ in _sketch_modules(_folders)}
+    drop |= {name for name, _ in _loaded_modules() if name.split(".")[0] in top}
+    drop |= {name for name, _ in _outside_modules()}
     for name in drop:
         sys.modules.pop(name, None)
     importlib.invalidate_caches()
 
 
-def _record_fingerprints(key: str) -> None:
-    """Notes each loaded module's (mtime_ns, size), for the next call's check, and which of the
-    modules outside the sketch folders ``key``'s render left loaded."""
-    for _, file in _loaded_modules():
-        fingerprint = _fingerprint(file)
-        if fingerprint is not None:
-            _fingerprints[file] = fingerprint
-    for name, _ in _outside_modules():
-        _claimed[name] = key
-
-
-def _load_target(target: dict[str, Any], fresh: bool = False) -> Callable[[], App]:
-    """The factory a request names: ``{"path", "name"}`` or ``{"pickle"}``. With ``fresh`` the
-    modules it imports are loaded again, though no file changed (see ``_prepare_folder``)."""
+def _load_target(target: dict[str, Any]) -> Callable[[], App]:
+    """The factory a request names: ``{"path", "name"}`` or ``{"pickle"}``. The modules it
+    imports are loaded again each time (see ``_prepare_folder``)."""
     if "pickle" in target:
         import cloudpickle  # pyright: ignore[reportMissingImports]
 
-        _refresh_outside(_key(target), fresh)
-        _before.clear()
-        _before.update(sys.modules)
+        # Every module the class brings in is loaded now, whichever sketch ran before.
+        for name in {n for n, _ in _sketch_modules(_folders)} | {n for n, _ in _outside_modules()}:
+            sys.modules.pop(name, None)
         return cloudpickle.loads(target["pickle"])
     path, name = target["path"], target["name"]
-    _prepare_folder(str(Path(path).parent), _key(target), fresh)
+    _prepare_folder(str(Path(path).parent))
     # Registered in sys.modules while it runs, as an imported module is: dataclasses,
     # typing.get_type_hints, inspect.getsource and pickle look the module up by name.
     module_name = "_kiln_sketch_" + hashlib.sha1(path.encode()).hexdigest()[:12]
@@ -480,18 +430,15 @@ def _code(target: dict[str, Any]) -> str:
     loaded: the sketch's text (for a class or function, the hash the caller made) and the text
     of every pure-Python module the render has loaded that is not Kiln's, the standard
     library's or site-packages': the sketch folder's neighbours and the project packages on
-    ``sys.path``. A sketch that imports none keeps the hash of its own text. The modules the
-    process had when it started are left out, and so are the folders of other sketches, so the
-    hash is the same on a warm worker as on a fresh one. For a pickled class the modules are
-    the project packages and the ones that appeared while it was unpickled and rendered."""
+    ``sys.path``. A sketch that imports none keeps the hash of its own text. Loading the target
+    dropped what another one left, so these are the target's own, and the hash is the same on a
+    warm worker as on a fresh one. The modules the process had when it started are left out,
+    except the ones in a path sketch's folder."""
     base: str = target["code"]
-    # What is loaded outside the sketch folders is this target's: loading it dropped the rest.
-    used = dict(_outside_modules())
+    used = dict(_loaded_modules())
     if "path" in target:
         base = _compiled.get(target["path"], base)
-        used.update(_sketch_modules([str(Path(target["path"]).parent)]))
-    else:
-        used.update((name, file) for name, file in _loaded_modules() if name not in _before)
+        used.update(_sketch_modules([str(Path(target["path"]).parent)], host=True))
     digest = hashlib.sha1(base.encode())
     helpers = 0
     for name, file in sorted(used.items()):
@@ -808,11 +755,11 @@ def _sweep(request: dict[str, Any]) -> dict[str, Any]:
             _cancel.check()
             app = None  # the last row's instruments free their slots before this row's begin
             _forget_sound()
-            # The sketch is loaded again per row, with its helper modules fresh, so each row
-            # starts from the sketch's own module as well as its own setup: a step that read a
+            # The sketch is loaded again per row, with its helper modules, so each row starts
+            # from the sketch's own module as well as its own setup: a step that read a
             # module global when it was frozen on the class would otherwise keep the first
-            # row's value in every row (or the value of an earlier request's render).
-            app = _load_target(request["target"], fresh=True)()
+            # row's value in every row.
+            app = _load_target(request["target"])()
             row, others = _configured(app, {name: value}, skip=name)
             rows.append(_render(request, request["indices"], app))
             applied.append(row[name])
@@ -876,7 +823,6 @@ def _answer(request: dict[str, Any]) -> dict[str, Any]:
     finally:
         _cancel.ids.discard(request["id"])
         _cancel.current = None
-        _record_fingerprints(_key(request["target"]))
     return reply
 
 

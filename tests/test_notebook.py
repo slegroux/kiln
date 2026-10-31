@@ -489,7 +489,7 @@ def test_code_hash_of_a_class_is_the_same_for_the_same_code(dialog):
 
 
 @gpu
-def test_reload_neighbours_of_two_sketch_folders_do_not_mix_and_load_once(tmp_path):
+def test_reload_neighbours_of_two_sketch_folders_do_not_mix_and_load_afresh_each_call(tmp_path):
     sketch = "import kiln\nimport helpers\nclass S(kiln.App):\n    def draw(self):\n"
     sketch += "        kiln.background(helpers.VALUE, helpers.IMPORTS, 0)\n"
     counted = "import builtins\n"
@@ -510,7 +510,8 @@ def test_reload_neighbours_of_two_sketch_folders_do_not_mix_and_load_once(tmp_pa
     a1, b1, a2, b2 = pixel("a"), pixel("b"), pixel("a"), pixel("b")
     assert (a1[0], b1[0], a2[0], b2[0]) == (10, 20, 10, 20)  # each its own helpers.py
     first = pixel("a")
-    assert pixel("a") == first  # nothing changed: the neighbour was not imported again
+    again = pixel("a")
+    assert again[0] == first[0] and again[1] > first[1]  # nothing changed: imported again anyway
     (tmp_path / "a" / "helpers.py").write_text(f"{counted}VALUE = 30\nIMPORTS = _kiln_imports\n")
     changed = pixel("a")
     assert changed[0] == 30 and changed[1] > first[1]  # edited: imported again
