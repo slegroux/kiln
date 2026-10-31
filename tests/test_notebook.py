@@ -971,6 +971,67 @@ def test_an_unchanged_helper_imported_once_and_its_agent_step_reads_each_request
     assert (tmp_path / "imports.log").read_text().count("imported") == 2
 
 
+NJIT_GLOBAL_HELPER = """\
+from numba import njit
+from kiln import agents
+
+F = 1.0
+
+
+@njit
+def scale(x):  # numba bakes the module global F when it compiles scale
+    return x * F
+
+
+class M(agents.Agent):
+    y: float = 0.0
+
+    def step(self):
+        self.y = scale(1.0)
+"""
+
+NJIT_GLOBAL_SKETCH = """\
+import kiln
+import phys
+
+
+class S(kiln.App):
+    def setup(self):
+        self.gui = kiln.Gui("G")
+        self.k = self.gui.slider("k", 10.0, 0.0, 250.0)
+        self.pop = phys.M.population(4)
+
+    def update(self):
+        phys.F = self.k.value
+        phys.M.run(self.pop)
+
+    def draw(self):
+        kiln.background(int(self.pop.y[0]), 0, 0)
+"""
+
+
+@gpu
+def test_an_njit_helper_of_a_kept_module_reads_each_requests_global_and_caches_it(tmp_path):
+    (tmp_path / "phys.py").write_text(NJIT_GLOBAL_HELPER)
+    sketch = tmp_path / "njitglobal.py"
+    sketch.write_text(NJIT_GLOBAL_SKETCH)
+    target = f"{sketch}:S"
+
+    def red(k):
+        frames, error = in_cell(lambda: kiln.show(target, size=(16, 16), params={"k": k}))
+        assert error is None
+        return int(frames.arrays[0][8, 8, 0])
+
+    assert [red(10.0), red(200.0), red(120.0)] == [10, 200, 120]
+    sheet, error = in_cell(lambda: kiln.sweep(target, at=[0.1], size=(16, 16), k=[50.0, 200.0]))
+    assert error is None
+    assert [int(row[0][8, 8, 0]) for row in sheet.arrays] == [50, 200]
+    # A fresh worker loads the step's kernel for k=200 from numba's disk cache: the helper
+    # inside it baked 200 too.
+    notebook.shutdown()
+    assert red(200.0) == 200
+
+
 def _pickled_importer(folder, module):
     """A class made in this test (so pickled by value) whose setup imports ``module`` from
     ``folder``, a sketch folder of the worker's."""

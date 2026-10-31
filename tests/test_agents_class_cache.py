@@ -701,12 +701,23 @@ def test_module_values_are_frozen_at_the_first_run_for_both_kernels_and_the_cach
     assert fresh == [ones] * 2
 
 
+REARMED_PHYS = """
+from numba import njit
+
+F = 1.0
+
+
+@njit
+def scale(x):  # reads a module global: numba bakes F when it compiles scale
+    return x * F
+"""
 REARMED = """
 import os
 
 import numpy as np
 
 import frozen_cfg as cfg
+import rearmed_phys as phys
 from kiln import agents
 from kiln.agents import agent
 
@@ -716,30 +727,38 @@ TABLE = np.array([1.0])
 class Reader(agents.Agent):
     x: float = 0.0
     y: float = 0.0
+    z: float = 0.0
 
     def step(self):
         self.x = TABLE[0]
         self.y = cfg.K
+        self.z = phys.scale(1.0)
 
 
 def read(n):
     pop = Reader.population(n)
     Reader.run(pop)
-    return f"{pop.x.min()},{pop.x.max()},{pop.y.min()},{pop.y.max()}"
+    columns = [getattr(pop, f) for f in "xyz"]
+    return ",".join(str(c[0]) if c.min() == c.max() else "mixed" for c in columns)
 
 
-TABLE[0] = cfg.K = float(os.environ["REARM_START"])
+TABLE[0] = cfg.K = phys.F = float(os.environ["REARM_START"])
 seen = [read(10), read(6000)]
 step = Reader._step
 kernels = step.kernel, step.kernel_cores
 agent.rearm()  # nothing changed: the same kernels
 seen += [read(10), read(6000)]
 assert step.kernel is kernels[0] and step.kernel_cores is kernels[1]
-TABLE[0] = cfg.K = 3.0
+TABLE[0] = cfg.K = phys.F = 3.0
 seen += [read(6000)]  # not armed again: the values it froze
 agent.rearm()  # as kiln.notebook does before a render: both kernels read the new values
 seen += [read(6000), read(10)]
 hits = [sum(k.stats.cache_hits.values()) for k in (step.kernel, step.kernel_cores)]
+compiled = list(phys.scale.overloads.values())
+TABLE[0] = cfg.K = 4.0  # the helper's own global is unchanged: it is not compiled again
+agent.rearm()
+seen += [read(10)]
+assert list(phys.scale.overloads.values()) == compiled, "an unchanged helper was recompiled"
 print(*seen, *hits)
 """
 
@@ -747,13 +766,16 @@ print(*seen, *hits)
 @pytest.mark.slow  # two fresh Pythons sharing a cache
 def test_rearm_freezes_both_kernels_again_and_the_cache_keys_follow(tmp_path):
     write(tmp_path / "frozen_cfg.py", FROZEN_CFG)
+    write(tmp_path / "rearmed_phys.py", REARMED_PHYS)
     write(tmp_path / "rearmed.py", REARMED)
-    ones, threes = "1.0,1.0,1.0,1.0", "3.0,3.0,3.0,3.0"
+    ones, threes, fours = "1.0,1.0,1.0", "3.0,3.0,3.0", "4.0,4.0,3.0"
     script, cache = tmp_path / "rearmed.py", tmp_path / "cache"
     first = child(script, cache, tmp_path, REARM_START="1.0")
-    assert first[:-2] == [ones] * 5 + [threes] * 2
+    # The step's globals and the global its @njit helper reads both follow rearm.
+    assert first[:-2] == [ones] * 5 + [threes] * 2 + [fours]
     # A fresh process that starts from the new values loads both kernels the first one
-    # built after rearm from the cache: their keys follow the values they froze.
+    # built after rearm from the cache: their keys follow the values they froze, and the
+    # helper inside them baked the same value.
     fresh = child(script, cache, tmp_path, REARM_START="3.0")
-    assert fresh[:-2] == [threes] * 7
+    assert fresh[:-2] == [threes] * 7 + [fours]
     assert all(int(hit) > 0 for hit in fresh[-2:]), fresh
