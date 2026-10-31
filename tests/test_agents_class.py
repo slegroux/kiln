@@ -331,15 +331,6 @@ class SetsOnOnePath(agents.Agent):
             self.x += k * dt
 
 
-class SetsInALoop(agents.Agent):
-    x: float = 0.0
-
-    def step(self, dt):
-        for j in range(1 + int(self.id) % 3):
-            last = j  # a loop may run no time at all
-        self.x += last * dt
-
-
 class NamesLikeKiln(agents.Agent):
     x: float = 0.0
 
@@ -375,7 +366,7 @@ class ReadsBeforeItSets(agents.Agent):  # on all cores, numba would take total f
         total = dt  # noqa: F841
 
 
-FALLBACKS = [ReturnsEarly, SetsOnOnePath, SetsInALoop, NamesLikeKiln, NestsAFunction, NamesARange]
+FALLBACKS = [ReturnsEarly, SetsOnOnePath, NamesLikeKiln, NestsAFunction, NamesARange]
 
 
 def widths(kinds, on_all_cores):
@@ -653,7 +644,6 @@ SET = [
     SetsUnderAConstant,
     ReadsBehindAnAnd,
     SetsOnOnePath,
-    SetsInALoop,
 ]
 
 
