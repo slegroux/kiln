@@ -1063,6 +1063,63 @@ def test_sweep_reloads_a_helper_module_for_every_row_on_a_cold_and_a_warm_worker
     assert [int(row[0][8, 8, 0]) for row in sheet.arrays] == [50, 200]
 
 
+def _host_script(tmp_path, script, *args, **env):
+    """Runs the host script ``script`` in ``tmp_path``; returns the JSON on its last line."""
+    path = tmp_path / "host.py"
+    path.write_text(script)
+    done = subprocess.run(
+        [sys.executable, str(path), *args],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        env=dict(os.environ, KILN_BACKGROUND="1", KILN_CAMERA="none", **env),
+        cwd=tmp_path,
+    )
+    assert done.returncode == 0, done.stderr[-2000:]
+    return json.loads(done.stdout.splitlines()[-1])
+
+
+OUTSIDE_PACKAGE_SKETCH = SWEEP_HELPER_SKETCH.replace("creatures", "faunaext")
+
+OUTSIDE_PACKAGE_HOST = """\
+import json
+import sys
+from pathlib import Path
+
+import kiln
+
+if sys.argv[1] == "host":
+    import faunaext  # noqa: F401  # the host script imports the project package too
+
+if __name__ == "__main__":
+    target = f"{Path(__file__).parent / 'scene' / 'sketch.py'}:Sweepy"
+    out = []
+    for warm in (False, True):
+        if warm:
+            kiln.show(target, size=(16, 16))
+        sheet = kiln.sweep(target, at=[0.1], size=(16, 16), k=[50.0, 200.0])
+        out.append([[int(row[0][8, 8, 0]) for row in sheet.arrays], sheet.code])
+    kiln.notebook.shutdown()
+    print(json.dumps(out))
+"""
+
+
+@gpu
+def test_host_outside_package(tmp_path):
+    """A project package on PYTHONPATH that the host script also imports reloads per sweep row
+    and is hashed as if the host had not imported it."""
+    (tmp_path / "lib" / "faunaext").mkdir(parents=True)
+    (tmp_path / "lib" / "faunaext" / "__init__.py").write_text(SWEEP_HELPER_MODULE)
+    (tmp_path / "scene").mkdir()
+    (tmp_path / "scene" / "sketch.py").write_text(OUTSIDE_PACKAGE_SKETCH)
+    lib = str(tmp_path / "lib")
+    plain = _host_script(tmp_path, OUTSIDE_PACKAGE_HOST, "plain", PYTHONPATH=lib)
+    host = _host_script(tmp_path, OUTSIDE_PACKAGE_HOST, "host", PYTHONPATH=lib)
+    assert [rows for rows, _ in plain] == [[50, 200], [50, 200]]
+    assert [rows for rows, _ in host] == [[50, 200], [50, 200]]  # cold and warm
+    assert host == plain  # the same code hash, with or without the host's import
+
+
 # --- a window closes in order when the caller goes away -------------------------------------
 
 
