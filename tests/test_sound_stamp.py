@@ -78,21 +78,39 @@ def test_every_module_with_compiled_code_and_every_kiln_import_of_one_is_hashed(
     # change to how the set is derived cannot drop a file unnoticed.
     folder = _copy(tmp_path)
     hashed = {path.relative_to(folder).as_posix() for path in _shared._compiled_sources(folder)}
-    jit = re.compile(r"^\s*@(?:\w+\.)*(?:njit|jit|cfunc|intrinsic)\b", re.MULTILINE)
+    numba = re.compile(r"^\s*(?:from numba\b|import numba\b)", re.MULTILINE)
     imports = re.compile(
         r"^\s*from kiln\.sound((?:\.\w+)*) import (\([^)]*\)|[^\n]+)", re.MULTILINE
     )
     compiled = {
         path.relative_to(folder).as_posix()
         for path in folder.rglob("*.py")
-        if jit.search(path.read_text())
+        if numba.search(path.read_text())
     }
     assert compiled <= hashed
     assert {"_kernel.py", "fxc/reverb.py", "dsp/osc.py"} <= compiled  # the text read finds them
+    # What compiled code does not depend on, and so may change without a recompile.
+    assert {path.relative_to(folder).as_posix() for path in folder.rglob("*.py")} - hashed == {
+        "__init__.py",
+        "_bind.py",
+        "arpeggiator.py",
+        "drums.py",
+        "effects.py",
+        "instrument.py",
+        "offline.py",
+        "player.py",
+        "presets.py",
+        "sequencer.py",
+        "stream.py",
+    }
     wanted = set()
     for rel in hashed:
         for module, names in imports.findall((folder / rel).read_text()):
             package = Path(*module.split(".")[1:])  # "" for kiln.sound itself
+            if not module:  # kiln/sound/__init__.py is not hashed: only submodules may come from it
+                for item in re.sub(r"#[^\n]*|[()]", "", names).split(","):
+                    item = item.split()[0] if item.split() else ""
+                    assert item == "" or (folder / f"{item}.py").is_file(), (rel, item)
             for name in re.findall(r"\w+", re.sub(r"#[^\n]*", "", names)):
                 for candidate in (package / f"{name}.py", package / name / "__init__.py"):
                     if (folder / candidate).is_file():
@@ -100,6 +118,31 @@ def test_every_module_with_compiled_code_and_every_kiln_import_of_one_is_hashed(
             if module and (folder / package / "__init__.py").is_file():  # runs on import
                 wanted.add((package / "__init__.py").as_posix())
     assert wanted <= hashed, wanted - hashed
+
+
+def test_a_module_that_imports_numba_starts_the_search_however_it_spells_the_decorator(tmp_path):
+    folder = _copy(tmp_path)
+    before = _shared._layout_id(folder)
+    (folder / "extra.py").write_text(
+        "import numba\n"
+        "from numba import njit as nj\n"
+        "from kiln.sound.presets import PRESETS\n"
+        "from kiln.sound import sequencer\n"
+        "@nj\n"
+        "def f():\n    return len(PRESETS)\n"
+        "def g():\n    return 1\n"
+        "h = numba.njit(cache=True)(g)\n"
+    )
+    hashed = {
+        path.relative_to(folder).as_posix()
+        for path in _shared._compiled_sources(folder)
+        if path.is_relative_to(folder)
+    }
+    assert {"extra.py", "presets.py", "sequencer.py"} <= hashed  # and kiln modules outside sound
+    assert _shared._layout_id(folder) != before
+    after = _shared._layout_id(folder)
+    _append(folder / "presets.py")  # what the aliased decorator's module imports: now hashed
+    assert _shared._layout_id(folder) != after
 
 
 LFO_STEPS = """

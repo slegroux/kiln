@@ -734,15 +734,13 @@ H_LAYOUT = 63  # pinned: the stamp's slot must never move
 assert H_LAYOUT == HEADER_LEN - 1, "H_LAYOUT must stay the last header slot"
 
 
-_JIT_DECORATORS = frozenset({"njit", "jit", "cfunc", "intrinsic", "vectorize", "guvectorize"})
-
-
 def _scan(tree: ast.AST, package: str) -> tuple[set[str], bool]:
-    """The kiln modules a parsed source imports, at any depth, and whether it compiles code.
+    """The kiln modules a parsed source imports, at any depth, and whether it imports numba.
 
-    Walks statements only (imports and decorated functions are statements, and
-    skipping the expressions halves the cost of the walk). A lazy import inside a
-    function counts as an import.
+    A module that imports numba may compile code, however it spells the decorator
+    (``njit as nj``, ``numba.njit(...)(g)``, ``register_jitable``, ``overload``).
+    Walks statements only (imports are statements, and skipping the expressions
+    halves the cost of the walk). A lazy import inside a function counts as an import.
     """
     found: set[str] = set()
     jit = False
@@ -752,24 +750,16 @@ def _scan(tree: ast.AST, package: str) -> tuple[set[str], bool]:
         for child in ast.iter_child_nodes(node):
             if isinstance(child, ast.Import):
                 found.update(alias.name for alias in child.names)
+                jit = jit or any(alias.name.split(".")[0] == "numba" for alias in child.names)
             elif isinstance(child, ast.ImportFrom):
                 base = child.module or ""
+                jit = jit or base.split(".")[0] == "numba"
                 if child.level:  # a relative import: climb from the importing package
                     parts = package.split(".")
                     parts = parts[: len(parts) - child.level + 1]
                     base = ".".join([*parts, *([child.module] if child.module else [])])
                 found.add(base)
                 found.update(f"{base}.{alias.name}" for alias in child.names)
-            elif isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef):
-                for decorator in child.decorator_list:
-                    target = decorator.func if isinstance(decorator, ast.Call) else decorator
-                    name = (
-                        target.attr
-                        if isinstance(target, ast.Attribute)
-                        else getattr(target, "id", "")
-                    )
-                    jit = jit or name in _JIT_DECORATORS
-                todo.append(child)
             elif isinstance(child, ast.stmt | ast.excepthandler | ast.match_case):
                 todo.append(child)
     return {name for name in found if name.startswith("kiln.")}, jit
@@ -778,11 +768,11 @@ def _scan(tree: ast.AST, package: str) -> tuple[set[str], bool]:
 def _compiled_sources(folder: Path) -> list[Path]:
     """The source files that compiled code depends on, found from the sources themselves.
 
-    Compiled code is every module with a function under ``@njit``, ``@cfunc``,
-    ``@intrinsic`` or the like; what it depends on is those modules and every kiln
-    module they import, transitively (a constant imported into compiled code is
-    frozen into it, as the stamp's note above says). Nothing is listed by hand, so a
-    new compiled module, or a new import in one, is hashed the day it is written.
+    Compiled code is every module that imports numba; what it depends on is those
+    modules and every kiln module they import, transitively (a constant imported into
+    compiled code is frozen into it, as the stamp's note above says). Nothing is listed
+    by hand, so a new compiled module, or a new import in one, is hashed the day it is
+    written.
     The two re-exporting ``__init__`` files, ``kiln`` and ``kiln.sound``, are the
     only imports left out: they hold no compiled code and import everything.
     """
@@ -797,10 +787,9 @@ def _compiled_sources(folder: Path) -> list[Path]:
         return None
 
     def package_of(path: Path) -> str:
-        parts = path.relative_to(root).with_suffix("").parts
-        return ".".join(parts if path.name == "__init__.py" else parts[:-1])
+        return ".".join(path.relative_to(root).parts[:-1])
 
-    scans = {}  # parsed on demand: a file that names no decorator is read only if reached
+    scans = {}  # parsed on demand: a file that never mentions numba is read only if reached
 
     def scan(path: Path) -> tuple[set[str], bool]:
         if path not in scans:
@@ -810,7 +799,7 @@ def _compiled_sources(folder: Path) -> list[Path]:
     todo = [folder / "_shared.py"]  # holds every layout constant
     for path in sorted(folder.rglob("*.py")):
         source = path.read_bytes()
-        if any(word.encode() in source for word in _JIT_DECORATORS) and scan(path)[1]:
+        if b"numba" in source and scan(path)[1]:
             todo.append(path)
     seen = set()
     while todo:
@@ -840,7 +829,7 @@ def _layout_id(folder: Path | None = None) -> float:
     digest.update(repr(constants).encode())
     folder = folder or Path(__file__).parent
     for path in _compiled_sources(folder):
-        digest.update(path.relative_to(folder).as_posix().encode())
+        digest.update(path.relative_to(folder.parent.parent).as_posix().encode())
         digest.update(path.read_bytes())
     return float(int.from_bytes(digest.digest()[:6], "big"))  # 48 bits: exact in float64
 
