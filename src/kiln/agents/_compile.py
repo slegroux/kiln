@@ -1011,6 +1011,42 @@ def freeze(step: Step) -> None:
     step.one = types.FunctionType(one.__code__, space, one.__name__, None, one.__closure__)
 
 
+def _dispatchers(space: dict, names: frozenset, seen: set, found: list) -> None:
+    """The ``@numba.njit`` helpers ``names`` reach in ``space``, however deep, callees first."""
+    for name in sorted(names):
+        value = space.get(name)
+        if isinstance(value, CPUDispatcher) and id(value) not in seen:
+            seen.add(id(value))
+            inner = value.py_func
+            _dispatchers(inner.__globals__, frozenset(_names(inner.__code__)), seen, found)
+            found.append(value)
+        elif isinstance(value, types.ModuleType) and (id(value), names) not in seen:
+            seen.add((id(value), names))  # as _pin walks a module: once per set of names
+            _dispatchers(vars(value), names, seen, found)
+
+
+def recompile_helpers(step: Step, changed: bool) -> None:
+    """Compiles again the step's ``@njit`` helpers whose globals changed since they compiled.
+
+    numba bakes a helper's globals when it compiles the helper, once, and a kernel built
+    around it bakes the helper as it is: a step armed again (``agent.rearm``) whose helper
+    reads a module global that changed would otherwise run, and save to the cache under
+    the new value's key, the value the helper compiled with. What each helper read is kept
+    on it (``_helper``'s text); a helper that still reads the same is left as it is. With
+    ``changed`` False, only what they read is noted (the first run of the step).
+    """
+    found: list = []
+    seen: set = set()
+    for part in step.parts or (step,):
+        _dispatchers(part.one.__globals__, frozenset(_names(part.one.__code__)), seen, found)
+    for helper in found:
+        text = _helper(helper, set())
+        stale = text is None or text != getattr(helper, "_kiln_read", None)
+        if changed and stale and helper.overloads:
+            helper.recompile()
+        helper._kiln_read = text
+
+
 def thaw(step: Step) -> None:
     """Gives the step its module's live globals back, as before its first ``freeze``.
 

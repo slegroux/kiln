@@ -598,9 +598,15 @@ class Agent:
         # hashes every global array); a build in a later run pins it again.
         pinned = _compile.pin(step) if first and not step.debug else _compile.FRESH
         if first and not step.debug:
-            if built is not None and pinned is not None and pinned == step.pinned:
-                step.kernel, step.kernel_cores = built  # the same key: the same kernels
-            step.pinned = cast(str | None, pinned)
+            # What the step reads: pin's text, or with the cache off, a fingerprint taken
+            # only for a step armed again, so that it can keep its kernels too.
+            read = pinned if _compile.CACHE or built is None else _compile.fingerprint(step)
+            read = cast(str | None, read)
+            if built is not None and read is not None and read == step.pinned:
+                step.kernel, step.kernel_cores = built  # it reads the same: the same kernels
+            elif built is not None or _compile.CACHE:  # its helpers bake what they read now
+                _compile.recompile_helpers(step, changed=built is not None)
+            step.pinned = read
         if step.writes is None and step.kernel is None and not step.debug:
             step.kernel = _compile.build(step, pinned=pinned)  # compiles nothing yet
             step.writes = _compile.recorded_writes(step) or None  # a warm start knows
