@@ -1,5 +1,6 @@
-"""LAYOUT_ID follows the sources: an edit to the kernel alone changes the stamp."""
+"""LAYOUT_ID follows the sources compiled code depends on, and only those."""
 
+import re
 import shutil
 import subprocess
 import sys
@@ -8,6 +9,7 @@ from pathlib import Path
 import pytest
 
 import kiln
+from kiln.sound import _shared
 
 STAMP = "from kiln.sound._shared import LAYOUT_ID; print(repr(LAYOUT_ID))"
 
@@ -34,6 +36,70 @@ def test_layout_id_changes_with_a_kernel_only_edit(tmp_path):
     kernel = b / "kiln" / "sound" / "_kernel.py"
     kernel.write_text(kernel.read_text() + "\n# an edit\n")
     assert _stamp(a) != _stamp(b)
+
+
+def _copy(tmp_path: Path) -> Path:
+    """A copy of the sound folder; the stamp reads only the copy, never the real sources."""
+    shutil.copytree(
+        Path(kiln.__file__).parent,
+        tmp_path / "kiln",
+        ignore=shutil.ignore_patterns("__pycache__"),
+    )
+    return tmp_path / "kiln" / "sound"
+
+
+def _append(path: Path) -> None:
+    path.write_text(path.read_text() + "\n# an edit\n")
+
+
+def test_an_edit_to_a_module_no_compiled_code_imports_keeps_the_stamp(tmp_path):
+    # Editing a preset, a docstring or a comment must not throw the Numba cache away.
+    folder = _copy(tmp_path)
+    before = _shared._layout_id(folder)
+    for name in ("presets.py", "effects.py", "sequencer.py", "instrument.py", "__init__.py"):
+        _append(folder / name)
+    assert _shared._layout_id(folder) == before
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["_kernel.py", "_shared.py", "_fntable.py", "_events.py", "dsp/osc.py", "dsp/fx.py"]
+    + ["fxc/__init__.py", "fxc/reverb.py", "fxc/bank.py"],
+)
+def test_an_edit_to_compiled_code_or_what_it_imports_changes_the_stamp(tmp_path, name):
+    folder = _copy(tmp_path)
+    before = _shared._layout_id(folder)
+    _append(folder / name)
+    assert _shared._layout_id(folder) != before
+
+
+def test_every_module_with_compiled_code_and_every_kiln_import_of_one_is_hashed(tmp_path):
+    # Cross-checks the hashed set against a plain-text read of the sources, so a
+    # change to how the set is derived cannot drop a file unnoticed.
+    folder = _copy(tmp_path)
+    hashed = {path.relative_to(folder).as_posix() for path in _shared._compiled_sources(folder)}
+    jit = re.compile(r"^\s*@(?:\w+\.)*(?:njit|jit|cfunc|intrinsic)\b", re.MULTILINE)
+    imports = re.compile(
+        r"^\s*from kiln\.sound((?:\.\w+)*) import (\([^)]*\)|[^\n]+)", re.MULTILINE
+    )
+    compiled = {
+        path.relative_to(folder).as_posix()
+        for path in folder.rglob("*.py")
+        if jit.search(path.read_text())
+    }
+    assert compiled <= hashed
+    assert {"_kernel.py", "fxc/reverb.py", "dsp/osc.py"} <= compiled  # the text read finds them
+    wanted = set()
+    for rel in hashed:
+        for module, names in imports.findall((folder / rel).read_text()):
+            package = Path(*module.split(".")[1:])  # "" for kiln.sound itself
+            for name in re.findall(r"\w+", re.sub(r"#[^\n]*", "", names)):
+                for candidate in (package / f"{name}.py", package / name / "__init__.py"):
+                    if (folder / candidate).is_file():
+                        wanted.add(candidate.as_posix())
+            if module and (folder / package / "__init__.py").is_file():  # runs on import
+                wanted.add((package / "__init__.py").as_posix())
+    assert wanted <= hashed, wanted - hashed
 
 
 LFO_STEPS = """

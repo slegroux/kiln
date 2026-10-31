@@ -262,7 +262,7 @@ latency against the stream clock.
 
 The last header slot, ``H_LAYOUT``, holds ``LAYOUT_ID``: a stamp of this
 build, hashed from every layout constant and from the source of every module
-in ``kiln.sound``. The kernel compiles the stamp in as a constant and renders
+the compiled code depends on. The kernel compiles the stamp in as a constant and renders
 silence when the block's stamp differs, so a kernel loaded from a stale Numba
 cache (Numba checks only the timestamp of the file that defines a function,
 and freezes the constants it imports) can never read or write the block with
@@ -270,6 +270,7 @@ old offsets. ``offline.render`` and opening the stream raise instead, and
 ``_cache`` deletes the package's Numba cache whenever the stamp changes.
 """
 
+import ast
 import ctypes
 import hashlib
 import math
@@ -733,8 +734,103 @@ H_LAYOUT = 63  # pinned: the stamp's slot must never move
 assert H_LAYOUT == HEADER_LEN - 1, "H_LAYOUT must stay the last header slot"
 
 
-def _layout_id() -> float:
-    """Hashes every constant above and the sources of kiln.sound into a float64-exact stamp."""
+_JIT_DECORATORS = frozenset({"njit", "jit", "cfunc", "intrinsic", "vectorize", "guvectorize"})
+
+
+def _scan(tree: ast.AST, package: str) -> tuple[set[str], bool]:
+    """The kiln modules a parsed source imports, at any depth, and whether it compiles code.
+
+    Walks statements only (imports and decorated functions are statements, and
+    skipping the expressions halves the cost of the walk). A lazy import inside a
+    function counts as an import.
+    """
+    found: set[str] = set()
+    jit = False
+    todo = [tree]
+    while todo:
+        node = todo.pop()
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.Import):
+                found.update(alias.name for alias in child.names)
+            elif isinstance(child, ast.ImportFrom):
+                base = child.module or ""
+                if child.level:  # a relative import: climb from the importing package
+                    parts = package.split(".")
+                    parts = parts[: len(parts) - child.level + 1]
+                    base = ".".join([*parts, *([child.module] if child.module else [])])
+                found.add(base)
+                found.update(f"{base}.{alias.name}" for alias in child.names)
+            elif isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef):
+                for decorator in child.decorator_list:
+                    target = decorator.func if isinstance(decorator, ast.Call) else decorator
+                    name = (
+                        target.attr
+                        if isinstance(target, ast.Attribute)
+                        else getattr(target, "id", "")
+                    )
+                    jit = jit or name in _JIT_DECORATORS
+                todo.append(child)
+            elif isinstance(child, ast.stmt | ast.excepthandler | ast.match_case):
+                todo.append(child)
+    return {name for name in found if name.startswith("kiln.")}, jit
+
+
+def _compiled_sources(folder: Path) -> list[Path]:
+    """The source files that compiled code depends on, found from the sources themselves.
+
+    Compiled code is every module with a function under ``@njit``, ``@cfunc``,
+    ``@intrinsic`` or the like; what it depends on is those modules and every kiln
+    module they import, transitively (a constant imported into compiled code is
+    frozen into it, as the stamp's note above says). Nothing is listed by hand, so a
+    new compiled module, or a new import in one, is hashed the day it is written.
+    The two re-exporting ``__init__`` files, ``kiln`` and ``kiln.sound``, are the
+    only imports left out: they hold no compiled code and import everything.
+    """
+    root = folder.parent.parent  # the folder that holds the ``kiln`` package
+    skipped = {"kiln", "kiln.sound"}
+
+    def module_file(name: str) -> Path | None:
+        base = root.joinpath(*name.split("."))
+        for candidate in (base.with_suffix(".py"), base / "__init__.py"):
+            if candidate.is_file():
+                return candidate
+        return None
+
+    def package_of(path: Path) -> str:
+        parts = path.relative_to(root).with_suffix("").parts
+        return ".".join(parts if path.name == "__init__.py" else parts[:-1])
+
+    scans = {}  # parsed on demand: a file that names no decorator is read only if reached
+
+    def scan(path: Path) -> tuple[set[str], bool]:
+        if path not in scans:
+            scans[path] = _scan(ast.parse(path.read_bytes()), package_of(path))
+        return scans[path]
+
+    todo = [folder / "_shared.py"]  # holds every layout constant
+    for path in sorted(folder.rglob("*.py")):
+        source = path.read_bytes()
+        if any(word.encode() in source for word in _JIT_DECORATORS) and scan(path)[1]:
+            todo.append(path)
+    seen = set()
+    while todo:
+        path = todo.pop()
+        if path in seen:
+            continue
+        seen.add(path)
+        for name in scan(path)[0] - skipped:
+            target = module_file(name)
+            if target is not None and target not in seen:
+                todo.append(target)
+    return sorted(seen)
+
+
+def _layout_id(folder: Path | None = None) -> float:
+    """Hashes every constant above and the sources compiled code depends on into a stamp.
+
+    A stamp of 48 bits, exact in float64. An edit to anything else in kiln.sound (a
+    preset, a docstring, the sequencer) leaves it, and the Numba cache, alone.
+    """
     digest = hashlib.sha256()
     constants = sorted(
         (name, value)
@@ -742,8 +838,8 @@ def _layout_id() -> float:
         if name.isupper() and isinstance(value, int | float)
     )
     digest.update(repr(constants).encode())
-    folder = Path(__file__).parent
-    for path in sorted(folder.rglob("*.py")):
+    folder = folder or Path(__file__).parent
+    for path in _compiled_sources(folder):
         digest.update(path.relative_to(folder).as_posix().encode())
         digest.update(path.read_bytes())
     return float(int.from_bytes(digest.digest()[:6], "big"))  # 48 bits: exact in float64
