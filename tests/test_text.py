@@ -253,6 +253,34 @@ def test_cached_layout_matches_a_glyph_by_glyph_walk():
     render(draw)
 
 
+def test_scale_may_be_a_parameter_or_a_numpy_scalar():
+    """A number Parameter (a slider) or a numpy scalar reads like its number: the layout cache
+    keys on a plain float, so neither is unhashable there."""
+    from kiln.gui.parameter import Parameter
+
+    def draw():
+        r = _state.renderer
+        counts = []
+        for scale in (2.0, Parameter("scale", 2.0, 1.0, 4.0), np.float32(2.0), np.float64(2.0)):
+            kiln.text("ab", 10, 20, scale=scale)
+            counts.append(len(r.instances) // FLOATS_PER_INSTANCE)
+            del r.instances[:]
+        assert counts == [2, 2, 2, 2]
+
+    render(draw)
+
+
+def test_one_huge_text_is_not_kept_by_the_layout_cache():
+    from kiln import graphics
+
+    def draw():
+        kiln.text("x" * (graphics._LAYOUT_GLYPHS_MAX + 1), 0, 20)
+        del _state.renderer.instances[:]
+        assert ("x" * (graphics._LAYOUT_GLYPHS_MAX + 1), 1.0) not in graphics._LAYOUTS
+
+    render(draw)
+
+
 def test_bitmap_layout_cache_is_bounded():
     from kiln import graphics
 

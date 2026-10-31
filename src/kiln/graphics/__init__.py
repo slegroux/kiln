@@ -863,6 +863,8 @@ def _bitmap_layout(s: str, scale: float) -> tuple[int, list[tuple[float, int, in
             sx += step
             column += 1
     layout = row + 1, glyphs
+    if len(glyphs) > _LAYOUT_GLYPHS_MAX:  # one huge text isn't kept: it would outlive the bound
+        return layout
     if len(_LAYOUTS) >= _LAYOUTS_MAX or _layout_glyphs >= _LAYOUT_GLYPHS_MAX:
         _LAYOUTS.clear()
         _layout_glyphs = 0
@@ -941,6 +943,7 @@ def text(
     """
     if not 0.0 < scale < math.inf:
         raise ValueError(f"scale must be a positive finite number, got {scale!r}")
+    scale = float(scale)  # a slider's Parameter or a 0-d array: the layout cache keys on it
     s = str(s)  # the same object when it is already a str
     r = _state.renderer
     if font is not None:

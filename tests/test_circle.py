@@ -254,6 +254,18 @@ def test_drawing_outside_app_raises():
 
 
 @pytest.mark.gpu
+def test_a_value_past_float32_range_is_stored_as_infinity():
+    """As the records always did: a coordinate that diverged draws nothing, it doesn't raise."""
+
+    def draw():
+        kiln.circle(1e39, -1e39, 5)
+        kiln.rect(10**40, 0, 1, 1)
+        records = np.frombuffer(_state.renderer.instances, np.float32)
+        assert np.isinf(records).sum() >= 3
+
+    render(draw)
+
+
 def test_shape_record_bytes():
     """Every SDF call's records, byte for byte: matrix, geometry, colour, kind, stroke."""
 
