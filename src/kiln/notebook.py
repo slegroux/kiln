@@ -81,7 +81,7 @@ import warnings
 import wave
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, ExitStack, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from multiprocessing.connection import Connection
 from multiprocessing.process import BaseProcess
 from pathlib import Path
@@ -332,6 +332,7 @@ def _keep_unchanged_modules() -> None:
     if not any(isinstance(finder, _Unchanged) for finder in sys.meta_path):
         at = sys.meta_path.index(importlib.machinery.PathFinder)
         sys.meta_path.insert(at, _Unchanged())
+        sys.addaudithook(_opened)  # for good: an audit hook can't be removed
 
 
 def _reloadable(name: str, file: str) -> bool:
@@ -368,13 +369,14 @@ def _loaded_modules() -> list[tuple[str, str]]:
 
 @dataclass
 class _Kept:
-    """A module as its file loaded it: the file's digest then, and what its top level imported
-    (name -> the module it got)."""
+    """A module as its file loaded it: the file's digest then, what its top level imported
+    (name -> the module it got), and the files it read (path -> size and time, or None)."""
 
     module: types.ModuleType
     file: str
     digest: bytes
     imported: dict[str, types.ModuleType]
+    read: dict[str, tuple[int, int] | None] = field(default_factory=dict)
 
 
 _kept: dict[str, _Kept] = {}
@@ -418,6 +420,34 @@ def _importing(name, globals=None, locals=None, fromlist=(), level=0):  # noqa: 
     return module
 
 
+def _stamp(path: str) -> tuple[int, int] | None:
+    try:
+        stat = os.stat(path)
+    except OSError:
+        return None  # not there: a file the module may read once it is
+    return stat.st_size, stat.st_mtime_ns
+
+
+def _opened(event: str, args: tuple) -> None:
+    """Notes a file opened for reading while a kept module's top level runs: a palette, a CSV
+    or an image it loads at import (``open``, ``Path.read_text``, numpy's and PIL's loaders
+    all raise the ``open`` audit event)."""
+    if event != "open" or not _stack():
+        return
+    path, mode, flags = args
+    if not isinstance(path, (str, bytes)):  # a file descriptor
+        return
+    if mode is not None and any(c in mode for c in "wax+"):
+        return
+    if mode is None and flags & (os.O_WRONLY | os.O_RDWR):
+        return
+    path, kept = os.path.abspath(os.fsdecode(path)), _stack()[-1]
+    if path == kept.file or path.endswith(".pyc") or path.startswith(_STDLIB):
+        return  # its own text, which the digest covers, or Python's
+    if "site-packages" not in path:
+        kept.read.setdefault(path, _stamp(path))
+
+
 def _found(name: str) -> str | None:
     """The file an import of ``name`` would load now, or None."""
     parent = name.rpartition(".")[0]
@@ -442,6 +472,8 @@ def _unchanged(name: str, file: str, seen: dict[str, types.ModuleType]) -> list[
             return None
     except OSError:
         return None
+    if any(_stamp(path) != stamp for path, stamp in kept.read.items()):
+        return None  # a file it read at import changed
     seen[name] = kept.module
     back: list[_Kept] = []
     for other, module in kept.imported.items():
