@@ -146,3 +146,86 @@ def test_reference_page_links_have_anchors(builder):
         anchors = set(_anchors(text))
         broken += [f"{path}: #{a}" for a in re.findall(r"\]\(#([^)]+)\)", text) if a not in anchors]
     assert not broken, broken
+
+
+TAUGHT_IN = re.compile(r"^Taught in: (.+)$", re.MULTILINE)
+LINK = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
+
+
+def _heading_slugs(page):
+    """The ids Quarto gives a page's headings: lower case, punctuation out, spaces to hyphens."""
+    slugs = set()
+    for line in page.read_text().splitlines():
+        if line.startswith("#"):
+            text = line.lstrip("#").strip().split(" {")[0]
+            slugs.add(re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-"))
+    return slugs
+
+
+def test_every_page_has_taught_in(builder):
+    """Each page's summary desc ends with a "Taught in:" line linking tutorials that exist.
+
+    The line shows under the page's title and not on the index.
+    """
+    missing = []
+    for section in CONFIG["sections"]:
+        (page,) = section["contents"]
+        found = TAUGHT_IN.search(page["summary"]["desc"])
+        links = LINK.findall(found.group(1)) if found else []
+        if not links:
+            missing.append(page["path"])
+        for _, href in links:
+            file, _, fragment = href.partition("#")
+            target = DOCS / "reference" / file
+            assert target.is_file(), f"{page['path']}: Taught in links to a missing {href}"
+            if fragment:
+                assert fragment in _heading_slugs(target), (
+                    f"{page['path']}: Taught in links to a missing heading {href}"
+                )
+    assert not missing, f"pages with no Taught in line: {missing}"
+    for path, text in _rendered_pages(builder):
+        body = text.split("---\n\n", 1)[1]
+        assert body.startswith("Taught in: ["), f"{path}: Taught in is not under the title"
+    assert "Taught in:" not in _index(builder)
+
+
+def test_every_page_is_in_a_group(builder, monkeypatch):
+    """GROUPS in _renderer.py lists every section page once; the index has a heading per group."""
+    import _renderer
+
+    grouped = [path for paths in _renderer.GROUPS.values() for path in paths]
+    assert sorted(grouped) == sorted(path for path, _ in _pages())
+    index = _index(builder)
+    headings = [ln.removeprefix("## ") for ln in index.splitlines() if ln.startswith("## ")]
+    assert headings == list(_renderer.GROUPS)
+    assert index.count("\n### [") == len(grouped), "a section is not under its group"
+    monkeypatch.setitem(_renderer.GROUPS, "Tools", _renderer.GROUPS["Tools"][:-1])
+    with pytest.raises(ValueError, match="pages missing"):
+        _index(builder)
+
+
+def test_returns_rows_never_split(builder):
+    """A return description that wraps onto a second line renders as one Returns row."""
+    table = re.compile(r"### Returns[^\n]*\n\n((?:\|[^\n]*\n)+)")
+    split = []
+    for path, text in _rendered_pages(builder):
+        for match in table.finditer(text + "\n"):
+            lines = match.group(1).splitlines()[2:]  # past the header and its rule
+            rows = [[c.strip() for c in ln.strip("|").split("|")] for ln in lines]
+            for first, second in zip(rows, rows[1:], strict=False):
+                if first[1] == second[1] and not first[2].endswith("."):
+                    split.append(f"{path}: {first[2][:40]}... | {second[2][:40]}")
+    assert not split, f"Returns rows split in two: {split}"
+
+
+def test_wrapped_tuple_return_keeps_the_tuple_type(builder):
+    """A wrapped description of a tuple return is one row typed with the tuple, not its first part.
+
+    ``Senses.nearest_of`` returns ``tuple[np.ndarray, np.ndarray]`` and documents the pair in one
+    description that wraps: griffe hands each line one element of the tuple.
+    """
+    text = dict(_rendered_pages(builder))["agents"]
+    section = text.split("nearest_of", 1)[1].split("### Returns", 1)[1]
+    rows = [ln for ln in section.splitlines()[:6] if ln.startswith("|") and "ndarray" in ln]
+    assert len(rows) == 1, rows
+    assert "tuple" in rows[0] and "(index, distance)" in rows[0], rows[0]

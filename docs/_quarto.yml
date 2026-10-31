@@ -170,7 +170,9 @@ quartodoc:
           path: app
           summary:
             name: App
-            desc: The sketch lifecycle and the window.
+            desc: |
+              The sketch lifecycle and the window.
+              Taught in: [Getting started](../getting-started.qmd)
           contents:
             - App
             - run
@@ -181,7 +183,9 @@ quartodoc:
           path: drawing
           summary:
             name: Drawing
-            desc: Immediate-mode 2D drawing and style.
+            desc: |
+              Immediate-mode 2D drawing and style.
+              Taught in: [Shapes](../tutorials/shapes.qmd) · [Color](../tutorials/color.qmd)
           contents:
             - background
             - fill
@@ -209,7 +213,9 @@ quartodoc:
           path: text
           summary:
             name: Text
-            desc: TrueType text (Inter is bundled), and bitmap text in the built-in 8x8 font.
+            desc: |
+              TrueType text (Inter is bundled), and bitmap text in the built-in 8x8 font.
+              Taught in: [Text](../tutorials/text.qmd)
           contents:
             - Font
             - Rect
@@ -221,7 +227,9 @@ quartodoc:
           path: transforms
           summary:
             name: Transforms
-            desc: Moving, turning and scaling the coordinate system.
+            desc: |
+              Moving, turning and scaling the coordinate system.
+              Taught in: [Transforms](../tutorials/transforms.qmd)
           contents:
             - transform
             - translate
@@ -237,7 +245,9 @@ quartodoc:
           path: style-scopes
           summary:
             name: Style scopes
-            desc: Saving and restoring fill, stroke and the other drawing style.
+            desc: |
+              Saving and restoring fill, stroke and the other drawing style.
+              Taught in: [Shapes](../tutorials/shapes.qmd) · [Color](../tutorials/color.qmd)
           contents:
             - style
             - current_style
@@ -248,7 +258,9 @@ quartodoc:
           path: events
           summary:
             name: Events
-            desc: Keys, mouse and files, and the polling functions.
+            desc: |
+              Keys, mouse and files, and the polling functions.
+              Taught in: [Interaction](../tutorials/interaction.qmd)
           contents:
             - Key
             - MouseButton
@@ -264,7 +276,9 @@ quartodoc:
           path: style-types
           summary:
             name: Style types
-            desc: The types a style is made of.
+            desc: |
+              The types a style is made of.
+              Taught in: [Shapes](../tutorials/shapes.qmd) · [Color](../tutorials/color.qmd) · [Blending](../tutorials/blending.qmd)
           contents:
             - Blend
             - RectMode
@@ -294,7 +308,9 @@ quartodoc:
           path: agents
           summary:
             name: Agents
-            desc: Many agents kept as arrays, with senses and steering forces, or written as one class (`agents.Agent`) that decides with a step or a behaviour tree. Import with `from kiln import agents`.
+            desc: |
+              Many agents kept as arrays, with senses and steering forces, or written as one class (`agents.Agent`) that decides with a step or a behaviour tree. Import with `from kiln import agents`.
+              Taught in: [Agents](../tutorials/agents.qmd) · [Ecosystems](../tutorials/ecosystems.qmd)
           contents:
             - name: agents.Agent
               package: kiln
@@ -337,7 +353,9 @@ quartodoc:
           path: fields
           summary:
             name: Fields
-            desc: Values on a grid over the world, which agents sense, eat and leave behind, and flow fields to steer along.
+            desc: |
+              Values on a grid over the world, which agents sense, eat and leave behind, and flow fields to steer along.
+              Taught in: [Agents](../tutorials/agents.qmd) · [Ecosystems](../tutorials/ecosystems.qmd)
           contents:
             - name: agents.Field
               package: kiln
@@ -354,7 +372,9 @@ quartodoc:
           path: life-and-evolution
           summary:
             name: Life and evolution
-            desc: Genes that set each agent's traits, and the life cycle that hands them down, so traits evolve.
+            desc: |
+              Genes that set each agent's traits, and the life cycle that hands them down, so traits evolve.
+              Taught in: [Ecosystems](../tutorials/ecosystems.qmd)
           contents:
             - name: agents.Genome
               package: kiln
@@ -373,7 +393,9 @@ quartodoc:
           path: brains-and-generations
           summary:
             name: Brains and generations
-            desc: Small neural networks per agent, their weights read from the genes and run in one batched pass, the rays that feed them, and a generational genetic algorithm that evolves them.
+            desc: |
+              Small neural networks per agent, their weights read from the genes and run in one batched pass, the rays that feed them, and a generational genetic algorithm that evolves them.
+              Taught in: [Ecosystems](../tutorials/ecosystems.qmd)
           contents:
             - name: agents.Brains
               package: kiln
@@ -396,7 +418,9 @@ quartodoc:
           path: behaviour-trees
           summary:
             name: Behaviour trees
-            desc: The nodes of an agent class's behaviour tree (composites over the class's own methods as leaves), what a leaf returns, and the view that draws the tree at work.
+            desc: |
+              The nodes of an agent class's behaviour tree (composites over the class's own methods as leaves), what a leaf returns, and the view that draws the tree at work.
+              Taught in: [Agents](../tutorials/agents.qmd)
           contents:
             - name: agents.Sequence
               package: kiln
@@ -425,7 +449,9 @@ quartodoc:
           path: rhythm
           summary:
             name: Rhythm
-            desc: A periodic quantity per agent, breathing or a wingbeat, as a rule of time that a drawing reads.
+            desc: |
+              A periodic quantity per agent, breathing or a wingbeat, as a rule of time that a drawing reads.
+              Taught in: [Agents](../tutorials/agents.qmd) · [Multimodal agents](../tutorials/multimodal-agents.qmd)
           contents:
             - name: agents.Rhythm
               package: kiln
@@ -438,7 +464,9 @@ quartodoc:
           path: voices
           summary:
             name: Voices
-            desc: The most salient agents heard, each a voice that plays its body's rhythm in phase with the drawing.
+            desc: |
+              The most salient agents heard, each a voice that plays its body's rhythm in phase with the drawing.
+              Taught in: [Agents](../tutorials/agents.qmd) · [Multimodal agents](../tutorials/multimodal-agents.qmd)
           contents:
             - name: agents.Voices
               package: kiln
@@ -449,7 +477,9 @@ quartodoc:
           path: messages
           summary:
             name: Messages
-            desc: Discrete events between agents, in topics with payload columns, delivered a step after they are sent.
+            desc: |
+              Discrete events between agents, in topics with payload columns, delivered a step after they are sent.
+              Taught in: [Multimodal agents](../tutorials/multimodal-agents.qmd) · [Agent minds](../tutorials/agent-minds.qmd)
           contents:
             - name: agents.Messages
               package: kiln
@@ -462,7 +492,9 @@ quartodoc:
           path: minds
           summary:
             name: Minds
-            desc: A model that possesses a few agents, setting their goals and speaking for them, off the frame loop.
+            desc: |
+              A model that possesses a few agents, setting their goals and speaking for them, off the frame loop.
+              Taught in: [Agent minds](../tutorials/agent-minds.qmd)
           contents:
             - name: agents.Minds
               package: kiln
@@ -475,7 +507,9 @@ quartodoc:
           path: testing
           summary:
             name: Testing
-            desc: Rendering frames and feeding events to a sketch in tests.
+            desc: |
+              Rendering frames and feeding events to a sketch in tests.
+              Taught in: [Sketch with agents](../index.qmd#sketch-with-agents)
           contents:
             - name: testing.render_frames
               package: kiln
@@ -508,7 +542,9 @@ quartodoc:
           path: color
           summary:
             name: Color
-            desc: The Color class.
+            desc: |
+              The Color class.
+              Taught in: [Color](../tutorials/color.qmd)
           contents:
             - Color
     - title: Math
@@ -518,7 +554,9 @@ quartodoc:
           path: math
           summary:
             name: Math
-            desc: Random numbers, simplex noise and number helpers.
+            desc: |
+              Random numbers, simplex noise and number helpers.
+              Taught in: [Noise and randomness](../tutorials/noise-and-randomness.qmd)
           contents:
             - random
             - random_gaussian
@@ -543,7 +581,9 @@ quartodoc:
           path: time-and-window
           summary:
             name: Time and window
-            desc: Elapsed time, fixed steps, frame rate, the window and calls from other threads.
+            desc: |
+              Elapsed time, fixed steps, frame rate, the window and calls from other threads.
+              Taught in: [Interaction](../tutorials/interaction.qmd)
           contents:
             - clock
             - window
@@ -556,7 +596,9 @@ quartodoc:
           path: custom-shapes
           summary:
             name: Custom shapes
-            desc: Polygons, holes, curves and beziers in a with shape() block.
+            desc: |
+              Polygons, holes, curves and beziers in a with shape() block.
+              Taught in: [Custom shapes](../tutorials/custom-shapes.qmd)
           contents:
             - shape
             - vertex
@@ -575,7 +617,9 @@ quartodoc:
           path: images-and-textures
           summary:
             name: Images and textures
-            desc: Loading, drawing and tinting pictures; filters, wrap modes, pixels and screen grabs.
+            desc: |
+              Loading, drawing and tinting pictures; filters, wrap modes, pixels and screen grabs.
+              Taught in: [Images](../tutorials/images.qmd) · [Pixels](../tutorials/pixels.qmd) · [Video](../tutorials/video.qmd)
           contents:
             - Image
             - Texture
@@ -594,7 +638,9 @@ quartodoc:
           path: fbo
           summary:
             name: Fbo
-            desc: Drawing offscreen into an Fbo and reusing it as a texture.
+            desc: |
+              Drawing offscreen into an Fbo and reusing it as a texture.
+              Taught in: [Offscreen](../tutorials/offscreen.qmd)
           contents:
             - Fbo
     - title: Mesh and Vbo
@@ -604,7 +650,9 @@ quartodoc:
           path: mesh-and-vbo
           summary:
             name: Mesh and Vbo
-            desc: Vertices, colours, texture coordinates, normals and attributes drawn in one call, .obj and .ply loading, and geometry kept on the GPU. Instanced drawing is on the [Instancing](instancing.qmd) page.
+            desc: |
+              Vertices, colours, texture coordinates, normals and attributes drawn in one call, .obj and .ply loading, and geometry kept on the GPU. Instanced drawing is on the [Instancing](instancing.qmd) page.
+              Taught in: [Meshes](../tutorials/meshes.qmd)
           contents:
             - Mesh
             - PrimitiveMode
@@ -618,7 +666,9 @@ quartodoc:
           path: instancing
           summary:
             name: Instancing
-            desc: One shape drawn many times in one call, each copy with its own attributes.
+            desc: |
+              One shape drawn many times in one call, each copy with its own attributes.
+              Taught in: [Instancing](../tutorials/instancing.qmd)
           contents:
             - Vbo.upload_attribute
             - Vbo.instance_count
@@ -629,7 +679,9 @@ quartodoc:
           path: shader
           summary:
             name: Shader
-            desc: Materials, your own GLSL colour for anything Kiln draws, and raw vertex and fragment programs.
+            desc: |
+              Materials, your own GLSL colour for anything Kiln draws, and raw vertex and fragment programs.
+              Taught in: [Shaders](../tutorials/shaders.qmd)
           contents:
             - Shader
             - ShaderError
@@ -640,7 +692,9 @@ quartodoc:
           path: sound
           summary:
             name: Sound
-            desc: Instruments played from Python, and the audio stream.
+            desc: |
+              Instruments played from Python, and the audio stream.
+              Taught in: [Sound](../tutorials/sound.qmd)
           contents:
             - Instrument
             - Synth
@@ -657,7 +711,9 @@ quartodoc:
           path: drums
           summary:
             name: Drums
-            desc: Synthesised drums after the TR-808 and TR-909, one instrument per drum.
+            desc: |
+              Synthesised drums after the TR-808 and TR-909, one instrument per drum.
+              Taught in: [Drums](../tutorials/drums.qmd)
           contents:
             - Kick
             - Snare
@@ -674,7 +730,9 @@ quartodoc:
           path: midi
           summary:
             name: MIDI
-            desc: Keyboards, controllers and clock in and out, to play and shape a Synth.
+            desc: |
+              Keyboards, controllers and clock in and out, to play and shape a Synth.
+              Taught in: [MIDI](../tutorials/midi.qmd)
           contents:
             - MidiInput
             - MidiMessage
@@ -687,7 +745,9 @@ quartodoc:
           path: plucked-and-sfx
           summary:
             name: Plucks and sound effects
-            desc: A synth pluck and retro game sound effects (sfxr).
+            desc: |
+              A synth pluck and retro game sound effects (sfxr).
+              Taught in: [Sound effects](../tutorials/sfx.qmd)
           contents:
             - Pluck
             - Sfx
@@ -698,7 +758,9 @@ quartodoc:
           path: analysis
           summary:
             name: Analysis
-            desc: Reading the sound back, to drive visuals.
+            desc: |
+              Reading the sound back, to drive visuals.
+              Taught in: [Audio-reactive](../tutorials/audio-reactive.qmd)
           contents:
             - Master.level
             - Master.spectrum
@@ -713,7 +775,9 @@ quartodoc:
           path: effects
           summary:
             name: Effects
-            desc: Effects for one instrument or the master bus, and the master limiter.
+            desc: |
+              Effects for one instrument or the master bus, and the master limiter.
+              Taught in: [Effects](../tutorials/effects.qmd)
           contents:
             - Effect
             - Delay
@@ -739,7 +803,9 @@ quartodoc:
           path: gui
           summary:
             name: GUI
-            desc: Control panels drawn by Kiln on top of the sketch, and the Parameters their controls edit.
+            desc: |
+              Control panels drawn by Kiln on top of the sketch, and the Parameters their controls edit.
+              Taught in: [GUI](../tutorials/gui.qmd)
           contents:
             - Gui
             - Parameter
@@ -751,7 +817,9 @@ quartodoc:
           path: notebook
           summary:
             name: Notebook
-            desc: Stills, sweeps, sound and a live window from a notebook or dialog, rendered by worker processes.
+            desc: |
+              Stills, sweeps, sound and a live window from a notebook or dialog, rendered by worker processes.
+              Taught in: [Dandelion](../tutorials/dandelion.qmd)
           contents:
             - show
             - sweep
