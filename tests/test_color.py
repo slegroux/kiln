@@ -149,3 +149,32 @@ def test_named_colors_cannot_be_corrupted_by_mutation():
     red.r = 3
     assert Color.RED == Color(255, 0, 0)
     assert Color.RED is not Color.RED
+
+
+def test_from_hsb_alpha_types_and_subclass():
+    c = Color.from_hsb(85, 255, 255, 40)
+    assert (type(c), c.a, c.g) == (Color, 40.0, 255.0)
+    assert type(c.a) is float
+    assert tuple(Color.from_hsb(0, 0, 200)) == (200, 200, 200, 255)
+
+    class Tagged(Color):
+        pass
+
+    assert type(Tagged.from_hsb(170, 255, 255)) is Tagged
+    with pytest.raises(ValueError):
+        Color.from_hsb(float("nan"), 255, 255)
+
+
+def test_to_rgba255_takes_a_color_with_or_without_alpha():
+    from kiln.color import to_rgba255
+
+    class Tagged(Color):
+        pass
+
+    assert to_rgba255(Color(1, 2, 3, 4)) == (1, 2, 3, 4)
+    assert to_rgba255(Color(1, 2, 3, 4), 9) == (1, 2, 3, 9)
+    assert to_rgba255(Color(1, 2, 3, 4), None, None, 7) == (1, 2, 3, 7)
+    assert to_rgba255(Tagged(1, 2, 3, 4), 9) == (1, 2, 3, 9)
+    assert to_rgba255((1, 2, 3)) == (1, 2, 3, 255)
+    with pytest.raises(ValueError, match="3 or 4 channels"):
+        to_rgba255((1, 2))

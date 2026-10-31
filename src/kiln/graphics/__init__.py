@@ -54,6 +54,11 @@ from kiln.graphics.renderer import (
 from kiln.graphics.truetype import Font
 
 
+def _unit(c) -> tuple[float, float, float, float]:
+    """A 0-255 colour as four floats in [0, 1], without clamping."""
+    return (c[0] * _INV255, c[1] * _INV255, c[2] * _INV255, c[3] * _INV255)
+
+
 def _rgba(r, g, b, a) -> tuple[float, float, float, float]:
     """Any colour form (0-255, see ``fill``) as four floats in [0, 1], without clamping."""
     if b is not None:
@@ -64,7 +69,7 @@ def _rgba(r, g, b, a) -> tuple[float, float, float, float]:
         if r.__class__ is str or hasattr(r, "__iter__")
         else to_rgba255(r, g, None, a)
     )
-    return (c[0] * _INV255, c[1] * _INV255, c[2] * _INV255, c[3] * _INV255)
+    return _unit(c)
 
 
 def background(
@@ -145,7 +150,7 @@ def fill(r, g=None, b=None, a=None, /) -> None:
     else:
         c = to_rgba255(r, g, None, a)
     style.fill = c
-    style._fill_rgba = (c[0] * _INV255, c[1] * _INV255, c[2] * _INV255, c[3] * _INV255)
+    style._fill_rgba = _unit(c)
 
 
 @overload
@@ -208,7 +213,7 @@ def stroke(r=_KEEP, g=None, b=None, a=None, /, *, width=None) -> None:
     else:
         c = to_rgba255(r, g, None, a)
     style.stroke = c
-    style._stroke_rgba = (c[0] * _INV255, c[1] * _INV255, c[2] * _INV255, c[3] * _INV255)
+    style._stroke_rgba = _unit(c)
 
 
 @overload
@@ -245,7 +250,7 @@ def tint(r, g=None, b=None, a=None, /) -> None:
     else:
         c = to_rgba255(r, g, None, a)
     style.tint = c
-    style._tint_rgba = (c[0] * _INV255, c[1] * _INV255, c[2] * _INV255, c[3] * _INV255)
+    style._tint_rgba = _unit(c)
 
 
 def _stroked(r, s, kind, g0, g1, g2, g3, g4, g5, g6, g7) -> None:
@@ -724,7 +729,7 @@ def _set_style_field(st: Style, name: str, value) -> None:
             c = u = None
         else:
             c = to_rgba255(value)
-            u = (c[0] * _INV255, c[1] * _INV255, c[2] * _INV255, c[3] * _INV255)
+            u = _unit(c)
         if name == "fill":
             st.fill, st._fill_rgba = c, u
         else:
@@ -733,7 +738,7 @@ def _set_style_field(st: Style, name: str, value) -> None:
         if value is None:
             raise TypeError("style(tint=None): tint takes a colour; 255 is no tint")
         c = st.tint = to_rgba255(value)
-        st._tint_rgba = (c[0] * _INV255, c[1] * _INV255, c[2] * _INV255, c[3] * _INV255)
+        st._tint_rgba = _unit(c)
     elif name == "stroke_width":
         st.stroke_width = max(float(value), 0.0)
     elif name == "curve_resolution":

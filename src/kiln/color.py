@@ -74,7 +74,11 @@ class Color:
         Returns:
             The new Color.
         """
-        c = cls(0.0, 0.0, 0.0, a)
+        if cls is Color:  # skips ``__init__``'s argument checks, which these floats do not need
+            c = object.__new__(Color)
+            c.a = float(a)
+        else:
+            c = cls(0.0, 0.0, 0.0, a)
         c._set_hsb(hue, saturation, brightness)
         return c
 
@@ -344,6 +348,8 @@ def to_rgba255(r: Any, g: Any = None, b: Any = None, a: Any = None) -> tuple[Any
     if b is not None:
         return (r, g, b, 255 if a is None else a)
     alpha = g if g is not None else a
+    if r.__class__ is Color:  # the common case, without the generator behind ``tuple(color)``
+        return (r.r, r.g, r.b, r.a) if alpha is None else (r.r, r.g, r.b, alpha)
     if r.__class__ is str or isinstance(r, str):  # ``np.str_`` too, not its characters
         c = _parse_str(r)
         return c if alpha is None else (c[0], c[1], c[2], alpha)
