@@ -44,7 +44,8 @@ as on a fresh one.
 Known limits: only pure-Python modules reload. The host script that starts the worker is
 imported again in it, so it needs an ``if __name__ == "__main__"`` guard. Modules the host
 imported at the worker's start are not reloaded or hashed, except those in the sketch's own
-folder. ``kiln.launch``
+folder. Helpers with ``@njit`` kernels need ``cache=True``, or each call recompiles them, and
+keep side effects out of a module's top level, which runs again on every call. ``kiln.launch``
 returns once the sketch's ``setup`` has run, not at once.
 """
 
