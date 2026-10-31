@@ -938,6 +938,39 @@ def test_a_show_after_a_sweep_or_a_show_reads_its_helper_modules_afresh(tmp_path
     assert run() == [10, 200, 120, 200]
 
 
+@gpu
+def test_an_unchanged_helper_imported_once_and_its_agent_step_reads_each_requests_value(
+    tmp_path,
+):
+    # Each import of the helper adds a line to imports.log, so the log counts its imports.
+    (tmp_path / "creatures.py").write_text(
+        "from pathlib import Path\n"
+        "with open(Path(__file__).with_name('imports.log'), 'a') as log:\n"
+        "    log.write('imported\\n')\n" + SWEEP_HELPER_MODULE
+    )
+    sketch = tmp_path / "importedonce.py"
+    sketch.write_text(SWEEP_HELPER_SKETCH)
+    target = f"{sketch}:Sweepy"
+
+    def red(params):
+        frames, error = in_cell(lambda: kiln.show(target, size=(16, 16), params=params))
+        assert error is None
+        return int(frames.arrays[0][8, 8, 0])
+
+    reds = [red({}), red({"k": 200.0}), red({"k": 120.0})]
+    assert reds == [10, 200, 120]  # the step reads the value of each show
+    assert (tmp_path / "imports.log").read_text().count("imported") == 1  # one import, not 3
+    sheet, error = in_cell(lambda: kiln.sweep(target, at=[0.1], size=(16, 16), k=[50.0, 200.0]))
+    assert error is None
+    assert [int(row[0][8, 8, 0]) for row in sheet.arrays] == [50, 200]
+    assert (tmp_path / "imports.log").read_text().count("imported") == 1
+    (tmp_path / "creatures.py").write_text(  # an edit is imported again, and shows
+        (tmp_path / "creatures.py").read_text().replace("self.y = K", "self.y = K + 1")
+    )
+    assert red({"k": 200.0}) == 201
+    assert (tmp_path / "imports.log").read_text().count("imported") == 2
+
+
 def _pickled_importer(folder, module):
     """A class made in this test (so pickled by value) whose setup imports ``module`` from
     ``folder``, a sketch folder of the worker's."""
