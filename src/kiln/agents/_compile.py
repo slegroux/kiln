@@ -855,19 +855,27 @@ def _unset_after(
         elif isinstance(node, (ast.Break, ast.Continue)):
             return None
         else:  # a loop, or a statement the walk doesn't follow: what it sets counts as set
+            decides = None  # a loop's iterable or test
             if isinstance(node, ast.Assert):
                 _unset_read(node.test, unset, depth)
             elif isinstance(node, ast.For):
                 _unset_read(node.iter, unset, depth)
+                decides = node.iter
             elif isinstance(node, ast.While):
                 _unset_read(node.test, unset, depth)
+                decides = node.test if _constant(node.test, glob, local) is None else None
             ends = any(isinstance(n, _ENDS) for n in ast.walk(node))
             bound = _binds(node)
+            # A loop whose iterable or test reads the agent may run no time for some agents:
+            # a local no path set before it, which only the loop sets, stays unset for them.
+            read = {n.id for n in ast.walk(decides or ast.Pass()) if isinstance(n, ast.Name)}
+            skipped = {k for k in bound if unset.get(k) == _NEVER} if read & varying else set()
             unset = {
                 k: _TIED if ends and isinstance(v, tuple) else v
                 for k, v in unset.items()
                 if k not in bound
             }
+            unset.update(dict.fromkeys(skipped, (depth, node.lineno)))
     return unset
 
 
@@ -883,11 +891,15 @@ def maybe_unset(step: Step) -> tuple[str, int, int] | None:
     from it, or set where it decides, ``_varying``): a test of the module's values and
     run's arguments is the same for every agent, worked out where it can be (``WIND > 0``
     takes its branch, and a local only the other sets is never set), and otherwise may
-    always take its branch. A loop may run any number of times, so what it sets counts as
-    set after it. So no step the walk of ``spliceable`` accepts is refused here.
+    always take its branch. A loop may run any number of times: what it sets counts as set
+    after it, unless its iterable or test reads the agent (``for j in range(self.n)``,
+    ``for other in self.neighbours``), so that it may run no time for some agents, and
+    a local no path set before it is first set inside it. So no step the walk of
+    ``spliceable`` accepts is refused here.
 
     Returns:
-        The local's name, the line that reads it and the line of the ``if``; None if none.
+        The local's name, the line that reads it and the line of the ``if`` or the loop;
+        None if none.
     """
     fn = step.tree
     if fn is None:
@@ -950,14 +962,42 @@ def spliced(step: Step, name: str, cores: bool = False) -> ast.Module:
     return tree
 
 
-def freeze(step: Step) -> None:
-    """Gives the step a copy of its module's globals, as they are at its first build.
+def _frozen(value, names: frozenset, seen: dict):
+    """``value`` as it is now: an array copied, a module copied with what it holds of ``names``."""
+    if isinstance(value, np.ndarray):
+        return value.copy()
+    if isinstance(value, tuple):
+        return tuple(_frozen(v, names, seen) for v in value)
+    if not isinstance(value, types.ModuleType):
+        return value
+    if id(value) in seen:  # a module reached twice, or one that imports itself
+        return seen[id(value)]
+    seen[id(value)] = value
+    space = vars(value)
+    held = {n: _frozen(space[n], names, seen) for n in names if n in space}
+    # Code the step calls is the same object either way; only a module holding a value
+    # (cfg.K, np.pi) or an array is copied, so np.sqrt still reaches numba as numpy's.
+    if all(held[n] is space[n] and isinstance(space[n], (*_CODE, CPUDispatcher)) for n in held):
+        return value
+    copied = types.ModuleType(value.__name__, value.__doc__)
+    vars(copied).update(space)
+    vars(copied).update(held)
+    seen[id(value)] = copied
+    return copied
 
-    numba reads a global's value when it compiles, and the one-core and all-cores kernels
-    compile when each is first needed: with the module's live globals, a constant changed
-    in between would give the two kernels different values. A module's attributes
-    (``cfg.K``) and a helper's own globals are still read at each compile. A tree's
-    leaves each get their copy, and the tick is given them.
+
+def freeze(step: Step) -> None:
+    """Gives the step its module's globals as they are at its first run, and keeps them.
+
+    numba reads a global's value when it compiles, and each kernel compiles when it is
+    first needed: the one-core kernel and the all-cores one (at 5,000 agents or more),
+    and again for arguments of a new type, then saved under the key ``pin`` took at the
+    first run. So every value the step reads is copied here: its globals, the arrays among
+    them, and a module it reads an attribute of (``cfg.K``, ``TABLE``, ``cfg.world.SIZE``),
+    so that a change made later, in place or to a module's attribute, reaches no kernel
+    and every kernel bakes what the cache key says. A compiled helper's own globals are
+    read when the helper compiles, once for both kernels. A tree's leaves each get their
+    copy, and the tick is given them.
     """
     if step.parts:
         for part in step.parts:
@@ -965,9 +1005,9 @@ def freeze(step: Step) -> None:
         _tree.link(step)
         return
     one = step.one
-    step.one = types.FunctionType(
-        one.__code__, dict(one.__globals__), one.__name__, None, one.__closure__
-    )
+    space, names, seen = dict(one.__globals__), frozenset(_names(one.__code__)), {}
+    space.update((n, _frozen(space[n], names, seen)) for n in names if n in space)
+    step.one = types.FunctionType(one.__code__, space, one.__name__, None, one.__closure__)
 
 
 def arm(step: Step) -> None:

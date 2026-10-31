@@ -201,6 +201,27 @@ def test_kill_takes_only_a_mask_or_valid_indices():
     assert pop.id.tolist() == [2, 3, 4]
 
 
+def test_assigning_a_field_copies_the_array_whatever_its_dtype():
+    # pop.home = pop.pos used to share pos's memory when the dtypes matched, so homes moved
+    # with the agents until the next spawn rebuilt each field apart.
+    pop = agents.Population(3, pos=np.arange(6.0).reshape(3, 2), home=np.zeros((3, 2)))
+    pop.home = pop.pos
+    start = pop.pos.copy()
+    pop.pos += 1.0
+    np.testing.assert_array_equal(pop.home, start)
+    pop.spawn(1)
+    pop.home = pop.pos
+    start = pop.pos.copy()
+    pop.pos += 1.0
+    np.testing.assert_array_equal(pop.home, start)
+    mine = np.full(4, 2, np.int64)  # a sketch's own array, changed later
+    for dtype in (np.int64, np.int8):
+        pop.add_field(f"level_{np.dtype(dtype).name}", np.zeros(4, dtype))
+        setattr(pop, f"level_{np.dtype(dtype).name}", mine)
+    mine[:] = 9
+    assert pop.level_int64.tolist() == pop.level_int8.tolist() == [2] * 4
+
+
 def test_assigning_a_field_casts_to_its_dtype_and_checks_kinds():
     pop = agents.Population(3, kinds=("a", "b"), mode=np.zeros(3, np.int8))
     pop.pos = np.ones((3, 2), int)
@@ -562,6 +583,70 @@ def test_a_huge_world_with_a_tiny_radius_still_finds_its_pairs():
     assert sorted(zip(i.tolist(), j.tolist(), strict=True)) == [(0, 1)]
     i, j, _ = grid.pairs(pos, 2.0)
     assert sorted(zip(i.tolist(), j.tolist(), strict=True)) == [(0, 1), (2, 3)]
+
+
+@pytest.mark.parametrize(("dim", "far"), [(2, 1e7), (3, 1e12)])
+def test_the_grid_stays_small_with_one_outlier_and_finds_the_same_pairs(dim, far):
+    # One agent far from the rest made the cells grow until the crowd sat in one or two,
+    # and every pair in them was a candidate: 501 MB and 196 ms at 5,000 agents.
+    import tracemalloc
+
+    pos = np.random.default_rng(1).uniform(0, 800, (5000, dim))
+    i, j, d = grid.pairs(pos, 20.0)
+    tracemalloc.start()
+    try:
+        oi, oj, od = grid.pairs(np.vstack([pos, np.full((1, dim), far)]), 20.0)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert len(oi) == len(i) > 0  # the outlier is near no one
+    found = sorted(zip(oi.tolist(), oj.tolist(), od.tolist(), strict=True))
+    assert found == sorted(zip(i.tolist(), j.tolist(), d.tolist(), strict=True))
+    assert peak < 20e6, f"{peak / 1e6:.0f} MB"
+
+
+@pytest.mark.parametrize(
+    ("n", "dim", "box", "radius"), [(50_000, 3, 1000.0, 5.0), (50_000, 2, 20000.0, 3.0)]
+)
+def test_an_evenly_spread_big_world_keeps_the_direct_table(monkeypatch, n, dim, box, radius):
+    # More one-radius cells than 4n, but spread evenly: wider cells and a table of them find
+    # the pairs as fast as before. The per-key search is for crowds, and was twice as slow here.
+    searches = []
+    search = np.searchsorted
+    monkeypatch.setattr(np, "searchsorted", lambda *a, **k: searches.append(1) or search(*a, **k))
+    pos = np.random.default_rng(3).uniform(0, box, (n, dim))
+    grid.pairs(pos, radius)
+    assert not searches
+    # The same crowd with one agent far away is what the search is for.
+    grid.pairs(np.vstack([pos, np.full((1, dim), 1e7)]), radius)
+    assert searches
+
+
+def test_a_flock_in_a_big_world_with_two_stragglers_searches_instead_of_widening(monkeypatch):
+    # Half of each axis filled and one agent at each corner: the wider cells hold hundreds of
+    # candidates per agent (294 MB and 56 ms at 50,000 agents), the search a tenth of that.
+    searches = []
+    search = np.searchsorted
+    monkeypatch.setattr(np, "searchsorted", lambda *a, **k: searches.append(1) or search(*a, **k))
+    rng = np.random.default_rng(4)
+    flock = rng.uniform(0, 1170 * 0.55, (50_000, 3))
+    stragglers = np.array([[0.0] * 3, [1170.0] * 3])
+    grid.pairs(np.vstack([flock, stragglers]), 5.0)
+    assert searches
+
+
+def test_the_candidate_estimate_counts_the_pairs_the_table_checks():
+    # Cells of a 4 x 5 padded table: pairs in a cell, and between a cell and the cells around it.
+    rng = np.random.default_rng(5)
+    per_cell = np.zeros((4, 5), np.int64)
+    per_cell[1:-1, 1:-1] = rng.integers(0, 6, (2, 3))
+    want = 0
+    for (x, y), c in np.ndenumerate(per_cell):
+        want += c * (c - 1) // 2
+        for dx, dy in [(0, 1), (1, -1), (1, 0), (1, 1)]:
+            if 0 <= x + dx < 4 and 0 <= y + dy < 5:
+                want += c * per_cell[x + dx, y + dy]
+    assert grid._candidates(per_cell.ravel(), np.array([4, 5])) == want
 
 
 # Steering.

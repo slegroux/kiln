@@ -5,7 +5,7 @@ once per frame by a frame hook, on that same thread, and every reply is sent fro
 
 - ``{"kind": "set", "id", "name", "value"}``: sets a Parameter; answered with an ``ack``.
 - ``{"kind": "snapshot", "id"}``: the next frame is read back after it is drawn.
-- ``{"kind": "stop"}``: the window closes after the frame in progress.
+- ``{"kind": "stop"}``: the window closes after the frame in progress. SIGTERM does the same.
 
 The window sends ``ready`` once ``setup`` has run (after taking over the Parameter values it
 was launched with, when it replaces an earlier window of the same sketch), ``changed``
@@ -13,6 +13,7 @@ whenever a Parameter's value changes (whoever changed it: the Gui panel, the ske
 ``set``), and ``died`` with the error if the sketch fails.
 """
 
+import os
 import signal
 import threading
 from functools import partial
@@ -22,14 +23,33 @@ from typing import Any
 import kiln
 from kiln import _state, notebook
 
+# How long a window may take to close after SIGTERM before it is ended outright.
+_TERM_GRACE = 5.0
+
+
+def _on_sigterm(signum: int, frame: Any) -> None:
+    """Closes the window in order (``App.exit``, the SynthPanel save, audio and MIDI closed):
+    what the caller's exit sends to a daemon child, ahead of ``shutdown``'s own stop. A sketch
+    that never reaches its next frame is ended after ``_TERM_GRACE``, so a hung window cannot
+    hold the caller's exit."""
+    kiln.call_soon(kiln.exit)
+    timer = threading.Timer(_TERM_GRACE, os._exit, args=(1,))
+    timer.daemon = True
+    timer.start()
+
 
 class _Link:
     """The window's end of the pipe, hooked into the app's frame."""
 
     def __init__(
-        self, conn: Connection, seed: dict[str, Any], carried: list[tuple[str, str, str, Any]]
+        self,
+        conn: Connection,
+        target: dict[str, Any],
+        seed: dict[str, Any],
+        carried: list[tuple[str, str, str, Any]],
     ) -> None:
         self.conn = conn
+        self.target = target
         self.carried = carried  # (label, path, name, value) from the window this one replaces
         self.dropped: list[str] = []
         self.seed = seed  # the record kept by notebook._seeding
@@ -82,7 +102,9 @@ class _Link:
             with self.sending:
                 self.conn.send(message)
         except OSError:  # the caller is gone
-            kiln.exit()
+            # Queued, not called: this may run on a sketch's thread, or with no window open,
+            # where kiln.exit() raises. The window closes at its next frame.
+            kiln.call_soon(kiln.exit)
 
     def attach(self, app: Any) -> None:
         self.app = app
@@ -95,6 +117,7 @@ class _Link:
                 "entries": notebook._entries(app),
                 "values": notebook._values(app),
                 "seed": self.seed["seed"],
+                "code": notebook._code(self.target),
                 "dropped": self.dropped,
             }
         )
@@ -174,11 +197,13 @@ def window_main(
     # Closing is the caller's stop message, the window's own close button or ESC; a Ctrl-C at
     # the terminal reaches the whole process group and must not kill the window.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
+    signal.signal(signal.SIGTERM, _on_sigterm)
     # No environment is set here: the window is the one the user asked for, focused, and a
     # webcam sketch may use the camera.
+    notebook._snapshot_host()
     try:
         with notebook._seeding(seed) as record:
-            link = _Link(conn, record, carried)
+            link = _Link(conn, target, record, carried)
             app = notebook._load_target(target)()
             link.wrap(app)
             kiln.run(app, size[0], size[1], title=title, fps=fps)

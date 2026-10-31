@@ -1,5 +1,8 @@
 """kiln.testing.pinned_clock: Kiln's clock run off the frame number."""
 
+import subprocess
+import sys
+import textwrap
 import time
 from fractions import Fraction
 
@@ -187,3 +190,45 @@ def test_pinned_clock_refuses_an_fps_that_is_not_a_finite_number(fps):
     with raises_bad_type(ValueError, match="fps", param="fps"):
         with pinned_clock(fps):
             pass
+
+
+THREAD_SCRIPT = textwrap.dedent(
+    """
+    import threading
+    import kiln
+    from kiln.testing import render_frames
+    from kiln import _window
+
+    class A(kiln.App):
+        def draw(self):
+            kiln.circle(10, 10, 5)
+
+    errors = {}
+
+    def go(name, call):
+        try:
+            call()
+        except RuntimeError as error:
+            errors[name] = str(error)
+
+    for name, call in (
+        ("render_frames", lambda: render_frames(A(), frames=1, size=(32, 32))),
+        ("GlfwWindow", lambda: _window.GlfwWindow(32, 32)),
+    ):
+        thread = threading.Thread(target=go, args=(name, call))
+        thread.start()
+        thread.join(30)
+        assert not thread.is_alive()
+    for name in ("render_frames", "GlfwWindow"):
+        assert "main thread" in errors[name], errors
+        assert "kiln.show" in errors[name] and "kiln.launch" in errors[name], errors
+    """
+)
+
+
+def test_a_window_off_the_main_thread_is_refused_with_a_message():
+    """GLFW aborts the whole process (SIGTRAP) when a window opens off the main thread."""
+    done = subprocess.run(
+        [sys.executable, "-c", THREAD_SCRIPT], capture_output=True, text=True, timeout=60
+    )
+    assert done.returncode == 0, (done.returncode, done.stderr[-2000:])

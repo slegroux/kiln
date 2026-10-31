@@ -5,6 +5,10 @@ import base64
 import ctypes
 import hashlib
 import io
+import json
+import multiprocessing
+import os
+import subprocess
 import sys
 import threading
 import time
@@ -485,7 +489,7 @@ def test_code_hash_of_a_class_is_the_same_for_the_same_code(dialog):
 
 
 @gpu
-def test_reload_neighbours_of_two_sketch_folders_do_not_mix_and_load_once(tmp_path):
+def test_reload_neighbours_of_two_sketch_folders_do_not_mix_and_load_afresh_each_call(tmp_path):
     sketch = "import kiln\nimport helpers\nclass S(kiln.App):\n    def draw(self):\n"
     sketch += "        kiln.background(helpers.VALUE, helpers.IMPORTS, 0)\n"
     counted = "import builtins\n"
@@ -506,7 +510,8 @@ def test_reload_neighbours_of_two_sketch_folders_do_not_mix_and_load_once(tmp_pa
     a1, b1, a2, b2 = pixel("a"), pixel("b"), pixel("a"), pixel("b")
     assert (a1[0], b1[0], a2[0], b2[0]) == (10, 20, 10, 20)  # each its own helpers.py
     first = pixel("a")
-    assert pixel("a") == first  # nothing changed: the neighbour was not imported again
+    again = pixel("a")
+    assert again[0] == first[0] and again[1] > first[1]  # nothing changed: imported again anyway
     (tmp_path / "a" / "helpers.py").write_text(f"{counted}VALUE = 30\nIMPORTS = _kiln_imports\n")
     changed = pixel("a")
     assert changed[0] == 30 and changed[1] > first[1]  # edited: imported again
@@ -590,3 +595,519 @@ def test_a_draw_only_show_after_a_sound_show_works():
     in_cell(partial(kiln.show, f"{SKETCH}:SoundBars", at=[0.2], size=(16, 16)))
     frames, error = in_cell(partial(kiln.show, f"{SKETCH}:Fade", at=[0.5], size=(16, 16)))
     assert error is None and len(frames.arrays) == 1
+
+
+# --- the worker's environment and sweep's rows --------------------------------------------
+
+
+@gpu
+def test_worker_env_fakes_midi_and_keeps_controller_memory_in_a_throwaway_folder(tmp_path):
+    # The sketch shows what the worker's environment says: red when MIDI is the fake backend,
+    # green when the controllers folder is a real, empty one that is not the caller's.
+    sketch = tmp_path / "env_sketch.py"
+    sketch.write_text(
+        "import os\nimport kiln\n"
+        f"CALLERS = {os.environ.get('KILN_CONTROLLERS_DIR', '<unset>')!r}\n"
+        "class Env(kiln.App):\n"
+        "    def draw(self):\n"
+        "        folder = os.environ.get('KILN_CONTROLLERS_DIR', '')\n"
+        "        fake = os.environ.get('KILN_MIDI_BACKEND') == 'fake'\n"
+        "        own = os.path.isdir(folder) and not os.listdir(folder) and folder != CALLERS\n"
+        "        kiln.background(255 if fake else 0, 255 if own else 0, 0)\n"
+    )
+    frames, error = in_cell(lambda: kiln.show(f"{sketch}:Env", size=(8, 8)))
+    assert error is None and tuple(frames.arrays[0][0, 0][:3]) == (255, 255, 0)
+
+
+SWEEP_MODULE_SKETCH = """\
+import kiln
+from kiln import agents
+
+K = 0.0  # the step reads this module global; update copies the slider into it
+
+
+class Mover(agents.Agent):
+    y: float = 0.0
+
+    def step(self):
+        self.y = K
+
+
+class Sweepy(kiln.App):
+    def setup(self):
+        self.gui = kiln.Gui("G")
+        self.k = self.gui.slider("k", 10.0, 0.0, 250.0)
+        self.pop = Mover.population(4)
+
+    def update(self):
+        global K
+        K = self.k.value
+        Mover.run(self.pop)
+
+    def draw(self):
+        kiln.background(int(self.pop.y[0]), 0, 0)
+"""
+
+
+@gpu
+def test_sweep_module_globals_are_read_afresh_for_every_row(tmp_path):
+    sketch = tmp_path / "sweepglobal.py"
+    sketch.write_text(SWEEP_MODULE_SKETCH)
+    sheet, error = in_cell(
+        lambda: kiln.sweep(f"{sketch}:Sweepy", at=[0.1], size=(16, 16), k=[50.0, 200.0])
+    )
+    assert error is None
+    assert [int(row[0][8, 8, 0]) for row in sheet.arrays] == [50, 200]
+
+
+# --- a trace is replayable ----------------------------------------------------------------
+
+MOVING_SKETCH = """\
+import kiln
+
+
+class Moving(kiln.App):
+    \"\"\"Steps its own slider by 10 every frame, as an animated control would.\"\"\"
+
+    def setup(self):
+        self.gui = kiln.Gui("G")
+        self.x = self.gui.slider("x", 0.0, 0.0, 100.0)
+
+    def update(self):
+        self.x.value = min(self.x.value + 10.0, 100.0)
+
+    def draw(self):
+        kiln.background(int(self.x.value * 2.55), 0, 0)
+
+
+class Panelled(kiln.App):
+    def setup(self):
+        self.synth = kiln.Synth()
+        self.panel = kiln.SynthPanel(self.synth)
+
+    def draw(self):
+        kiln.background(int(self.panel["cutoff"].value) // 40, 0, 0)
+
+
+class TwoGuis(kiln.App):
+    \"\"\"Two untitled Guis, each with a ``size`` slider.\"\"\"
+
+    def setup(self):
+        self.a = kiln.Gui()
+        self.b = kiln.Gui()
+        self.sa = self.a.slider("size", 10.0, 0.0, 100.0)
+        self.sb = self.b.slider("size", 90.0, 0.0, 100.0)
+
+    def draw(self):
+        kiln.background(int(self.sa.value * 2.55), int(self.sb.value * 2.55), 0)
+"""
+
+
+def centre(pixels):
+    """The RGB of the middle pixel of an (h, w, 4) frame."""
+    return tuple(int(v) for v in pixels[pixels.shape[0] // 2, pixels.shape[1] // 2, :3])
+
+
+@gpu
+def test_trace_params_are_the_values_frame_0_started_from(tmp_path):
+    sketch = tmp_path / "moving.py"
+    sketch.write_text(MOVING_SKETCH)
+    target = f"{sketch}:Moving"
+    shown, error = in_cell(lambda: kiln.show(target, frames=3, size=(16, 16)))
+    assert error is None and shown.params == {"G/x": 0.0}
+    again, error = in_cell(
+        lambda: kiln.show(target, at=shown.t, params=shown.params, size=(16, 16))
+    )
+    assert error is None
+    assert all(np.array_equal(a, b) for a, b in zip(shown.arrays, again.arrays, strict=True))
+
+
+@gpu
+def test_synth_panel_knobs_are_in_params_and_can_be_swept(tmp_path):
+    sketch = tmp_path / "panelled.py"
+    sketch.write_text(MOVING_SKETCH)
+    target = f"{sketch}:Panelled"
+    shown, error = in_cell(lambda: kiln.show(target, size=(16, 16)))
+    assert error is None
+    assert any(label.endswith("/cutoff") for label in shown.params), shown.params
+    sheet, error = in_cell(
+        lambda: kiln.sweep(target, at=[0], size=(16, 16), cutoff=[200.0, 2000.0])
+    )
+    assert error is None and len(sheet.arrays) == 2
+    assert centre(sheet.arrays[0][0])[0] < centre(sheet.arrays[1][0])[0]
+
+
+@gpu
+def test_duplicate_titles_get_distinct_labels_that_replay(tmp_path):
+    sketch = tmp_path / "twoguis.py"
+    sketch.write_text(MOVING_SKETCH)
+    target = f"{sketch}:TwoGuis"
+    shown, error = in_cell(lambda: kiln.show(target, size=(16, 16)))
+    assert error is None and len(shown.params) == 2, shown.params
+    assert sorted(shown.params.values()) == [10.0, 90.0]
+    again, error = in_cell(lambda: kiln.show(target, params=shown.params, size=(16, 16)))
+    assert error is None and np.array_equal(again.arrays[0], shown.arrays[0])
+    assert centre(shown.arrays[0]) == (25, 229, 0)
+
+
+# --- the code hash and reloading cover the helper modules too ---------------------------
+
+
+@gpu
+def test_helper_module_outside_the_sketch_folder_reloads_and_changes_the_hash(tmp_path):
+    helpers = tmp_path / "libs"
+    folder = tmp_path / "sketch"
+    helpers.mkdir()
+    folder.mkdir()
+    helper = helpers / "outside_helper.py"
+    helper.write_text("RGB = (255, 0, 0)\n")
+    sketch = folder / "sketch.py"
+    sketch.write_text(
+        "import sys\nimport kiln\n"
+        # a project package: importable, though not in the sketch's folder
+        f"sys.path.insert(0, {str(helpers)!r})\n"
+        "import outside_helper\n"
+        "class S(kiln.App):\n"
+        "    def draw(self):\n"
+        "        kiln.background(*outside_helper.RGB)\n"
+    )
+    target = f"{sketch}:S"
+
+    def render():
+        frames, error = in_cell(lambda: kiln.show(target, size=(8, 8)))
+        assert error is None
+        return centre(frames.arrays[0]), frames.code
+
+    red, red_code = render()
+    assert red == (255, 0, 0) and red_code != hashlib.sha1(sketch.read_bytes()).hexdigest()[:12]
+    assert render() == (red, red_code)  # unchanged: the same pixels and the same hash
+    helper.write_text("RGB = (0, 0, 255)\n")  # same length
+    blue, blue_code = render()
+    assert blue == (0, 0, 255) and blue_code != red_code
+    # Another sketch is not named by this one's helpers.
+    other, error = in_cell(lambda: kiln.show(f"{SKETCH}:Fade", size=(8, 8)))
+    assert error is None and other.code == hashlib.sha1(SKETCH.read_bytes()).hexdigest()[:12]
+
+
+HOST_CALLER = """\
+import json
+import sys
+
+import hostlib  # imported by the host script, so also by the worker at its start
+import kiln
+
+if __name__ == "__main__":
+    codes = [kiln.show(target, size=(8, 8)).code for target in sys.argv[1:]]
+    kiln.notebook.shutdown()
+    print(json.dumps(codes), hostlib.VALUE)
+"""
+
+
+def _code_trace(tmp_path, *names):
+    """The code hashes a fresh host script gets from showing sketches ``names``, in order."""
+    (tmp_path / "hostlib.py").write_text("VALUE = 1\n")
+    (tmp_path / "libs").mkdir(exist_ok=True)
+    (tmp_path / "libs" / "outside_lib.py").write_text("OUTSIDE = 1\n")
+    targets = []
+    for name in ("a", "b"):
+        folder = tmp_path / name
+        folder.mkdir(exist_ok=True)
+        (folder / f"helper_{name}.py").write_text(f"NAME = {name!r}\n")
+        (folder / "sketch.py").write_text(
+            "import sys\nimport kiln\n"
+            f"sys.path.insert(0, {str(tmp_path / 'libs')!r})\n"
+            f"import hostlib\nimport outside_lib\nimport helper_{name}\n"
+            "class S(kiln.App):\n    def draw(self):\n        kiln.background(1, 2, 3)\n"
+        )
+        targets.append(f"{folder / 'sketch.py'}:S")
+    script = tmp_path / "caller.py"
+    script.write_text(HOST_CALLER)
+    done = subprocess.run(
+        [sys.executable, str(script), *(targets["ab".index(n)] for n in names)],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        env=dict(os.environ, KILN_BACKGROUND="1", KILN_CAMERA="none"),
+        cwd=tmp_path,
+    )
+    assert done.returncode == 0, done.stderr[-2000:]
+    return json.loads(done.stdout.splitlines()[-1].rsplit(" ", 1)[0]), targets
+
+
+@gpu
+def test_code_hash_does_not_depend_on_what_the_worker_rendered_before(tmp_path):
+    warm_codes, targets = _code_trace(tmp_path, "a", "b", "a")
+    fresh_codes, _ = _code_trace(tmp_path, "a")
+    text = Path(targets[0].rpartition(":")[0]).read_bytes()
+    assert warm_codes[0] != hashlib.sha1(text).hexdigest()[:12]  # helpers count
+    assert warm_codes[0] != warm_codes[1]  # another sketch, another helpers
+    assert warm_codes[2] == warm_codes[0]  # A again after B: the same unchanged sketch
+    assert fresh_codes[0] == warm_codes[0]  # a fresh worker's A is the warm worker's A
+
+
+HOST_FOLDER_SKETCH = """\
+import kiln
+import colour
+import creatures
+
+
+class Sweepy(kiln.App):
+    def setup(self):
+        self.gui = kiln.Gui("G")
+        self.k = self.gui.slider("k", 10.0, 0.0, 250.0)
+        self.pop = creatures.Mover.population(4)
+
+    def update(self):
+        creatures.K = self.k.value
+        creatures.Mover.run(self.pop)
+
+    def draw(self):
+        kiln.background(int(self.pop.y[0]), colour.RED, 0)
+"""
+
+HOST_FOLDER_CALLER = """\
+import json
+from pathlib import Path
+
+import colour  # the host script imports the sketch's helpers too
+import creatures  # noqa: F401
+import kiln
+
+HERE = Path(__file__).parent
+
+
+def pixel(frames):
+    return [int(frames.arrays[0][8, 8, 0]), int(frames.arrays[0][8, 8, 1])]
+
+
+if __name__ == "__main__":
+    target = f"{HERE / 'sketch.py'}:Sweepy"
+    first = kiln.show(target, size=(16, 16))
+    (HERE / "colour.py").write_text("RED = 99\\n")
+    edited = kiln.show(target, size=(16, 16))
+    sheet = kiln.sweep(target, at=[0.1], size=(16, 16), k=[50.0, 200.0])
+    kiln.notebook.shutdown()
+    rows = [int(row[0][8, 8, 0]) for row in sheet.arrays]
+    print(json.dumps([pixel(first), first.code, pixel(edited), edited.code, rows]))
+"""
+
+
+@gpu
+def test_a_helper_the_host_script_imported_in_the_sketch_folder_reloads_and_is_hashed(tmp_path):
+    (tmp_path / "sketch.py").write_text(HOST_FOLDER_SKETCH)
+    (tmp_path / "creatures.py").write_text(SWEEP_HELPER_MODULE)
+    (tmp_path / "colour.py").write_text("RED = 10\n")
+    (tmp_path / "run.py").write_text(HOST_FOLDER_CALLER)
+    done = subprocess.run(
+        [sys.executable, str(tmp_path / "run.py")],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        env=dict(os.environ, KILN_BACKGROUND="1", KILN_CAMERA="none"),
+        cwd=tmp_path,
+    )
+    assert done.returncode == 0, done.stderr[-2000:]
+    first, first_code, edited, edited_code, rows = json.loads(done.stdout.splitlines()[-1])
+    assert first == [10, 10] and edited == [10, 99]  # the edited helper shows
+    assert first_code != edited_code
+    assert first_code != hashlib.sha1((tmp_path / "sketch.py").read_bytes()).hexdigest()[:12]
+    assert rows == [50, 200]  # every sweep row has the helper class afresh
+
+
+@gpu
+def test_a_show_after_a_sweep_or_a_show_reads_its_helper_modules_afresh(tmp_path):
+    (tmp_path / "creatures.py").write_text(SWEEP_HELPER_MODULE)
+    sketch = tmp_path / "showhelper.py"
+    sketch.write_text(SWEEP_HELPER_SKETCH)
+    target = f"{sketch}:Sweepy"
+
+    def red(frames):
+        return int(frames.arrays[0][8, 8, 0])
+
+    def run():
+        first, error = in_cell(lambda: kiln.show(target, size=(16, 16)))
+        assert error is None
+        second, error = in_cell(lambda: kiln.show(target, size=(16, 16), params={"k": 200.0}))
+        assert error is None
+        swept, error = in_cell(lambda: kiln.sweep(target, at=[0.1], size=(16, 16), k=[120.0]))
+        assert error is None
+        last, error = in_cell(lambda: kiln.show(target, size=(16, 16), params={"k": 200.0}))
+        assert error is None
+        return [red(first), red(second), int(swept.arrays[0][0][8, 8, 0]), red(last)]
+
+    assert run() == [10, 200, 120, 200]
+
+
+def _pickled_importer(folder, module):
+    """A class made in this test (so pickled by value) whose setup imports ``module`` from
+    ``folder``, a sketch folder of the worker's."""
+
+    class Pickled(kiln.App):
+        def setup(self):
+            import importlib
+            import sys
+
+            sys.path.insert(0, folder)
+            importlib.import_module(module)
+
+        def draw(self):
+            kiln.background(1, 2, 3)
+
+    return Pickled
+
+
+@gpu
+def test_a_pickled_targets_hash_does_not_depend_on_the_path_sketch_rendered_between(tmp_path):
+    pytest.importorskip("cloudpickle")
+    folder = tmp_path / "x"
+    folder.mkdir()
+    (folder / "pickled_neighbour_x.py").write_text("VALUE = 1\n")
+    sketch = folder / "sketch.py"
+    sketch.write_text(
+        "import kiln\nclass S(kiln.App):\n    def draw(self):\n        kiln.background(1, 2, 3)\n"
+    )
+    pickled = _pickled_importer(str(folder), "pickled_neighbour_x")
+
+    def code(target):
+        frames, error = in_cell(lambda: kiln.show(target, size=(8, 8)))
+        assert error is None
+        return frames.code
+
+    p1 = code(pickled)
+    code(f"{sketch}:S")  # a path sketch in the folder the pickle imports from
+    p2 = code(pickled)
+    assert p1 == p2 != notebook._target(pickled)["code"]  # equal, and the helper counts
+
+
+SWEEP_HELPER_SKETCH = """\
+import kiln
+import creatures
+
+
+class Sweepy(kiln.App):
+    def setup(self):
+        self.gui = kiln.Gui("G")
+        self.k = self.gui.slider("k", 10.0, 0.0, 250.0)
+        self.pop = creatures.Mover.population(4)
+
+    def update(self):
+        creatures.K = self.k.value
+        creatures.Mover.run(self.pop)
+
+    def draw(self):
+        kiln.background(int(self.pop.y[0]), 0, 0)
+"""
+
+SWEEP_HELPER_MODULE = """\
+from kiln import agents
+
+K = 0.0  # the step reads this module global; the sketch's update copies the slider into it
+
+
+class Mover(agents.Agent):
+    y: float = 0.0
+
+    def step(self):
+        self.y = K
+"""
+
+
+@gpu
+@pytest.mark.parametrize("worker_is_warm", [False, True])
+def test_sweep_reloads_a_helper_module_for_every_row_on_a_cold_and_a_warm_worker(
+    tmp_path, worker_is_warm
+):
+    (tmp_path / "creatures.py").write_text(SWEEP_HELPER_MODULE)
+    sketch = tmp_path / "sweephelper.py"
+    sketch.write_text(SWEEP_HELPER_SKETCH)
+    target = f"{sketch}:Sweepy"
+    notebook.shutdown()  # a new worker, whose first request is the one under test
+    if worker_is_warm:
+        _, error = in_cell(lambda: kiln.show(target, size=(16, 16)))
+        assert error is None
+    sheet, error = in_cell(lambda: kiln.sweep(target, at=[0.1], size=(16, 16), k=[50.0, 200.0]))
+    assert error is None
+    assert [int(row[0][8, 8, 0]) for row in sheet.arrays] == [50, 200]
+
+
+# --- a window closes in order when the caller goes away -------------------------------------
+
+
+def marker_sketch(tmp_path):
+    """A sketch whose ``exit`` writes a marker file; returns (target, marker)."""
+    marker = tmp_path / "exit_marker.txt"
+    sketch = tmp_path / "marker_sketch.py"
+    sketch.write_text(
+        "import pathlib\nimport kiln\n"
+        "class Sketch(kiln.App):\n"
+        "    def draw(self):\n        kiln.circle(20, 20, 5)\n"
+        "    def exit(self):\n"
+        f"        pathlib.Path({str(marker)!r}).write_text('App.exit ran')\n"
+    )
+    return f"{sketch}:Sketch", marker
+
+
+@gpu
+def test_sigterm_closes_a_launched_window_through_app_exit(tmp_path):
+    target, marker = marker_sketch(tmp_path)
+    window, error = in_cell(lambda: kiln.launch(target, size=(64, 48)))
+    assert error is None and window.alive
+    try:
+        window._process.terminate()  # what multiprocessing does to a daemon child at exit
+        window._process.join(15)
+        assert window._process.exitcode == 0 and marker.read_text() == "App.exit ran"
+    finally:
+        window.stop()
+
+
+LAUNCH_AND_RETURN = """\
+import sys
+import kiln
+
+
+def main():
+    window = kiln.launch(sys.argv[1], size=(64, 48))
+    print("alive", window.alive, flush=True)  # then returns, without kiln.notebook.shutdown()
+
+
+if __name__ == "__main__":
+    main()
+"""
+
+
+@gpu
+def test_sigterm_at_exit_a_caller_that_returns_without_shutdown_still_closes_the_window(tmp_path):
+    target, marker = marker_sketch(tmp_path)
+    script = tmp_path / "caller.py"
+    script.write_text(LAUNCH_AND_RETURN)
+    env = dict(os.environ, KILN_BACKGROUND="1")
+    done = subprocess.run(
+        [sys.executable, str(script), target],
+        capture_output=True,
+        text=True,
+        timeout=90,
+        env=env,
+    )
+    assert done.returncode == 0 and "alive True" in done.stdout, done.stderr[-2000:]
+    assert marker.read_text() == "App.exit ran"
+
+
+def test_link_send_to_a_caller_that_is_gone_never_raises():
+    from kiln import _notebook_ipc
+
+    here, there = multiprocessing.Pipe()
+    there.close()  # the caller is gone: a send raises OSError
+    link = _notebook_ipc._Link(here, {}, {"seed": None}, [])
+    link.send({"kind": "changed"})  # no window is open: kiln.exit() would raise RuntimeError
+    errors = []
+    thread = threading.Thread(target=lambda: _call(link, errors))
+    thread.start()
+    thread.join(10)
+    assert errors == []
+
+
+def _call(link, errors):
+    try:
+        link.send({"kind": "changed"})
+    except BaseException as error:
+        errors.append(error)

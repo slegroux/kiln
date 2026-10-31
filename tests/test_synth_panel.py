@@ -518,14 +518,17 @@ def test_state_save_does_not_overwrite_a_file_named_like_the_temp():
     )
 
 
-def test_state_file_keeps_its_mode_and_a_new_one_follows_the_umask(tmp_path):
+def test_state_file_keeps_its_mode_and_a_new_one_follows_the_umask(tmp_path, monkeypatch):
     import os
     import stat
 
+    from kiln.gui import panel
     from kiln.gui.panel import _write_atomic
 
     old = os.umask(0o022)
     try:
+        # The umask is read once, at import, and never set to 0 again at a write.
+        monkeypatch.setattr(panel, "_NEW_FILE_MODE", 0o666 & ~0o022)
         fresh = tmp_path / "fresh.json"
         _write_atomic(fresh, "{}")
         assert stat.S_IMODE(fresh.stat().st_mode) == 0o644

@@ -58,6 +58,7 @@ equal* Parameter, not *this* one. Code that searches Parameters uses ``is``,
 import math
 import numbers
 import operator
+import warnings
 from collections.abc import Callable, MutableMapping
 from dataclasses import dataclass
 from typing import Any, TypeGuard
@@ -453,7 +454,16 @@ class Parameter:
             return
         self._value = value
         for listener in list(self._listeners):
-            listener(_own(value))
+            try:
+                listener(_own(value))
+            except Exception as error:
+                name = getattr(listener, "__qualname__", listener)
+                warnings.warn(
+                    f"Parameter {self._name!r}: listener {name} raised {error!r}; "
+                    "the value is set and the other listeners still ran",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
 
     def on_change(self, fn: Callable[[Any], None]) -> Callable[[], None]:
         """Calls ``fn(value)`` whenever the value changes.
@@ -461,7 +471,9 @@ class Parameter:
         Listeners run in the order they were added, right after the change,
         whatever changed the value. Setting the value it already has calls nobody. A
         listener removed during a notification (by an earlier listener) still gets that
-        one notification, and none after it.
+        one notification, and none after it. A listener that raises does not undo the
+        change or stop the others: the value stays set, the rest of the listeners still
+        run, and one RuntimeWarning names the listener and its error.
 
         Args:
             fn: Called with the new value.

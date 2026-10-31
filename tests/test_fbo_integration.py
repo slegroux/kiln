@@ -282,6 +282,33 @@ def test_sampler_changes_build_no_pipeline_after_the_first_frame():
     assert app.counts[1:] == [app.counts[1]] * 4
 
 
+SAMPLE_PHOTO = """
+uniform sampler2D photo;
+vec4 shade(Material m) { return texture(photo, m.uv); }
+"""
+
+
+def test_an_fbo_filter_after_draw_reaches_a_material_that_samples_it():
+    def setup(app):
+        app.fbo = kiln.Fbo(2, 1)  # one black texel, one white
+        app.fbo.texture.upload(np.array([[[0, 0, 0, 255], [255, 255, 255, 255]]], np.uint8))
+        app.shader = kiln.Shader()
+        app.shader.load_material(SAMPLE_PHOTO)
+        app.shader["photo"] = app.fbo
+        app.frame = 0
+
+    def draw(app):
+        if app.frame == 1:  # after the first draw built the material's pipeline
+            app.fbo.texture.filter = kiln.TextureFilter.NEAREST
+        kiln.stroke(None)
+        with app.shader:
+            kiln.rect(0, 0, 200, 20)
+        app.frame += 1
+
+    pixels, _ = render(draw, setup, size=(200, 20), frames=3)
+    assert int(pixels[10, 75, 0]) == 0  # nearest: the black texel, not a linear blend
+
+
 # --- Readback inside an Fbo --------------------------------------------------------------
 
 

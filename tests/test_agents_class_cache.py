@@ -645,3 +645,57 @@ def test_a_class_without_a_source_file_is_refused_in_kilns_words(how, body):
     assert last.startswith("TypeError: Tired."), done.stderr[-3000:]
     assert "put the class in a .py file or a notebook cell" in last
     assert "could not get source code" not in done.stderr
+
+
+FROZEN_CFG = """
+K = 1.0
+"""
+FROZEN = """
+import os
+
+import numpy as np
+
+import frozen_cfg as cfg
+from kiln import agents
+
+TABLE = np.array([1.0])
+
+
+class Reader(agents.Agent):
+    x: float = 0.0
+    y: float = 0.0
+
+    def step(self):
+        self.x = TABLE[0]
+        self.y = cfg.K
+
+
+def read(n):
+    pop = Reader.population(n)
+    Reader.run(pop)
+    return f"{pop.x.min()},{pop.x.max()},{pop.y.min()},{pop.y.max()}"
+
+
+order = [int(n) for n in os.environ["FROZEN_ORDER"].split(",")]
+seen = [read(order[0])]
+TABLE[0], cfg.K = 2.0, 2.0  # in place: the values the class first ran with stay
+seen += [read(n) for n in order[1:]]
+print(*seen)
+"""
+
+
+@pytest.mark.slow  # three fresh Pythons, two sharing a cache
+def test_module_values_are_frozen_at_the_first_run_for_both_kernels_and_the_cache(tmp_path):
+    write(tmp_path / "frozen_cfg.py", FROZEN_CFG)
+    write(tmp_path / "frozen.py", FROZEN)
+    ones = "1.0,1.0,1.0,1.0"
+    script, folder = tmp_path / "frozen.py", tmp_path
+    # One core first, then all cores (compiled at 6,000 agents, after the change).
+    small_first = child(script, tmp_path / "cache_a", folder, FROZEN_ORDER="10,6000,10")
+    assert small_first == [ones] * 3
+    # All cores first; the one-core kernel compiles after the change and is saved.
+    big_first = child(script, tmp_path / "cache_b", folder, FROZEN_ORDER="6000,10")
+    assert big_first == [ones] * 2
+    # A fresh process loads that one-core kernel from the cache: it baked 1.0 too.
+    fresh = child(script, tmp_path / "cache_b", folder, FROZEN_ORDER="10,6000")
+    assert fresh == [ones] * 2
