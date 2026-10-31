@@ -535,12 +535,12 @@ def _sketch_modules(roots: list[str], host: bool = False) -> list[tuple[str, str
     return [m for m in found if any(m[1].startswith(root + os.sep) for root in roots)]
 
 
-def _outside_modules() -> list[tuple[str, str]]:
+def _outside_modules(host: bool = False) -> list[tuple[str, str]]:
     """The loaded pure-Python modules that are in no sketch folder: a project package that is
     on ``sys.path`` without being next to the sketch."""
     return [
         (name, file)
-        for name, file in _loaded_modules()
+        for name, file in _loaded_modules(host)
         if file.endswith(".py") and not any(file.startswith(root + os.sep) for root in _folders)
     ]
 
@@ -565,7 +565,7 @@ def _prepare_folder(folder: str) -> None:
     drop = {name for name, _ in _sketch_modules([folder], host=True)}
     drop |= {name for name, _ in _sketch_modules(_folders)}
     drop |= {name for name, _ in _loaded_modules() if name.split(".")[0] in top}
-    drop |= {name for name, _ in _outside_modules()}
+    drop |= {name for name, _ in _outside_modules(host=True)}
     for name in drop:
         sys.modules.pop(name, None)
     importlib.invalidate_caches()
@@ -622,10 +622,9 @@ def _code(target: dict[str, Any]) -> str:
     library's or site-packages': the sketch folder's neighbours and the project packages on
     ``sys.path``. A sketch that imports none keeps the hash of its own text. Loading the target
     dropped what another one left, so these are the target's own, and the hash is the same on a
-    warm worker as on a fresh one. The modules the process had when it started are left out,
-    except the ones in a path sketch's folder."""
+    warm worker as on a fresh one, whether or not the host script imported them too."""
     base: str = target["code"]
-    used = dict(_loaded_modules())
+    used = dict(_loaded_modules(host=True))
     if "path" in target:
         base = _compiled.get(target["path"], base)
         used.update(_sketch_modules([str(Path(target["path"]).parent)], host=True))
