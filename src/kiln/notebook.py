@@ -45,11 +45,12 @@ cell: the modules it imports are reloaded when they change. The trace's code has
 sketch's text, its folder's modules and the outside modules the render loaded, and is the
 same on a warm worker as on a fresh one.
 Known limits: only pure-Python modules reload. The host script that starts the worker is
-imported again in it, so it needs an ``if __name__ == "__main__"`` guard. Modules the host
-imported at the worker's start are not reloaded or hashed, except those in the sketch's own
-folder. A kept helper's module-level values are the ones the last render left (a list it
-appends to, a generator it draws from): keep state that a render changes on the app, and side
-effects out of a module's top level, which runs again when the file changes. ``kiln.launch``
+imported again in it, so it needs an ``if __name__ == "__main__"`` guard. A module the host
+script imports is reloaded like any other in the worker, which keeps its own copy of it: a
+class the host passes by reference is the worker's reloaded one. A kept helper's module-level
+values are the ones the last render left (a list it appends to, a generator it draws from):
+keep state that a render changes on the app, and side effects out of a module's top level,
+which runs again when the file changes. ``kiln.launch``
 returns once the sketch's ``setup`` has run, not at once.
 """
 
@@ -324,7 +325,7 @@ _compiled: dict[str, str] = {}  # sketch path -> hash of the text this worker la
 _STDLIB = os.path.realpath(sysconfig.get_path("stdlib"))
 
 
-def _snapshot_host() -> None:
+def _keep_unchanged_modules() -> None:
     """From now on keeps the modules a sketch imports (``_Unchanged``). Called once a worker or
     window has started. Those the host script imported before count as any other: dropped
     and imported again with the sketch (the host's own copy in ``__main__`` is left alone)."""
@@ -1022,7 +1023,7 @@ def _worker_main(conn: Connection) -> None:
     except BaseException as error:
         conn.send({"id": None, "ok": False, "error": _describe(error)})
         return
-    _snapshot_host()
+    _keep_unchanged_modules()
     requests: queue.Queue[dict[str, Any] | None] = queue.Queue()
 
     def read() -> None:
