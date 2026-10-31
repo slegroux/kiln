@@ -962,9 +962,9 @@ class Shader:
         | float time                       | seconds since the app started               |
         | vec2 mouse                       | the mouse, in window points                 |
 
-    The first five are Kiln's alone: ``shader[name] = value`` for one
+    The first five are always Kiln's: ``shader[name] = value`` for one
     raises. The last four (``resolution``, ``pixelRatio``, ``time`` and
-    ``mouse``) are Kiln additions: once you set one (``shader["time"] =
+    ``mouse``) are yours to take over: once you set one (``shader["time"] =
     t``), Kiln stops filling it for that shader and your value wins, and
     declaring one with another type (Shadertoy's ``uniform vec3
     resolution``) makes it entirely yours, never filled.
@@ -1040,7 +1040,7 @@ class Shader:
     # --- Loading ---------------------------------------------------------------
 
     def load_material(self, material: "str | PathLike") -> None:
-        """Loads a material: GLSL code defining ``vec4 shade(Material m)``. Kiln-specific.
+        """Loads a material: GLSL code defining ``vec4 shade(Material m)``.
 
         A material is one function, which Kiln compiles into its own
         shaders so every kind of drawing keeps its anti-aliasing. Uniforms

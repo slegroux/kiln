@@ -680,7 +680,7 @@ class Vbo:
 
     @property
     def attribute_names(self) -> list[str]:
-        """The names of the Vbo's named attributes, in the order set. Kiln-specific.
+        """The names of the Vbo's named attributes, in the order set.
 
         ``"age" in vbo.attribute_names`` tests for one.
         """

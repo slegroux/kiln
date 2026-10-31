@@ -15,6 +15,7 @@ from kiln import _state
 from kiln.gui import faceplate, faceplate_layouts, synth_layouts
 from kiln.gui.panel import Gui, _write_atomic
 from kiln.gui.parameter import Parameter, choice_kind
+from kiln.midi import MidiInput
 from kiln.sound import _shared, effects, instrument, note_to_freq, presets
 from kiln.sound.arpeggiator import Arpeggiator
 from kiln.sound.instrument import Synth
@@ -109,9 +110,9 @@ class SynthPanel:
 
     Args:
         synth: The Synth to edit.
-        model: The layout, a name in ``kiln.gui.synth_layouts.LAYOUTS`` ("all": every
-            control), or a hardware replica in ``kiln.gui.faceplate_layouts.FACEPLATES``
-            ("sfc60": the SoundForce SFC-60, drawn as its faceplate).
+        model: The layout: ``"all"`` (every control), ``"moog"``, ``"juno"``,
+            ``"prophet"`` or ``"obx"`` (the controls of that classic, as Gui panels), or
+            ``"sfc60"`` (the SoundForce SFC-60, drawn as its faceplate).
         x: The first panel's left edge, in window points; the others follow to its right.
         y: The panels' top edge, in window points.
         midi: A MIDI controller to map onto the knobs (``map``); None for none.
@@ -128,7 +129,7 @@ class SynthPanel:
         model: str = "all",
         x: float = 16,
         y: float = 16,
-        midi=None,
+        midi: MidiInput | None = None,
         scale: float = 1.0,
     ) -> None:
         self.synth = synth
@@ -213,7 +214,10 @@ class SynthPanel:
         return self._params[name]
 
     def map(
-        self, midi_input, cc_map: "dict[int, str] | None" = None, remember: bool | None = None
+        self,
+        midi_input: MidiInput,
+        cc_map: "dict[int, str] | None" = None,
+        remember: bool | None = None,
     ) -> None:
         """Lets a MIDI controller's knobs and sliders turn the panel's knobs.
 

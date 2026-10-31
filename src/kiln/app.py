@@ -274,8 +274,8 @@ def run(
         vsync: Synchronise buffer swaps with the display refresh.
         fps: The target frame rate, ``kiln.clock.target_fps``; 0 means no
             limit. ``None`` keeps the current target (none unless set before).
-        frames: Stop after this many frames (Kiln-specific; handy for scripts,
-            demos and smoke tests). ``None`` runs until the window closes.
+        frames: Stop after this many frames (handy for scripts, demos and smoke
+            tests). ``None`` runs until the window closes.
         background: The colour of the automatic clear, ``kiln.window.background``
             (any colour ``fill`` takes); ``None`` keeps the default, gray 60.
         auto_clear: Whether each frame starts with a clear to the background,

@@ -56,7 +56,7 @@ class _Drum(Instrument):
     def hit(self, velocity: float = 1.0) -> None:
         """Strikes the drum. The same as ``note_on(self.tune, velocity)``.
 
-        Kiln-specific (a drum machine's trigger); ``note_on(freq, velocity)`` plays the
+        A drum machine's trigger; ``note_on(freq, velocity)`` plays the
         drum at another pitch, as a tom melody would. A hit rings out on its own:
         ``note_off`` does nothing to it. Velocity is the accent: a harder hit is
         louder and brighter.

@@ -13,7 +13,7 @@ import ast
 import contextlib
 import inspect
 import textwrap
-from typing import ClassVar, NoReturn, cast
+from typing import Any, ClassVar, NoReturn, cast
 
 import numpy as np
 from numpy.typing import ArrayLike
@@ -432,7 +432,7 @@ class Agent:
 
     @classmethod
     def run(
-        cls, pop: Population, *args, rng: np.random.Generator | None = None
+        cls, pop: Population, *args: Any, rng: np.random.Generator | None = None
     ) -> np.ndarray | None:
         """Runs every agent's ``step``, or ticks its tree, passing ``args`` after ``self``.
 

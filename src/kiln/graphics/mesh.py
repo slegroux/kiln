@@ -404,7 +404,7 @@ class Mesh:
 
     @property
     def attributes(self) -> "MeshAttributes":
-        """The named per-vertex values for raw shaders, a dict-like view. Kiln-specific.
+        """The named per-vertex values for raw shaders, a dict-like view.
 
         ``mesh.attributes["age"] = ages`` gives each vertex a value: a raw
         shader (``Shader.load``) that declares ``in float age;`` reads it, and

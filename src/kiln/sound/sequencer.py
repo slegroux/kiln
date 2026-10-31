@@ -24,7 +24,7 @@ LOOKAHEAD_S = 0.1  # how far ahead of the sample clock steps are scheduled
 BEATS_PER_BAR = 4  # bars are 4/4: ``bar`` and ``ramp`` count four beats each
 VELOCITY = 0.8  # a hit ("x") or a note
 ACCENT_VELOCITY = 1.0  # an accented hit ("X")
-DEFAULT_GATE = 0.5  # how much of its step a note is held
+DEFAULT_GATE = 0.5  # how much of its step a note is held; repeated in the methods' signatures
 RAMP_STEP = 256  # samples between the values of a ramp (about 5 ms: the control's own glide)
 RAMP_ARM_S = 2.0  # how far ahead of its bar a ramp's first value is queued (see ``ramp``)
 TIE = "-"
@@ -221,7 +221,9 @@ class Sequencer:
         """Steps in a beat, as given to the constructor."""
         return self._steps_per_beat
 
-    def pattern(self, instrument, steps: str, note=None, gate: float = DEFAULT_GATE) -> None:
+    def pattern(
+        self, instrument, steps: str, note: str | int | None = None, gate: float = 0.5
+    ) -> None:
         """Gives ``instrument`` a rhythm: one character per step.
 
         ``x`` is a hit, ``X`` an accented (louder) hit, ``.`` a rest; spaces and ``|``
@@ -232,7 +234,7 @@ class Sequencer:
         removes the instrument.
 
         Args:
-            instrument: The instrument to play (a ``Synth``, a drum, ...).
+            instrument (Instrument): The instrument to play (a ``Synth``, a drum, ...).
             steps: The rhythm, such as ``"x...x...X..x...."``.
             note: The pitch of every hit: a name ("A1", "C#4") or a MIDI number. By
                 default a drum plays at its ``tune`` (as ``hit()`` does), anything
@@ -257,7 +259,7 @@ class Sequencer:
             tokens.append(None if velocity is None else ((freq, velocity),))
         self._set_track(instrument, tokens, gate)
 
-    def notes(self, instrument, notes: list, gate: float = DEFAULT_GATE) -> None:
+    def notes(self, instrument, notes: list, gate: float = 0.5) -> None:
         """Gives ``instrument`` a line of notes, one per step.
 
         Each step is a note name (``"A1"``, ``"C#4"``, ``"Eb3"``; A4 is 440 Hz), a MIDI
@@ -267,7 +269,7 @@ class Sequencer:
         empty list removes the instrument.
 
         Args:
-            instrument: The instrument to play.
+            instrument (Instrument): The instrument to play.
             notes: The steps, such as ``["A1", "-", None, "C2"]``.
             gate: How much of its last step a note is held, above 0 to 1 (default 0.5).
 
@@ -282,7 +284,7 @@ class Sequencer:
                 tokens.append(((note_to_freq(note), VELOCITY),))
         self._set_track(instrument, tokens, gate)
 
-    def chords(self, instrument, steps: list, gate: float = DEFAULT_GATE) -> None:
+    def chords(self, instrument, steps: list, gate: float = 0.5) -> None:
         """Gives ``instrument`` a chord progression, one step at a time.
 
         A step is a list of notes (names such as ``"A3"``, ``"C#4"``, or MIDI numbers),
@@ -302,7 +304,8 @@ class Sequencer:
         says so.
 
         Args:
-            instrument: The instrument to play, usually a ``Synth`` with a slow release.
+            instrument (Instrument): The instrument to play, usually a ``Synth`` with a slow
+                release.
             steps: The progression, such as ``[["A3", "C4", "E4"], "-", None]``.
             gate: How much of its last step a chord is held, above 0 to 1 (default 0.5).
 
@@ -377,7 +380,7 @@ class Sequencer:
         bar) does not move that start.
 
         Args:
-            instrument: The instrument whose control moves.
+            instrument (Instrument): The instrument whose control moves.
             control: The control's name, such as ``"cutoff"`` or ``"volume"``.
             start: The value on the first bar line.
             end: The value ``bars`` bars later.

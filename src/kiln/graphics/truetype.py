@@ -77,8 +77,7 @@ _NO_LIGATURES = ["-liga", "-calt"] if _pil_features.check_feature("raqm") else N
 class Rect(NamedTuple):
     """An axis-aligned rectangle: top-left corner and size.
 
-    A plain named tuple, so ``x, y, w, h = rect`` works; it has no methods
-    (``inside``, ``intersects``, ...) yet.
+    A plain named tuple, so ``x, y, w, h = rect`` works.
 
     Attributes:
         x: Left edge.

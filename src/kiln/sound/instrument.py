@@ -10,6 +10,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from kiln import _state
+from kiln.midi import MidiInput
 from kiln.sound import _shared, effects
 from kiln.sound._bind import Bindable
 from kiln.sound._shared import (
@@ -358,7 +359,7 @@ class Instrument(Bindable):
     together: it starts, is stolen and fades as one note, never in part.
 
     Args:
-        polyphony: How many notes it holds at once, 1 to 16 (more is clamped to
+        polyphony: How many notes it holds at once, 1 to 16, 8 by default (more is clamped to
             16). 1 is mono legato.
 
     Attributes:
@@ -388,7 +389,7 @@ class Instrument(Bindable):
     volume = _Control(P_VOLUME, 0.5, 0.0, 1.0, "Output level, 0 to 1.")
     pan = _Control(P_PAN, 0.0, -1.0, 1.0, "Stereo position, -1 (left) to 1 (right).")
 
-    def __init__(self, polyphony: int = _shared.DEFAULT_POLYPHONY) -> None:
+    def __init__(self, polyphony: int = 8) -> None:  # 8 is _shared.DEFAULT_POLYPHONY
         if self._KIND is None:
             raise TypeError("Instrument is a base class; create a Synth (or another subclass)")
         self._slot = None  # pyright: ignore[reportAttributeAccessIssue]  (see _slot)
@@ -1037,7 +1038,9 @@ class Synth(Instrument):
                     super()._note_off_at(at, sounds)
         super()._note_off_at(at, freq, note)
 
-    def play(self, midi_input, channel: int | None = 1, bend_range: float | None = None) -> None:
+    def play(
+        self, midi_input: MidiInput, channel: int | None = 1, bend_range: float | None = None
+    ) -> None:
         """Plays this synth from a MIDI keyboard or controller: its notes and its pitch bend.
 
         The notes go into the sound engine straight from the input's own thread, as they
@@ -1132,7 +1135,7 @@ class Synth(Instrument):
         midi_input._listen((id(self), "play"), on_message, thread=True, on_close=on_close)
         midi_input._listen((id(self), "bend"), on_bend, thread=False)
 
-    def map(self, midi_input, mapping: "dict[int, str] | str | None" = None) -> None:
+    def map(self, midi_input: MidiInput, mapping: "dict[int, str] | str | None" = None) -> None:
         """Lets a MIDI controller's knobs and faders turn this synth's settings.
 
         A controller's value, 0 to 1, is spread over the setting's range: evenly, or evenly
@@ -1490,11 +1493,11 @@ class Sfx(Instrument):
     hp_cutoff = _sfx(SFX_HP_CUTOFF, 0.0, 0.0, 6000.0, "High-pass cutoff, Hz.")
     hp_sweep = _sfx(SFX_HP_SWEEP, 0.0, -20.0, 20.0, "High-pass sweep, octaves/s.")
 
-    def __init__(self, polyphony: int = _shared.DEFAULT_POLYPHONY) -> None:
+    def __init__(self, polyphony: int = 8) -> None:  # 8 is _shared.DEFAULT_POLYPHONY
         self._values = {c.index: c.default for c in self._controls().values()}
         super().__init__(polyphony)
 
-    def control_change(self, name: str, value) -> None:
+    def control_change(self, name: str, value: float | str | None) -> None:
         """Sets a named control, in order with the notes: the next hit plays with it.
 
         Args:

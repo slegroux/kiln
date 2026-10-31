@@ -3,6 +3,8 @@
 import weakref
 from typing import TYPE_CHECKING, Any
 
+from kiln.gui.parameter import Parameter
+
 # Which Parameter kinds can drive which kind of control.
 _ACCEPTS = {"choice": ("choice",), "switch": ("bool",), "number": ("float", "int")}
 
@@ -17,7 +19,7 @@ class Bindable:
         def _bound_accepts(self, name: str, option: str) -> bool: ...
         def _bound_write(self, name: str, value: Any) -> None: ...
 
-    def bind(self, name: str, param) -> None:
+    def bind(self, name: str, param: Parameter) -> None:
         """Makes a control follow a ``kiln.Gui`` Parameter.
 
         The control takes the Parameter's value now, then follows it: every slider
@@ -54,7 +56,8 @@ class Bindable:
                 f" got {kind or type(param).__name__!r}"
             )
         if form == "choice":
-            lacking = [o for o in param.options if not self._bound_accepts(name, o)]
+            options = param.options or ()  # a choice always has options
+            lacking = [o for o in options if not self._bound_accepts(name, o)]
             if lacking:
                 raise ValueError(
                     f"{type(self).__name__}.{name} has no option {', '.join(map(repr, lacking))}"

@@ -7,7 +7,8 @@ its batches, which are flushed once per frame.
 import math
 import numbers
 from collections.abc import Iterable, Sequence
-from typing import cast, overload
+from contextlib import AbstractContextManager
+from typing import Any, cast, overload
 
 import numpy as np
 
@@ -95,9 +96,6 @@ def background(
     _state.renderer.set_background(_rgba(r, g, b, a))
 
 
-_KEEP = object()  # ``stroke(width=3)``: the colour argument left out
-
-
 @overload
 def fill(gray: float, /) -> None: ...
 @overload
@@ -108,7 +106,9 @@ def fill(r: float, g: float, b: float, a: float = 255, /) -> None: ...
 def fill(color: ColorLike, alpha: float | None = None, /) -> None: ...
 @overload
 def fill(color: None, /) -> None: ...
-def fill(r, g=None, b=None, a=None, /) -> None:
+def fill(
+    r: ColorLike | None, g: float | None = None, b: float | None = None, a: float | None = None, /
+) -> None:
     """Sets the fill colour of subsequent shapes and text, or None for no fill.
 
     Shapes (``circle``, ``rect``, ``triangle``, ``with shape()`` and the rest) are filled in it
@@ -161,7 +161,7 @@ def stroke(
 def stroke(color: None, /, *, width: float | None = None) -> None: ...
 @overload
 def stroke(*, width: float) -> None: ...
-def stroke(r=_KEEP, g=None, b=None, a=None, /, *, width=None) -> None:
+def stroke(*color: ColorLike | None, width: float | None = None) -> None:
     """Sets the outline colour and width of subsequent shapes and lines, or None for none.
 
     Shapes are filled in ``fill`` and then outlined in this colour,
@@ -179,10 +179,8 @@ def stroke(r=_KEEP, g=None, b=None, a=None, /, *, width=None) -> None:
     material passes.
 
     Args:
-        r: Red, the gray level, a colour, or None; left out to keep the colour.
-        g: Green, or the alpha of ``stroke(gray, alpha)`` or ``stroke(color, alpha)``.
-        b: Blue.
-        a: Alpha of ``stroke(r, g, b, a)``, 255 when omitted.
+        *color: The colour, in any of ``fill``'s forms: ``(r, g, b[, a])``, ``(gray[, alpha])``
+            or ``(color[, alpha])``; None for no outline; left out to keep the colour.
         width: The stroke width in points, or None to keep it.
 
     Raises:
@@ -190,11 +188,14 @@ def stroke(r=_KEEP, g=None, b=None, a=None, /, *, width=None) -> None:
         ValueError: An unknown colour string.
     """
     style = _state.renderer.style
-    if r is _KEEP:
+    if not color:
         if width is None:
             raise TypeError("stroke() takes a colour, None or width=")
         style.stroke_width = max(float(width), 0.0)
         return
+    if len(color) > 4:
+        raise TypeError(f"stroke() takes at most 4 numbers (r, g, b, a), got {len(color)}")
+    r, g, b, a = (*color, None, None, None)[:4]
     if width is not None:
         style.stroke_width = max(float(width), 0.0)
     if b is not None:  # (r, g, b[, a]): four numbers, the overloads say
@@ -216,7 +217,9 @@ def tint(gray: float, alpha: float, /) -> None: ...
 def tint(r: float, g: float, b: float, a: float = 255, /) -> None: ...
 @overload
 def tint(color: ColorLike, alpha: float | None = None, /) -> None: ...
-def tint(r, g=None, b=None, a=None, /) -> None:
+def tint(
+    r: ColorLike | None, g: float | None = None, b: float | None = None, a: float | None = None, /
+) -> None:
     """Sets the colour that multiplies images, textures, Fbos, meshes, Vbos and fields.
 
     Every ``.draw()`` of an ``Image``, ``Texture``, ``Fbo``, ``Mesh`` (its vertex colours
@@ -612,7 +615,7 @@ class _Transform:
             r.matrix = self._matrix
 
 
-def transform() -> _Transform:
+def transform() -> AbstractContextManager:
     """Saves the transform for a ``with`` block.
 
     Think of it as "save the coordinate system": inside the block, move, turn
@@ -800,7 +803,7 @@ def _set_style_field(st: Style, name: str, value) -> None:
         )
 
 
-def style(s: Style | None = None, /, **settings) -> _StyleScope:
+def style(s: Style | None = None, /, **settings: Any) -> AbstractContextManager:
     """Sets the drawing style, for good or for a ``with`` block.
 
     Called on its own, it applies ``s`` (a ``Style``, typically from

@@ -185,6 +185,9 @@ class _Node:
     name: str
 
 
+Node = _Node  # the name the composites' signatures show for a child: a composite or a leaf
+
+
 class _Leaf(_Node):
     def __init__(
         self,
@@ -217,7 +220,7 @@ class _Leaf(_Node):
 class _Composite(_Node):
     _kind = _SEQUENCE
 
-    def __init__(self, *children: _Node, memory: bool = False, name: str | None = None):
+    def __init__(self, *children: Node, memory: bool = False, name: str | None = None):
         for child in children:
             if not isinstance(child, _Node):
                 raise TypeError(
@@ -244,7 +247,8 @@ class Sequence(_Composite):
     ``tree = agents.Sequence(low, fly_home)``.
 
     Args:
-        *children: The child nodes, in order.
+        *children: The child nodes, in order: a ``Sequence``, a ``Selector`` or a leaf
+            (a method decorated with ``@agents.leaf`` or ``@agents.condition``).
         memory: When True, an agent the sequence was RUNNING for resumes at its running
             child on the next tick, skipping the children before it: use it for a chain
             of steps (fly home, land, charge). When False, every tick starts again at
@@ -269,7 +273,8 @@ class Selector(_Composite):
     its children the class's leaves and composites.
 
     Args:
-        *children: The child nodes, highest priority first.
+        *children: The child nodes, highest priority first: a ``Sequence``, a ``Selector``
+            or a leaf (a method decorated with ``@agents.leaf`` or ``@agents.condition``).
         memory: When True, an agent the selector was RUNNING for resumes at its running
             child, without re-checking the higher priorities. When False, the higher
             priorities are re-checked every tick, and one that succeeds or runs halts

@@ -1393,8 +1393,9 @@ class LiveWindow:
     """A sketch running in its own window, from ``kiln.launch``.
 
     Attributes:
-        params: The sketch's Parameters, as ``_Params`` describes: set one to change the
-            running sketch, read one to see what the window holds.
+        params: The sketch's Parameters, by the names ``kiln.sweep`` uses (``window.params.speed``,
+            or ``window.params["Flow/speed"]``): set one to change the running sketch, read
+            one to see what the window holds.
         error: The error that ended the window, or None.
         dropped: The Parameters of the window this one replaced that it could not take over
             (they no longer exist, or their range changed), by label; ``[]`` otherwise.
