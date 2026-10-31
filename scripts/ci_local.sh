@@ -18,8 +18,8 @@
 # Quarto; GitHub's runners can't open a window, so CI failed there. This Mac can, so instead
 # a render that changes any _freeze file fails the docs step.
 #
-# The test steps also print a `WARN  slow test:` line for each test that isn't marked `slow`
-# and took over a second, unless tests/over_one_second.py allows it (it never fails the gate).
+# The test steps also fail, naming each one with a `SLOW  test:` line, when a test that isn't
+# marked `slow` took over 1.5 s and tests/over_one_second.py doesn't allow it (the creep guard).
 #
 #   scripts/ci_local.sh                  # check HEAD
 #   scripts/ci_local.sh 1a2b3c4          # check another commit
@@ -125,14 +125,18 @@ step() {  # name, command...: runs one step, quietly, logging to $logs/<name>.lo
   local name=$1; shift
   local log="$logs/$name.log"
   local start=$SECONDS
-  if "$@" >"$log" 2>&1; then
+  local ok=1
+  "$@" >"$log" 2>&1 || ok=0
+  # The creep guard (tests/_slow_report.py, on with KILN_SLOW_REPORT=1) fails the run of a test
+  # step with one line per test that isn't marked `slow`, isn't in tests/over_one_second.py,
+  # and took over 1.5 s; the lines are repeated here, where a long failure tail would hide them.
+  local slow
+  slow=$(grep -h '^SLOW-REPORT WARN ' "$log" | sed 's/^SLOW-REPORT WARN /SLOW  test: /' || true)
+  if (( ok )); then
     print "ok    $name ($(( SECONDS - start )) s)"
-    # The creep guard (tests/_slow_report.py, on with KILN_SLOW_REPORT=1): one line per test
-    # that isn't marked `slow`, isn't in tests/over_one_second.py, and took over a second.
-    # A warning only; it never fails the gate.
-    grep -h '^SLOW-REPORT WARN ' "$log" | sed 's/^SLOW-REPORT WARN /WARN  slow test: /' || true
   else
     print "FAIL  $name ($(( SECONDS - start )) s): see $log"
+    [[ -z $slow ]] || print -r -- "$slow"
     tail -n 25 "$log" | sed 's/^/      /'
     post_status failure "$name failed on this Mac"
     exit 1
