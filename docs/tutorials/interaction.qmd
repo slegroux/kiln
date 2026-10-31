@@ -257,7 +257,7 @@ show(Rows())
 ## A fixed simulation step
 
 A simulation that moves by the length of the last frame behaves differently at 30, 60
-and 144 frames per second. `kiln.fixed_steps(rate)` gives the steps due this frame,
+and 144 frames per second. `kiln.clock.fixed_steps(rate)` gives the steps due this frame,
 each exactly `1 / rate` seconds long, counted on Kiln's clock. At 144 fps some frames
 have no step and some have one; at 30 fps every frame has two. Over a second there
 are `rate` steps either way, so the simulation looks the same on any screen.

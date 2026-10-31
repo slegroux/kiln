@@ -95,7 +95,7 @@ uniforms if you declare them. You declare only the ones you use:
 | `in vec4 position;` | The Vbo's vertices (x, y, z, and w = 1). `vec2` or `vec3` work too. |
 | `in vec4 color;` | Its colours, 0-1, straight alpha; white if it has none. |
 | `in vec2 texcoord;` | Its texture coordinates, 0-1; (0, 0) if it has none. |
-| `in vec3 normal;` | (0, 0, 1) for now. |
+| `in vec3 normal;` | Its normals; (0, 0, 1) if it has none. |
 | `uniform mat4 modelViewProjectionMatrix;` | Puts `position` on screen with the current `translate`/`rotate`/`scale`. Also `modelViewMatrix` and `projectionMatrix`, separately. |
 | `uniform mat4 textureMatrix;` | The identity, for ported GL code. |
 | `uniform vec4 globalColor;` | The current fill colour, 0-1. |

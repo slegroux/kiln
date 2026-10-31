@@ -180,7 +180,7 @@ uv run python examples/11_audio_reactive.py
 
 ## Microphone
 
-The same two functions read your microphone when you ask for `source="input"`. Open
+The same three methods read your microphone through `kiln.mic`. Open
 the stream with one input channel first. Nothing is played back, so there is no
 feedback:
 

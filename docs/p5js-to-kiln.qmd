@@ -49,8 +49,11 @@ by line, lists the pitfalls, and ends with a table of the names you use most.
 - **The DOM and the web APIs.** No HTML elements and no `fetch`. `kiln.Gui` covers the
   sliders and buttons; `kiln.Video` and `kiln.Webcam` cover `createVideo` and
   `createCapture`; for the rest, Python's own libraries take the place of the web APIs.
-- **3D and sound, for now.** Kiln draws in 2D: there is no WEBGL-style 3D scene, camera or
-  lighting yet, and nothing like p5.sound yet (sound is being worked on).
+- **3D, and streaming sound.** Kiln draws in 2D: there is no WEBGL-style 3D scene, camera
+  or lighting yet. Sound is here: synths, drums, a sequencer, effects, MIDI and your
+  microphone (see [Sound](tutorials/sound.qmd)). A sound file plays from memory through
+  `kiln.Sample`, which loads WAV, FLAC and the other formats `soundfile` reads, about 87
+  seconds of stereo at 48 kHz in all; nothing streams a long file from disk yet.
 - **A large community.** p5.js has years of examples, courses and forum answers. Kiln is new.
 
 Kiln makes no claim to be faster than p5.js here: nobody has measured the two side by side.

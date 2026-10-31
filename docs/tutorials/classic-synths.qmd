@@ -152,8 +152,8 @@ with record():
     wait(0.5)
 ```
 
-The last ingredient is the chorus, which is an effect: `kiln.Chorus(rate=0.863)` is the
-Juno's mode II (see [Effects](effects.qmd)):
+The last ingredient is the chorus, which is an effect: `kiln.Chorus(mode="II")` is the
+Juno's chorus with its button II pressed (see [Effects](effects.qmd)):
 
 ```{python}
 import kiln
@@ -166,7 +166,7 @@ with record(stereo=True):
     pad.filter_type, pad.cutoff = "lp24", 1700
     pad.lfo_rate, pad.lfo_to_pwm = 0.45, 0.15
     pad.attack, pad.release = 0.5, 1.6
-    pad.fx = [kiln.Chorus(rate=0.863, depth=1.0, mix=0.5)]
+    pad.fx = [kiln.Chorus(mode="II")]
     for freq in (220, 277, 330):
         pad.note_on(freq)
     wait(2.0)
@@ -190,7 +190,7 @@ with record(stereo=True):
     strings.filter_type = "lp24"
     strings.amp_source = "filter"
     strings.filter_attack, strings.filter_release = 0.3, 0.9
-    strings.fx = [kiln.Chorus(rate=0.513, depth=1.0, mix=0.5)]
+    strings.fx = [kiln.Chorus(mode="I")]
     for freq in (220, 277, 330):
         strings.note_on(freq)
     wait(2.0)
@@ -209,9 +209,9 @@ the `"juno"` and `"sfc60"` panels already use all of them:
   to 0.95, and a sub-oscillator, with no drift at all.
 - `env_model="juno"` gives the envelopes the RC curves of its envelope chip, where the
   attack aims a little past its peak.
-- `kiln.Chorus(mode="I")`, `"II"` or `"I+II"` are the Juno's three chorus settings. `"I+II"`,
-  both buttons together, is not a deeper chorus but a fast, shallow shimmer. The default, `"free"`, is the
-  plain chorus from before.
+- `kiln.Chorus(mode="I")`, `"II"` or `"I+II"` are the Juno's three chorus buttons, modelled
+  on its circuit, as in the cells above. `"I+II"`, both buttons together, is not a deeper
+  chorus but a fast, shallow shimmer.
 
 The high-pass on those panels has four positions: off, 225, 339 and 720 Hz. Here they are
 together, with the high-pass at 225 Hz:
@@ -234,8 +234,7 @@ with record(stereo=True):
 ```
 
 Some of these numbers are estimates, such as the sub-oscillator's level and the chorus
-depth. They are meant to be checked by ear against Arturia's Jun-6 V, which has not
-been done yet, so treat the match as close, not exact.
+depth, so treat the match as close, not exact.
 
 ## In the style of the Prophet-5
 
@@ -462,7 +461,7 @@ instead of waiting to cross the knob's value.
 Use `panel.map`, not `synth.map`, with a panel. `synth.map` turns the sound, but the panel
 knobs would stay where they were, showing a setting that is no longer heard. `panel.map`
 moves the knob and the sound together. Keys play the same way as anywhere:
-`synth.play(kiln.MidiInput("Keyboard"))`. Example 37 puts it together, with the number
+`synth.play(kiln.MidiInput("Keyboard"))`. Example 39 puts it together, with the number
 keys switching the model.
 
 ### The SFC-60 faceplate

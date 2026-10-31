@@ -671,7 +671,7 @@ class Chord(kiln.App):
             for r in (46, 30, 16):
                 kiln.fill(255, 122, 69, 40 + 60 * velocity)
                 kiln.circle(x, y, r * (0.5 + velocity))
-        kiln.blend(kiln.Blend.REPLACE)
+        kiln.blend(kiln.Blend.ALPHA)
 
 # Click the strip to focus it (frame 2), then play a C major chord from the computer keyboard.
 chord = [(f, KeyPress(ord(c))) for f, c in ((6, "a"), (7, "d"), (8, "g"), (9, "k"))]

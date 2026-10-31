@@ -13,7 +13,7 @@ Controls:
 - 1: every control; 2: Minimoog; 3: Juno-60; 4: Prophet-5; 5: OB-X;
 - the panels' knobs, the preset buttons and the keyboard, with the mouse.
 
-Run: uv run python examples/37_synth_panel.py [--frames N]
+Run: uv run python examples/39_synth_panel.py [--frames N]
 """
 
 from _common import run_example

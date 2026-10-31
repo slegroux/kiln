@@ -130,7 +130,7 @@ model.
    through `kiln.call_soon`, which runs it at the start of the next frame (see
    [Interaction](interaction.qmd#calls-from-other-threads)). `pop.write` uses it, and so
    would a network handler.
-4. **A fixed step.** `kiln.fixed_steps(60)` hands you the steps due this frame (see
+4. **A fixed step.** `kiln.clock.fixed_steps(60)` hands you the steps due this frame (see
    [Interaction](interaction.qmd#a-fixed-simulation-step)). Sense and run both happen
    inside it, so a run looks the same at any frame rate.
 5. **The outside owns intent.** `intent = ("goal_x", "goal_y")` in the class names fields

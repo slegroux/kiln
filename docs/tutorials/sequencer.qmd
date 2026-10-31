@@ -34,23 +34,14 @@ As in the [Sound](sound.qmd) tutorial, the examples on this page are recorded:
 
 ## A first beat
 
-Two synths dressed up as drums: a kick (a sine whose pitch falls fast) and a hat (a
-burst of noise through a high-pass filter). A pattern is a string, one character per
-step: `x` is a hit and `.` a rest. With 16 steps to a bar (four to a beat), `"x..."`
-is a kick on every beat:
+A kick and a hat from the [Drums](drums.qmd) page. A pattern is a string, one
+character per step: `x` is a hit and `.` a rest. With 16 steps to a bar (four to a
+beat), `"x..."` is a kick on every beat:
 
 ```{python}
 import kiln
 
-kick = kiln.Synth()
-kick.osc1_wave, kick.osc2_level = "sine", 0.0
-kick.pitch_env_amount, kick.filter_decay, kick.filter_sustain = 30, 0.04, 0
-kick.decay, kick.sustain, kick.volume = 0.3, 0, 1.0
-
-hat = kiln.Synth()
-hat.osc1_level, hat.osc2_level, hat.noise_level = 0, 0, 1
-hat.filter_type, hat.cutoff = "hp", 8000
-hat.decay, hat.sustain, hat.release, hat.volume = 0.04, 0, 0.03, 0.35
+kick, hat = kiln.Kick(), kiln.HiHat()
 
 seq = kiln.Sequencer(bpm=122)
 seq.pattern(kick, "x...x...x...x...")

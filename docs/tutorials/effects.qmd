@@ -25,7 +25,7 @@ bounce from left to right, a plate reverb's shimmering tail, the wide chorus of 
 |---|---|---|
 | `kiln.Delay` | echoes, stereo or ping-pong | `time`, `feedback`, `tone`, `ping_pong` |
 | `kiln.Reverb` | a plate reverb (Dattorro's) | `size`, `decay`, `damping` |
-| `kiln.Chorus` | the Roland Juno-60's chorus | `rate`, `depth` |
+| `kiln.Chorus` | a swept short delay, wide and shimmering; `mode` is the Roland Juno-60's | `rate`, `depth`, `mode` |
 | `kiln.Flanger` | a very short, sweeping delay | `rate`, `depth`, `feedback` |
 | `kiln.Phaser` | notches that sweep the spectrum | `rate`, `depth`, `feedback` |
 | `kiln.Drive` | saturation, warm to fuzzy | `drive` |
@@ -113,10 +113,12 @@ with record():
 
 ## Chorus
 
-The Roland Juno-60's chorus is the sound of 1980s pads: a delay of a few
-milliseconds that a slow triangle wave sweeps, read in opposite directions for the
-left and the right, so the sound shimmers and spreads wide. `rate` 0.513 Hz is the
-Juno's mode I, 0.863 Hz its mode II:
+A chorus is a delay of a few milliseconds that a slow triangle wave sweeps, read in
+opposite directions for the left and the right, so the sound shimmers and spreads wide.
+With no `mode`, `rate` and `depth` set the sweep. `mode` is the Roland Juno-60's chorus,
+the sound of 1980s pads, modelled on its circuit: `mode="I"` is its slow button, `"II"` the
+faster one and `"I+II"`, both pressed, a fast, shallow shimmer. A mode sets `rate` and
+`depth` for you and darkens the wet sound as the Juno's filters did:
 
 ```{python}
 import kiln
@@ -124,7 +126,7 @@ import kiln
 with record(stereo=True):
     pad = kiln.Synth()
     pad.attack, pad.release, pad.cutoff = 0.3, 0.5, 1500.0
-    pad.fx = [kiln.Chorus(rate=0.513, depth=1.0, mix=0.5)]
+    pad.fx = [kiln.Chorus(mode="II")]
     for freq in (220, 277, 330):
         pad.note_on(freq)
     wait(2.0)

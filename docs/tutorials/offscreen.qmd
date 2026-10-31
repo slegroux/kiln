@@ -194,7 +194,7 @@ One rule makes numbers survive: **keep alpha at 255, or draw with `Blend.REPLACE
 Blended modes store colour times alpha, so a value drawn at alpha 128 is stored halved
 (and alpha itself is blended "over"). Here every colour, the clear and the loaded data are
 opaque, so the values pass through untouched. To keep four independent numbers per pixel,
-alpha included, use `DISABLED`, which writes and copies them exactly from Fbo to Fbo.
+alpha included, use `Blend.REPLACE`, which writes and copies them exactly from Fbo to Fbo.
 To read such data back on the CPU, use a float Fbo: it returns the values as stored. An
 8-bit Fbo's `read` always returns straight alpha (what a PNG holds), so it divides
 the colour by an alpha below 255.
