@@ -997,17 +997,29 @@ def freeze(step: Step) -> None:
     so that a change made later, in place or to a module's attribute, reaches no kernel
     and every kernel bakes what the cache key says. A compiled helper's own globals are
     read when the helper compiles, once for both kernels. A tree's leaves each get their
-    copy, and the tick is given them.
+    copy, and the tick is given them. The copy is taken from ``step.live``, so a step armed
+    again (``thaw``) freezes the globals as they are then, not an earlier copy.
     """
     if step.parts:
         for part in step.parts:
             freeze(part)
         _tree.link(step)
         return
-    one = step.one
+    one = step.live = step.live or step.one
     space, names, seen = dict(one.__globals__), frozenset(_names(one.__code__)), {}
     space.update((n, _frozen(space[n], names, seen)) for n in names if n in space)
     step.one = types.FunctionType(one.__code__, space, one.__name__, None, one.__closure__)
+
+
+def thaw(step: Step) -> None:
+    """Gives the step its module's live globals back, as before its first ``freeze``.
+
+    For a step armed again (``agent.rearm``): its checks and ``calls_parallel`` then read
+    the module as it is now, and ``freeze`` copies it anew.
+    """
+    for part in step.parts or (step,):
+        if part.live is not None:
+            part.one = part.live
 
 
 def arm(step: Step) -> None:

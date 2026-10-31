@@ -28,30 +28,37 @@ next ``show``, ``sweep``, ``listen`` or ``launch`` and the worker is never resta
 one. A path target is compiled from the file's text (not a cached ``.pyc``). Its folder goes
 first on ``sys.path``; the modules in other sketch folders, or sharing a top-level name with
 one in this folder, are dropped, so two sketches can each have a ``helpers.py``; and this
-folder's modules are dropped too, so they are imported again for every ``show``, every
-``sweep`` row, ``listen`` and ``launch``, edited or not (a class in a helper module is new each
-time, with nothing frozen from an earlier render). They write no ``.pyc`` while they load. A
-class or function from a cell goes by value each time, so a changed cell is the new code.
+folder's modules are dropped too. Each comes back as the sketch imports it: the module the
+worker already loaded if its file and the modules it imports are unchanged, or else imported
+again, so an edited helper shows on the next ``show``, ``sweep`` row, ``listen`` or ``launch``
+and an unchanged one is not imported (nor its ``@njit`` kernels compiled) again. An Agent
+step frozen on a class from a kept helper freezes again for each render, so it reads that
+render's values. They write no ``.pyc`` while they load. A class or function from a cell
+goes by value each time, so a changed cell is the new code.
 ``launch`` of a sketch with the same name as a window that is still open replaces that window
 and keeps its Parameter values (see ``launch``). The worker restarts only when it dies or stays
 busy after a cancel.
 
 Modules that the sketch imports from outside its folder (a project package on ``sys.path``)
-reload on every call too, as for folders. The same holds for a class or function from a cell:
-the modules it imports are loaded afresh. The trace's code hash covers the sketch's text, its
-folder's modules and the outside modules the render loaded, and is the same on a warm worker
-as on a fresh one.
+reload when they change too, as for folders. The same holds for a class or function from a
+cell: the modules it imports are reloaded when they change. The trace's code hash covers the
+sketch's text, its folder's modules and the outside modules the render loaded, and is the
+same on a warm worker as on a fresh one.
 Known limits: only pure-Python modules reload. The host script that starts the worker is
 imported again in it, so it needs an ``if __name__ == "__main__"`` guard. Modules the host
 imported at the worker's start are not reloaded or hashed, except those in the sketch's own
-folder. Helpers with ``@njit`` kernels need ``cache=True``, or each call recompiles them, and
-keep side effects out of a module's top level, which runs again on every call. ``kiln.launch``
+folder. A kept helper's module-level values are the ones the last render left (a list it
+appends to, a generator it draws from): keep state that a render changes on the app, and side
+effects out of a module's top level, which runs again when the file changes. ``kiln.launch``
 returns once the sketch's ``setup`` has run, not at once.
 """
 
 import atexit
 import base64
+import builtins
 import hashlib
+import importlib.abc
+import importlib.machinery
 import importlib.util
 import inspect
 import io
@@ -322,26 +329,204 @@ _STDLIB = os.path.realpath(sysconfig.get_path("stdlib"))
 
 
 def _snapshot_host() -> None:
-    """Notes the modules loaded now as the host's. Called once a worker or window has started."""
+    """Notes the modules loaded now as the host's, and from now on keeps the modules a sketch
+    imports (``_Unchanged``). Called once a worker or window has started."""
     _host.update(sys.modules)
+    if not any(isinstance(finder, _Unchanged) for finder in sys.meta_path):
+        at = sys.meta_path.index(importlib.machinery.PathFinder)
+        sys.meta_path.insert(at, _Unchanged())
+
+
+def _reloadable(name: str, file: str) -> bool:
+    """Whether the module ``name`` at ``file`` is one a sketch could have brought in: not
+    Kiln's, the standard library's or site-packages', and not a sketch file itself, which is
+    loaded afresh each call."""
+    if name.startswith(("__", "_kiln_sketch_")) or name.split(".")[0] == "kiln":
+        return False
+    parts = Path(file).parts
+    return not ("site-packages" in parts or "dist-packages" in parts or file.startswith(_STDLIB))
 
 
 def _loaded_modules(host: bool = False) -> list[tuple[str, str]]:
-    """The (name, file) of the loaded modules a sketch could have brought in: not Kiln's, the
-    standard library's or site-packages', not the sketch files themselves, which are loaded
-    afresh each call, and not the host's unless ``host``."""
+    """The (name, file) of the loaded modules a sketch could have brought in (``_reloadable``),
+    not the host's unless ``host``."""
     found = []
     for name, module in list(sys.modules.items()):
         file = getattr(module, "__file__", None)
-        if not file or name.startswith(("__", "_kiln_sketch_")) or name.split(".")[0] == "kiln":
-            continue
-        if name in _host and not host:
-            continue
-        parts = Path(file).parts
-        if "site-packages" in parts or "dist-packages" in parts or file.startswith(_STDLIB):
+        if not file or not _reloadable(name, file) or (name in _host and not host):
             continue
         found.append((name, file))
     return found
+
+
+# A module is imported once and kept while its file is unchanged. Loading a target drops the
+# modules it must not reuse from sys.modules (_prepare_folder), as if they had never been
+# imported, and each import of one then either takes the kept module back or loads the file
+# again, so sys.modules ends up with the modules this target imports, as on a fresh worker.
+# A kept module is taken back only when the import would find the same file, its text is the
+# same, and every module its top level imported is the very one that would be there now (one
+# kept and unchanged, or one never dropped): a helper that imports an edited helper is loaded
+# again too. Its top level does not run again, so the module-level values it holds are the ones
+# the last render left; an Agent step frozen on them is armed again per render (agent.rearm).
+
+
+@dataclass
+class _Kept:
+    """A module as its file loaded it: the file's digest then, and what its top level imported
+    (name -> the module it got)."""
+
+    module: types.ModuleType
+    file: str
+    digest: bytes
+    imported: dict[str, types.ModuleType]
+
+
+_kept: dict[str, _Kept] = {}
+_loading = threading.local()  # .stack: the _Kept of the modules whose top level is running
+
+
+def _stack() -> list[_Kept]:
+    if not hasattr(_loading, "stack"):
+        _loading.stack = []
+    return _loading.stack
+
+
+def _note(name: str, module: types.ModuleType | None) -> None:
+    """Records that the top level running now imported ``module`` as ``name``."""
+    stack = _stack()
+    if stack and module is not None:
+        stack[-1].imported[name] = module
+
+
+_import = builtins.__import__
+
+
+def _importing(name, globals=None, locals=None, fromlist=(), level=0):  # noqa: A002
+    """``__import__`` while a kept module's top level runs: it notes the modules it gets, also
+    those already in sys.modules, which reach no finder."""
+    module = _import(name, globals, locals, fromlist, level)
+    stack = _stack()
+    if not stack:  # another thread's import
+        return module
+    if level:
+        try:
+            name = importlib.util.resolve_name("." * level + name, (globals or {})["__package__"])
+        except (ImportError, KeyError, TypeError, ValueError):
+            stack[-1].imported[f"?{name}"] = types.ModuleType("?")  # never the same: load again
+            return module
+    parts = name.split(".")
+    for end in range(1, len(parts) + 1):
+        _note(".".join(parts[:end]), sys.modules.get(".".join(parts[:end])))
+    for item in fromlist or ():
+        _note(f"{name}.{item}", sys.modules.get(f"{name}.{item}"))
+    return module
+
+
+def _found(name: str) -> str | None:
+    """The file an import of ``name`` would load now, or None."""
+    parent = name.rpartition(".")[0]
+    path = None
+    if parent:
+        holder = sys.modules.get(parent) or getattr(_kept.get(parent), "module", None)
+        path = getattr(holder, "__path__", None)
+        if path is None:
+            return None
+    spec = importlib.machinery.PathFinder.find_spec(name, path)
+    return spec.origin if spec is not None and spec.has_location else None
+
+
+def _unchanged(name: str, file: str, seen: dict[str, types.ModuleType]) -> list[_Kept] | None:
+    """The kept modules to take back for an import of ``name`` from ``file`` (its own last),
+    or None if it must load again."""
+    kept = _kept.get(name)
+    if kept is None or kept.file != file:
+        return None
+    try:
+        if hashlib.sha1(Path(file).read_bytes()).digest() != kept.digest:
+            return None
+    except OSError:
+        return None
+    seen[name] = kept.module
+    back: list[_Kept] = []
+    for other, module in kept.imported.items():
+        if sys.modules.get(other) is module or seen.get(other) is module:
+            continue
+        if other in sys.modules or getattr(_kept.get(other), "module", None) is not module:
+            return None  # loaded again since, or never kept
+        where = _found(other)
+        more = None if where is None else _unchanged(other, where, seen)
+        if more is None:
+            return None
+        back += more
+    return [*back, kept]
+
+
+class _Unchanged(importlib.abc.MetaPathFinder):
+    """Finds a sketch's module (``_reloadable``) as the path finder does: the kept one if it is
+    unchanged, or else the file, loaded by ``_Fresh`` so that it is kept."""
+
+    def find_spec(self, name, path, target=None):
+        spec = importlib.machinery.PathFinder.find_spec(name, path, target)
+        if spec is None or spec.loader is None or not spec.has_location or not spec.origin:
+            return None
+        if not _reloadable(name, spec.origin):
+            return None
+        back = _unchanged(name, spec.origin, {})
+        if back is None:
+            spec.loader = _Fresh(spec.loader, name, spec.origin)
+            return spec
+        for kept in back[:-1]:  # what it imported, which the import system won't bring back
+            sys.modules.setdefault(kept.module.__name__, kept.module)
+        return importlib.machinery.ModuleSpec(name, _Restore(back[-1].module, name))
+
+
+class _Fresh(importlib.abc.Loader):
+    """Loads a module from its file, as ``loader`` does, and keeps it with what it imports."""
+
+    def __init__(self, loader: Any, name: str, file: str) -> None:
+        self.loader, self.name, self.file = loader, name, file
+
+    def create_module(self, spec):
+        return self.loader.create_module(spec)
+
+    def exec_module(self, module):
+        module.__loader__ = self.loader  # the module sees its own loader
+        if module.__spec__ is not None:
+            module.__spec__.loader = self.loader
+        try:
+            digest = hashlib.sha1(Path(self.file).read_bytes()).digest()
+        except OSError:
+            digest = None
+        kept = _Kept(module, self.file, digest or b"", {})
+        stack = _stack()
+        stack.append(kept)
+        global _import
+        hooked = builtins.__import__
+        if hooked is not _importing:  # the import a nested load's hook calls
+            _import = hooked
+        builtins.__import__ = _importing
+        try:
+            self.loader.exec_module(module)
+        finally:
+            builtins.__import__ = hooked
+            stack.pop()
+        if digest is not None:
+            _kept[self.name] = kept
+        _note(self.name, module)
+
+
+class _Restore(importlib.abc.Loader):
+    """Takes a kept module back, as it was: it does not run again."""
+
+    def __init__(self, module: types.ModuleType, name: str) -> None:
+        self.module, self.name, self.spec = module, name, module.__spec__
+
+    def create_module(self, spec):
+        return self.module
+
+    def exec_module(self, module):
+        module.__spec__ = self.spec  # the import system set it to the one that found it
+        _note(self.name, module)
 
 
 def _sketch_modules(roots: list[str], host: bool = False) -> list[tuple[str, str]]:
@@ -365,9 +550,10 @@ def _prepare_folder(folder: str) -> None:
 
     Dropped are the modules of this folder (the host script's too), of other sketch folders,
     sharing a top-level name with one of this folder (two sketches may each have a
-    ``helpers.py``), and of project packages outside the folders. They all load again as the
-    sketch imports them, so a class defined in one is new each time: a step compiled and frozen
-    on an old class would otherwise keep the values it read in an earlier render.
+    ``helpers.py``), and of project packages outside the folders. Each comes back as the
+    sketch imports it: the kept module if its file and what it imports are unchanged, or else
+    loaded again (``_Unchanged``). An Agent step frozen on a kept class is armed again for
+    each render (``agent.rearm``), so it reads this render's values, not an earlier one's.
     """
     while folder in sys.path:
         sys.path.remove(folder)
@@ -387,7 +573,10 @@ def _prepare_folder(folder: str) -> None:
 
 def _load_target(target: dict[str, Any]) -> Callable[[], App]:
     """The factory a request names: ``{"path", "name"}`` or ``{"pickle"}``. The modules it
-    imports are loaded again each time (see ``_prepare_folder``)."""
+    imports are loaded again when they changed (see ``_prepare_folder``)."""
+    agent = sys.modules.get("kiln.agents.agent")
+    if agent is not None:  # a class kept from an earlier render reads this render's values
+        agent.rearm()
     if "pickle" in target:
         import cloudpickle  # pyright: ignore[reportMissingImports]
 

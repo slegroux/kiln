@@ -699,3 +699,61 @@ def test_module_values_are_frozen_at_the_first_run_for_both_kernels_and_the_cach
     # A fresh process loads that one-core kernel from the cache: it baked 1.0 too.
     fresh = child(script, tmp_path / "cache_b", folder, FROZEN_ORDER="10,6000")
     assert fresh == [ones] * 2
+
+
+REARMED = """
+import os
+
+import numpy as np
+
+import frozen_cfg as cfg
+from kiln import agents
+from kiln.agents import agent
+
+TABLE = np.array([1.0])
+
+
+class Reader(agents.Agent):
+    x: float = 0.0
+    y: float = 0.0
+
+    def step(self):
+        self.x = TABLE[0]
+        self.y = cfg.K
+
+
+def read(n):
+    pop = Reader.population(n)
+    Reader.run(pop)
+    return f"{pop.x.min()},{pop.x.max()},{pop.y.min()},{pop.y.max()}"
+
+
+TABLE[0] = cfg.K = float(os.environ["REARM_START"])
+seen = [read(10), read(6000)]
+step = Reader._step
+kernels = step.kernel, step.kernel_cores
+agent.rearm()  # nothing changed: the same kernels
+seen += [read(10), read(6000)]
+assert step.kernel is kernels[0] and step.kernel_cores is kernels[1]
+TABLE[0] = cfg.K = 3.0
+seen += [read(6000)]  # not armed again: the values it froze
+agent.rearm()  # as kiln.notebook does before a render: both kernels read the new values
+seen += [read(6000), read(10)]
+hits = [sum(k.stats.cache_hits.values()) for k in (step.kernel, step.kernel_cores)]
+print(*seen, *hits)
+"""
+
+
+@pytest.mark.slow  # two fresh Pythons sharing a cache
+def test_rearm_freezes_both_kernels_again_and_the_cache_keys_follow(tmp_path):
+    write(tmp_path / "frozen_cfg.py", FROZEN_CFG)
+    write(tmp_path / "rearmed.py", REARMED)
+    ones, threes = "1.0,1.0,1.0,1.0", "3.0,3.0,3.0,3.0"
+    script, cache = tmp_path / "rearmed.py", tmp_path / "cache"
+    first = child(script, cache, tmp_path, REARM_START="1.0")
+    assert first[:-2] == [ones] * 5 + [threes] * 2
+    # A fresh process that starts from the new values loads both kernels the first one
+    # built after rearm from the cache: their keys follow the values they froze.
+    fresh = child(script, cache, tmp_path, REARM_START="3.0")
+    assert fresh[:-2] == [threes] * 7
+    assert all(int(hit) > 0 for hit in fresh[-2:]), fresh
