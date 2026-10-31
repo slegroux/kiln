@@ -160,6 +160,11 @@ class Step:
         kernel_cores: The loop on all cores, built at its first run.
         cached: Whether numba keeps the kernel on disk.
         checked: The classes whose fields were checked against this step.
+        live: ``one`` as the class made it, reading its module's globals; ``freeze`` copies
+            them from it into ``one`` at a run that arms the step.
+        armed: The ``agent.rearm`` count the kernels were built under: a run that finds
+            it behind arms the step again.
+        pinned: What ``pin`` read when the kernels were built (the cache key's part).
         other: What the step calls a neighbour (``other``), if it loops over them.
         old_lines: Each field's first line through a neighbour, for messages.
         tree: The step as the user wrote it, with the file's line numbers, for the checks
@@ -228,6 +233,9 @@ class Step:
     kernel_cores: Callable | None = None
     cached: bool = False
     checked: set = field(default_factory=set)
+    live: Callable | None = None
+    armed: int = 0
+    pinned: str | None = None
     other: str | None = None
     old_lines: dict[str, int] = field(default_factory=dict)
     tree: ast.FunctionDef | None = None
