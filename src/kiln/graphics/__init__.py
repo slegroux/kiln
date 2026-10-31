@@ -6,7 +6,9 @@ its batches, which are flushed once per frame.
 
 import math
 import numbers
+import struct
 from collections.abc import Iterable, Sequence
+from itertools import accumulate, repeat
 from typing import cast, overload
 
 import numpy as np
@@ -38,6 +40,9 @@ from kiln.graphics._style import (
 from kiln.graphics.bulk import circles, ellipses, images, lines, rects
 from kiln.graphics.renderer import (
     _INV255,
+    _PACK,
+    _PACK_HEAD,
+    _PACK_TAIL,
     KIND_CIRCLE,
     KIND_ELLIPSE,
     KIND_GLYPH,
@@ -50,6 +55,15 @@ from kiln.graphics.renderer import (
 )
 from kiln.graphics.truetype import Font
 
+_PACK_MATRIX = struct.Struct("6f").pack  # a glyph record: the matrix, then x, y, code, scale,
+_PACK_GLYPH = struct.Struct("4f").pack  # then the colour half
+_PACK_COLOR = struct.Struct("10f").pack
+
+
+def _unit(c) -> tuple[float, float, float, float]:
+    """A 0-255 colour as four floats in [0, 1], without clamping."""
+    return (c[0] * _INV255, c[1] * _INV255, c[2] * _INV255, c[3] * _INV255)
+
 
 def _rgba(r, g, b, a) -> tuple[float, float, float, float]:
     """Any colour form (0-255, see ``fill``) as four floats in [0, 1], without clamping."""
@@ -61,7 +75,7 @@ def _rgba(r, g, b, a) -> tuple[float, float, float, float]:
         if r.__class__ is str or hasattr(r, "__iter__")
         else to_rgba255(r, g, None, a)
     )
-    return (c[0] * _INV255, c[1] * _INV255, c[2] * _INV255, c[3] * _INV255)
+    return _unit(c)
 
 
 def background(
@@ -142,7 +156,7 @@ def fill(r, g=None, b=None, a=None, /) -> None:
     else:
         c = to_rgba255(r, g, None, a)
     style.fill = c
-    style._fill_rgba = (c[0] * _INV255, c[1] * _INV255, c[2] * _INV255, c[3] * _INV255)
+    style._fill_rgba = _unit(c)
 
 
 @overload
@@ -205,7 +219,7 @@ def stroke(r=_KEEP, g=None, b=None, a=None, /, *, width=None) -> None:
     else:
         c = to_rgba255(r, g, None, a)
     style.stroke = c
-    style._stroke_rgba = (c[0] * _INV255, c[1] * _INV255, c[2] * _INV255, c[3] * _INV255)
+    style._stroke_rgba = _unit(c)
 
 
 @overload
@@ -242,7 +256,7 @@ def tint(r, g=None, b=None, a=None, /) -> None:
     else:
         c = to_rgba255(r, g, None, a)
     style.tint = c
-    style._tint_rgba = (c[0] * _INV255, c[1] * _INV255, c[2] * _INV255, c[3] * _INV255)
+    style._tint_rgba = _unit(c)
 
 
 def _stroked(r, s, kind, g0, g1, g2, g3, g4, g5, g6, g7) -> None:
@@ -250,22 +264,21 @@ def _stroked(r, s, kind, g0, g1, g2, g3, g4, g5, g6, g7) -> None:
 
     The SDF draw functions' path when a stroke colour is set: two records
     (the fill, then the stroke over it) or one (the outline). The stroke
-    record repeats the fill record's matrix and geometry, copied from the
-    array itself, which is cheaper than converting those 14 floats again.
+    record repeats the fill record's matrix and geometry, reusing the
+    packed bytes, which is cheaper than converting those 14 floats again.
     """
     if r.open_batch != SDF:
         r.open_segment(SDF)
-    inst = r.instances
+    head = _PACK_HEAD(*r.matrix, g0, g1, g2, g3, g4, g5, g6, g7)
     if s._fill_rgba is not None:
-        inst.extend((*r.matrix, g0, g1, g2, g3, g4, g5, g6, g7, *s._fill_rgba, kind, STROKE_FILL))
-        # The fill record is the last 20 floats: nothing may append or flush
-        # between the two extends.
-        inst.extend(inst[-20:-6])
-        inst.extend((*s._stroke_rgba, kind, s.stroke_width))
-    else:
-        inst.extend(
-            (*r.matrix, g0, g1, g2, g3, g4, g5, g6, g7, *s._stroke_rgba, kind, s.stroke_width)
+        r.instances.frombytes(
+            head
+            + _PACK_TAIL(*s._fill_rgba, kind, STROKE_FILL)
+            + head
+            + _PACK_TAIL(*s._stroke_rgba, kind, s.stroke_width)
         )
+    else:
+        r.instances.frombytes(head + _PACK_TAIL(*s._stroke_rgba, kind, s.stroke_width))
 
 
 def clear(
@@ -348,21 +361,8 @@ def circle(x: float, y: float, radius: float) -> None:
         return
     if r.open_batch != SDF:
         r.open_segment(SDF)
-    r.instances.extend(
-        (
-            *r.matrix,
-            x,
-            y,
-            radius,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            *f,
-            KIND_CIRCLE,
-            STROKE_FILL,
-        )
+    r.instances.frombytes(
+        _PACK(*r.matrix, x, y, radius, 0.0, 0.0, 0.0, 0.0, 0.0, *f, KIND_CIRCLE, STROKE_FILL)
     )
 
 
@@ -391,21 +391,8 @@ def ellipse(x: float, y: float, rx: float, ry: float) -> None:
         return
     if r.open_batch != SDF:
         r.open_segment(SDF)
-    r.instances.extend(
-        (
-            *r.matrix,
-            x,
-            y,
-            rx,
-            ry,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            *f,
-            KIND_ELLIPSE,
-            STROKE_FILL,
-        )
+    r.instances.frombytes(
+        _PACK(*r.matrix, x, y, rx, ry, 0.0, 0.0, 0.0, 0.0, *f, KIND_ELLIPSE, STROKE_FILL)
     )
 
 
@@ -470,8 +457,8 @@ def rect(
     if r.open_batch != SDF:
         r.open_segment(SDF)
     # pyright narrows ``isinstance(radius, numbers.Real)`` to "a tuple that is also a Real".
-    record = (*r.matrix, x, y, hw, hh, tl, tr, br, bl, *f, kind, STROKE_FILL)
-    r.instances.extend(record)  # pyright: ignore[reportArgumentType]
+    record = _PACK(*r.matrix, x, y, hw, hh, tl, tr, br, bl, *f, kind, STROKE_FILL)  # pyright: ignore[reportArgumentType]
+    r.instances.frombytes(record)
 
 
 def line(x1: float, y1: float, x2: float, y2: float) -> None:
@@ -495,21 +482,8 @@ def line(x1: float, y1: float, x2: float, y2: float) -> None:
         return
     if r.open_batch != SDF:
         r.open_segment(SDF)
-    r.instances.extend(
-        (
-            *r.matrix,
-            x1,
-            y1,
-            x2,
-            y2,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            *c,
-            KIND_LINE,
-            s.stroke_width,
-        )
+    r.instances.frombytes(
+        _PACK(*r.matrix, x1, y1, x2, y2, 0.0, 0.0, 0.0, 0.0, *c, KIND_LINE, s.stroke_width)
     )
 
 
@@ -537,21 +511,8 @@ def triangle(x1: float, y1: float, x2: float, y2: float, x3: float, y3: float) -
         return
     if r.open_batch != SDF:
         r.open_segment(SDF)
-    r.instances.extend(
-        (
-            *r.matrix,
-            x1,
-            y1,
-            x2,
-            y2,
-            x3,
-            y3,
-            0.0,
-            0.0,
-            *f,
-            KIND_TRIANGLE,
-            STROKE_FILL,
-        )
+    r.instances.frombytes(
+        _PACK(*r.matrix, x1, y1, x2, y2, x3, y3, 0.0, 0.0, *f, KIND_TRIANGLE, STROKE_FILL)
     )
 
 
@@ -774,7 +735,7 @@ def _set_style_field(st: Style, name: str, value) -> None:
             c = u = None
         else:
             c = to_rgba255(value)
-            u = (c[0] * _INV255, c[1] * _INV255, c[2] * _INV255, c[3] * _INV255)
+            u = _unit(c)
         if name == "fill":
             st.fill, st._fill_rgba = c, u
         else:
@@ -783,7 +744,7 @@ def _set_style_field(st: Style, name: str, value) -> None:
         if value is None:
             raise TypeError("style(tint=None): tint takes a colour; 255 is no tint")
         c = st.tint = to_rgba255(value)
-        st._tint_rgba = (c[0] * _INV255, c[1] * _INV255, c[2] * _INV255, c[3] * _INV255)
+        st._tint_rgba = _unit(c)
     elif name == "stroke_width":
         st.stroke_width = max(float(value), 0.0)
     elif name == "curve_resolution":
@@ -865,14 +826,74 @@ _TAB_COLUMNS = 8
 _QUESTION_MARK = ord("?")
 
 
+_LAYOUTS: dict[tuple[str, float], tuple[int, list[tuple[float, int, int]]]] = {}
+_LAYOUTS_MAX = 1024  # strings; changing text (a counter, a log) mustn't grow it forever
+_LAYOUT_GLYPHS_MAX = 65536
+_layout_glyphs = 0
+
+
+def _bitmap_layout(s: str, scale: float) -> tuple[int, list[tuple[float, int, int]]]:
+    """Lays ``s`` out in the 8x8 font: its line count and each visible glyph's (dx, line, code).
+
+    ``dx`` is the glyph's offset from the text's x; the layout depends on nothing else, so
+    strings drawn again (labels, a HUD) are laid out once.
+    """
+    global _layout_glyphs
+    layout = _LAYOUTS.get((s, scale))
+    if layout is not None:
+        return layout
+    step = _FONT_SIZE * scale
+    sx = 0.0
+    row = 0
+    column = 0
+    glyphs = []
+    for ch in s:
+        code = ord(ch)
+        if code == 10:
+            row += 1
+            sx = 0.0
+            column = 0
+        elif code == 9:
+            out = column + _TAB_COLUMNS - column % _TAB_COLUMNS
+            sx += step * (out - column)
+            column = out
+        elif code >= 32:
+            if code != 32:
+                glyphs.append((sx, row, code if code < 128 else _QUESTION_MARK))
+            sx += step
+            column += 1
+    layout = row + 1, glyphs
+    if len(glyphs) > _LAYOUT_GLYPHS_MAX:  # one huge text isn't kept: it would outlive the bound
+        return layout
+    if len(_LAYOUTS) >= _LAYOUTS_MAX or _layout_glyphs >= _LAYOUT_GLYPHS_MAX:
+        _LAYOUTS.clear()
+        _layout_glyphs = 0
+    _LAYOUTS[s, scale] = layout
+    _layout_glyphs += len(glyphs)
+    return layout
+
+
 def _box(r, left: float, top: float, right: float, bottom: float, color) -> None:
     """A filled rectangle in ``color`` (0-1 floats), whatever the current fill and stroke."""
     if r.open_batch != SDF:
         r.open_segment(SDF)
     hw = (right - left) * 0.5
     hh = (bottom - top) * 0.5
-    r.instances.extend(
-        (*r.matrix, left + hw, top + hh, hw, hh, 0.0, 0.0, 0.0, 0.0, *color, KIND_RECT, STROKE_FILL)
+    r.instances.frombytes(
+        _PACK(
+            *r.matrix,
+            left + hw,
+            top + hh,
+            hw,
+            hh,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            *color,
+            KIND_RECT,
+            STROKE_FILL,
+        )
     )
 
 
@@ -922,6 +943,7 @@ def text(
     """
     if not 0.0 < scale < math.inf:
         raise ValueError(f"scale must be a positive finite number, got {scale!r}")
+    scale = float(scale)  # a slider's Parameter or a 0-d array: the layout cache keys on it
     s = str(s)  # the same object when it is already a str
     r = _state.renderer
     if font is not None:
@@ -976,32 +998,19 @@ def text(
         return
     if r.open_batch != SDF:
         r.open_segment(SDF)
+    rows, glyphs = _bitmap_layout(s, scale)
     m = r.matrix
-    sx = x = float(int(x))
-    sy = float(int(y)) - _FONT_SIZE * scale
-    step = _FONT_SIZE * scale
-    line = _LINE_HEIGHT * scale
-    column = 0
-    buf = []
-    for ch in s:
-        code = ord(ch)
-        if code == 10:
-            sy += line
-            sx = x
-            column = 0
-        elif code == 9:
-            out = column + _TAB_COLUMNS - column % _TAB_COLUMNS
-            sx += step * (out - column)
-            column = out
-        elif code >= 32:
-            if code != 32:
-                buf.extend(
-                    (*m, sx, float(int(sy)), code if code < 128 else _QUESTION_MARK, scale)
-                    + (0.0, 0.0, 0.0, 0.0, *c, KIND_GLYPH, STROKE_FILL)
-                )
-            sx += step
-            column += 1
-    r.instances.extend(buf)
+    x = float(int(x))
+    y = float(int(y)) - _FONT_SIZE * scale
+    # Each line's y is accumulated the way the lines were laid out one by one, so a
+    # fraction cannot move a glyph by a point.
+    ys = [float(int(v)) for v in accumulate(repeat(_LINE_HEIGHT * scale, rows - 1), initial=y)]
+    head = _PACK_MATRIX(*m)
+    tail = _PACK_COLOR(0.0, 0.0, 0.0, 0.0, *c, KIND_GLYPH, STROKE_FILL)
+    buf = bytearray()
+    for dx, row, code in glyphs:
+        buf += head + _PACK_GLYPH(x + dx, ys[row], code, scale) + tail
+    r.instances.frombytes(buf)
 
 
 __all__ = [
