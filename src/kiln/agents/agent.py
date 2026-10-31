@@ -599,12 +599,14 @@ class Agent:
         pinned = _compile.pin(step) if first and not step.debug else _compile.FRESH
         if first and not step.debug:
             # What the step reads: pin's text, or with the cache off, a fingerprint taken
-            # only for a step armed again, so that it can keep its kernels too.
-            read = pinned if _compile.CACHE or built is None else _compile.fingerprint(step)
+            # only once rearm is in use (kiln.notebook), so that a step armed again that
+            # reads the same keeps its kernels then too.
+            noted = _compile.CACHE or _armed > 0
+            read = pinned if _compile.CACHE or not noted else _compile.fingerprint(step)
             read = cast(str | None, read)
             if built is not None and read is not None and read == step.pinned:
                 step.kernel, step.kernel_cores = built  # it reads the same: the same kernels
-            elif built is not None or _compile.CACHE:  # its helpers bake what they read now
+            elif noted:  # its helpers bake what they read now
                 _compile.recompile_helpers(step, changed=built is not None)
             step.pinned = read
         if step.writes is None and step.kernel is None and not step.debug:

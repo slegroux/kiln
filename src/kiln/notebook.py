@@ -333,6 +333,11 @@ def _keep_unchanged_modules() -> None:
         at = sys.meta_path.index(importlib.machinery.PathFinder)
         sys.meta_path.insert(at, _Unchanged())
         sys.addaudithook(_opened)  # for good: an audit hook can't be removed
+        # Installed once, for good, like the hook: swapped in and out per load, a restore
+        # could race another thread's import.
+        global _import, _import_module
+        _import, _import_module = builtins.__import__, importlib.import_module
+        builtins.__import__, importlib.import_module = _importing, _importing_module
 
 
 def _reloadable(name: str, file: str) -> bool:
@@ -397,11 +402,19 @@ def _note(name: str, module: types.ModuleType | None) -> None:
 
 
 _import = builtins.__import__
+_import_module = importlib.import_module
+
+
+def _importing_module(name: str, package: str | None = None) -> types.ModuleType:
+    """``importlib.import_module``, noting the module it gets as ``_importing`` does."""
+    module = _import_module(name, package)
+    _note(module.__name__, module)
+    return module
 
 
 def _importing(name, globals=None, locals=None, fromlist=(), level=0):  # noqa: A002
-    """``__import__`` while a kept module's top level runs: it notes the modules it gets, also
-    those already in sys.modules, which reach no finder."""
+    """``__import__``, which notes the modules a kept module's top level gets, also those
+    already in sys.modules, which reach no finder."""
     module = _import(name, globals, locals, fromlist, level)
     stack = _stack()
     if not stack:  # another thread's import
@@ -529,16 +542,23 @@ class _Fresh(importlib.abc.Loader):
         kept = _Kept(module, self.file, digest or b"", {})
         stack = _stack()
         stack.append(kept)
-        global _import
-        hooked = builtins.__import__
-        if hooked is not _importing:  # the import a nested load's hook calls
-            _import = hooked
-        builtins.__import__ = _importing
         try:
-            self.loader.exec_module(module)
+            if digest is not None and self.file.endswith(".py"):
+                # Compiled from the text the digest is of, not a .pyc: one is trusted when the
+                # file's size and time to the second match, which a quick edit can keep.
+                to_code = getattr(self.loader, "source_to_code", None)
+                if to_code is None:
+                    self.loader.exec_module(module)
+                else:
+                    exec(to_code(Path(self.file).read_bytes(), self.file), module.__dict__)
+            else:
+                self.loader.exec_module(module)
         finally:
-            builtins.__import__ = hooked
             stack.pop()
+        for value in list(vars(module).values()):  # however it got them (importlib, a helper)
+            if isinstance(value, types.ModuleType) and value is not module:
+                if sys.modules.get(value.__name__) is value:
+                    kept.imported.setdefault(value.__name__, value)
         if digest is not None:
             _kept[self.name] = kept
         _note(self.name, module)
@@ -973,10 +993,10 @@ def _sweep(request: dict[str, Any]) -> dict[str, Any]:
             _cancel.check()
             app = None  # the last row's instruments free their slots before this row's begin
             _forget_sound()
-            # The sketch is loaded again per row, with its helper modules, so each row starts
-            # from the sketch's own module as well as its own setup: a step that read a
-            # module global when it was frozen on the class would otherwise keep the first
-            # row's value in every row.
+            # The sketch is loaded again per row, so each row starts from the sketch's own
+            # module as well as its own setup, and the load arms every Agent step again
+            # (agent.rearm): a step frozen on a kept helper's class reads this row's value of
+            # a module global, not the first row's.
             app = _load_target(request["target"])()
             row, others = _configured(app, {name: value}, skip=name)
             rows.append(_render(request, request["indices"], app))
