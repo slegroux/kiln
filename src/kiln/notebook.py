@@ -581,7 +581,9 @@ def _load_target(target: dict[str, Any]) -> Callable[[], App]:
         import cloudpickle  # pyright: ignore[reportMissingImports]
 
         # Every module the class brings in is loaded now, whichever sketch ran before.
-        for name in {n for n, _ in _sketch_modules(_folders)} | {n for n, _ in _outside_modules()}:
+        for name in {n for n, _ in _sketch_modules(_folders, host=True)} | {
+            n for n, _ in _outside_modules(host=True)
+        }:
             sys.modules.pop(name, None)
         return cloudpickle.loads(target["pickle"])
     path, name = target["path"], target["name"]
