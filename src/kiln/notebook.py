@@ -467,7 +467,8 @@ class _Unchanged(importlib.abc.MetaPathFinder):
             return None
         if not _reloadable(name, spec.origin):
             return None
-        back = _unchanged(name, spec.origin, {})
+        # importlib.reload (a target) runs the module again, whether it changed or not.
+        back = None if target is not None else _unchanged(name, spec.origin, {})
         if back is None:
             spec.loader = _Fresh(spec.loader, name, spec.origin)
             return spec
@@ -522,6 +523,8 @@ class _Restore(importlib.abc.Loader):
 
     def exec_module(self, module):
         module.__spec__ = self.spec  # the import system set it to the one that found it
+        if self.spec is not None:
+            module.__loader__ = self.spec.loader
         _note(self.name, module)
 
 

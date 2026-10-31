@@ -1039,7 +1039,7 @@ def test_importlib_reload_of_a_kept_helper_runs_it_again(tmp_path):
     sketch.write_text(
         "import importlib\nimport kiln\nimport reset_h\n"
         "importlib.reload(reset_h)  # the sketch resets its helper's state on purpose\n"
-        "assert type(reset_h.__loader__).__name__ == 'SourceFileLoader', reset_h.__loader__\n"
+        "assert type(reset_h.__loader__).__module__ != 'kiln.notebook', reset_h.__loader__\n"
         "reset_h.SEEN.append(1)\n"
         "class S(kiln.App):\n"
         "    def draw(self):\n"
