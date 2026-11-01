@@ -13,6 +13,7 @@ import time
 import types
 import warnings
 
+import numpy as np
 import pytest
 
 from kiln.sound import _engine, _shared
@@ -674,6 +675,32 @@ def test_a_full_queue_while_the_stream_reopens_drops_the_note_instead_of_blockin
     del synth
     render(0.1)  # drains the dropped instrument's events, EVENT_BUDGET per buffer
     assert block[_shared.H_EV_READ] == block[_shared.H_EV_WRITE]
+
+
+def test_the_streams_stats_count_an_underflow_the_callback_was_told_of(fake):
+    import ctypes
+
+    _engine.open_stream(*SETTINGS, None)
+    stats = SoundStream().stats
+    assert stats.underruns == 0  # a stream's own count: zero when it opens
+    samples = np.zeros(1, dtype=np.float32)
+    times = np.zeros(3, dtype=np.float64)
+    floats, doubles = ctypes.POINTER(ctypes.c_float), ctypes.POINTER(ctypes.c_double)
+    for flags in (_engine._PA_OUTPUT_UNDERFLOW, 0):  # PortAudio's flag, then a clean buffer
+        _engine._callback.ctypes(
+            samples.ctypes.data_as(floats),
+            samples.ctypes.data_as(floats),
+            0,
+            times.ctypes.data_as(doubles),
+            flags,
+            _shared.block.ctypes.data_as(doubles),
+        )
+    after = SoundStream().stats
+    assert after.underruns == 1
+    assert after.buffers == stats.buffers + 2
+    assert (after.steals, after.queue_dropped) == (stats.steals, stats.queue_dropped)
+    with pytest.raises(AttributeError):
+        after.underruns = 0  # a frozen snapshot, not the live counter
 
 
 def test_a_stuck_stream_never_frees_the_shared_block_at_exit():
