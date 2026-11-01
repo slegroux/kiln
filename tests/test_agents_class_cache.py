@@ -722,6 +722,7 @@ from kiln import agents
 from kiln.agents import agent
 
 TABLE = np.array([1.0])
+agent._CORES_FROM = 5_000  # 10 agents run on one core, 6,000 on all, whatever the step costs
 agent.rearm()  # kiln.notebook arms the classes before every render, the first one too
 
 
