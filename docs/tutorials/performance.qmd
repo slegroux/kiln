@@ -146,7 +146,7 @@ rest were measured by the page that teaches the feature.
 | A scribble whose edges all cross, 20 / 80 points | about 5 ms / 60 to 100 ms | [Custom shapes](custom-shapes.qmd) |
 | Compiling a shader program, once | a few milliseconds | [Shaders](shaders.qmd) |
 | The mandala's 800,000 vertices a frame as a `Mesh` (sent to the GPU at every draw); as one 100,000-vertex `Vbo` drawn eight times | about 50 ms a frame (three frames at 60 fps); under 2 ms | [Meshes](meshes.qmd) |
-| A partial `write_attribute` after a draw in the same frame | a stall of about 0.1 ms | [Meshes](meshes.qmd) |
+| A partial `write_attribute` after a draw in the same frame | a stall of about 0.1 ms | this page |
 | Rewriting 4,096 instance rows of 12 floats (196 KB) every frame | a few tens of microseconds; the whole swarm about 0.5 ms a frame | [Instancing](instancing.qmd) |
 | Stepping and drawing 250,000 particles in a float Fbo | about 1 ms a frame together | [GPGPU](gpgpu.qmd) |
 | 10,000 agents' `sense` over a 1280 by 800 window, radius 40 / 20 | about 7 ms / 2 ms | [Agents](agents.qmd) |
@@ -155,19 +155,20 @@ rest were measured by the page that teaches the feature.
 The custom-shape rows are the slow path: anything `with shape()` makes has no distance
 field, so it is cut into triangles on the CPU. A simple fill of a couple of hundred points
 takes a millisecond or less, but where contours cross or touch, Kiln splits the edges at
-every contact to apply the winding rule exactly, which costs the square of the edge count
-or more; the two self-crossing rows differ by how many crossings each shape has. Outlines
-under `ODD` are stroked as drawn; under the other rules they pay a tenth or so of the fill.
+every contact to apply the winding rule exactly, which costs the square of the edge count or
+more; the two self-crossing rows differ by how many crossings each has. Outlines under `ODD` are stroked as drawn; under the other rules they pay a tenth or so of the fill.
 
-The mesh rows are about buffer copies. Replacing a whole attribute never waits, even
-mid-frame: Kiln writes it into a fresh copy of the buffer, keeps up to 16 copies of an
-attribute per frame and, past that or when new data outgrows the buffers, renders the
-frame so far first. Only a partial write after a same-frame draw stalls, and uploading the
-few kilobytes of vertices that changed beats uploading the whole array. Among SDF shapes,
-large ellipses are the dear ones (the costliest distance function, over the most pixels);
-circles, rectangles and lines are the cheapest. A GUI panel adds two draw calls and a
-fraction of a millisecond that grows with the window's pixels; its table is in the
-[`Gui` reference](../reference/gui.qmd).
+The mesh rows are about buffer copies. Replacing a whole attribute (`upload_*`, or a
+`write_*` of all of it) never waits, even after the Vbo was drawn in the same frame, in
+`update` or `draw`: it goes into a fresh copy of the buffer while the earlier draw keeps
+reading its own, up to 16 copies of an attribute a frame; past that, or when new data
+outgrows the Vbo's buffers, Kiln renders the frame so far first. Only a partial `write_*`
+of a Vbo already drawn in the frame stalls: it renders the frame so far, then writes into a
+buffer the GPU may still be reading, which on macOS holds the CPU for about 0.1 ms per
+update. Do those in `update`, or rewrite the whole attribute; uploading the few kilobytes
+of vertices that changed beats uploading the whole array. Among SDF shapes, large ellipses
+are the dear ones (the costliest distance function, over the most pixels); circles, rectangles
+and lines are the cheapest. A GUI panel adds two draw calls and a fraction of a millisecond that grows with the window's pixels; its table is in the [`Gui` reference](../reference/gui.qmd).
 
 ## Why arrays, not objects
 
@@ -183,9 +184,8 @@ Python running each agent in turn, where arrays let Kiln compile one step for al
 wander) and a flock (separation, alignment and cohesion, about 10 neighbours each) both
 ways. The objects get their best case, `__slots__`, plain floats and their own grid of
 cells to find neighbours, and the forces agree across versions to 3e-13. Milliseconds per
-step (median) on a 12-core Apple Silicon Mac, Python 3.13, numpy 2.5, load average 3.4.
-"Class" is the class as Kiln runs it, one core below 5,000 agents and all cores from
-there; "arrays" is the same flock written by hand as array expressions.
+step (median) on a 12-core Apple Silicon Mac, Python 3.13, numpy 2.5, load average 3.4. "Class"
+is the class as Kiln runs it, one core below 5,000 agents and all cores from there; "arrays" is the same flock written by hand.
 
 | agents | flock, objects | flock, arrays | flock, class | forage, objects | forage, class |
 |---:|---:|---:|---:|---:|---:|
@@ -198,8 +198,7 @@ A frame at sixty per second has 16.7 ms for everything, and a flock of objects f
 at about 2,000 agents, before anything is drawn. The class steps 10,000 in under 2 ms,
 about 30 to 50 times faster than the objects from a thousand agents up and faster than the
 hand-written arrays; objects that each hold a small numpy vector, as ported particle code
-often does, are about five times slower again. What this asks of your code is three
-rules, on the [Agents](agents.qmd#an-agent-is-a-class) page.
+often does, are about five times slower again. The three rules this asks of your code are on the [Agents](agents.qmd#an-agent-is-a-class) page.
 
 ## A stress scene
 

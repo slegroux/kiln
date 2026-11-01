@@ -85,112 +85,38 @@ class Agent:
 
     ``self`` is not an object: Kiln keeps the agents as rows of the population's arrays,
     and ``step`` reads and writes one agent's row. ``return`` ends that agent's step.
-
-    ``for other in self.neighbours:`` loops over the agents ``pop.sense(radius)`` found
-    near this one. ``other.<field>`` is that neighbour's field as it was when ``run``
-    began, so every agent sees the others as they were, wherever the run has got to, and
-    ``other.distance`` is how far away it was then. An agent changes only itself: the
-    neighbours' fields can be read, not written::
-
-        class Boid(agents.Agent):
-            def step(self, dt):
-                count, cx = 0, 0.0
-                for other in self.neighbours:
-                    count += 1
-                    cx += other.pos[0]
-                if count > 0:
-                    self.vel[0] += (cx / count - self.pos[0]) * dt
-
-        pop.sense(25.0)
-        Boid.run(pop, dt)
-
-    ``self.neighbours`` are the pairs found by the last ``pop.sense``: once the agents have
-    moved since, they are measured again where the agents are, a pair that drifted out of
-    the radius is dropped, and one that came closer is found only at the next ``sense``;
-    so sense once a frame, before ``run``.
-
-    The steering functions called with ``self`` first give this agent's force, compiled
-    with the step, as a tuple ``(fx, fy)``: take it apart to add forces up::
-
-        class Moth(agents.Agent):
-            def step(self, dt, fx, fy):
-                ax, ay = agents.seek(self, (fx, fy), 90.0)
-                sx, sy = agents.separate(self, 12.0)  # over the sensed neighbours
-                self.vel[0] += (ax + 1.5 * sx) * dt
-                self.vel[1] += (ay + 1.5 * sy) * dt
-
-    Each gives this agent's row of the array function's forces, ``agents.separate(self,
-    r)`` is ``agents.separate(pop, r)[i]``, for the agent as the step finds it: call them
-    before the step moves the agent. ``separate``, ``align`` and ``cohere`` take a radius
-    up to the last ``pop.sense``'s. Points are tuples or arrays of two numbers, so
-    a neighbour is pursued with ``agents.pursue(self, other.pos, other.vel, speed)``, and a
-    ``FlowField`` for ``follow`` or ``drift`` is passed to ``run``. ``wander`` draws the agent's own
-    random numbers, as ``self.normal`` does, and takes no ``rng``. Steering inside a step
-    works in 2D.
-
-    ``self.random()`` draws a number in [0, 1) and ``self.normal(mu, sigma)`` one from a
-    normal distribution, the agent's own, from the generator passed to ``run``::
-
-        class Moth(agents.Agent):
-            def step(self, dt):
-                if self.random() < 0.1:  # one moth in ten turns, at random
-                    self.vel[0] += self.normal(0.0, 20.0) * dt
-
-        rng = np.random.default_rng(7)  # once, in setup
-        Moth.run(pop, dt, rng=rng)  # every frame
-
-    A draw depends only on the seed, the run, the agent's id and how many draws its step
-    has made, so the same seed gives the same agents, on one core or all of them, and
-    each run draws afresh; with ``debug=True`` the step draws the same numbers, bit for
-    bit, on one machine. An agent keeps its numbers when others are spawned or killed.
-    ``random.random()`` and ``np.random`` still work in a step, but their draws on all
-    cores depend on how the agents fall to the threads: ``self.random()`` is the way to
-    random numbers that come out the same.
-
-    From about 5,000 agents, ``run`` spreads the agents over all cores, and each agent
-    writes only its own fields; an array passed to ``run`` is read-only to them. A step
-    that calls an ``@numba.njit(parallel=True)`` function, or is passed one, stays on one
-    core, since that function already uses them, and Kiln runs one all-cores step at a
-    time; so does one passed a tuple of tuples, such as the corners ``((0, 0), (w, h))``,
-    or that writes one, which numba's all-cores loop can't take (a numpy array or a
-    module constant can be). On all cores numba reads what is the same for every agent,
-    such as ``arr[20]`` of an array passed to ``run``, once before the agents, even inside
-    an ``if`` that guards it; a run in which that read is out of range runs on one core,
-    with the same result.
-    A step that writes into an array passed to ``run``, such as ants laying scent in a grid,
-    always runs on one core instead, at any number of agents: the agents take their turns
-    in order, each one seeing what the ones before it wrote, the same from run to run.
-    Kiln finds out when the step first compiles. The module's arrays can be read, not
-    written: compiled code reads them as fixed values, so pass an array to ``run`` to
-    write into it.
-
     ``step`` takes plain parameters after ``self``, which ``run`` passes to every agent,
     and reads numbers, tuples, numpy arrays and ``@numba.njit`` functions from the
-    module's globals. Compiled, their values are read when the class first runs and fixed
-    from then on; with ``debug=True`` they are read afresh at every run.
+    module's globals, their values fixed when the class first runs. The first ``run``
+    compiles the step and keeps it on disk for the next launch.
 
-    The first ``run`` compiles the step, which takes about a second to a few seconds
-    (longer for a large tree); the compiled step is kept on disk, so the next run of
-    the sketch starts at once.
-    An index out of range, such as ``self.pos[2]`` in a 2D world, raises ``IndexError``
-    on its line, compiled or not, rather than reaching another agent's row. Where Kiln
-    can't be sure which line the run met (the agent had already written its fields, or
-    the step draws from Python's or numpy's generators), it raises without a line and
-    points to ``debug=True``. Dividing by
-    zero gives what numpy's arrays give, at any number of agents: ``x / 0`` is inf, or
-    nan for ``0 / 0``, and ``n // 0`` and ``n % 0`` on whole numbers are 0; there is no
-    ``ZeroDivisionError``. With ``debug=True`` the step is plain Python, which raises
-    ``ZeroDivisionError`` where a compiled step gives inf.
+    ``for other in self.neighbours:`` loops over the agents the last ``pop.sense(radius)``
+    found near this one, each as it was when ``run`` began, with ``other.distance`` how
+    far away it was then: sense once a frame, before ``run``. An agent changes only
+    itself; a neighbour's fields can be read, not written.
 
-    ``class Grazer(agents.Agent, debug=True)`` runs the same step as plain Python,
-    slowly, with Python's own tracebacks, on one core, with the arrays passed to ``run``
-    writable.
+    The steering functions called with ``self`` first give this agent's force as a
+    tuple ``(fx, fy)``, for the agent as the step finds it: ``ax, ay = agents.seek(self,
+    (fx, fy), 90.0)``, before the step moves it. ``separate``, ``align`` and ``cohere``
+    take a radius up to the last ``sense``'s, points are tuples or arrays of two
+    numbers, and a ``FlowField`` for ``follow`` or ``drift`` is passed to ``run``.
+
+    ``self.random()`` draws a number in [0, 1) and ``self.normal(mu, sigma)`` one from a
+    normal distribution, the agent's own, from the ``rng`` passed to ``run``: the same
+    seed gives the same agents on one core or all of them, and an agent keeps its
+    numbers when others are spawned or killed.
+
+    From about 5,000 agents, ``run`` spreads the agents over all cores, each writing only
+    its own fields; a step that writes into an array passed to ``run`` runs on one core,
+    in order. ``class Grazer(agents.Agent, debug=True)`` runs the same step as plain
+    Python, slowly, with Python's own tracebacks, on one core.
 
     Instead of a ``step``, a class can decide with a behaviour tree: its ``tree`` is made
     of ``agents.Sequence`` and ``agents.Selector`` and of the class's own leaves, methods
-    written for one agent as a step is and marked ``@agents.leaf`` or
-    ``@agents.condition``. ``run`` ticks the tree for every agent, compiled like a step,
-    and returns each agent's status::
+    written for one agent and marked ``@agents.leaf`` (returning ``agents.SUCCESS``,
+    ``agents.FAILURE`` or ``agents.RUNNING``) or ``@agents.condition`` (True or False).
+    ``run`` ticks the tree for every agent, compiled like a step, then runs the step if
+    there is one, and returns each agent's status::
 
         class Drone(agents.Agent):
             battery: float = 1.0
@@ -213,55 +139,58 @@ class Agent:
 
         status = Drone.run(pop, dt)  # (n,) int8: status == agents.RUNNING ...
 
-    A leaf returns ``agents.SUCCESS``, ``agents.FAILURE`` or ``agents.RUNNING`` on every
-    path, and a condition True or False. Leaves, conditions, halt hooks and the step take
-    ``self`` and then ``run``'s arguments, in the same order, each as many of the first ones
-    as it needs: ``low(self)`` and ``fly_home(self, dt)`` above. Inside them, everything a step
-    can do works: fields, neighbours, steering and ``self.random()``. The tree ticks as
-    py_trees 2.x does (its order, memory and halts); each agent's running children
-    are kept in the population, so ``spawn`` starts a newcomer at the top of the tree and
-    ``kill`` keeps the survivors where they were. A class may have a tree and a step: each
-    run ticks an agent's tree and then runs its step, whatever the tree returned, so the
-    tree decides and the step moves, the step seeing what the leaves wrote and the next
-    tick what the step wrote. ``step = None`` in a subclass drops a step it would inherit.
+    Leaves, conditions, halt hooks and the step take ``self`` and then as many of
+    ``run``'s arguments as they need, in order; ``step = None`` in a subclass drops an
+    inherited step. ``Drone.tree_view(pop)`` shows the tree at work, with a ``draw``.
 
-    The step, the leaves and conditions, and their halt hooks are all written in the class's
-    body, or inherited from a class that wrote them there. A function written elsewhere and
-    assigned in the class (``step = move``, ``@agents.leaf(halt=undo)`` with ``undo``
-    outside, ``go = agents.leaf(go)``) is refused, and so is a class made with
-    ``type(...)``: Kiln reads and compiles each one as a method of the class it was written in.
-
-    ``Drone.tree_view(pop)`` shows the tree at work: its ``nodes``, how many agents each
-    node returned SUCCESS, RUNNING and FAILURE for at their last run (``counts``), and
-    ``draw(x, y)``, which puts both on screen in a panel::
-
-        self.tree = Drone.tree_view(self.pop)  # in setup
-        self.tree.draw(24, 24)  # in draw
-
-    ``kinds = ("prey", "predator")`` in the class names its kinds, which ``population``
-    gives the population (``kind=`` sets each agent's) and ``agents.is_kind`` tests in a
-    tree. ``intent = ("goal_x", "goal_y")`` names fields the class declares as intent
-    fields, which ``agents.Minds`` writes through ``pop.write``; inside a step or a leaf,
-    ``self.intent_age("goal_x")`` is how many seconds ago this agent's was last written
-    (inf if never), so a tree can fall back to its own behaviour on a stale goal.
+    ``kinds = ("prey", "predator")`` names the class's kinds, which ``population``'s
+    ``kind=`` sets and ``agents.is_kind`` tests in a tree. ``intent = ("goal_x",
+    "goal_y")`` names intent fields, which ``agents.Minds`` writes through ``pop.write``;
+    ``self.intent_age("goal_x")`` is how many seconds ago this agent's was written.
 
     Raises:
         TypeError: When the class is made: if a field's type is not float, int or bool,
             a field is named ``neighbours``, ``distance``, ``random``, ``normal`` or
             ``intent_age``, the class defines one of the last three itself, or ``step``
-            (or a leaf) takes anything
-            but plain positional parameters, returns a value, uses variables of a
-            function around the class, or uses ``self`` as an object (``print(self)``,
-            ``seen.append(self)``); its tree holds a leaf or a halt hook not written in
-            the class, a leaf that can end without returning its status, or leaves that
-            take different arguments (its step too); its step isn't written in a class
-            body; or its ``kinds`` or ``intent`` aren't tuples of names (``intent`` of its
-            fields). A leaf, a condition or a halt hook not written in a class body is
-            refused where it is decorated.
+            (or a leaf) takes anything but plain positional parameters, returns a value,
+            uses variables of a function around the class, or uses ``self`` as an object
+            (``print(self)``, ``seen.append(self)``); its tree holds a leaf or a halt hook
+            not written in the class, a leaf that can end without returning its status,
+            or leaves that take different arguments (its step too); its step isn't
+            written in a class body; or its ``kinds`` or ``intent`` aren't tuples of
+            names (``intent`` of its fields). A leaf, a condition or a halt hook not
+            written in a class body is refused where it is decorated.
         ValueError: When the class is made, if an ``is_kind`` in its tree names a kind
             that isn't in its ``kinds``.
+        IndexError: In a run, on its line, for an index out of range such as
+            ``self.pos[2]`` in a 2D world, compiled or not; where Kiln can't be sure
+            which line the run met, without a line, pointing to ``debug=True``.
+
+    Notes:
+        A step stays on one core, at any number of agents, when it calls or is passed an
+        ``@numba.njit(parallel=True)`` function (it already uses the cores, and Kiln runs
+        one all-cores step at a time), or is passed a tuple of tuples such as the corners
+        ``((0, 0), (w, h))``, which numba's all-cores loop can't take (a numpy array or a
+        module constant can). On all cores numba reads what is the same for every agent,
+        such as ``arr[20]`` of an array passed to ``run``, once before the agents, even
+        inside an ``if`` that guards it; a run in which that read is out of range runs on
+        one core, with the same result.
+
+        Dividing by zero gives what numpy's arrays give, at any number of agents: ``x / 0``
+        is inf, or nan for ``0 / 0``, and ``n // 0`` and ``n % 0`` on whole numbers are 0;
+        only a ``debug=True`` step raises ``ZeroDivisionError``. A draw of ``self.random()``
+        depends only on the seed, the run, the agent's id and how many draws its step has
+        made, so each run draws afresh and ``debug=True`` draws the same numbers, bit for
+        bit, on one machine. ``random.random()`` and ``np.random`` still work in a step, but
+        their draws on all cores depend on how the agents fall to the threads.
+
+        A class with a tree and a step ticks the tree and then runs the step, whatever the
+        tree returned, so the step sees what the leaves wrote and the next tick what the
+        step wrote; ``step = None`` in a subclass drops an inherited step. The tree ticks as
+        py_trees 2.x does (its order, memory and halts).
 
     See also: ``Population``, ``Senses``, ``Sequence``.
+    See the Agents tutorial.
     """
 
     _fields: ClassVar[dict[str, tuple[type, object]]] = {}

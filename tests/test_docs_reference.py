@@ -239,6 +239,48 @@ def test_wrapped_tuple_return_keeps_the_tuple_type(builder):
     assert "tuple" in rows[0] and "(index, distance)" in rows[0], rows[0]
 
 
+SECTION_HEADER = re.compile(r"^(Args|Attributes|Parameters|Returns|Raises|Notes|Examples):\s*$")
+
+
+def _unparsed_headers(doc: str) -> list[str]:
+    """The Google section headers griffe left as plain text in ``doc``.
+
+    A header needs an empty line before it; without one it stays in the text section above
+    and the reference shows ``Args:`` as prose instead of a Parameters table.
+    """
+    import griffe
+
+    sections = griffe.Docstring(doc, lineno=1).parse("google", warnings=False)
+    return [
+        line.strip()
+        for section in sections
+        if section.kind.value == "text"
+        for line in section.value.splitlines()
+        if SECTION_HEADER.match(line.strip())
+    ]
+
+
+def test_every_class_docstring_section_header_parses():
+    """griffe parses every ``Args:``/``Attributes:``/... header of each documented class."""
+    import kiln.agents  # noqa: F401  (``_resolve`` reads the submodules off ``kiln``)
+    import kiln.testing  # noqa: F401
+    import kiln.typing  # noqa: F401
+
+    unparsed = []
+    for _, names in _pages():
+        for name in names:
+            obj = _resolve(name)
+            if inspect.isclass(obj) and (doc := inspect.getdoc(obj)):
+                unparsed += [f"{name}: {h}" for h in _unparsed_headers(doc)]
+    assert not unparsed, f"section headers without an empty line before them: {unparsed}"
+
+
+def test_unparsed_header_check_notices_a_lost_blank_line():
+    doc = "Summary.\n\nProse.\n\nArgs:\n    x: One.\n"
+    assert _unparsed_headers(doc) == []
+    assert _unparsed_headers(doc.replace("Prose.\n\nArgs:", "Prose.\nArgs:")) == ["Args:"]
+
+
 # Modules whose members may have a reference entry of their own without being top-level
 # names: ``sound.note_to_freq``, ``notebook.Frames`` (what ``kiln.show`` returns), the classes
 # of public instances (``utils.Clock`` for ``kiln.clock``, ``events.Mouse`` for ``kiln.mouse``)

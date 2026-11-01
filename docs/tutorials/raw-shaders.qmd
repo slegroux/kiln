@@ -91,13 +91,15 @@ declare them. Declare only the ones you use:
 | `uniform vec2 resolution;` | The size of what you draw into, in pixels (as `gl_FragCoord` counts). |
 | `uniform float pixelRatio;` | Pixels per point: 2 on a Retina display, 1 inside an Fbo. |
 | `uniform float time;` and `uniform vec2 mouse;` | Seconds since the start, and the mouse in points. |
-
-Your fragment shader writes a normal, straight-alpha colour, and Kiln blends it with the
-current blend mode, as for everything else it draws. Any other uniform is yours, set from
-Python with `shader["name"] = value`, and textures with `shader["name"] = texture`. Set
-`time`, `mouse`, `resolution` or `pixelRatio` yourself the same way and your value wins;
-declare one with another type (`uniform vec3 resolution;`, as Shadertoy does) and it is
-yours alone, never filled.
+Your fragment shader writes a normal, straight-alpha colour, and Kiln premultiplies it
+after your `main()` and blends it with the current blend mode, as for everything else it
+draws; under `Blend.REPLACE` your value is written unchanged, so data passes through. Any
+other uniform is yours, set from Python with `shader["name"] = value`, and textures with
+`shader["name"] = texture` (`with texture:` does not reach a raw program). The five
+matrices and `globalColor` are always Kiln's: setting one raises. Set `time`, `mouse`,
+`resolution` or `pixelRatio` yourself the same way and your value wins; declare one with
+another type (`uniform vec3 resolution;`, as Shadertoy does) and it is yours alone, never
+filled.
 
 A texture read in a raw shader comes back *as stored*: an Fbo's colour is premultiplied by
 its alpha, and float data is untouched. That is what a simulation wants (the
@@ -109,8 +111,10 @@ translucent pixels come out too dark. Both stages have a helper:
 fragColor = kiln_unpremultiply(texture(canvas, uv));
 ```
 
-The [Shader reference](../reference/shader.qmd) has the full list of inputs and uniforms,
-and what `gl_FragCoord` and `gl_VertexID` count.
+`gl_FragCoord` counts pixels from the bottom-left, so inside an Fbo
+`ivec2(gl_FragCoord.x, resolution.y - gl_FragCoord.y)` is the texel being written, top-left
+first; `gl_VertexID` numbers a Vbo's vertices. The [Shader reference](../reference/shader.qmd)
+has the rules for named attributes and per-instance attributes.
 
 ## Normals, attributes and models
 

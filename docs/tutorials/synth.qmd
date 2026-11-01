@@ -18,6 +18,23 @@ plays. Every part is a control, set the same way as the `cutoff` you turned on t
 [Instruments](../reference/sound.qmd) reference page. As there, each example is
 recorded: press play under it.
 
+In full, the signal runs `osc1, osc2, osc3, sub, noise -> mixer -> drive -> filter ->
+amp`, built from virtual-analog models the way a Minimoog or a Prophet is. The
+band-limited oscillators (`osc1_wave`, `osc2_wave`, `osc3_wave`: `"sine"`, `"triangle"`,
+`"saw"`, `"pulse"`, `"tri_saw"`, `"reverse_saw"`, or a mix such as `"saw+pulse"`) can
+each be shifted by whole octaves (`osc1_octave` and friends); osc2 sits `detune` cents
+above osc1, and osc3 is off until `osc3_level` rises above 0. A square sub-oscillator an
+octave below osc1 and a noise source join them in the mixer, and the mix is driven into
+a filter: a resonant 24 dB `"ladder"` or `"lp24"` low-pass, or a 12 dB state-variable
+`"lp"`, `"bp"`, `"hp"` or `"notch"`, after an optional `highpass`. The amp envelope (or,
+with `amp_source`, the filter envelope or the gate) shapes each note's loudness; the
+filter envelope moves the cutoff and, with `pitch_env_amount`, the pitch; the LFO
+wobbles pitch, cutoff or pulse width. Each oscillator drifts slightly, as analog ones
+do. Osc1 can be hard-synced to osc2 (`sync`), and osc2, osc3 and the filter envelope can
+modulate pitch, pulse width and cutoff at audio rate (`osc2_to_osc1` through
+`osc3_to_cutoff`: a Prophet-5's Poly-Mod, a Minimoog's modulation mix). The sections
+below take these one at a time.
+
 ## Waveforms
 
 Each oscillator has a waveform. A sine is pure; a triangle is soft and flute-like; a

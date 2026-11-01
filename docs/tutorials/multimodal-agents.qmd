@@ -20,13 +20,12 @@ header("multimodal-agents")
 A creature that breathes on screen should breathe in the speakers, in phase, and a call
 it makes should be heard where it stands and received by its neighbours. In Kiln an
 agent is one body that two renderers read: `draw()` draws it and the audio thread sounds
-it, and neither drives the other. This page builds that up in four short sketches: one
-agent whose shape and sound breathe by one rule (`agents.Rhythm`); a few voices for the
-agents nearest a listener (`agents.Voices`); thousands of agents heard as voices, partials
-and a crowd; and agents that call to each other with sounds that are also messages
-(`agents.Messages` and `voices.play_calls`). The names are in the reference under
-[Rhythm and voices](../reference/rhythm-and-voices.qmd) and
-[Messages and minds](../reference/messages-and-minds.qmd). Every video is a real offline
+it, and neither drives the other. This page builds that up in four sketches: one agent
+whose shape and sound breathe by one rule (`agents.Rhythm`); a few voices for the agents
+nearest a listener (`agents.Voices`); thousands heard as voices, partials and a crowd; and
+agents that call to each other with sounds that are also messages (`agents.Messages` and
+`voices.play_calls`). The names are under [Rhythm and voices](../reference/rhythm-and-voices.qmd)
+and [Messages and minds](../reference/messages-and-minds.qmd). Every video is a real offline
 render, frames and sound from one run, so press play. You need the sound extra,
 `pip install "kiln-gl[sound]"`, and the [Agents](agents.qmd) tutorial first.
 
@@ -165,8 +164,11 @@ Two kinds of hysteresis keep the voices from flapping between agents at about th
 distance: `hold` (0.25 s, on by default) keeps a slot with the agent that has just taken it
 for at least that long, however the salience jitters; `margin` (off by default, in
 salience's units) then keeps it until another agent is more salient by more than that, so
-set it above the jitter of your salience. A slot that changes hands releases the old agent's
-note and starts the new one's on the same sample, so with a Synth attack of 5 ms or more a swap never clicks.
+set it above the peak-to-peak jitter of your salience and near-equal agents never trade a
+slot. A slot that changes hands releases the old agent's note and starts the new one's on
+the same sample, so with a Synth attack of 5 ms or more a swap never clicks, and a
+`kiln.Pluck` plucks once per swap. Ties, deaths, newborns, the release tails and why the
+swaps are the same at any frame rate are under [`Voices`](../reference/rhythm-and-voices.qmd#kiln.agents.Voices).
 
 ## Thousands: voices, partials and a crowd
 
@@ -181,9 +183,8 @@ A population of thousands is heard in three tiers, by the same salience:
 So the default `Voices` (8 voices, 256 partials, the crowd) costs about 11.2 voices, and the
 bank's partials breathe in phase with the drawing, per sample, like the voices. Here 2,000
 agents drift; four near the listener sound with voices, the next 64 hum as partials, and the
-rest are the crowd's murmur. A drifter is an agent class, as in
-[Agents](agents.qmd#an-agent-is-a-class), whose `step` meanders it in a world that wraps; the
-voices are given out once a frame, after the steps: `Voices` hears them all, one batched pass.
+rest are the crowd's murmur. A drifter is an agent class, as in [Agents](agents.qmd#an-agent-is-a-class),
+whose `step` meanders it in a wrapping world; the voices are given out once a frame, after the steps, one batched pass.
 
 ```{python}
 N = 2000
@@ -257,7 +258,8 @@ What to know about the bank and the crowd:
 
 - **A partial never steps**: it fades in and out over about 20 ms, and a row its agent
   leaves passes to another only once it has faded out, so it never slides between pitches.
-  An agent may wait up to `hold` in the crowd for a row, and is heard there meanwhile.
+  Rows go by salience with the slots' `hold` and `margin`; an agent may wait up to `hold` in
+  the crowd for a row, and is heard there meanwhile.
 - **The bank and crowd levels are fixed relative to the voices** (a partial about -52 dBFS,
   a crowd agent about -58 dBFS, whatever the voice instrument's volume): turn the voices
   down to bring the tiers closer. `crowd=False` silences the crowd.
@@ -270,9 +272,8 @@ dtype (`object` for text). `send(who, topic, radius=..., **payload)` queues a me
 each of some agents to everyone within the radius (or to ids); `deliver()`, once per step,
 turns the queued sends into inboxes, one step late, reusing the last `sense` (so sense at
 the message radius first); and `inbox(topic)` reads them as arrays, one row per message
-received: `recipient` (an index), `sender_id`, `distance` and the payload columns. A sender
-is named by its id, which is never given to another agent, so a call from an agent that has
-died since still arrives (a death cry).
+received: `recipient` (an index), `sender_id`, `distance` and the payload columns. A sender's
+id is never given to another agent, so a call from an agent that has died since still arrives (a death cry).
 
 ## Calls that are heard
 
@@ -285,10 +286,9 @@ heard on `kiln.clock.time`: draw a call as starting then, and it is seen with it
 
 Here twenty-four singers sit in a ring. A singer that hears a call answers it a moment
 later, a step up the scale, unless it called recently; so one call ripples around the ring,
-climbing, as rings that spread from each caller. A singer is an agent class: its `step`
-counts down to its answer and decides when it is due. The inboxes are arrays a step can't
-read, so before each run the sketch writes what each singer heard into a field, and after it
-sends the calls that are due: `deliver` and `send` are passes over the population.
+climbing, as rings that spread from each caller. A singer is an agent class whose `step`
+counts down to its answer. The inboxes are arrays a step can't read, so before each run the
+sketch writes what each singer heard into a field, and after it sends the calls due: `deliver` and `send` are passes over the population.
 
 ```{python}
 N = 24
@@ -380,12 +380,11 @@ record_visual(Ripple(), frames=210)
 
 The calls play on instruments of their own (`polyphony`, 4 by default, each counted as a
 voice): a call takes one whose note is over, or else steals the note that started first.
-
-- **One `Voices` plays one topic**, and sends from several fixed steps of one frame sound as
-  one chord, on the frame's horizon. `call_time` is None on a quiet frame, so read it inside
-  the loop over `call_ids`, as the sketch does.
-- **While no sound is in use, calls play no note**, but `call_ids` and `call_time` still say
-  which would, so the drawing works the same. `calls_dropped` counts the calls sent beyond `polyphony`.
+One `Voices` plays one topic, and sends from several fixed steps of one frame sound as one
+chord, on the frame's horizon; `call_time` is None on a quiet frame, so read it inside the
+loop over `call_ids`, as the sketch does. While no sound is in use, calls play no note, but
+`call_ids` and `call_time` still say which would, so the drawing works the same;
+`calls_dropped` counts the calls sent beyond `polyphony`.
 
 ## The whole loop
 

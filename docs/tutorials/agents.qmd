@@ -38,20 +38,17 @@ each with a type, and a `step` for one agent in plain Python. Kiln keeps every a
 row of arrays and runs every agent's step compiled, so a thousand of them can do it sixty
 times a second. `kiln.agents` gives you the rest: senses, Reynolds' steering forces, and a
 behaviour tree whose leaves are written for one agent too. This page builds a flock that
-runs from the mouse, then a shoal with hunters. The first thing to run is
-[`examples/30_foragers.py`](https://github.com/slegroux/kiln/blob/main/examples/30_foragers.py):
-three thousand moths, one class with one field and one step, feeding on a coal that
-follows the mouse; `uv run python examples/30_foragers.py` opens it.
+runs from the mouse, then a shoal with hunters. The first thing to run is `examples/30_foragers.py`,
+three thousand moths feeding on a coal that follows the mouse: `uv run python examples/30_foragers.py`.
 
 ## An agent is a class
 
-A subclass of [`agents.Agent`](../reference/agents.qmd#kiln.agents.Agent) declares the
-agent's fields, each with its type (`float`, `int` or `bool`) and the value every agent
-starts with, and a `step` written for one agent. `self.energy` is this agent's energy,
-`self.pos[0]` its x and `self.vel` its velocity. `Dot.population(n, ...)` makes `n` of them
-as a [`Population`](../reference/agents.qmd#kiln.agents.Population), where `pos`, `vel`
-and every field is an array with one row per agent, and `Dot.run(pop, dt)` runs every
-agent's step.
+A subclass of [`agents.Agent`](../reference/agents.qmd#kiln.agents.Agent) declares the agent's
+fields, each with its type (`float`, `int` or `bool`) and the value every agent starts with, and a
+`step` written for one agent. `self.energy` is this agent's energy, `self.pos[0]` its x and
+`self.vel` its velocity. `Dot.population(n, ...)` makes `n` of them as a
+[`Population`](../reference/agents.qmd#kiln.agents.Population), where `pos`, `vel` and every field
+is an array with one row per agent, and `Dot.run(pop, dt)` runs every agent's step.
 
 ```{python}
 import math
@@ -87,10 +84,9 @@ still(draw, size=(400, 300))
 `self` is not an object: the step reads and writes one row of the population's arrays.
 The first `run` compiles the step, in a second to a few seconds (longer for a large tree);
 the compiled step is kept on disk, so the next launch starts at once. Drawing reads the
-arrays directly: `kiln.circles(pop.pos, ...)` draws every dot in one call. Each agent also
-has an `id` that never changes and is never reused. An index is not an identity: `kill`
-closes the gaps, so everything after a dead agent moves down a row. Use ids when you need
-to name an agent later, and `index_of` to find its row now.
+arrays directly: `kiln.circles(pop.pos, ...)` draws every dot in one call. Each agent has an
+`id` that never changes and is never reused; an index is not an identity, since `kill` closes
+the gaps. Name an agent later by its id, and find its row now with `index_of`.
 
 Running one `step` over every row, compiled, is why a class steps a flock tens of times
 faster than one object per agent would; [Performance](performance.qmd#why-arrays-not-objects)
@@ -98,25 +94,39 @@ has the benchmark and the design behind it. What that means for you:
 
 - Write one agent, and don't loop over agents in the sketch: `Dot.run(pop, dt)` is the loop.
   The loop over an agent's neighbours is in the step (see [Senses](#senses-look-once-per-step)).
-- Keep `self.<field>` to numbers, as above. Anything else about an agent (a memory, a
-  name) goes in a dict keyed by `pop.id`, which you loop over for the few agents that have
-  one.
+- Keep `self.<field>` to numbers, as above. Anything else about an agent (a memory, a name)
+  goes in a dict keyed by `pop.id`, which you loop over for the few agents that have one.
 - Every agent sees the others as they were when `run` began, so the order of the rows
-  doesn't change what they see of each other. (A step that writes to an array passed to
-  `run` is the exception: it runs in order, on one core.)
+  doesn't change what they see of each other.
 
 What it costs is the restrictions of the compiler, [numba](https://numba.pydata.org): a
 step can use numbers, tuples, `math`, numpy arrays passed to `run`, `@numba.njit` helpers,
 the neighbour loop and the steering functions, not other objects. The error names the line.
+Module globals of those kinds are read when the class first runs and fixed from then on,
+and a module array can be read, not written: pass it to `run` to write into it.
+
+**All cores.** From about 5,000 agents `run` spreads the agents over all cores, each
+writing only its own fields. A step that writes into an array passed to `run` (ants laying
+scent in a grid) runs on one core at any count, the agents taking their turns in order, the
+same from run to run; so does a step numba's all-cores loop can't take, which Kiln finds
+out when the step first compiles ([`Agent`](../reference/agents.qmd#kiln.agents.Agent)
+lists the cases in its notes).
+
+**Debugging a step.** `class Dot(agents.Agent, debug=True)` runs the same step as plain
+Python, slowly, with Python's own tracebacks, on one core, the arrays passed to `run`
+writable and the module's globals read afresh. `self.random()` and `self.normal(mu, sigma)`
+draw the agent's own numbers from the `rng` passed to `run`, the same for a seed on one core
+or all of them, kept when others are spawned or killed. The reference's notes say what a
+compiled step does on an index out of range or a division by zero.
 
 ## Senses: look once per step
 
 `pop.sense(radius)` finds every agent's neighbours within `radius`
 ([`Senses`](../reference/agents.qmd#kiln.agents.Senses)), using a grid, so ten thousand
 agents cost a few milliseconds ([Performance](performance.qmd#what-things-cost) has the
-figures) and the cost grows with how many neighbours each agent has. Call it once per
-simulation step, before `run`. Then `for other in self.neighbours` in a step loops over
-them: `other.pos`, `other.vel` and `other.<field>` are that neighbour's, `other.distance` how far it is.
+figures), growing with how many neighbours each agent has. Call it once per simulation step,
+before `run`. Then `for other in self.neighbours` in a step loops over them: `other.pos`,
+`other.vel` and `other.<field>` are that neighbour's, `other.distance` how far it is.
 
 ```python
 class Looker(agents.Agent):
@@ -131,19 +141,20 @@ class Looker(agents.Agent):
                 self.near = other.distance
 ```
 
-Every agent sees the others as they were when `run` began, and changes only its own
-fields: a neighbour's can be read, not written. `Looker.step` takes only `self`: a step
+A neighbour's fields can be read, not written. `Looker.step` takes only `self`: a step
 takes `self` and then as many of `run`'s arguments as it needs, in order, so `Dot.step` took
 `dt` from `Dot.run(pop, dt)` and `Looker.run(pop)` passes nothing. Leaves follow the same rule.
 
 ## Steering: forces for one agent
 
 A steering function called with `self` gives this agent's force as a pair, `fx, fy =
-agents.seek(self, target, max_speed)`. You weigh the forces, add them to the velocity, cap
-the speed and move the agent. Craig Reynolds' three rules for a flock are `separate` (keep
-clear), `align` (fly the way your neighbours fly) and `cohere` (stay with them); they reuse
-the neighbours that `sense` found, within a radius up to the one it searched. `wander` draws
-the agent's own random numbers from the generator passed to `run(pop, ..., rng=rng)`.
+agents.seek(self, target, max_speed)`: this agent's row of what the array function gives
+the population, for the agent as the step finds it, so call it before the step moves the
+agent. Steering inside a step works in 2D. You weigh the forces, add them to the velocity,
+cap the speed and move the agent. Craig Reynolds' three rules for a flock are `separate`
+(keep clear), `align` (fly the way your neighbours fly) and `cohere` (stay with them); they
+reuse the neighbours that `sense` found, within a radius up to the one it searched. `wander`
+draws the agent's own random numbers, as `self.random()` does, and takes no `rng`.
 
 ```{python}
 W, H = 480, 300
@@ -209,8 +220,7 @@ clip(Flock(), frames=90, size=(W, H))
 
 Each step senses, then runs every spark's step, and `fixed_steps(60)` does that 60 times a
 second however fast the frames come. The flock holds together and turns as one, though no
-agent leads. The world wraps around, but neighbours are found in plain space, so agents on
-opposite edges do not see each other.
+agent leads. The world wraps, but neighbours are found in plain space: opposite edges don't meet.
 
 The other forces are `seek`, `arrive`, `flee`, `pursue` and `evade`. `seek`, `arrive` and
 `flee` take a point, a pair such as `(x, y)` or a neighbour's `other.pos`, and a speed;
@@ -292,20 +302,23 @@ class Scared(Flock):
         self.mouse = (x, y)
 ```
 
-A composite can also have memory: `Sequence(a, b, c, memory=True)` resumes at the child it
-was running instead of starting again at `a`. When a higher-priority branch takes an agent
-away from a leaf it was running, the leaf's `halt` hook is called, so it can undo what it
-started: `@agents.leaf(halt=stop_resting)`, where `stop_resting(self)` is a method written
-above the leaf.
+A composite can also have memory: `Sequence(a, b, c, memory=True)` resumes at the child it was
+running instead of starting again at `a`. When a higher-priority branch takes an agent away from a
+leaf it was running, the leaf's `halt` hook is called, so it can undo what it started:
+`@agents.leaf(halt=stop_resting)`, where `stop_resting(self)` is a method written above the leaf.
+
+A leaf returns its status on every path, and the step, the leaves, the conditions and their
+halt hooks are written in the class's body, or inherited from a class that wrote them there:
+`step = move`, `go = agents.leaf(go)` and a class made with `type(...)` are refused, since
+Kiln compiles each one as a method of the class it was written in.
 
 ## The overlay
 
 `Skittish.tree_view(pop)` is a view of the tree at work on these agents: `nodes` lists the
-nodes with their depth, and `counts` says how many agents each returned `FAILURE`,
-`SUCCESS` and `RUNNING` for at their last run. `tree.draw(x, y)` draws it on screen: a panel
-in the look of `kiln.Gui` with one row per node, indented by depth, and the live counts as a
-bar of the three statuses and the numbers, green for `SUCCESS`, ember for `RUNNING`, slate
-for `FAILURE`. It leaves your colour, blend mode and transform as they were, so call it last.
+nodes with their depth, and `counts` how many agents each returned `FAILURE`, `SUCCESS` and
+`RUNNING` for at their last run. `tree.draw(x, y)` draws both as a panel in the look of
+`kiln.Gui`, one row per node, with a bar of the three statuses and the numbers (green `SUCCESS`,
+ember `RUNNING`, slate `FAILURE`). It leaves your colour, blend mode and transform as they were, so call it last.
 
 ```{python}
 class Watched(Scared):
@@ -332,9 +345,8 @@ Now two species in one world. Kinds are a column of the population: `kinds = ("p
 own, and `self.kind` (`other.kind` for a neighbour) is its index in `kinds`. In a step or
 a leaf, `other.kind != self.kind and other.distance < self.near` finds the nearest of the
 other kind, so a prey finds the predator to flee and a predator the prey to chase from the
-same `sense`. The
-tree sends each kind down its own branch with `agents.is_kind`. This is the shape of the
-class tree of [`examples/17_predators.py`](https://github.com/slegroux/kiln/blob/main/examples/17_predators.py),
+same `sense`. The tree sends each kind down its own branch with `agents.is_kind`. This is
+the shape of the class tree of [`examples/17_predators.py`](https://github.com/slegroux/kiln/blob/main/examples/17_predators.py),
 where `look`, `hunt`, `flee` and the other leaves are methods of its `Creature` class:
 
 ```python
@@ -351,8 +363,7 @@ tree = agents.Sequence(
 
 The `name=` keywords are for the overlay and the view's `nodes`: a leaf shows its method's
 name and a composite its type, so name the composites to make the panel read like the tree
-above. Predators are faster than prey through a `max_speed`
-field, which the leaves set with the mode and the step caps the speed at.
+above. Predators outrun prey through a `max_speed` field the leaves set and the step caps at.
 
 **Kill and spawn.** A predator that reaches a prey eats it with `pop.kill(...)`, and the
 shoal breeds with `pop.spawn(...)`. Each agent's place in its tree is kept in the population,
@@ -373,15 +384,15 @@ print("ids after: ", pop.id, " rows of ids 0, 1 and 5:", pop.index_of([0, 1, 5])
 Kill and spawn between runs, never inside a leaf or a step: an agent changes only its own
 fields. A leaf can mark the agent in a field, and the sketch kills the marked ones after it.
 
-**Intent.** The embers' "answer the call" branch obeys a goal that a click sets from
-outside the simulation: a field declared with `intent = (...)` in the class and written with
-`pop.write`, from any thread, which the tree reads and never writes.
-[Agent minds](agent-minds.qmd#intent-the-fields-a-mind-may-write) teaches intent.
+**Intent.** The embers' "answer the call" branch obeys a goal that a click sets from outside
+the simulation: a field declared with `intent = (...)` in the class and written with `pop.write`,
+from any thread, which the tree reads and never writes ([Agent minds](agent-minds.qmd#intent-the-fields-a-mind-may-write) teaches it).
 
-`examples/17_predators.py` puts it all together: 800 minnows and 7 embers of one class, with
-one tree. The minnows school and bolt, the embers hunt, eat and rest, the shoal breeds, and
-a click calls the embers to a spot: in the video it lands at second 2, and the embers that
-see no prey head for it. The panel is the class's `tree_view`.
+`examples/17_predators.py` puts it all together: 800 minnows and 7 embers of one class, with one
+tree. The minnows school and bolt, the embers hunt, eat and rest, the shoal breeds, and a click
+calls the embers to a spot: in the video it lands at second 2, and the embers that see no prey head
+for it. The panel is the class's `tree_view`. Run it with `uv run python examples/17_predators.py`:
+`t` hides the panel, space pauses, and a click calls the embers.
 
 ```{python}
 shoal = example("17_predators.py")
@@ -389,29 +400,19 @@ click = [(0, MouseMove(300, 480)), (48, MousePress(x=300, y=480)), (49, MouseRel
 clip(shoal.Predators(), frames=96, size=(1280, 800), fps=24, events=click, width=560)
 ```
 
-Run it with `uv run python examples/17_predators.py`. Press `t` to hide the tree, space to
-pause, and click to call the embers.
-
 ## How it fits together
 
-Everything in `kiln.agents` is one pipeline, and every sketch on this page ran it: inside
-the fixed step, `sense` finds every agent's neighbours, each agent's tree picks a mode, its
-leaf asks a steering function for a force and its step moves it; then the sketch draws the
-arrays. Five rules keep the flock, the hunters and whatever listens from outside on one model.
-
-1. **One perception step.** `pop.sense(radius)` runs once per simulation step and finds
-   every agent's neighbours; the neighbour loop and the steering functions read what it found.
-2. **Species are a column.** `kinds = ("prey", "predator")` in the class gives every agent
-   a kind. One class and one tree hold the whole ecosystem; a `Selector` branches on `is_kind`.
-3. **One inbox for other threads.** Anything from outside the main thread goes through
-   `kiln.call_soon`, which runs it at the start of the next frame
-   ([Interaction](interaction.qmd#calls-from-other-threads)); `pop.write` uses it.
-4. **A fixed step.** `kiln.clock.fixed_steps(60)` hands you the steps due this frame
-   ([Interaction](interaction.qmd#a-fixed-simulation-step)). Sense and run both happen
-   inside it, so a run looks the same at any frame rate.
-5. **The outside owns intent.** `intent = ("goal_x", "goal_y")` in the class names fields
-   that something outside sets, with `pop.write`. The tree reads them and never writes them;
-   `self.intent_age("goal_x")` says how old the agent's is, so the tree can drop a stale one.
+Everything in `kiln.agents` is one pipeline, and every sketch on this page ran it: inside the fixed
+step, `sense` finds every agent's neighbours, each agent's tree picks a mode, its leaf asks a
+steering function for a force and its step moves it; then the sketch draws the arrays. Five rules
+keep the flock, the hunters and whatever listens from outside on one model: one perception step
+(`pop.sense` once per simulation step, read by the neighbour loop and the steering functions);
+species as a column (`kinds`, and a `Selector` on `is_kind`); one inbox for other threads
+(`kiln.call_soon` runs it at the start of the next frame; `pop.write` uses it); a fixed step
+(`kiln.clock.fixed_steps(60)`, with sense and run inside it, so a run looks the same at any frame
+rate; [Interaction](interaction.qmd) teaches both); and intent owned by the outside (`intent =
+(...)` fields written with `pop.write`, which the tree reads and never writes;
+`self.intent_age("goal_x")` says how old the agent's is, to drop a stale one).
 
 The theme builds on these: [Flows and currents](flows-and-currents.qmd) steers agents along
 paths and through water, [Ecosystems](ecosystems.qmd) gives them a world to eat and genes to
@@ -423,8 +424,7 @@ evolve, [Multimodal agents](multimodal-agents.qmd) a rhythm and a voice, and
 Every name on this page is in the reference: [Agent class](../reference/agents.qmd),
 [Steering](../reference/steering.qmd) and [Behaviour trees](../reference/behaviour-trees.qmd).
 
-- Give the flock `goal_x` and `goal_y` intent fields and write them from a thread that
-  listens to the mouse.
+- Give the flock `goal_x` and `goal_y` intent fields, written by a thread that listens to the mouse.
 - Make a leaf with a `halt` hook: a predator that was resting when it saw prey stops resting.
 - Open `examples/16_flocking.py`: the same flock with two thousand sparks, ribbons of light
   and a tree, written as one `Spark` class.

@@ -891,36 +891,25 @@ class Shader:
         };
         vec4 shade(Material m);
 
-    It applies to every shape, custom shape, text, image and mesh drawn
-    inside ``with shader:``, and Kiln
-    applies their anti-aliased edges after it, so outlines stay smooth.
-    Inside an Fbo, ``position`` and ``resolution`` are in the Fbo's pixels,
-    like everything drawn there; a material may sample other Fbos (upright,
-    in straight alpha, as ``Fbo.draw`` shows them) but not the one being
-    drawn into, which raises ``ValueError``. Declare
-    your own uniforms and helper functions above ``shade``; set them with
-    ``shader["name"] = value``. A thousand shapes drawn
-    with one shader are still one draw call. Changing a uniform between two
-    draws gives each draw its own value.
+    It applies to every shape, custom shape, text, image and mesh drawn inside
+    ``with shader:``, and Kiln applies their anti-aliased edges after it. Inside an
+    Fbo, ``position`` and ``resolution`` are in the Fbo's pixels; a material may sample
+    other Fbos (upright, in straight alpha) but not the one being drawn into
+    (``ValueError``). Declare your own uniforms and helper functions above ``shade``
+    and set them with ``shader["name"] = value``: a thousand shapes drawn with one
+    shader are still one draw call, and a uniform changed between draws is per draw.
 
-    **Samplers.** A ``uniform sampler2D`` takes an ``Image``, ``Texture`` or
-    ``Fbo`` (``shader["name"] = image``) and reads it over the texture's own
-    pixels, uv (0, 0) at its top-left. Kiln may keep a texture inside a larger
-    GPU image, so it rewrites the lookups that name the sampler: ``texture``,
-    ``textureLod``, ``texelFetch`` (texel (0, 0) top-left; outside the image
-    reads its edge) and ``textureSize``. Any other lookup (``textureOffset``,
-    ``textureGrad``, ...), a sampler passed to a function of your own, or a
-    lookup hidden in a ``#define`` raises ``ShaderError`` on that line: sample
-    by the uniform's name and pass the uv or the colour to your helpers. A
-    sampler with no texture reads transparent black.
+    **Samplers.** A ``uniform sampler2D`` takes an ``Image``, ``Texture`` or ``Fbo``
+    and reads it over the texture's own pixels, uv (0, 0) at its top-left, through
+    ``texture``, ``textureLod``, ``texelFetch`` (outside the image reads its edge) and
+    ``textureSize``, which Kiln rewrites; any other lookup, a sampler passed to a
+    function of your own, or a lookup hidden in a ``#define`` raises ``ShaderError`` on
+    that line. A sampler with no texture reads transparent black.
 
-    **Reserved names.** The material is compiled after Kiln's code, so its
-    ``#define``s only touch its own lines. It can't declare a uniform starting
-    with ``kiln_`` or ``gl_``, or redefine a function, input, output or uniform
-    of the shaders it joins (``ShaderError`` names the one taken); a function
-    with one of those names but other parameters is fine, and your own uniforms
-    (``u_time``, ``sampler2D u_tex``) reach everything the material draws, ``Vbo``s
-    included.
+    **Reserved names.** The material is compiled after Kiln's code, so its ``#define``s
+    only touch its own lines. It can't declare a uniform starting with ``kiln_`` or
+    ``gl_``, or redefine a function, input, output or uniform of the shaders it joins
+    (``ShaderError`` names the one taken); the same name with other parameters is fine.
 
     Example:
 
@@ -938,77 +927,32 @@ class Shader:
                 with self.glow:
                     kiln.circle(200, 150, 80)
 
-    **Raw programs.** ``Shader(vertex=..., fragment=...)`` (or ``load``) is
-    the other mode: a whole vertex and fragment
-    shader, each with its own ``main()``, for drawing ``Vbo``s and ``Mesh``es
-    your own way (GPGPU particles, displacement, instancing). A Shader is one
-    or the other; shapes, text and images drawn under a raw program raise
-    ``RuntimeError`` (use a material for them). Kiln compiles the code at
-    ``#version 330 core`` (or the 400 or 410 you ask for) and binds the Vbo's
-    data to these vertex inputs, by name; declare the ones you use:
+    **Raw programs.** ``Shader(vertex=..., fragment=...)`` (or ``load``) is the other
+    mode: a whole vertex and fragment shader, each with its own ``main()``, for drawing
+    ``Vbo``s and ``Mesh``es your own way. A Shader is one or the other; shapes, text and
+    images drawn under a raw program raise ``RuntimeError``. Kiln compiles the code at
+    ``#version 330 core`` (or the 400 or 410 you ask for), binds the Vbo's vertices,
+    colours, normals and texture coordinates to ``in vec4 position``, ``in vec4 color``,
+    ``in vec3 normal`` and ``in vec2 texcoord`` by name, and fills the uniforms
+    ``modelViewProjectionMatrix``, ``modelViewMatrix``, ``projectionMatrix``,
+    ``textureMatrix``, ``globalColor``, ``resolution``, ``pixelRatio``, ``time`` and
+    ``mouse`` when a stage declares them: the first five always Kiln's (setting one
+    raises), the last four yours once you set one or declare it with another type.
 
-        | Input              | Location | From the Vbo (or Mesh)                     |
-        |--------------------|----------|--------------------------------------------|
-        | in vec4 position;  | 0        | vertices: x, y, z (w = 1); vec2/vec3 too   |
-        | in vec4 color;     | 1        | colours, 0-1 straight alpha; white without  |
-        | in vec3 normal;    | 2        | normals; (0, 0, 1) without                 |
-        | in vec2 texcoord;  | 3        | tex_coords, 0-1; (0, 0) without            |
+    Any other input is a *named attribute*: ``in float age;`` reads the Vbo's
+    ``upload_attribute("age", ...)`` (or a Mesh's ``attributes["age"]``), a float, int or
+    uint of 1 to 4 components matching the data, at the locations from 4 up (or the
+    ``layout`` location 4-15 you write). A Vbo that lacks one, or has it in another
+    shape, raises ``ValueError``; one the shader doesn't read warns once. Per-instance
+    attributes are read once per instance of ``vbo.draw(instances=n)``, numbered by
+    ``gl_InstanceID``, and built-in inputs the Vbo lacks read their constants in every
+    instance; a ``Mesh`` is refilled into a ``Vbo`` at each draw.
 
-    Any other input is a *named attribute*: ``in float age;`` reads the
-    Vbo's ``upload_attribute("age", ...)`` (or a Mesh's ``attributes["age"]``) values.
-    Kiln gives named inputs the locations from 4 up, in declaration order (or the ``layout``
-    location 4-15 you write); each is a ``float``, ``vec2``-``vec4``, ``int``,
-    ``ivec2``-``ivec4``, ``uint`` or ``uvec2``-``uvec4``, with data of the same
-    components and number type. Drawing a Vbo that lacks one, or has it in
-    another shape, raises ``ValueError``; a named attribute the shader
-    doesn't read warns once. A Vbo's per-instance attributes
-    (``instance_attributes=``, or ``divisor=1``) are read once per instance
-    of an instanced draw (``vbo.draw(instances=n)``, one draw call), and
-    ``gl_InstanceID`` numbers the instances; built-in inputs the Vbo lacks
-    read their constants in every instance. Under a raw program a
-    ``Mesh`` is drawn through a ``Vbo`` Kiln fills at each draw; for a mesh
-    drawn many times a frame, build a ``Vbo`` once and draw that. Kiln sets
-    these uniforms when a stage declares them:
-
-        | Uniform                          | Value                                       |
-        |----------------------------------|---------------------------------------------|
-        | mat4 modelViewProjectionMatrix   | position to clip space: the current         |
-        |                                  | transform, then the target's projection     |
-        | mat4 modelViewMatrix             | the current transform (2D, as a mat4)       |
-        | mat4 projectionMatrix            | drawing units to clip space, y down; z -> 0 |
-        | mat4 textureMatrix               | the identity                                |
-        | vec4 globalColor                 | the tint (``tint``), 0-1                    |
-        | vec2 resolution                  | the target's size in pixels (gl_FragCoord's) |
-        | float pixelRatio                 | pixels per drawing unit (1 in an Fbo)       |
-        | float time                       | seconds since the app started               |
-        | vec2 mouse                       | the mouse, in window points                 |
-
-    The first five are always Kiln's: ``shader[name] = value`` for one
-    raises. The last four (``resolution``, ``pixelRatio``, ``time`` and
-    ``mouse``) are yours to take over: once you set one (``shader["time"] =
-    t``), Kiln stops filling it for that shader and your value wins, and
-    declaring one with another type (Shadertoy's ``uniform vec3
-    resolution``) makes it entirely yours, never filled.
-
-    The fragment shader writes one ``out vec4``, a straight-alpha colour;
-    Kiln premultiplies it after your ``main()`` so every blend mode
-    works as for Kiln's own drawing, except under ``Blend.REPLACE``,
-    which writes your value unchanged (data passes). Textures bound with
-    ``shader["name"] = texture`` read as in a material (uv 0-1 and ``texelFetch``
-    top-left first, over the texture's own pixels) but *as stored*: an Fbo's
-    texels stay premultiplied and float data comes back exactly, so a
-    simulation can keep any value in any channel. ``with texture:`` doesn't
-    reach a raw program. To get straight alpha back from an Fbo's premultiplied
-    texel (for output under ``Blend.ALPHA``, which would darken it again),
-    both stages have ``kiln_unpremultiply(vec4)``:
-
-        fragColor = kiln_unpremultiply(texture(canvas, uv));
-
-    ``gl_FragCoord`` counts pixels from the bottom-left;
-    inside an Fbo, ``ivec2(gl_FragCoord.x, resolution.y - gl_FragCoord.y)`` is
-    the texel being written, top-left first. ``gl_VertexID`` numbers a Vbo's
-    vertices, so a Vbo of N points can draw N particles whose positions a
-    vertex shader ``texelFetch``es from an Fbo (see the GPGPU tutorial).
+    The fragment shader writes one ``out vec4``, a straight-alpha colour that Kiln
+    premultiplies after your ``main()``, except under ``Blend.REPLACE`` (written
+    unchanged). Textures bound with ``shader["name"] = texture`` read *as stored* (an
+    Fbo's texels premultiplied, float data exact); ``kiln_unpremultiply(vec4)`` in both
+    stages gives straight alpha back. ``gl_VertexID`` numbers a Vbo's vertices.
 
         render = kiln.Shader(vertex=VERTEX, fragment=FRAGMENT)
         with render:
@@ -1025,6 +969,7 @@ class Shader:
         TypeError: Both a material and a raw program, or only half of one.
 
     See also: ``Fbo``, ``Texture``, ``Vbo``.
+    See the Raw shaders tutorial, and the Shaders tutorial for materials.
     """
 
     def __init__(
@@ -1096,9 +1041,10 @@ class Shader:
     def load(self, vertex: "str | PathLike", fragment: "str | PathLike") -> None:
         """Loads a raw program: a whole vertex and fragment shader.
 
-        See the class docstring for the attributes and uniforms Kiln
-        provides. Each argument is GLSL source, or a file: a ``Path``, or a
-        one-line ``str`` without ``{``, ``;`` or a newline
+        The Raw shaders tutorial lists the vertex inputs and uniforms Kiln
+        provides; the class docstring has the rules for named attributes.
+        Each argument is GLSL source, or a file: a ``Path``, or a one-line
+        ``str`` without ``{``, ``;`` or a newline
         (``load("shader.vert", "shader.frag")``).
         It replaces whatever the shader had loaded, material or program, and
         resets its uniforms. With a sketch running it compiles right away;

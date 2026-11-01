@@ -132,32 +132,24 @@ class Vbo:
     A Vbo draws exactly as the Mesh it came from would: positions in the
     current transform's local coordinates (z is stored and ignored in 2D),
     vertex colours times the current colour, a texture bound with
-    ``with texture:`` sampled with the texture
-    coordinates, any blend mode, inside an Fbo, and under a Shader material.
-    The differences: lines are one pixel wide hairlines and points are
+    ``with texture:`` sampled with the texture coordinates (at texel (0, 0)
+    everywhere without them), any blend mode, inside an Fbo, and under a Shader
+    material. The differences: lines are one pixel wide hairlines and points are
     squares ``stroke(width=)`` pixels across (a Mesh strokes real lines and
     round dots; the GPU draws only these), and triangles are not
     anti-aliased, as for Mesh. Vertex colours are stored as 8 bits per channel.
 
-    A texture bound to a Vbo that has no ``tex_coords`` is sampled at its
-    texel (0, 0) everywhere, exactly as for a Mesh without them. Keywords
-    given with a ``mesh`` override that mesh's arrays: ``Vbo(mesh,
+    Keywords given with a ``mesh`` override that mesh's arrays: ``Vbo(mesh,
     vertices=xy)`` takes the mesh's colours, texture coordinates and indices
     and the new vertices; ``mode`` overrides the mesh's mode too.
 
     Change data with the ``upload_*`` methods (they replace an attribute,
     possibly with a different size) or, for a few vertices, the
     ``write_*`` methods, which upload only the range you give. Earlier
-    draws of the frame always keep the data they were drawn with. Replacing
-    a whole attribute costs only its upload, even after the Vbo was drawn in
-    the same frame (in ``update`` or ``draw``): it goes into a fresh copy of
-    the buffer. Two cases render the frame so far first instead: a rewrite
-    once all 16 copies of an attribute were drawn in the frame, and new data
-    that outgrows the Vbo's buffers. A *partial*
-    update of a Vbo already drawn in the frame first renders the frame so
-    far and then writes into a buffer the GPU may still be reading, which on
-    macOS stalls the CPU for about 0.1 ms per update; do those at the top of
-    the frame (in ``update``), or rewrite the whole attribute.
+    draws of the frame always keep the data they were drawn with: a whole
+    attribute goes into a fresh copy of the buffer, and only a partial write
+    after a draw in the same frame waits for the GPU (the Performance tutorial
+    has the cost and the two cases that render the frame so far first).
 
     Memory is pooled: a released or garbage-collected Vbo gives its GPU
     buffers (and the pipelines built for them) to the next Vbo of a similar
@@ -173,17 +165,11 @@ class Vbo:
     xy}``, or ``divisor=1``) hold one value per *instance*: ``draw()`` under a
     raw shader then draws the whole Vbo once per row of them, in one draw
     call, and the vertex shader places each copy with its values (and
-    ``gl_InstanceID``)::
+    ``gl_InstanceID``); rewriting them every frame is cheap::
 
         swarm = kiln.Vbo(fish_mesh, instance_attributes={"center": xy, "tint": rgba})
         with shader:
             swarm.draw()                   # len(xy) fish; or draw(instances=n)
-
-    Rewriting per-instance data every frame is cheap, even after a draw in
-    the same frame: a whole rewrite (``upload_attribute``, or a
-    ``write_attribute`` of all of it) goes into another copy of the
-    buffer while the earlier draw keeps reading its own, so nothing waits
-    for the GPU (within the two limits above).
 
     Args:
         mesh: Optional Mesh to copy (see ``upload_mesh``); its mode becomes the
@@ -208,6 +194,7 @@ class Vbo:
         uploaded_bytes: How many bytes those writes moved.
 
     See also: ``Mesh``, ``BufferUsage``, ``Shader``.
+    See the Meshes tutorial, and Instancing for per-instance attributes.
     """
 
     def __init__(

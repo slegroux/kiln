@@ -634,20 +634,12 @@ class Synth(Instrument):
 
         osc1, osc2, osc3, sub, noise -> mixer -> drive -> filter -> amp
 
-    Band-limited oscillators (``osc1_wave``, ``osc2_wave``, ``osc3_wave``: ``"sine"``,
-    ``"triangle"``, ``"saw"``, ``"pulse"``, ``"tri_saw"``, ``"reverse_saw"``, or a mix
-    such as ``"saw+pulse"``), osc2 ``detune`` cents above osc1, osc3 (off until
-    ``osc3_level`` is above 0), each shifted by whole octaves (``osc1_octave``...), a
-    square sub-oscillator an octave below osc1 and noise are mixed and driven into a
-    filter: a resonant 24 dB ``"ladder"`` or ``"lp24"`` low-pass, or a 12 dB
-    state-variable ``"lp"``, ``"bp"``, ``"hp"`` or ``"notch"``, after an optional
-    ``highpass``. An amp envelope (or, with ``amp_source``, the filter envelope or the
-    gate) shapes the loudness of each note; a filter envelope moves the cutoff (and,
-    with ``pitch_env_amount``, the pitch); an LFO wobbles pitch, cutoff or pulse width.
-    Each oscillator drifts slightly, as analog ones do. Osc1 can be hard-synced to osc2
-    (``sync``), and osc2, osc3 and the filter envelope can modulate pitch, pulse width
-    and cutoff at audio rate (``osc2_to_osc1``... ``osc3_to_cutoff``: a Prophet-5's
-    Poly-Mod, a Minimoog's modulation mix).
+    Three band-limited oscillators, a square sub-oscillator an octave below osc1 and noise
+    are mixed and driven into a resonant filter, 24 dB low-pass or 12 dB state-variable,
+    after an optional ``highpass``. An amp envelope shapes each note's loudness, a filter
+    envelope moves the cutoff (and, with ``pitch_env_amount``, the pitch), and an LFO
+    wobbles pitch, cutoff or pulse width. Osc1 can be hard-synced to osc2, and osc2, osc3
+    and the filter envelope can modulate pitch, pulse width and cutoff at audio rate.
 
         synth = kiln.Synth()
         synth.filter_type = "ladder"
@@ -808,6 +800,7 @@ class Synth(Instrument):
         volume: Output level, 0 to 1 (default 0.5).
 
     See also: ``Instrument``, ``sound.PRESETS``, ``MidiInput``.
+    See the Synth tutorial.
     """
 
     _KIND = KIND_ANALOG

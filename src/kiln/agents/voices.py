@@ -72,55 +72,38 @@ class Voices:
     Each of the ``foreground`` slots is an instrument of its own, made by ``voice()``
     and set to one voice (``polyphony=1``), so every sounding agent has its own
     controls and its own pan. ``update(salience=...)``, once per frame, gives the slots
-    to the agents of highest salience, with hysteresis of two kinds:
-
-    - ``hold`` (seconds, on by default): an agent keeps a slot it has just taken for at
-      least that long, so however the salience jitters, a slot changes hands at most
-      about once per ``hold``. It runs on Kiln's clock at each frame's start, so
-      the same salience over time gives the same swaps at any frame rate, each within
-      a frame of the same time.
-    - ``margin`` (in salience's units, off by default): after that, an agent keeps its
-      slot until another one is more salient than it by more than ``margin``; the old
-      holder must then gain more than ``2 * margin`` on the new one to take it back.
-      Set it above the peak-to-peak jitter of your salience, and agents of nearly equal
-      salience never trade a slot at all.
-
-    Ties go to the agent holding a slot, then to the lower id. An agent that dies frees
-    its slot at once, ``hold`` or not, and a free slot goes to the most salient agent
-    without one, a newborn too.
+    to the agents of highest salience, with two kinds of hysteresis: ``hold`` (seconds,
+    on by default) keeps a slot with the agent that has just taken it for at least that
+    long, so a slot changes hands at most about once per ``hold``; it runs on Kiln's
+    clock at each frame's start, so the same salience over time gives the same swaps at
+    any frame rate. ``margin`` (in salience's units, off by default) then keeps it until
+    another agent is more salient by more than that, and the old holder must gain more
+    than ``2 * margin`` to take it back, so agents of nearly equal salience never trade a
+    slot. Ties go to the holder, then to the lower id; an agent that dies frees its slot
+    at once, ``hold`` or not, and a free slot goes to the most salient agent without one,
+    a newborn too.
 
     A slot that changes hands releases its note and starts the new agent's on the same
-    sample, so the swap is as smooth as the voice's envelope: the old note's release
-    tail plays on with the rule it had (its own copy, in the kernel) while the new note
-    attacks. With a Synth's attack of 5 ms (the default) or more a swap is free of
-    clicks; a shorter attack clicks at any note's start. A ``kiln.Pluck`` plucks once
-    when its slot changes hands and then decays, so it plays its agent's rule only
-    while the pluck rings. The release tails sound beside the held notes, within the
-    kernel's budget of 24 sounding voices.
+    sample, so a swap is as smooth as the voice's envelope: the old note's release tail
+    plays on with the rule it had (its own copy, in the kernel) while the new note
+    attacks, the tails sounding beside the held notes within the kernel's budget of 24
+    voices. With a Synth's attack of 5 ms (the default) or more a swap is free of clicks;
+    a shorter attack clicks at any note's start. A ``kiln.Pluck`` plucks once when its
+    slot changes hands and then decays, so it plays its agent's rule only while it rings.
 
-    The ``bank`` hears the agents ranked next, the most salient after the foreground,
-    each as one wavetable partial at its pitch and pan (``bind``) whose loudness and
-    brightness follow the same rhythm, per sample, in phase with the drawing and with
-    the agent's own voice when it moves to the foreground or back. Its rows go by
-    salience with the same ``hold`` and ``margin``. A partial never steps: it fades in
-    and out over about 20 ms, and a row that its agent leaves (a death, a move to the
-    foreground, another agent ranked above it) passes to another only once it has faded
-    out, so it never slides from one agent's pitch to another's. A partial costs 1/80
-    of a voice, so 256 cost 3.2. The ``crowd`` hears everyone else, the agents
-    with neither a slot nor a row, as statistics only: their number, mean pitch and its
-    spread, their mean pan and the rhythm's mean loudness over them make two bands of
-    noise, at their mean pitch and an octave above, as loud as that many agents
-    together. A bank partial and a crowd agent are quieter than a voice, about -52 and
-    -58 dBFS each.
+    The ``bank`` hears the agents ranked next, each as one wavetable partial at its
+    pitch and pan that breathes by the same rhythm, per sample, in phase with its own
+    voice when it moves to the foreground or back; a partial costs 1/80 of a voice. The
+    ``crowd`` hears everyone else as statistics: their number, mean pitch and its spread,
+    mean pan and the rhythm's mean loudness over them make two bands of noise, at their
+    mean pitch and an octave above, as loud as that many agents together.
 
     What the voices play comes from ``bind``: a ``Rhythm`` that moves the loudness
-    (``amp``) and the cutoff (``cutoff``), on the audio thread, per sample, in phase with
-    what is drawn by ``rhythm.value()`` (the drawing ahead by
-    ``kiln.master.display_latency``, the time a frame takes to be seen); the pitch; and
-    the pan. The rhythm follows the
-    heard clock while sound is in use (the device plays, or
-    ``kiln.sound.offline.rendering``); until it does, the voices play with the rhythm
-    off.
+    (``amp``) and the cutoff (``cutoff``) on the audio thread, per sample, in phase with
+    what ``rhythm.value()`` draws (the drawing ahead by ``kiln.master.display_latency``);
+    the pitch; and the pan. The rhythm follows the heard clock while sound is in use
+    (the device plays, or ``kiln.sound.offline.rendering``); until it does, the voices
+    play with the rhythm off.
 
     Calls are heard through it too: ``play_calls(msgs, topic, instrument=...)`` plays each
     message sent on a topic as one short note from its sender, on a few instruments of
@@ -170,6 +153,7 @@ class Voices:
         ImportError: The "sound" extra is not installed.
 
     See also: ``Rhythm``, ``kiln.Synth``, ``Population``.
+    See the Multimodal agents tutorial.
     """
 
     def __init__(
