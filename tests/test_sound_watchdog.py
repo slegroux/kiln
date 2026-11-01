@@ -709,6 +709,39 @@ def test_each_outage_warns_once_at_the_callers_line_under_the_default_filter(los
     assert {w.filename for w in caught} == {__file__}  # this line, not a Kiln module's
 
 
+def test_releasing_a_dropped_note_by_its_id_leaves_the_other_held_notes_sounding(lost):
+    import numpy as np
+
+    import kiln
+
+    synth = kiln.Synth()
+    block = _shared.block
+    held = synth._note_on_at(0.0, 330.0, 1.0)
+    assert held > 0.0
+    control, _ = synth._checked_control("volume", 0.5)
+    room = _shared.EVENT_CAP - int(block[_shared.H_EV_WRITE] - block[_shared.H_EV_READ])
+    for _ in range(room):  # filled with settings, so that only the 330 Hz note sounds
+        synth._push(_shared.EV_CONTROL, float(control.index), 0.5, 0.0)
+    with pytest.warns(RuntimeWarning, match="behind"):
+        dropped = synth._note_on_at(0.0, 220.0, 1.0)
+    assert dropped not in (0.0, held)
+    assert drained()  # the device is back: the 330 Hz note sounds
+    voices = block[_shared.VOICE_OFF : _shared.PARAM_OFF].reshape(_shared.MAX_VOICES, -1)
+
+    def gated():
+        mine = (voices[:, _shared.V_ACTIVE] == 1.0) & (voices[:, _shared.V_GEN] == synth._gen)
+        return np.flatnonzero(mine & (voices[:, _shared.V_GATE] > 0.0)).size
+
+    assert gated() == 1
+    before = block[_shared.H_EV_WRITE]
+    synth._note_off_at(0.0, None, dropped)  # what a MIDI input's close does with its held ids
+    assert block[_shared.H_EV_WRITE] == before  # it queued nothing: the note never sounded
+    render(0.05)
+    assert gated() == 1
+    synth.note_off()
+    render(0.05)
+
+
 def test_the_streams_stats_count_an_underflow_the_callback_was_told_of(fake):
     import ctypes
 
