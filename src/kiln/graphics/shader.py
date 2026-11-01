@@ -903,6 +903,25 @@ class Shader:
     with one shader are still one draw call. Changing a uniform between two
     draws gives each draw its own value.
 
+    **Samplers.** A ``uniform sampler2D`` takes an ``Image``, ``Texture`` or
+    ``Fbo`` (``shader["name"] = image``) and reads it over the texture's own
+    pixels, uv (0, 0) at its top-left. Kiln may keep a texture inside a larger
+    GPU image, so it rewrites the lookups that name the sampler: ``texture``,
+    ``textureLod``, ``texelFetch`` (texel (0, 0) top-left; outside the image
+    reads its edge) and ``textureSize``. Any other lookup (``textureOffset``,
+    ``textureGrad``, ...), a sampler passed to a function of your own, or a
+    lookup hidden in a ``#define`` raises ``ShaderError`` on that line: sample
+    by the uniform's name and pass the uv or the colour to your helpers. A
+    sampler with no texture reads transparent black.
+
+    **Reserved names.** The material is compiled after Kiln's code, so its
+    ``#define``s only touch its own lines. It can't declare a uniform starting
+    with ``kiln_`` or ``gl_``, or redefine a function, input, output or uniform
+    of the shaders it joins (``ShaderError`` names the one taken); a function
+    with one of those names but other parameters is fine, and your own uniforms
+    (``u_time``, ``sampler2D u_tex``) reach everything the material draws, ``Vbo``s
+    included.
+
     Example:
 
         class Sketch(kiln.App):

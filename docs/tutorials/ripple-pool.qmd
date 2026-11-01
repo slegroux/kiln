@@ -70,8 +70,8 @@ A pool of water that ripples where you move in front of the camera. This is
 `examples/33_ripple_pool.py`, and the page builds it in four steps, each a piece of the
 example's own source:
 
-1. **The water** is the damped wave equation, solved in a float [Fbo](gpgpu.qmd) on a fixed
-   clock.
+1. **The water** is the damped wave equation, solved in a float [Fbo](offscreen.qmd) on a
+   fixed clock.
 2. **The light**: one bend strength makes both the bend of the floor under the water and the bright
    caustic lines.
 3. **Your movement** becomes a force on the water: `kiln.Motion`, a mirrored, shrunken
@@ -252,8 +252,8 @@ motion = kiln.Motion(camera)      # in setup
 moved = motion.mask               # in update: (90, 144) floats, 0 to 1
 ```
 
-It does that in a few steps, on the CPU, in under a millisecond: it first shrinks the camera's
-1280 x 720 frame, and works on that.
+It does that in a few steps, on the CPU, fast enough for every frame: it first shrinks the
+camera's 1280 x 720 frame, and works on that.
 
 1. **Crop, shrink and mirror.** The frame is cropped from the middle to the mask's 8:5 shape,
    shrunk to $144 \times 90$ cells (a gather of 2 by 2 samples each, in grey), and mirrored,
@@ -362,11 +362,9 @@ Clicking drops a stone; moving the mouse stirs. Here is a click, in a window wit
 still(pool.RipplePool(), frames=40, size=(480, 300), events=[(5, MousePress(x=300, y=170))], jpeg_quality=80)
 ```
 
-The camera is `kiln.Webcam`: the newest frame from a camera chosen by name, on a worker thread.
-Its `.pixels` is the frame as a numpy array and `.new_frame` is true once per new picture, so the
-mask is computed only when there is one. It never blocks the sketch, and a slow `draw` skips
-frames instead of falling behind. The [video tutorial](video.qmd#the-webcam) has the rest: choosing
+The camera is `kiln.Webcam`, which the [video tutorial](video.qmd#the-webcam) teaches: choosing
 a camera by name, the size and rate, and what the black frames of a missing permission mean.
+`Webcam` and `Motion` are in the [Video and camera reference](../reference/video.qmd).
 
 ## Where next
 

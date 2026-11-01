@@ -36,7 +36,7 @@ CELL = re.compile(r"^```\{python\}[^\n]*\n(.*?)^```", re.S | re.M)
 # Stills that change from frame to frame by design, as "page:sketch#n" (the n-th still() of
 # that sketch name on the page) and why.
 MOVING = {
-    "tutorials/gpgpu.qmd:RawTriangle#1": "the bands move with the shader's time uniform",
+    "tutorials/raw-shaders.qmd:RawTriangle#1": "the bands move with the shader's time uniform",
     "tutorials/noise-and-randomness.qmd:draw#1": "kiln.random re-rolls the colours each frame",
 }
 

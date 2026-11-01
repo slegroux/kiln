@@ -1,0 +1,295 @@
+---
+title: "Raw shaders"
+---
+
+```{python}
+#| echo: false
+import sys
+import math
+
+sys.path.insert(0, "..")
+from _render import still
+```
+
+A [material](shaders.qmd) colours what Kiln draws: one `shade()` function that Kiln
+builds into its own shaders. Sometimes you want the whole program: to place the vertices
+yourself, to light a surface from its normals, or to draw a quarter of a million points
+whose positions live on the GPU. For that a `kiln.Shader` holds a **raw program** instead,
+a complete vertex shader and fragment shader, each with its own `main()`, as in plain
+OpenGL. Kiln draws `Vbo`s and `Mesh`es with it: the vertex shader places each vertex, the
+fragment shader colours each pixel.
+
+A shader is one kind or the other. Shapes, text and images drawn under a raw program raise:
+colour those with a material.
+
+## A triangle
+
+Three vertices with three colours, placed with Kiln's own transform and striped by time:
+
+```{python}
+import numpy as np
+import kiln
+
+VERTEX = """
+in vec4 position;                       // from the Vbo's vertices
+in vec4 color;                          // from its colours, 0-1
+uniform mat4 modelViewProjectionMatrix; // Kiln's transform and projection
+out vec4 v_color;
+void main() {
+    v_color = color;
+    gl_Position = modelViewProjectionMatrix * position;
+}
+"""
+
+FRAGMENT = """
+in vec4 v_color;
+uniform float time;                     // Kiln sets it: seconds since the start
+out vec4 fragColor;
+void main() {
+    float bands = 0.75 + 0.25 * sin(gl_FragCoord.y * 0.25 + time * 4.0);
+    fragColor = vec4(v_color.rgb * bands, 1.0);
+}
+"""
+
+class RawTriangle(kiln.App):
+    def setup(self):
+        self.triangle = kiln.Vbo(
+            vertices=[(0, -110), (120, 90), (-120, 90)],
+            colors=[(255, 90, 60), (60, 200, 255), (140, 80, 255)],
+        )
+        self.shader = kiln.Shader(vertex=VERTEX, fragment=FRAGMENT)
+
+    def draw(self):
+        kiln.background(18, 16, 28)
+        kiln.translate(200, 155)
+        kiln.rotate(math.radians(8))
+        with self.shader:
+            self.triangle.draw()
+
+still(RawTriangle(), size=(400, 300), pixel_ratio=2)
+```
+
+`translate` and `rotate` still apply: `modelViewProjectionMatrix` carries the current
+transform and the projection, so `gl_Position = modelViewProjectionMatrix * position`
+puts a vertex where `kiln.circle` would put a point. You can also load the two stages
+from files, `shader.load("wave.vert", "wave.frag")`.
+
+## What Kiln hands your program
+
+Kiln binds the Vbo's data to inputs with fixed names, and fills in a few uniforms if you
+declare them. Declare only the ones you use:
+
+| You declare | You get |
+|---|---|
+| `in vec4 position;` | The Vbo's vertices (x, y, z, and w = 1). `vec2` or `vec3` work too. |
+| `in vec4 color;` | Its colours, 0-1, straight alpha; white if it has none. |
+| `in vec2 texcoord;` | Its texture coordinates, 0-1; (0, 0) if it has none. |
+| `in vec3 normal;` | Its normals; (0, 0, 1) if it has none. |
+| `uniform mat4 modelViewProjectionMatrix;` | Puts `position` on screen with the current `translate`/`rotate`/`scale`. Also `modelViewMatrix` and `projectionMatrix`, separately. |
+| `uniform mat4 textureMatrix;` | The identity. |
+| `uniform vec4 globalColor;` | The current fill colour, 0-1. |
+| `uniform vec2 resolution;` | The size of what you draw into, in pixels (as `gl_FragCoord` counts). |
+| `uniform float pixelRatio;` | Pixels per point: 2 on a Retina display, 1 inside an Fbo. |
+| `uniform float time;` and `uniform vec2 mouse;` | Seconds since the start, and the mouse in points. |
+
+Your fragment shader writes a normal, straight-alpha colour, and Kiln blends it with the
+current blend mode, as for everything else it draws. Any other uniform is yours, set from
+Python with `shader["name"] = value`, and textures with `shader["name"] = texture`. Set
+`time`, `mouse`, `resolution` or `pixelRatio` yourself the same way and your value wins;
+declare one with another type (`uniform vec3 resolution;`, as Shadertoy does) and it is
+yours alone, never filled.
+
+A texture read in a raw shader comes back *as stored*: an Fbo's colour is premultiplied by
+its alpha, and float data is untouched. That is what a simulation wants (the
+[GPGPU](gpgpu.qmd) tutorial keeps particles in a float Fbo this way). If you instead draw an
+Fbo's colour with your own shader under the default blend mode, un-premultiply it first, or
+translucent pixels come out too dark. Both stages have a helper:
+
+```glsl
+fragColor = kiln_unpremultiply(texture(canvas, uv));
+```
+
+The [Shader reference](../reference/shader.qmd) has the full list of inputs and uniforms,
+and what `gl_FragCoord` and `gl_VertexID` count.
+
+## Normals, attributes and models
+
+So far each vertex has had a position, a colour and a texture coordinate, the things Kiln's
+own drawing uses. A raw shader can use anything else you give a vertex. A `Mesh` (or a
+`Vbo`) also carries:
+
+- **normals**, the direction each vertex faces, which a raw shader reads as
+  `in vec3 normal;`;
+- **named attributes** of your own: `mesh.attributes["height"] = values` reaches
+  `in float height;`. Floats and integers work, with 1 to 4 components each (`float` to
+  `vec4`, `int` to `ivec4`);
+- **z**, the third coordinate, which `in vec4 position;` receives (Kiln's own drawing is 2D
+  and ignores it).
+
+Kiln binds each input by its name, so you never write a `layout(location = ...)`. An input
+your mesh doesn't have raises a clear error when you draw. If the mesh has an attribute the
+shader never reads, Kiln warns once, since that is usually a typo. The
+[Mesh and Vbo reference](../reference/mesh-and-vbo.qmd) lists the attribute types.
+
+### Light on a surface
+
+Here a numpy height map becomes a mesh. Its normals come from the slope, and its height
+goes along as an attribute. The fragment shader lights each pixel with `dot(normal,
+light)` and picks its colour by height:
+
+```{python}
+W, H, N = 400, 300, 160
+x, y = np.meshgrid(np.linspace(0, W, N), np.linspace(0, H, N * H // W))
+r = np.hypot(x - 200, y - 150)
+z = 7 * np.sin(r / 9) * np.exp(-r / 220) + 3 * np.sin(x / 23 + 2 * np.sin(y / 31))
+# The normal of a height map z(x, y) is (-dz/dx, -dz/dy, 1), made unit length.
+dz_dy, dz_dx = np.gradient(z, y[:, 0], x[0])
+normals = np.dstack((-dz_dx, -dz_dy, np.ones_like(z)))
+normals /= np.linalg.norm(normals, axis=2, keepdims=True)
+rows, cols = z.shape
+corner = (np.arange(rows - 1)[:, None] * cols + np.arange(cols - 1)).ravel()
+cells = np.stack((corner, corner + 1, corner + cols + 1,
+                  corner, corner + cols + 1, corner + cols), 1)
+
+relief = kiln.Mesh(vertices=np.dstack((x, y, z)).reshape(-1, 3),
+                   normals=normals.reshape(-1, 3), indices=cells)
+relief.attributes["height"] = z.ravel() / 10
+
+LIT_VERTEX = """
+in vec4 position;
+in vec3 normal;
+in float height;                 // the mesh's "height" attribute
+uniform mat4 modelViewProjectionMatrix;
+out vec3 v_normal;
+out float v_height;
+void main() {
+    v_normal = normal;
+    v_height = height;
+    gl_Position = modelViewProjectionMatrix * position;
+}
+"""
+LIT_FRAGMENT = """
+in vec3 v_normal;
+in float v_height;
+uniform vec3 light;
+out vec4 fragColor;
+void main() {
+    vec3 n = normalize(v_normal);
+    float diffuse = max(dot(n, light), 0.0);
+    float shine = pow(max(reflect(-light, n).z, 0.0), 24.0);
+    vec3 base = mix(vec3(0.10, 0.18, 0.30), vec3(0.95, 0.78, 0.52),
+                    smoothstep(-0.8, 0.9, v_height));
+    fragColor = vec4(base * (0.25 + 0.85 * diffuse) + 0.35 * shine, 1.0);
+}
+"""
+
+class Relief(kiln.App):
+    def setup(self):
+        self.shader = kiln.Shader(vertex=LIT_VERTEX, fragment=LIT_FRAGMENT)
+        light = np.array([-0.5, -0.6, 0.62])
+        self.shader["light"] = light / np.linalg.norm(light)  # from the top-left
+
+    def draw(self):
+        kiln.background(0)
+        with self.shader:
+            relief.draw()
+
+still(Relief(), size=(400, 300), pixel_ratio=2)
+```
+
+### Loading a model
+
+`Mesh.load` reads `.obj` files and `.ply` files (ASCII, or binary little-endian), with their
+normals, texture coordinates and PLY colours. The shell below is a small PLY made by a numpy
+script next to it in the docs' `assets/models` folder. If you already use
+[trimesh](https://trimesh.org), hand its arrays over instead:
+`kiln.Mesh(vertices=tm.vertices, normals=tm.vertex_normals, indices=tm.faces)`.
+
+Kiln still draws in 2D, with no camera and no depth test (those come with 3D). So the vertex
+shader turns the model itself, with a rotation matrix, and the triangles are sorted once so
+the far ones are drawn first, the *painter's algorithm*. The fragment shader adds growth
+ribs from the model's own coordinates, which it gets through a varying:
+
+```{python}
+shell = kiln.Mesh()
+shell.load("../assets/models/seashell.ply")
+print(f"{shell.vertex_count} vertices, {shell.index_count // 3} triangles, "
+      f"normals: {shell.has_normals()}")
+
+def turn(yaw, pitch):
+    cy, sy, cp, sp = np.cos(yaw), np.sin(yaw), np.cos(pitch), np.sin(pitch)
+    around_y = np.array([[cy, 0, sy], [0, 1, 0], [-sy, 0, cy]])
+    around_x = np.array([[1, 0, 0], [0, cp, -sp], [0, sp, cp]])
+    return around_x @ around_y
+
+rotation = turn(0.0, -1.4)
+points = shell.vertices
+points -= (points.min(0) + points.max(0)) / 2      # centre it, in place
+seen = points @ rotation.T
+zoom = 0.85 * min(400 / np.ptp(seen[:, 0]), 300 / np.ptp(seen[:, 1]))
+triangles = shell.indices.reshape(-1, 3)
+far_first = np.argsort(seen[:, 2][triangles].mean(axis=1))
+shell.indices = triangles[far_first]
+
+SHELL_VERTEX = """
+in vec4 position;
+in vec3 normal;
+uniform mat4 modelViewProjectionMatrix;
+uniform mat3 rotation;
+uniform float zoom;
+out vec3 v_normal;
+out vec3 v_model;
+void main() {
+    vec3 p = rotation * position.xyz;
+    v_normal = rotation * normal;
+    v_model = position.xyz;
+    gl_Position = modelViewProjectionMatrix * vec4(p.xy * zoom, 0.0, 1.0);
+}
+"""
+SHELL_FRAGMENT = """
+in vec3 v_normal;
+in vec3 v_model;
+uniform vec3 light;
+out vec4 fragColor;
+void main() {
+    vec3 n = normalize(v_normal);
+    if (n.z < 0.0) n = -n;       // the shell's inside faces the viewer too
+    float diffuse = max(dot(n, light), 0.0);
+    float ribs = 0.85 + 0.15 * sin(atan(v_model.y, v_model.x) * 14.0);
+    vec3 shell = mix(vec3(0.55, 0.28, 0.20), vec3(1.0, 0.86, 0.70), diffuse) * ribs;
+    float rim = pow(1.0 - n.z, 3.0);
+    fragColor = vec4(shell * (0.2 + 0.9 * diffuse) + rim * vec3(0.3, 0.5, 0.7), 1.0);
+}
+"""
+
+class Shell(kiln.App):
+    def setup(self):
+        self.shader = kiln.Shader(vertex=SHELL_VERTEX, fragment=SHELL_FRAGMENT)
+        self.shader["rotation"] = rotation
+        self.shader["zoom"] = zoom
+        light = np.array([-0.4, -0.7, 0.6])
+        self.shader["light"] = light / np.linalg.norm(light)
+
+    def draw(self):
+        kiln.background(12, 14, 22)
+        middle = (seen.min(0) + seen.max(0))[:2] / 2 * zoom
+        kiln.translate(200 - middle[0], 150 - middle[1])
+        with self.shader:
+            shell.draw()
+
+still(Shell(), size=(400, 300), pixel_ratio=2)
+```
+
+A model you draw every frame belongs in a `Vbo`: `kiln.Vbo(shell)` keeps its positions,
+normals and attributes on the GPU, and the same shader draws it.
+
+## Try this
+
+Give the relief a second light that follows the mouse: a `uniform vec2 mouse;` in the
+fragment shader, turned into a direction from the pixel's `gl_FragCoord`, and add its
+`diffuse` to the first. Or make the shell spin: set `rotation` from `turn(t, -1.4)` each
+frame, and re-sort the triangles when the yaw changes.
+
+Where this leads: [Instancing](instancing.qmd) draws thousands of copies of one mesh with
+per-instance attributes, and [GPGPU particles](gpgpu.qmd) reads a vertex's position from a
+texture instead of from the Vbo.
