@@ -125,6 +125,8 @@ class Fluid(FlowField):
         ValueError: If the shape or extent is not a 2D grid of 2 or more cells over a world
             of some size, ``edge`` is not a ``FieldEdge``, or ``viscosity``, ``vorticity`` or
             ``wake_decay`` is negative or not finite.
+
+    See also: ``FlowField``, ``Field``, ``follow``.
     """
 
     def __init__(

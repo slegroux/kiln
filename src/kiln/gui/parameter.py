@@ -359,6 +359,8 @@ class Parameter:
             is also fine, with no bounds).
         ValueError: ``value``, ``min`` or ``max`` is NaN or infinite, ``min`` is greater
             than ``max``, or ``value`` is outside them.
+
+    See also: ``Gui``, ``Instrument.bind``, ``Effect.bind``.
     """
 
     def __init__(

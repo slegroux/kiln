@@ -1,7 +1,7 @@
 """The live clock and window: ``kiln.clock`` and ``kiln.window``, plus ``call_soon`` and ``exit``.
 
 The objects read and write the process-wide state in ``kiln._state``. ``kiln.clock``
-reads defaults before ``kiln.run``; ``kiln.window``'s properties need a running App.
+reads defaults before ``kiln.run``; ``kiln.window``'s properties need a running sketch.
 """
 
 import math
@@ -38,7 +38,7 @@ def call_soon(fn: Callable[..., object], *args: object) -> None:
 
     This is the way for another thread (a network listener, a worker, a
     model) to touch the sketch: it is safe to call from any thread, and ``fn``
-    always runs on the main thread, so it may change the App's state and call
+    always runs on the main thread, so it may change the sketch's state and call
     Kiln functions without a lock.
 
     The frame loop runs the queue right after it polls the window's events,
@@ -51,7 +51,7 @@ def call_soon(fn: Callable[..., object], *args: object) -> None:
     frame loop as one in ``update`` does, and ends the run. An empty queue
     costs the loop one truth test per frame.
 
-    Calls still queued when the App ends are dropped. Calls queued before
+    Calls still queued when the sketch ends are dropped. Calls queued before
     ``kiln.run`` starts run in the first frame.
 
     Args:
@@ -133,11 +133,13 @@ class Clock:
 
     Before ``kiln.run`` it reads the time since ``import kiln``
     and frame 0; a run starts it again at 0.
+
+    See also: ``App.update``, ``kiln.testing.pinned_clock``, ``Master.time``.
     """
 
     @property
     def time(self) -> float:
-        """The seconds since the App started running."""
+        """The seconds since the sketch started running."""
         return time.perf_counter() - _state.start_time
 
     @property
@@ -215,7 +217,7 @@ class Clock:
         not advance the clock; the second call's ``max_steps`` is ignored. The
         accumulator starts at the first call after ``setup`` ends, so time spent in
         ``setup`` does not count (a call made in ``setup`` is forgotten) and that
-        first call has no steps due. It resets when an App starts running.
+        first call has no steps due. It resets when a sketch starts running.
 
         At most ``max_steps`` steps run in a frame. When a frame is late by more
         than that (a stall, a breakpoint), the excess steps are dropped, not run
@@ -267,8 +269,10 @@ class Clock:
 class Window:
     """The window, live: ``kiln.window.width``, ``kiln.window.title = "..."``.
 
-    Its properties need a running App and raise RuntimeError before ``kiln.run``,
+    Its properties need a running sketch and raise RuntimeError before ``kiln.run``,
     except ``exit_on_escape``, which may be set before.
+
+    See also: ``App``, ``kiln.clock``, ``save_screen``.
     """
 
     @property
@@ -418,12 +422,12 @@ window: Final[Window] = Window()
 
 
 def exit() -> None:
-    """Asks the App to stop after the current frame.
+    """Asks the sketch to stop after the current frame.
 
     The frame in progress finishes, then the loop ends and ``App.exit`` runs as
     usual. This shadows the builtin ``exit`` only inside the kiln namespace.
 
     Raises:
-        RuntimeError: No App is running.
+        RuntimeError: No sketch is running.
     """
     _window("kiln.exit()").set_should_close()

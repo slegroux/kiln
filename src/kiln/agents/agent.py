@@ -260,6 +260,8 @@ class Agent:
             refused where it is decorated.
         ValueError: When the class is made, if an ``is_kind`` in its tree names a kind
             that isn't in its ``kinds``.
+
+    See also: ``Population``, ``Senses``, ``Sequence``.
     """
 
     _fields: ClassVar[dict[str, tuple[type, object]]] = {}
@@ -662,6 +664,8 @@ class TreeView:
         nodes: The nodes in pre-order (root first) as ``(depth, name)`` pairs.
         counts: ``(len(nodes), 3)``, how many agents each node returned FAILURE, SUCCESS and
             RUNNING for at their last run, its columns indexed by ``Status``.
+
+    See also: ``Sequence``, ``Selector``, ``Status``.
     """
 
     def __init__(self, tree: _rewrite.Step, pop: Population):
@@ -706,7 +710,7 @@ class TreeView:
             y: Top edge of the panel.
 
         Raises:
-            RuntimeError: If no App is running.
+            RuntimeError: If no sketch is running.
         """
         from kiln.agents import overlay
 

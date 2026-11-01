@@ -23,7 +23,7 @@ callback thread parses the bytes and queues each message for the main thread. Of
 thread it also pushes the notes of a ``Synth`` it plays (``Synth.play``: the engine's event
 queue, whose pushes keep the GIL) and writes that synth's pitch bend, and it keeps a following
 ``MidiClock``'s count; nothing else in Kiln is touched there. A leading ``MidiClock`` sends
-from a thread of its own. Inputs, outputs and clocks close when the App ends.
+from a thread of its own. Inputs, outputs and clocks close when the sketch ends.
 """
 
 import os
@@ -80,6 +80,8 @@ class MidiMessage:
         raw: The whole message's bytes, status byte included even when the sender left it
             out (running status). A sysex message starts with 0xF0 and ends with 0xF7.
         time: When the message arrived, in seconds on ``kiln.clock.time``'s timeline.
+
+    See also: ``MidiInput``, ``MidiOutput``, ``Synth``.
     """
 
     type: str
@@ -296,7 +298,7 @@ class _RtMidiOutPort:
 # The backend in use; None until the first port is listed or opened. Tests put a fake here
 # (``kiln._midi_fake.install``), or ``KILN_MIDI_BACKEND=fake`` picks one with a few ports.
 _backend: _Backend | None = None
-# The open inputs, outputs and clocks, closed when an App ends.
+# The open inputs, outputs and clocks, closed when a sketch ends.
 _open: set = set()
 
 # Messages waiting for the main thread, oldest first, as (input, message): one queue for every
@@ -322,7 +324,7 @@ def _get_backend() -> _Backend:
 
 
 def _close_all() -> None:
-    """Closes every open input, output and clock; runs when an App ends.
+    """Closes every open input, output and clock; runs when a sketch ends.
 
     One whose close raises doesn't keep the others open: they are all closed, then one
     warning names those that failed.
@@ -343,7 +345,7 @@ def _close_all() -> None:
             )
     finally:
         _mailbox.clear()
-        _pending = False  # the App's end drops the queued drain with the other calls
+        _pending = False  # the sketch's end drops the queued drain with the other calls
 
 
 # Before the instruments release their notes (instrument._release_all, order 0): a note an
@@ -435,10 +437,10 @@ class MidiInput:
 
     Opening starts listening at once. Each message reaches ``App.midi_received`` on the main
     thread, in the order it arrived and before ``update``, and also updates the live state
-    just before: ``cc``, ``notes`` and ``bend`` (any channel). The input closes when the App
+    just before: ``cc``, ``notes`` and ``bend`` (any channel). The input closes when the sketch
     ends, or with ``close()``, or at the end of a ``with`` block.
 
-    Messages need a running App (or ``kiln.testing.drain_calls()`` in a test) to be
+    Messages need a running sketch (or ``kiln.testing.drain_calls()`` in a test) to be
     delivered on the main thread. Until then they wait, up to ``kiln.midi.MAILBOX``
     (1024) of them across every input; past that the oldest are dropped and counted in
     ``kiln.midi.dropped``.
@@ -453,6 +455,8 @@ class MidiInput:
             note-off or all notes off on one channel leaves another channel's note held).
         bend: The latest pitch bend, -1 to 1 (0 at rest).
         closed: Whether the port is closed.
+
+    See also: ``MidiMessage``, ``Synth``, ``midi.inputs``.
     """
 
     def __init__(self, name: str) -> None:
@@ -625,12 +629,14 @@ class MidiOutput:
 
     Values are 0 to 1 (a pitch bend is -1 to 1), as ``MidiMessage`` reads them, and channels
     are 1 to 16 (1 by default). Each call sends at once, from any thread: a worker or a
-    clock can send while the main thread does. The output closes when the App ends, or with
+    clock can send while the main thread does. The output closes when the sketch ends, or with
     ``close()``, or at the end of a ``with`` block.
 
     Attributes:
         name: The port's name.
         closed: Whether the port is closed.
+
+    See also: ``MidiClock``, ``MidiMessage``, ``midi.outputs``.
     """
 
     def __init__(self, name: str) -> None:
@@ -809,7 +815,7 @@ class MidiClock:
     before it starts); ``beat`` counts only while playing. A leading clock's pulses are
     as steady as its thread gets the interpreter: long Python work on the main thread
     holds it up to the interpreter's switch interval (``sys.getswitchinterval()``, 5 ms).
-    The clock stops when the App ends, or with ``close()``.
+    The clock stops when the sketch ends, or with ``close()``.
 
     Attributes:
         bpm: The tempo, beats per minute. A leading clock's is set, 20 to 999 (a change
@@ -817,6 +823,8 @@ class MidiClock:
             it has seen three pulses.
         leading: True for a clock Kiln leads (made from an output), False for one it follows.
         closed: Whether the clock has stopped for good.
+
+    See also: ``MidiOutput``, ``Sequencer``, ``Master.time``.
     """
 
     def __init__(self, port: "MidiOutput | MidiInput", bpm: float = 120.0) -> None:
@@ -967,7 +975,7 @@ class MidiClock:
         except Exception as error:
             self.closed = True
             _open.discard(self)
-            if not out.closed:  # an output closed under it (the App ended) is a quiet end
+            if not out.closed:  # an output closed under it (the sketch ended) is a quiet end
                 call_soon(_raise, error)
 
     def _pulse(self, out: "MidiOutput") -> None:

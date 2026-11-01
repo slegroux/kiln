@@ -23,6 +23,8 @@ class Blend(Mode):
     - ``SUBTRACT``: ``dst - src * a``.
     - ``MULTIPLY``: ``dst * (1 - a + a * src)``, which is ``src * dst`` at full alpha.
     - ``SCREEN``: ``dst + src * a * (1 - dst)``.
+
+    See also: ``blend``, ``Style``, ``tint``.
     """
 
     __module__ = "kiln"  # documented and pickled as kiln.Blend
@@ -42,6 +44,8 @@ class RectMode(Mode):
 
     - ``CORNER``: (x, y) is the top-left corner, the default.
     - ``CENTER``: (x, y) is the centre.
+
+    See also: ``rect_mode``, ``rect``, ``Style``.
     """
 
     __module__ = "kiln"  # documented and pickled as kiln.RectMode
@@ -68,6 +72,8 @@ class Winding(Mode):
       contours overlap.
 
     All five are exact, for overlapping and self-crossing contours too.
+
+    See also: ``winding``, ``shape``, ``next_contour``.
     """
 
     __module__ = "kiln"  # documented and pickled as kiln.Winding
@@ -110,6 +116,8 @@ class Style:
         rect_mode: Whether rectangle coordinates are the corner or the centre.
         winding: The winding rule that fills custom shapes.
         curve_resolution: Points per curve_vertex stretch and per bezier (>= 1).
+
+    See also: ``style``, ``current_style``, ``Blend``.
     """
 
     __module__ = "kiln"  # documented and pickled as kiln.Style

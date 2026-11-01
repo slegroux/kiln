@@ -1,4 +1,4 @@
-"""Helpers for testing sketches: render an App offscreen and read the pixels."""
+"""Helpers for testing sketches: render a sketch offscreen and read the pixels."""
 
 import math
 import numbers
@@ -23,6 +23,8 @@ class MouseMove:
     Args:
         x: Mouse x in window points.
         y: Mouse y in window points.
+
+    See also: ``render_frames``, ``MousePress``, ``MouseRelease``.
     """
 
     x: float
@@ -40,6 +42,8 @@ class MousePress:
         button: A MouseButton.
         x: Move the mouse here first. None presses at the current position.
         y: Move the mouse here first. None presses at the current position.
+
+    See also: ``render_frames``, ``MouseRelease``, ``MouseMove``.
     """
 
     button: int = MouseButton.LEFT
@@ -58,6 +62,8 @@ class MouseRelease:
         button: A MouseButton.
         x: Move the mouse here first. None releases at the current position.
         y: Move the mouse here first. None releases at the current position.
+
+    See also: ``render_frames``, ``MousePress``, ``MouseMove``.
     """
 
     button: int = MouseButton.LEFT
@@ -75,6 +81,8 @@ class MouseScroll:
     Args:
         scroll_x: Horizontal scroll amount.
         scroll_y: Vertical scroll amount.
+
+    See also: ``render_frames``, ``MouseMove``, ``kiln.mouse``.
     """
 
     scroll_x: float
@@ -86,7 +94,10 @@ class MouseScroll:
 
 @dataclass(frozen=True)
 class MouseEnter:
-    """Scripted cursor entering the window."""
+    """Scripted cursor entering the window.
+
+    See also: ``render_frames``, ``MouseExit``, ``MouseMove``.
+    """
 
     def _steps(self) -> list[tuple[str, tuple]]:
         return [("mouse_enter", ())]
@@ -94,7 +105,10 @@ class MouseEnter:
 
 @dataclass(frozen=True)
 class MouseExit:
-    """Scripted cursor leaving the window."""
+    """Scripted cursor leaving the window.
+
+    See also: ``render_frames``, ``MouseEnter``, ``MouseMove``.
+    """
 
     def _steps(self) -> list[tuple[str, tuple]]:
         return [("mouse_exit", ())]
@@ -106,6 +120,8 @@ class KeyPress:
 
     Args:
         key: A Key member or a character code such as ``ord("a")``.
+
+    See also: ``render_frames``, ``KeyRelease``, ``Key``.
     """
 
     key: int
@@ -120,6 +136,8 @@ class KeyRelease:
 
     Args:
         key: A Key member or a character code such as ``ord("a")``.
+
+    See also: ``render_frames``, ``KeyPress``, ``Key``.
     """
 
     key: int
@@ -134,6 +152,8 @@ class Drop:
 
     Args:
         files: Paths of the dropped files.
+
+    See also: ``render_frames``, ``DropInfo``, ``Image``.
     """
 
     files: list[str] = field(default_factory=list)
@@ -163,7 +183,7 @@ def _steps(event) -> list[tuple[str, tuple]]:
 def drain_calls() -> None:
     """Runs the calls queued by ``kiln.call_soon``, in order, on the calling thread.
 
-    A running App runs them at the start of every frame. A simulation stepped without a
+    A running sketch runs them at the start of every frame. A simulation stepped without a
     window (a test, a headless run) calls this instead, between its steps, so that the
     writes other threads made with ``Population.write`` land::
 
@@ -193,7 +213,7 @@ def pinned_clock(fps: float) -> Iterator[None]:
             second = render_frames(MyApp(), frames=30)
         assert (first == second).all()
 
-    Inside the block, for an App that starts running there, every frame lasts
+    Inside the block, for a sketch that starts running there, every frame lasts
     exactly ``1 / fps`` seconds: ``kiln.clock.time`` (and so ``Material.time``, a shader's
     ``kiln_time``) reads ``n / fps`` during frame n, ``clock.dt`` reads
     ``1 / fps`` from the first frame on, ``clock.fps`` reads ``fps``, and
@@ -202,11 +222,11 @@ def pinned_clock(fps: float) -> Iterator[None]:
     nothing, so a long pinned run takes only as long as its drawing. A ``kiln.Video``
     waits for the exact frame of its time, where live it would show the newest decoded.
 
-    Only an App started inside the block is pinned, and the clock moves only
+    Only a sketch started inside the block is pinned, and the clock moves only
     when a frame ends. On exit, including on an exception, Kiln's clock and
     its frame counters are as they were before the block. Blocks nest: the
     innermost ``fps`` applies, and leaving it brings back the outer one. The
-    block pins the process, not one thread or one App; it is not safe to enter
+    block pins the process, not one thread or one sketch; it is not safe to enter
     from two threads at once.
 
     Args:
@@ -294,7 +314,7 @@ def render_frames(
       no real one.
 
     Args:
-        app: The App to run.
+        app: The sketch to run.
         frames: Number of frames to render, at least 1.
         size: Window size in points, (width, height).
         pixel_ratio: Pixels per point of the render target; 2 emulates Retina.

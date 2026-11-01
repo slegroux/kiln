@@ -130,6 +130,8 @@ class ShaderError(RuntimeError):
     Attributes:
         lines: Your line numbers the driver reported, in order.
         log: The driver's raw error log, or "" when Kiln caught the problem.
+
+    See also: ``Shader``, ``Shader.load_material``.
     """
 
     def __init__(self, message: str, lines: list[int] | None = None, log: str = "") -> None:
@@ -929,7 +931,7 @@ class Shader:
         | Input              | Location | From the Vbo (or Mesh)                     |
         |--------------------|----------|--------------------------------------------|
         | in vec4 position;  | 0        | vertices: x, y, z (w = 1); vec2/vec3 too   |
-        | in vec4 color;     | 1        | colors, 0-1 straight alpha; white without  |
+        | in vec4 color;     | 1        | colours, 0-1 straight alpha; white without  |
         | in vec3 normal;    | 2        | normals; (0, 0, 1) without                 |
         | in vec2 texcoord;  | 3        | tex_coords, 0-1; (0, 0) without            |
 
@@ -1002,6 +1004,8 @@ class Shader:
 
     Raises:
         TypeError: Both a material and a raw program, or only half of one.
+
+    See also: ``Fbo``, ``Texture``, ``Vbo``.
     """
 
     def __init__(
@@ -1046,7 +1050,7 @@ class Shader:
         shaders so every kind of drawing keeps its anti-aliasing. Uniforms
         (``uniform float speed;``, ``uniform sampler2D photo;``) and helper
         functions go above ``shade``. Loading again replaces the material,
-        and resets its uniforms. With an App running it compiles right away;
+        and resets its uniforms. With a sketch running it compiles right away;
         otherwise at the first ``with shader:``.
 
         The material is GLSL source or a file, by ``load``'s rule: a ``Path``,
@@ -1078,7 +1082,7 @@ class Shader:
         one-line ``str`` without ``{``, ``;`` or a newline
         (``load("shader.vert", "shader.frag")``).
         It replaces whatever the shader had loaded, material or program, and
-        resets its uniforms. With an App running it compiles right away;
+        resets its uniforms. With a sketch running it compiles right away;
         otherwise at the first ``with shader:``.
 
         Args:
@@ -1203,10 +1207,10 @@ class Shader:
 
         Raises:
             RuntimeError: No material is loaded, another shader is active
-                (shaders don't nest), or no App is running.
+                (shaders don't nest), or no sketch is running.
         """
         r = _state.renderer
-        current = r.current_shader  # outside an App: the "need a running App" error
+        current = r.current_shader  # outside a sketch: the "need a running App" error
         if current is not None:
             which = "this shader" if current is self else "another shader"
             raise RuntimeError(

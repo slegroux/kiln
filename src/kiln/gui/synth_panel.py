@@ -120,7 +120,9 @@ class SynthPanel:
 
     Raises:
         ValueError: An unknown model.
-        RuntimeError: No App is running (as for ``kiln.Gui``).
+        RuntimeError: No sketch is running (as for ``kiln.Gui``).
+
+    See also: ``Synth``, ``Gui``, ``MidiInput``.
     """
 
     def __init__(

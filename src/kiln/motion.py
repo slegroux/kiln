@@ -75,6 +75,8 @@ class Motion:
     Raises:
         ValueError: ``size`` is not two integers of at least 2, or ``smoothing`` is not
             a number above 0.
+
+    See also: ``Webcam``, ``Video``, ``Image``.
     """
 
     def __init__(

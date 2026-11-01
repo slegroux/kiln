@@ -168,6 +168,8 @@ class Voices:
         RuntimeError: Other ``Voices`` hold so much of the bank's 1,024 rows that
             ``bank`` of them are not free in a row.
         ImportError: The "sound" extra is not installed.
+
+    See also: ``Rhythm``, ``kiln.Synth``, ``Population``.
     """
 
     def __init__(
@@ -238,7 +240,7 @@ class Voices:
             try:
                 self._first = _shared.alloc_bank(bank)
             except RuntimeError:  # a dropped Voices held in a reference cycle frees its rows
-                gc.collect()  # only when collected, as an App re-run in a REPL leaves them
+                gc.collect()  # only when collected, as a sketch re-run in a REPL leaves them
                 self._first = _shared.alloc_bank(bank)
             weakref.finalize(self, _shared.free_bank, self._first, bank)
             left, right = _Bank(polyphony=1), _Bank(polyphony=1)  # panned hard left, right

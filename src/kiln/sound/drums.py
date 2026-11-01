@@ -93,6 +93,8 @@ class Kick(_Drum):
         tone: Brightness of the click, 0 to 1 (default 0.5).
         drive: Saturation, 0 to 1 (default 0): the 909's punch.
         volume: Output level, 0 to 1 (default 0.5).
+
+    See also: ``Snare``, ``HiHat``, ``Sequencer``.
     """
 
     _KIND = KIND_KICK
@@ -124,6 +126,8 @@ class Snare(_Drum):
             (default 0.5).
         snappy: Level of the wires, 0 to 1 (default 0.6).
         volume: Output level, 0 to 1 (default 0.5).
+
+    See also: ``Kick``, ``Clap``, ``Sequencer``.
     """
 
     _KIND = KIND_SNARE
@@ -149,6 +153,8 @@ class Clap(_Drum):
         decay: Time for the tail to fall 60 dB, seconds, 0.05 to 2 (default 0.3).
         tone: How much bright, unfiltered noise is mixed in, 0 to 1 (default 0.3).
         volume: Output level, 0 to 1 (default 0.5).
+
+    See also: ``Snare``, ``Rimshot``, ``Sequencer``.
     """
 
     _KIND = KIND_CLAP
@@ -182,6 +188,8 @@ class HiHat(_Drum):
         tone: Brightness: moves the band, 0 to 1 (default 0.5).
         open: Whether it is an open hat (read-only).
         volume: Output level, 0 to 1 (default 0.5).
+
+    See also: ``Kick``, ``Cymbal``, ``Sequencer``.
     """
 
     _KIND = KIND_HIHAT
@@ -221,6 +229,8 @@ class Tom(_Drum):
         tone: Level of the noise, 0 to 1 (default 0.3).
         click: Level of the attack click, 0 to 1 (default 0.2).
         volume: Output level, 0 to 1 (default 0.5).
+
+    See also: ``Kick``, ``Snare``, ``Sequencer``.
     """
 
     _KIND = KIND_TOM
@@ -248,6 +258,8 @@ class Rimshot(_Drum):
         tone: Level of the upper resonator, 0 to 1 (default 0.5).
         drive: Saturation, 0 to 1 (default 0.4).
         volume: Output level, 0 to 1 (default 0.5).
+
+    See also: ``Snare``, ``Clap``, ``Sequencer``.
     """
 
     _KIND = KIND_RIMSHOT
@@ -272,6 +284,8 @@ class Cowbell(_Drum):
         decay: Time for the ring to fall 60 dB, seconds, 0.05 to 2 (default 0.3).
         tone: Brightness: moves the band up, 0 to 1 (default 0.5).
         volume: Output level, 0 to 1 (default 0.5).
+
+    See also: ``HiHat``, ``Rimshot``, ``Sequencer``.
     """
 
     _KIND = KIND_COWBELL
@@ -296,6 +310,8 @@ class Cymbal(_Drum):
         decay: Time for the shimmer to fall 60 dB, seconds, 0.2 to 6 (default 1.6).
         tone: How much of the high band, 0 to 1 (default 0.6).
         volume: Output level, 0 to 1 (default 0.5).
+
+    See also: ``HiHat``, ``Snare``, ``Sequencer``.
     """
 
     _KIND = KIND_CYMBAL

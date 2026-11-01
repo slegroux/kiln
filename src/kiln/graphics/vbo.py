@@ -28,6 +28,8 @@ class BufferUsage(Mode):
     - ``STATIC``: set once, drawn many times (the default).
     - ``DYNAMIC``: changed now and then, drawn many times.
     - ``STREAM``: changed every frame.
+
+    See also: ``Vbo``, ``Mesh``.
     """
 
     __module__ = "kiln"  # documented and pickled as kiln.BufferUsage
@@ -204,6 +206,8 @@ class Vbo:
         uploads: How many GPU buffer writes this Vbo has made. Drawing never
             adds to it; tests and profiles can watch it.
         uploaded_bytes: How many bytes those writes moved.
+
+    See also: ``Mesh``, ``BufferUsage``, ``Shader``.
     """
 
     def __init__(
@@ -292,7 +296,7 @@ class Vbo:
 
         Raises:
             ValueError: The mesh's data has an unsupported shape.
-            RuntimeError: No App is running.
+            RuntimeError: No sketch is running.
         """
         formats = self._formats
         try:
@@ -315,7 +319,7 @@ class Vbo:
 
         Raises:
             ValueError: The array has another shape.
-            RuntimeError: No App is running.
+            RuntimeError: No sketch is running.
         """
         self._set("vertices", vertices, usage)
 
@@ -331,7 +335,7 @@ class Vbo:
 
         Raises:
             ValueError: The array has another shape.
-            RuntimeError: No App is running.
+            RuntimeError: No sketch is running.
         """
         self._set("colors", colors, usage)
 
@@ -346,7 +350,7 @@ class Vbo:
 
         Raises:
             ValueError: The array has another shape.
-            RuntimeError: No App is running.
+            RuntimeError: No sketch is running.
         """
         self._set("tex_coords", tex_coords, usage)
 
@@ -363,7 +367,7 @@ class Vbo:
 
         Raises:
             ValueError: The array has another shape.
-            RuntimeError: No App is running.
+            RuntimeError: No sketch is running.
         """
         self._set("normals", normals, usage)
 
@@ -397,7 +401,7 @@ class Vbo:
         Raises:
             ValueError: A bad name, shape or divisor, or integers out of 32-bit range.
             TypeError: The data isn't numbers.
-            RuntimeError: No App is running.
+            RuntimeError: No sketch is running.
         """
         key, array, layout = _named(name, data, divisor)
         self._set_usage(usage)
@@ -420,7 +424,7 @@ class Vbo:
         Raises:
             ValueError: The Vbo has no such attribute, the range is outside
                 it, or the data's components or type differ.
-            RuntimeError: No App is running.
+            RuntimeError: No sketch is running.
         """
         have = self._formats.get(_NAMED + name, "")
         key, array, layout = _named(name, data, int(_per_instance(have)))
@@ -443,7 +447,7 @@ class Vbo:
         Raises:
             TypeError: The indices are not integers.
             ValueError: An index is negative.
-            RuntimeError: No App is running.
+            RuntimeError: No sketch is running.
         """
         self._set("indices", indices, usage)
 
@@ -566,7 +570,7 @@ class Vbo:
         Raises:
             ValueError: The range ``offset`` to ``offset + m`` is outside the
                 vertices, or the array has another shape.
-            RuntimeError: No App is running.
+            RuntimeError: No sketch is running.
         """
         self._update("vertices", vertices, offset)
 
@@ -579,7 +583,7 @@ class Vbo:
 
         Raises:
             ValueError: The Vbo has no colours, or the range is outside them.
-            RuntimeError: No App is running.
+            RuntimeError: No sketch is running.
         """
         self._update("colors", colors, offset)
 
@@ -592,7 +596,7 @@ class Vbo:
 
         Raises:
             ValueError: The Vbo has no tex_coords, or the range is outside them.
-            RuntimeError: No App is running.
+            RuntimeError: No sketch is running.
         """
         self._update("tex_coords", tex_coords, offset)
 
@@ -605,7 +609,7 @@ class Vbo:
 
         Raises:
             ValueError: The Vbo has no normals, or the range is outside them.
-            RuntimeError: No App is running.
+            RuntimeError: No sketch is running.
         """
         self._update("normals", normals, offset)
 
@@ -619,7 +623,7 @@ class Vbo:
         Raises:
             ValueError: The Vbo has no indices, or the range is outside them.
             TypeError: The indices are not integers.
-            RuntimeError: No App is running.
+            RuntimeError: No sketch is running.
         """
         self._update("indices", indices, offset)
 
@@ -728,7 +732,7 @@ class Vbo:
                 is out of range, or a per-instance attribute has fewer rows
                 than ``instances`` (or, without it, they differ).
             TypeError: ``instances`` is not an integer.
-            RuntimeError: No App is running, the Vbo's window has closed, or
+            RuntimeError: No sketch is running, the Vbo's window has closed, or
                 ``instances`` is given without a raw shader.
         """
         self._draw("draw", mode, self._counts["indices"] > 0, first, count, instances)
@@ -751,7 +755,7 @@ class Vbo:
         Raises:
             ValueError: The Vbo has no indices, or as for ``draw``.
             TypeError: As for ``draw``.
-            RuntimeError: No App is running, or as for ``draw``.
+            RuntimeError: No sketch is running, or as for ``draw``.
         """
         if not self.has_indices():
             raise ValueError("Vbo.draw_elements(): the Vbo has no indices; use draw()")

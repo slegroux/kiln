@@ -376,7 +376,7 @@ def images(
             if ``bend`` is not None, ``"wave"``, ``"pulse"`` or ``"flap"``; if ``phase``
             or ``amp`` is given without ``bend``; or if ``bend`` is given under a material.
         TypeError: If ``image`` is not an Image or Texture.
-        RuntimeError: No App is running, or the image was made in a window that has closed.
+        RuntimeError: No sketch is running, or the image was made in a window that has closed.
     """
     r = _state.renderer
     if bend is None:

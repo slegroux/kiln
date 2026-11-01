@@ -56,6 +56,8 @@ class Senses:
     Attributes:
         radius: The radius the neighbours were sensed within, in world units.
         fov: The width of the view cone in radians, or None for all around.
+
+    See also: ``Agent``, ``Population``, ``rays``.
     """
 
     def __init__(self, pop, radius: float, *, fov: float | None = None):

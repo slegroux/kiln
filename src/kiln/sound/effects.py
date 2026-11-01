@@ -168,6 +168,8 @@ class Effect(Bindable):
     Raises:
         ImportError: The "sound" extra is not installed.
         RuntimeError: Too many effects at once (64), or no effect memory left.
+
+    See also: ``Instrument.fx``, ``Master``, ``Effect.bind``.
     """
 
     _TYPE: int | None = None
@@ -266,6 +268,8 @@ class Delay(Effect):
         tone: Brightness of the repeats, 0 (each repeat darker) to 1 (unchanged).
         ping_pong: True bounces the repeats between left and right.
         mix: Dry 0 to wet 1.
+
+    See also: ``Reverb``, ``Effect``, ``Master``.
     """
 
     _TYPE = FX_DELAY
@@ -302,6 +306,8 @@ class Reverb(Effect):
             plate's own loop sets a floor (0.5 s measures about 0.64 s at size 0.7).
         damping: 0 (bright tail) to 1 (highs die out quickly, a darker room).
         mix: Dry 0 to wet 1.
+
+    See also: ``Delay``, ``Effect``, ``Master``.
     """
 
     _TYPE = FX_REVERB
@@ -340,6 +346,8 @@ class Chorus(Effect):
         mix: Dry 0 to wet 1 (0.5, half and half, is the Juno's).
         mode: "free" (default), "I", "II" or "I+II". A Juno mode sets ``rate`` and
             ``depth`` to its own (set them afterwards to depart from it).
+
+    See also: ``Flanger``, ``Phaser``, ``Effect``.
     """
 
     _TYPE = FX_CHORUS
@@ -365,6 +373,8 @@ class Flanger(Effect):
         depth: Sweep depth, 0 to 1 (the delay sweeps from 0.3 ms up to 4.3 ms).
         feedback: Resonance, -0.95 to 0.95 (negative sounds hollow).
         mix: Dry 0 to wet 1 (0.5 gives the deepest notches).
+
+    See also: ``Chorus``, ``Phaser``, ``Effect``.
     """
 
     _TYPE = FX_FLANGER
@@ -390,6 +400,8 @@ class Phaser(Effect):
         depth: Sweep width, 0 to 1 (1 sweeps 3 octaves either side of 700 Hz).
         feedback: Resonance, -0.9 to 0.9.
         mix: Dry 0 to wet 1 (0.5 gives the deepest notches).
+
+    See also: ``Chorus``, ``Flanger``, ``Effect``.
     """
 
     _TYPE = FX_PHASER
@@ -414,6 +426,8 @@ class Drive(Effect):
     Args:
         drive: 0 (gentle) to 1 (36 dB into the curve: fuzz).
         mix: Dry 0 to wet 1.
+
+    See also: ``Bitcrush``, ``Effect``, ``Master.gain``.
     """
 
     _TYPE = FX_DRIVE
@@ -432,6 +446,8 @@ class Bitcrush(Effect):
         bits: Bit depth, 1 to 16 (4 bits is 16 levels); fractions blend smoothly.
         rate: Sample rate it holds the sound at, Hz, 100 to 48000 (no filter: it aliases).
         mix: Dry 0 to wet 1.
+
+    See also: ``Drive``, ``Effect``, ``Master``.
     """
 
     _TYPE = FX_BITCRUSH
@@ -621,6 +637,8 @@ class Limiter:
         reduction: The most the limiter has turned the gain down since you last
             read it, dB (0 or negative); reading it starts over, so read it once a
             frame for a meter. Read-only.
+
+    See also: ``Master``, ``Master.gain``, ``Drive``.
     """
 
     @property
@@ -887,6 +905,8 @@ class Mic(_Listened):
 
     The first input channel of the stream; open one with
     ``SoundStream().open(input_channels=1)``. Without one, every reading is 0.
+
+    See also: ``Master``, ``SoundStream``, ``Master.level``.
     """
 
     _source = "input"
@@ -933,6 +953,8 @@ class Master(_Listened):
     When a sketch's window closes, ``fx``, ``gain``, ``volume``, ``display_latency`` and
     the limiter's settings go back to their defaults, so every run starts from the same sound. Set
     them in ``setup`` (or before ``kiln.run``, for the first run).
+
+    See also: ``Limiter``, ``Effect``, ``kiln.mic``.
     """
 
     def __repr__(self) -> str:

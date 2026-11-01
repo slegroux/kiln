@@ -105,7 +105,10 @@ Target = str | Callable[[], object]
 
 
 class NotebookError(RuntimeError):
-    """The render worker failed, died or could not start; the message says why."""
+    """The render worker failed, died or could not start; the message says why.
+
+    See also: ``show``, ``launch``, ``shutdown``.
+    """
 
 
 @dataclass
@@ -134,6 +137,8 @@ class Frames:
             leaves out the globals a class from a cell reads. A sketch that imports no such
             module has the hash of its own text.
         pixel_ratio: Pixels per point of the arrays.
+
+    See also: ``show``, ``Sweep``, ``Snapshot``.
     """
 
     arrays: list[np.ndarray]
@@ -158,6 +163,8 @@ class Snapshot(Frames):
         size: The window's size in points, (width, height); pass it to ``kiln.show``.
         fps: The window's target frame rate, or None when it has none (a render at a
             higher ``fps`` lands closer to ``t``).
+
+    See also: ``LiveWindow``, ``Frames``, ``launch``.
     """
 
     size: tuple[int, int] | None = None
@@ -180,6 +187,8 @@ class Sweep:
         seed: The seed, as for ``Frames``.
         code: The code hash, as for ``Frames``.
         pixel_ratio: Pixels per point of the arrays.
+
+    See also: ``sweep``, ``Frames``, ``Sound``.
     """
 
     param: str
@@ -221,6 +230,8 @@ class Sound:
         params: The sketch's Parameter values, as for ``Frames``.
         seed: The seed, as for ``Frames``.
         code: The code hash, as for ``Frames``.
+
+    See also: ``listen``, ``Frames``, ``Sweep``.
     """
 
     samples: np.ndarray
@@ -1402,6 +1413,8 @@ class LiveWindow:
         restarted_as: The ``LiveWindow`` that replaced this one when its sketch was launched
             again (see ``launch``), or None. This handle then forwards to it: ``params``,
             ``snapshot``, ``alive`` and ``stop`` act on the newest window.
+
+    See also: ``launch``, ``Snapshot``, ``shutdown``.
     """
 
     def __init__(
@@ -1435,7 +1448,7 @@ class LiveWindow:
                 self._dispatch(self._conn.recv())
         except (EOFError, OSError):  # the window process is gone
             pass
-        except Exception as error:  # a message we could not read: say so, then stop listening
+        except Exception as error:  # an unreadable message: say so, then stop listening
             self.error = self.error or f"the window's messages could not be read: {error!r}"
         self._process.join(2.0)  # it is exiting: reap it, so a closed window leaves no zombie
         self._gone.set()

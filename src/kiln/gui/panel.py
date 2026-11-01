@@ -107,10 +107,10 @@ class Gui:
     ``Image.grab_screen`` and ``kiln.testing.render_frames`` return the sketch
     without them (``render_frames(..., with_gui=True)`` keeps them, for docs).
 
-    Input reaches the panels before the App. A press on a visible panel is
+    Input reaches the panels before the sketch. A press on a visible panel is
     theirs, along with the drags and the release that follow it, so
     ``mouse_pressed``, ``mouse_dragged`` and ``mouse_released`` never see it;
-    a press elsewhere goes to the App as usual. A scroll over a panel is the
+    a press elsewhere goes to the sketch as usual. A scroll over a panel is the
     panel's too (the control under the pointer may use it). Mouse moves always
     reach ``mouse_moved``. A click raises the panel above the others. Tab on
     its own shows or hides every panel, and still reaches ``key_pressed``.
@@ -140,7 +140,7 @@ class Gui:
         width: The panel's width, in points.
 
     Raises:
-        RuntimeError: No App is running: make panels in ``setup`` (or later).
+        RuntimeError: No sketch is running: make panels in ``setup`` (or later).
 
     Attributes:
         title: The header's text.
@@ -148,6 +148,8 @@ class Gui:
         y: The panel's top edge, in window points.
         width: The panel's width, in points.
         collapsed: Whether only the header shows. The chevron toggles it.
+
+    See also: ``Parameter``, ``SynthPanel``, ``kiln.mouse``.
     """
 
     title: str = "Controls"
@@ -598,7 +600,7 @@ class Gui:
         ends the editing.
 
         While the field is being edited it takes every key: none reaches the
-        App's key handlers, Esc does not quit and Tab does not hide the panels.
+        sketch's key handlers, Esc does not quit and Tab does not hide the panels.
         A key's release goes where its press went.
 
         Args:
@@ -652,7 +654,7 @@ class Gui:
         one line from ``min`` (the bottom) to ``max`` (the top); a value outside
         them is clamped on the graph. The row also shows the current value as
         text. It is read-only: it takes no input, and a click on it never
-        reaches the App.
+        reaches the sketch.
 
         Args:
             name: The name shown on the row.
@@ -722,7 +724,7 @@ class Gui:
         ``theme.SPECTRUM_HOLD`` seconds, then fall at ``theme.SPECTRUM_FALL``
         per second, timed by the frame clock. The bars are one
         ``rects`` call and the caps another. Read-only: a click on it
-        never reaches the App.
+        never reaches the sketch.
 
         Args:
             name: The name shown on the row.
@@ -756,7 +758,7 @@ class Gui:
         infinity reads as 0. The first sample is at the left and the last at the
         right, over a faint centre line, and an empty array draws the centre
         line alone. The wave is one ``lines`` call however many samples it
-        has. Read-only: a click on it never reaches the App.
+        has. Read-only: a click on it never reaches the sketch.
 
         Args:
             name: The name shown on the row.
@@ -794,10 +796,10 @@ class Gui:
         computer keyboard plays: A W S E D F T G Y H U J K are the keys from the
         C at or below ``low`` up to the next, and Z and X move that octave down
         and up. Esc, Tab or a click elsewhere ends the focus; no other key
-        reaches the App meanwhile except the ones the strip does not use.
+        reaches the sketch meanwhile except the ones the strip does not use.
 
         It holds no Parameter, so presets skip it, and a press on it never reaches
-        the App. With ``kiln.sound``, turn the number into Hz for a synth,
+        the sketch. With ``kiln.sound``, turn the number into Hz for a synth,
         ``440 * 2 ** ((note - 69) / 12)``: ``synth.note_on(kiln.note_to_freq(note),
         velocity)`` does it.
 
@@ -843,7 +845,7 @@ class Gui:
         calls ``on_release(base + i)``. Hiding the panel or the window losing focus
         releases a held pad. Pads map naturally to drums: with ``kiln.sound``,
         ``drum.hit(velocity)``. They hold no Parameter, and a press on them never
-        reaches the App.
+        reaches the sketch.
 
         Args:
             name: Names the row (it is not drawn).
@@ -1041,7 +1043,7 @@ class Gui:
                 return row
         return None
 
-    # --- input (called by the window, before the App) -----------------------------------------
+    # --- input (called by the window, before the sketch) -----------------------------------------
 
     def _press(self, x: float, y: float, button: int, modifiers: int) -> None:
         """A press on the panel (the layer hit-tested it). Only LEFT works the controls."""

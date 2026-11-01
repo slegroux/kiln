@@ -87,6 +87,8 @@ class MindError(RuntimeError):
     (not logged in, rate limited, the CLI failed), never what the Claude Code CLI printed.
 
     A call that takes over ``Minds.timeout`` raises the builtin ``TimeoutError`` instead.
+
+    See also: ``Minds``, ``Messages``.
     """
 
 
@@ -228,6 +230,8 @@ class Minds:
             another population or lack a usable ``text`` column, ``on`` names
             ``"message"`` without ``say`` or is not identifiers, or a number is out of
             range.
+
+    See also: ``MindError``, ``Messages``, ``Agent``.
     """
 
     def __init__(

@@ -6,11 +6,11 @@ event:
 
 - ``press(x, y, button, modifiers)``, ``move(x, y, modifiers)`` and
   ``release(x, y, button)``: mouse buttons and the pointer. A consumed move
-  still updates ``mouse_x``/``mouse_y``; only the App's handler is skipped.
+  still updates ``mouse_x``/``mouse_y``; only the sketch's handler is skipped.
 - ``scroll(x, y, scroll_x, scroll_y)``.
 - ``key(event, pressed)``: before the window's Esc-quits check, so a
   focused control can keep Esc and Tab for itself.
-- ``repeat(event)``: a held key repeated (never consumed: the App never sees
+- ``repeat(event)``: a held key repeated (never consumed: the sketch never sees
   repeats, with or without a Gui).
 - ``leave()``: the pointer left the window (never consumed).
 
@@ -20,13 +20,13 @@ and draws the panels after the frame with ``draw()``. The rules:
   the topmost visible panel under the pointer, which is raised to the top.
   Hover shows only on the topmost panel under the pointer.
 - **First press.** Only a press with no other button held can land on a panel,
-  so a drag the App began stays the App's, even over a panel.
+  so a drag the sketch began stays the sketch's, even over a panel.
 - **Capture.** The panel that took a press holds the pointer until every button
   is up: the moves, presses and releases in between are its own, and never reach
-  the App. Its gesture (a slider drag, a header drag) follows the button that
+  the sketch. Its gesture (a slider drag, a header drag) follows the button that
   started it and ends on that button's release; other buttons are ignored.
   Hiding or removing the panel ends the gesture; the buttons still held stay
-  swallowed (no panel, and not the App, gets them) until every one is up.
+  swallowed (no panel, and not the sketch, gets them) until every one is up.
 - **Scroll.** A scroll over a visible panel, or while a panel holds the pointer,
   is the panel's; over a row, the row's ``scroll`` hears of it first.
 - **Cursor.** A pointing hand over a clickable control, a horizontal-resize
@@ -46,14 +46,14 @@ and draws the panels after the frame with ``draw()``. The rules:
   a press that goes nowhere else; Esc closes it too. While it is open it takes
   every key but Tab (and their releases), so the sketch's ``key_pressed`` hears none.
 - **Focus.** ``focus`` is the widget that gets key presses first (a text field
-  being edited), or None. A key it takes never reaches Tab, Esc-quits or the App,
+  being edited), or None. A key it takes never reaches Tab, Esc-quits or the sketch,
   and neither does that key's release; while it is held, its repeats go to the
   focus too (a held Backspace keeps deleting). A press anywhere but on it, or
   hiding its panel, ends the focus (its ``blur`` is called).
 - **Esc and pickers.** With no popup or focus, Esc closes every open colour picker
   and goes no further; with none open it quits as ever.
 - **Tab** alone (no Shift, Control, Alt or Super) shows or hides every panel: if
-  any is visible it hides them all, otherwise it shows them all. The App still
+  any is visible it hides them all, otherwise it shows them all. The sketch still
   gets the key.
 
 Segment budget: a panel adds at most ``theme.SEGMENT_BUDGET`` segments to the
@@ -83,7 +83,7 @@ _TAB_MODIFIERS = Key.SHIFT | Key.CONTROL | Key.ALT | Key.SUPER
 
 
 class GuiLayer:
-    """The Gui panels of one window, fed input before the App and drawn after it.
+    """The Gui panels of one window, fed input before the sketch and drawn after it.
 
     Made by the window; see the module docstring for its hooks and rules.
 
@@ -249,7 +249,7 @@ class GuiLayer:
         elif target is not None:
             kind = None if target._active is None else target._active.cursor_at(x, y)
         elif self._orphan or self.window.buttons_down:
-            kind = None  # the App's drag, or a swallowed one
+            kind = None  # the sketch's drag, or a swallowed one
         elif self._popup is not None and self._popup.contains(x, y):
             kind = self._popup.cursor_at(x, y)
         else:
@@ -385,7 +385,7 @@ class GuiLayer:
 
         An open popup takes every key but Tab (Esc closes it). Esc with a colour picker open
         closes the pickers and goes no further, so it never quits, even with
-        ``kiln.window.exit_on_escape`` True; with nothing open it is the App's.
+        ``kiln.window.exit_on_escape`` True; with nothing open it is the sketch's.
         """
         popup = self._popup
         if popup is not None:
@@ -444,7 +444,7 @@ class GuiLayer:
         if target is not None:
             hot = None if isinstance(target, Popup) else target
         elif self._orphan or window.buttons_down or self._outside:
-            hot = None  # the App's drag, or no pointer: no hover anywhere
+            hot = None  # the sketch's drag, or no pointer: no hover anywhere
         elif popup is not None and popup.contains(mx, my):
             hot = None  # the popup covers the panels
         else:

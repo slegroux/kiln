@@ -88,6 +88,8 @@ class Hit:
         note: The pitch, as a MIDI number (69.0 is A4; ``note_to_freq`` gives its Hz).
             A drum pattern without a ``note`` reports the drum's tune, as a MIDI number.
         time: When it was heard, in seconds on ``kiln.master.time``, swing included.
+
+    See also: ``Sequencer``, ``Master.time``.
     """
 
     instrument: object
@@ -169,6 +171,8 @@ class Sequencer:
         bpm: Tempo, beats per minute; a change applies from the next step.
         swing: The swing amount; a change applies from the next step.
         playing: True from ``start()`` until ``stop()`` (read-only).
+
+    See also: ``Hit``, ``Synth``, ``Kick``.
     """
 
     def __init__(self, bpm: float = 120.0, swing: float = 0.0, steps_per_beat: int = 4):

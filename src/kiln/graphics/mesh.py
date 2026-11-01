@@ -29,6 +29,8 @@ class PrimitiveMode(Mode):
     - ``LINE_STRIP``: a connected polyline through the vertices.
     - ``LINE_LOOP``: a polyline that closes back to the first vertex.
     - ``POINTS``: a dot at each vertex.
+
+    See also: ``Mesh``, ``Vbo``, ``shape``.
     """
 
     __module__ = "kiln"  # documented and pickled as kiln.PrimitiveMode
@@ -137,6 +139,8 @@ class Mesh:
 
     Attributes:
         mode: The PrimitiveMode.
+
+    See also: ``Vbo``, ``PrimitiveMode``, ``Shader``.
     """
 
     def __init__(

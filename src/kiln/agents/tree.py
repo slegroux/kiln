@@ -164,6 +164,8 @@ class Status(enum.IntEnum):
     ``Agent.run`` returns one per agent for a class with a tree, as int8 values, which
     compare with the members directly: ``Drone.run(pop, dt) == agents.RUNNING``.
     ``agents.SUCCESS``, ``agents.FAILURE`` and ``agents.RUNNING`` are its members.
+
+    See also: ``Sequence``, ``Selector``, ``leaf``.
     """
 
     FAILURE = 0
@@ -261,6 +263,8 @@ class Sequence(_Composite):
     Raises:
         TypeError: If a child is not a tree node, or ``name`` is not a str.
         ValueError: If there are more than 127 children, or ``name`` is empty.
+
+    See also: ``Selector``, ``leaf``, ``TreeView``.
     """
 
 
@@ -286,6 +290,8 @@ class Selector(_Composite):
     Raises:
         TypeError: If a child is not a tree node, or ``name`` is not a str.
         ValueError: If there are more than 127 children, or ``name`` is empty.
+
+    See also: ``Sequence``, ``condition``, ``TreeView``.
     """
 
     _kind = _SELECTOR

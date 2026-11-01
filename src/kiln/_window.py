@@ -286,7 +286,7 @@ class GlfwWindow:
 
     def _on_key(self, handle, key: int, scancode: int, action: int, mods: int) -> None:
         if action == glfw.REPEAT:
-            # Only a focused Gui field hears repeats (a held Backspace); the App never does.
+            # Only a focused Gui field hears repeats (a held Backspace); the sketch never does.
             code = self._key_for_glfw.get(key)
             if code is not None:
                 self.gui_layer.repeat(KeyEvent(code, key, scancode, glfw_to_modifiers(mods)))
@@ -306,16 +306,16 @@ class GlfwWindow:
         self.dispatch_key(code, pressed, KeyEvent(code, key, scancode, modifiers))
 
     def dispatch_key(self, code: int, pressed: bool, event: KeyEvent) -> None:
-        """Updates held keys and modifiers, then offers the key to the Gui layer, then the App.
+        """Updates held keys and modifiers, then offers the key to the Gui layer, then the sketch.
 
         A side-specific modifier key (``Key.LEFT_SHIFT``...) also holds its
         generic code (``Key.SHIFT``...) while either side is down,
-        so ``Key.SHIFT in kiln.keys`` works. The App gets one
+        so ``Key.SHIFT in kiln.keys`` works. The sketch gets one
         callback, with the side-specific code, not a second one with the
         generic code. Real and simulated keys both come here. In order:
         the held keys update; the Gui layer sees the key (Tab alone shows or
         hides the panels), and a key it consumes stops there; Esc closes the
-        window when ``kiln.window.exit_on_escape``; then the App gets the key.
+        window when ``kiln.window.exit_on_escape``; then the sketch gets the key.
         """
         keys = self.keys_down
         generic = MODIFIER_KEYS.get(code)
@@ -483,7 +483,7 @@ class GlfwWindow:
         default) is the only throttle; ``clock.target_fps`` sets a target.
 
         Args:
-            app: The App to drive.
+            app: The sketch to drive.
             frames: Stop after this many frames. None runs until the window closes.
             on_frame: Called after each frame is drawn with that frame's pixels,
                 an (h, w, 4) uint8 array, top row first. None skips the readback.

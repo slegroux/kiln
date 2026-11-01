@@ -376,6 +376,8 @@ class Instrument(Bindable):
             default). Assign a new list to change them: effects that leave fade out
             and new ones fade in, over 20 ms, so it never clicks.
             ``kiln.master.fx`` processes every instrument.
+
+    See also: ``Synth``, ``Effect``, ``Master``.
     """
 
     _KIND: int | None = None
@@ -387,7 +389,14 @@ class Instrument(Bindable):
     _slot: int
 
     volume = _Control(P_VOLUME, 0.5, 0.0, 1.0, "Output level, 0 to 1.")
+    # pan alone has its own reference entry, so it alone carries an attribute docstring:
+    # griffe cannot read the text a _Control stores in its __doc__.
     pan = _Control(P_PAN, 0.0, -1.0, 1.0, "Stereo position, -1 (left) to 1 (right).")
+    """Stereo position, -1 (left) to 1 (right); 0 is the centre.
+
+    Equal power: a sound panned to one side is as loud as in the centre. A write glides
+    over about 5 ms, so panning every frame never clicks.
+    """
 
     def __init__(self, polyphony: int = 8) -> None:  # 8 is _shared.DEFAULT_POLYPHONY
         if self._KIND is None:
@@ -797,6 +806,8 @@ class Synth(Instrument):
             cents, cutoff within +-1/4 octave and envelope times x0.8 to x1.25, scaled
             by ``tolerance``. Drawn when a note starts: changes apply from the next note.
         volume: Output level, 0 to 1 (default 0.5).
+
+    See also: ``Instrument``, ``sound.PRESETS``, ``MidiInput``.
     """
 
     _KIND = KIND_ANALOG
@@ -1054,7 +1065,7 @@ class Synth(Instrument):
             synth = kiln.Synth(polyphony=6)
             synth.play(keys)                 # channel 1; channel=None plays every channel
 
-        It plays for as long as the input is open (an input closes when the App ends);
+        It plays for as long as the input is open (an input closes when the sketch ends);
         closing the input releases the notes it holds and puts the bend back to 0. Calling
         ``play`` again with the same input replaces the channel and the range: held notes
         carry over (their keys still release them) and the bend held now is rescaled to the
@@ -1328,6 +1339,8 @@ class Pluck(Instrument):
         brightness: Tone, 0 (a dull, rounded blip) to 1 (a bright, biting zap);
             default 0.5. It sets how high the filter starts and how far it opens.
         volume: Output level, 0 to 1 (default 0.8).
+
+    See also: ``Synth``, ``Sequencer``, ``Instrument``.
     """
 
     _KIND = KIND_ANALOG
@@ -1464,6 +1477,8 @@ class Sfx(Instrument):
         hp_cutoff: High-pass cutoff, Hz, 0 to 6000 (default 0: only DC is removed).
         hp_sweep: Its sweep, octaves per second, -20 to 20 (default 0).
         volume: Output level, 0 to 1 (default 0.5).
+
+    See also: ``Pluck``, ``Sample``, ``Instrument``.
     """
 
     _KIND = KIND_SFX

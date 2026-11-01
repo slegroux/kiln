@@ -20,6 +20,8 @@ class App:
     ``draw``, ``exit``) and any event callbacks you need, then pass an instance
     to ``kiln.run``. Every method is a no-op by default. The mouse position is
     ``kiln.mouse.x`` and ``kiln.mouse.y``.
+
+    See also: ``run``, ``kiln.clock``, ``kiln.window``.
     """
 
     def __init_subclass__(cls, **kwargs) -> None:

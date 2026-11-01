@@ -39,6 +39,8 @@ class Activation(Mode):
         SIGMOID: ``1 / (1 + exp(-x))``, in (0, 1), worked out as ``(1 + tanh(x / 2)) / 2``
             so large sums don't overflow.
         LINEAR: The sums as they are.
+
+    See also: ``Brains``, ``drive``.
     """
 
     TANH = "tanh"
@@ -88,6 +90,8 @@ class Brains:
     Raises:
         ValueError: If there are fewer than two layers, a size is below 1, or an
             activation is not an ``Activation``.
+
+    See also: ``Activation``, ``rays``, ``drive``.
     """
 
     def __init__(

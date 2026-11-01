@@ -40,6 +40,8 @@ class TextureFormat(Mode):
       memory) until zengl fixes its ``rgba16float`` transfers, which in
       zengl 2.7.3 move 16 bytes per pixel for an 8-byte format.
     - ``RGBA32F``: four 32-bit floats.
+
+    See also: ``Texture``, ``Fbo``, ``TextureFilter``.
     """
 
     __module__ = "kiln"  # documented and pickled as kiln.TextureFormat
@@ -58,6 +60,8 @@ class TextureFilter(Mode):
       ``LINEAR_MIPMAP_LINEAR`` blend between) pre-shrunk copies of the
       texture, so detailed images shrink without shimmering. They need
       mipmaps, which Kiln turns on for you (see ``Texture.mipmaps``).
+
+    See also: ``Texture``, ``TextureWrap``, ``TextureFormat``.
     """
 
     __module__ = "kiln"  # documented and pickled as kiln.TextureFilter
@@ -79,6 +83,8 @@ class TextureWrap(Mode):
     - ``CLAMP_TO_EDGE``: repeat the edge texels (the default).
     - ``REPEAT``: tile the texture.
     - ``MIRRORED_REPEAT``: tile it, flipping every other copy.
+
+    See also: ``Texture``, ``TextureFilter``, ``Shader``.
     """
 
     __module__ = "kiln"  # documented and pickled as kiln.TextureWrap
@@ -235,6 +241,8 @@ class Texture:
             though ``allocated`` is then False.
         height: Height in pixels, like ``width``.
         format: The TextureFormat.
+
+    See also: ``Image``, ``Fbo``, ``Shader``.
     """
 
     # The frame a draw last sampled the texture (set by Renderer2D.open_segment and
@@ -284,7 +292,7 @@ class Texture:
 
         Raises:
             ValueError: A size below 1.
-            RuntimeError: No App is running (call it from setup, update or draw).
+            RuntimeError: No sketch is running (call it from setup, update or draw).
         """
         width, height = int(width), int(height)
         if width < 1 or height < 1:
@@ -307,7 +315,7 @@ class Texture:
             True if the image held other pixels before (reused), False if new.
 
         Raises:
-            RuntimeError: No App is running.
+            RuntimeError: No sketch is running.
         """
         renderer = _state.renderer
         pool = renderer.textures  # NOT_RUNNING raises a RuntimeError that says what to do
@@ -368,7 +376,7 @@ class Texture:
         Raises:
             ValueError: The array has another shape.
             TypeError: The array is neither uint8 nor floating point.
-            RuntimeError: No App is running.
+            RuntimeError: No sketch is running.
         """
         data = _rgba(pixels, self.format)  # validate before touching the texture
         h, w = data.shape[:2]
@@ -440,7 +448,7 @@ class Texture:
             warns and draws nothing).
 
         Raises:
-            RuntimeError: No App is running, or the texture's window has closed.
+            RuntimeError: No sketch is running, or the texture's window has closed.
         """
         r = _state.renderer
         if self._renderer is not r:
@@ -630,7 +638,7 @@ class Texture:
                 texture pixels; the whole texture if omitted.
 
         Raises:
-            RuntimeError: No App is running, or the texture was made in a window
+            RuntimeError: No sketch is running, or the texture was made in a window
                 that has closed.
         """
         r = _state.renderer
@@ -681,7 +689,7 @@ class Texture:
         frame starts unbound. Binding an unallocated texture warns.
 
         Raises:
-            RuntimeError: No App is running, or the texture was made in a window
+            RuntimeError: No sketch is running, or the texture was made in a window
                 that has closed.
         """
         r = _state.renderer
@@ -702,7 +710,7 @@ class Texture:
             if r.bound_texture is self:
                 r.bound_texture = previous
         except RuntimeError:
-            pass  # the App has shut down: nothing to restore, and don't mask the original error
+            pass  # the sketch has shut down: nothing to restore, and don't mask the original error
 
     # How messages name the object (an Fbo's texture names the Fbo), and what allocates it.
     _who, _noun, _allocate = "Texture", "texture", "allocate() or upload()"
@@ -714,7 +722,7 @@ class Texture:
         return f"{self._who}.{call}()"
 
     def _unusable(self, call: str, renderer) -> None:
-        """Raises for a closed window or no App; warns for an unallocated texture."""
+        """Raises for a closed window or no sketch; warns for an unallocated texture."""
         if renderer is _state.NOT_RUNNING:
             renderer.ctx  # noqa: B018 (raises the "need a running App" RuntimeError)
         if self._slot is not None:

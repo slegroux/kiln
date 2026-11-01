@@ -211,6 +211,8 @@ class Fbo:
         width: Width in pixels, 0 until allocated and after ``release``.
         height: Height in pixels, like ``width``.
         format: The TextureFormat.
+
+    See also: ``Texture``, ``Shader``, ``save_screen``.
     """
 
     def __init__(
@@ -251,7 +253,7 @@ class Fbo:
 
         Raises:
             ValueError: A size below 1.
-            RuntimeError: No App is running, or the Fbo is being drawn into.
+            RuntimeError: No sketch is running, or the Fbo is being drawn into.
         """
         width, height = int(width), int(height)
         if width < 1 or height < 1:
@@ -344,7 +346,7 @@ class Fbo:
         ends is ended then, with a warning.
 
         Raises:
-            RuntimeError: The Fbo is not allocated, or no App is running.
+            RuntimeError: The Fbo is not allocated, or no sketch is running.
         """
         self._check_usable("with")
         self._renderer.begin_target(self)
@@ -364,7 +366,7 @@ class Fbo:
             if self._renderer is r:
                 r.unwind_target(self)
         except RuntimeError:
-            pass  # the App has shut down: nothing to unwind
+            pass  # the sketch has shut down: nothing to unwind
 
     def clear(
         self,
@@ -386,7 +388,7 @@ class Fbo:
             a: Alpha, as in ``kiln.clear``.
 
         Raises:
-            RuntimeError: The Fbo is not allocated, or no App is running.
+            RuntimeError: The Fbo is not allocated, or no sketch is running.
         """
         with self:
             _clear(r, g, b, a)
@@ -407,7 +409,7 @@ class Fbo:
 
         Raises:
             ValueError: The Fbo is the one being drawn into (a feedback loop).
-            RuntimeError: No App is running, or the Fbo's window has closed.
+            RuntimeError: No sketch is running, or the Fbo's window has closed.
         """
         self.texture.draw(x, y, w, h)
 
@@ -444,7 +446,7 @@ class Fbo:
             warns and draws nothing too).
 
         Raises:
-            RuntimeError: No App is running, or the Fbo's window has closed.
+            RuntimeError: No sketch is running, or the Fbo's window has closed.
         """
         if self._slot is None and _state.renderer is not _state.NOT_RUNNING:
             warnings.warn(
