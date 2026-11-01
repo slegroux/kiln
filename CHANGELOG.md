@@ -12,6 +12,10 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 
 ### Added
 
+- `SoundStream.stats`: a frozen `StreamStats` of what the audio thread counted, `underruns`,
+  `steals`, `budget_fades`, `queue_dropped` and `buffers`, to tell a dropout from a note that
+  never fired. `underruns` and `buffers` start again when the stream opens or starts; the rest
+  count since Kiln was imported.
 - Notebooks and dialogs: `kiln.show(Sketch, at=[...])` renders stills in a warm worker process and
   returns a strip, `kiln.sweep(Sketch, radius=[20, 40, 80], at=[1])` a labelled contact sheet,
   `kiln.listen(Sketch, seconds=4)` the sketch's sound for the cell to play, and
@@ -77,8 +81,8 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 - `agents.Agent`: a subclass declares its fields with types (`energy: float = 1.5`) and a
   `step(self, ...)` for one agent. `Cls.population(n, ...)` makes a `Population` with those
   fields, and `Cls.run(pop, ...)` runs every agent's step, compiled with numba and kept on
-  disk, on all cores from about 5,000 agents (uncached where numba has nowhere to keep it, as
-  for a marimo cell; a cache set up wrong, such as a bad `NUMBA_CACHE_LOCATOR_CLASSES`, is
+  disk, on all cores once a run costs about 0.25 ms on one (uncached where numba has nowhere to
+  keep it, as for a marimo cell; a cache set up wrong, such as a bad `NUMBA_CACHE_LOCATOR_CLASSES`, is
   raised). Mistakes are reported on the step's own line where Kiln is sure which line the
   run met; after the agent has written its fields, or in a step that draws from Python's or
   numpy's generators, the error comes without a line and points to `debug=True`, which runs
@@ -170,6 +174,21 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   again after faders moved while Kiln was closed.
 ### Changed
 
+- `agents.Agent.run` moves a step to all cores by what it costs, not at 5,000 agents. A step
+  starts on one core; after three timed runs of 2,000 agents or more, it moves for good once a
+  run on one core would take about 0.25 ms (about three launches of the threads). A
+  three-line step stays on one core up to tens of thousands of agents, a flock moves at a few
+  thousand, and a heavy step at 2,000. The results are bit-identical on one core and on all;
+  `random.random()` and `np.random` draws in a step, already dependent on the threads, now
+  also depend on the machine's speed. The one-core and all-cores kernels both compile now: when
+  a step first moves, a cold cache costs a stall of 160 to 400 ms once (7 to 11 ms warm).
+- A note pushed to a full queue while a stream is running (a device being reopened, an audio
+  thread behind) is dropped, counted in `SoundStream.stats.queue_dropped` and warned about once
+  per outage, at the sketch's line. It used to block the frame loop for a second and then raise,
+  which ended the sketch. With no stream running it still raises.
+- `numba` is pinned to `>=0.68,<0.69`: Kiln names an error on the user's line by reading numba's
+  messages, which 0.59 and 0.62 reworded. The phrases are in one table (`agents/_checks.py`)
+  that a test checks against numba.
 - A `gui.Parameter` listener that raises no longer stops the others: each `on_change` listener
   runs on its own, a failure gives one `RuntimeWarning` naming the listener and its error, and
   the value stays set. It used to propagate out of the setter with the value already changed and
