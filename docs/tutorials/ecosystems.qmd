@@ -127,7 +127,7 @@ walls it in, as the Meadow example below does.
 
 ## The life cycle
 
-Now each grazer gets genes. A [`Genome`](../reference/life-and-evolution.qmd#kiln.agents.Genome)
+Now each grazer gets genes. A [`Genome`](../reference/evolution.qmd#kiln.agents.Genome)
 adds a `genome` column to the population, one gene in [0, 1] per trait, and maps each gene
 through its range to a trait. Four calls make the life cycle:
 
@@ -270,7 +270,7 @@ cited example is David Montana and Lawrence Davis (1989).
 
 ### Seeing: rays
 
-[`rays`](../reference/brains-and-generations.qmd#kiln.agents.rays) casts `k` rays from every
+[`rays`](../reference/evolution.qmd#kiln.agents.rays) casts `k` rays from every
 agent, fanned across `fov` radians around its heading, and reads how close the first body of
 each kind lies along each ray: its **closeness**, `1 - distance / reach`. So 0 means nothing
 in reach and 1 means touching, and a brain's input grows as the thing it sees comes near.
@@ -313,7 +313,7 @@ they must see.
 
 ### Thinking: `Brains`
 
-[`Brains(layers)`](../reference/brains-and-generations.qmd#kiln.agents.Brains) describes the
+[`Brains(layers)`](../reference/evolution.qmd#kiln.agents.Brains) describes the
 network, such as `(16, 16, 4)`: 16 inputs, 16 hidden, 4 outputs, `tanh` between them. It
 holds no weights. Those are genes: give the `Genome` `weight_count=brains.weight_count`
 extra genes, and `forward(genome.weights, inputs)` runs every agent's own network at once.
@@ -363,7 +363,7 @@ print("inputs:", seen.shape, " outputs:", out.shape, " velocities:", pop.vel.sha
 ### Generations: `next_generation`
 
 A brain is not trained. A generation lives for a while and is scored, then
-[`next_generation(genes, fitness, rng)`](../reference/brains-and-generations.qmd#kiln.agents.next_generation)
+[`next_generation(genes, fitness, rng)`](../reference/evolution.qmd#kiln.agents.next_generation)
 breeds the next one: the best few (`elite`) kept as they are, the rest children of tournament
 winners, their genes crossed and mutated. Tournament selection is compared with the other
 schemes in David Goldberg and Kalyanmoy Deb (1991); keeping an elite goes back to Kenneth De
