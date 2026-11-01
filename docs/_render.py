@@ -322,6 +322,8 @@ class BlobCamera(kiln.Webcam):
 os.environ.setdefault("KILN_AUDIO", "offline")
 # ...and no real camera is opened.
 os.environ["KILN_CAMERA"] = "none"
+# ...and no MIDI port of this machine: pages that use MIDI talk to the fake backend.
+os.environ.setdefault("KILN_MIDI_BACKEND", "fake")
 
 _SOUND_MEDIA = Path("media")  # relative to the page: Quarto runs cells in its folder
 _sound = {"page": "sound", "count": 0, "clip": None}

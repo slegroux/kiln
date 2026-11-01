@@ -6,12 +6,13 @@ title: "Gallery"
 #| echo: false
 import importlib.util
 import math
+import os
 import sys
 from pathlib import Path
 
 sys.path.insert(0, "..")
 sys.path.insert(0, "../examples")
-from _render import clip, compact_video, record_visual, sound_page, still
+from _render import BlobCamera, clip, compact_video, record_visual, sound_page
 
 import kiln
 from kiln import Key
@@ -67,39 +68,12 @@ def remix(name, events=()):
     clip(module.Remix(), frames=REMIX_FRAMES, start=1, size=size, fps=30, events=events, width=640, crf=REMIX_CRF[name], poster="last")
 ```
 
-Kiln's examples live in `examples/`: a showcase of the whole API, original scenes, nine
-ported sketches, seven [sound examples](#sound) and nine remixes, all grouped below by what
-they are about: [agents](#agents), [sound](#sound), [graphics](#graphics) and
-[interaction](#interaction). Every one runs with
-
-```
-uv run python examples/<name>.py
-```
-
-and takes `--frames N` to render N frames and exit. The pictures and videos below were
-rendered with `kiln.testing.render_frames` on a pinned clock, with scripted mouse and
-keys, so they are reproducible. Set `KILN_BACKGROUND=1` to run an example without it
-stealing focus from your terminal. Another example,
-[`examples/stress.py`](https://github.com/slegroux/kiln/blob/main/examples/stress.py),
-drives every part of Kiln as hard as it goes and times each layer. It belongs with the
-numbers, in the [Performance tutorial](tutorials/performance.qmd#a-stress-scene).
-
-Nine of the cards carry a **Remix** badge: well-loved sketches, from classic example sets,
-Generative Design and the classics, read again through the kiln: fire, clay, glaze, glass and
-ash. They share one palette (a dark clay ground, ash white, ember, and traditional glazes), a
-pyrometric heat ramp for anything with energy, from dull red through cherry and orange to
-white heat, and canvases that fade rather than clear. Each keeps its source's idea and
-interaction, runs at 60 fps with thousands of elements drawn through numpy bulk calls, and
-credits its original, with a link where there is one. The shared palette and ramp are in
-[`examples/_kiln_touch.py`](https://github.com/slegroux/kiln/blob/main/examples/_kiln_touch.py).
-All nine play as videos of their first four seconds, as the piece builds up. In every remix
-`space` pauses, `h` hides the caption and `esc` quits. Each runs with
-`uv run python examples/remix_<name>.py`.
-
-Nine cards are ports of another framework's examples, each linked from its card (the licence
-is in [`examples/NOTICE`](https://github.com/slegroux/kiln/blob/main/examples/NOTICE)). These are
-ports in spirit: where Kiln has a clearer way to do something, they use it. They keep the mouse and keyboard interaction of the
-originals. Each runs with `uv run python examples/0X_name.py`.
+Kiln's examples live in `examples/`, and the cards below group them by what they are about:
+[agents](#agents), [sound](#sound), [graphics](#graphics) and [interaction](#interaction).
+Run one with `uv run python examples/<name>.py`, with `--frames N` to render N frames and
+exit, and `KILN_BACKGROUND=1` to keep its window from stealing your terminal's focus. Every
+video here was rendered with `kiln.testing.render_frames` on a pinned clock, with scripted
+mouse and keys, so it comes out the same each time.
 
 ## Showcase {.gallery-showcase}
 ![The whole of `examples/showcase.py` in one window: twenty panels and a sound row, one for each part of the API.](media/showcase.jpg){fig-alt="A dark window of twenty panels in a five by four grid: primitives and rect modes, colour, blend modes, transforms, style scopes, winding rules, curves, bulk draws, noise, math helpers, input events, images, an Fbo, a shader, a mesh, TrueType text, a GUI panel tuning a rose, instanced arrows in orbit, GPGPU particles and a flock grazing moss with its predator; under them a wide sound panel with a step sequencer and a spectrum."}
@@ -327,6 +301,90 @@ for the trails.
 
 Run it with `uv run python examples/28_flow_field.py`. Source:
 [`examples/28_flow_field.py`](https://github.com/slegroux/kiln/blob/main/examples/28_flow_field.py).
+:::
+
+::: {.gallery-card}
+### Moths to a coal
+
+Three thousand moths feed on a coal that drifts over the kiln floor, and follows the mouse
+while it is in the window. A moth is one `Forager` class with an `energy` field and a step
+of plain `if` and `else`: a hungry one flies straight for the coal and fills up when it gets
+there, a fed one wanders, burning what it ate, until it is hungry again. A moth glows
+hotter the fuller it is, and the world wraps round its edges. Kiln keeps the moths as arrays
+and runs every step compiled, so the class costs no more than array code. It is an original
+piece.
+
+```{python}
+#| echo: false
+# The mouse leads the coal round a loop (60 fps frames: frame i is frame i // 2 on the video's clock).
+events = [(i // 2, MouseMove(600 + 380 * math.cos(i / 50), 380 + 220 * math.sin(i / 50))) for i in range(180)]
+# Two seconds that end 4 s in, once the flock has gathered on the coal (frames 61 to 120).
+clip(example("30_foragers.py").Foragers(), frames=60, start=60, size=(1200, 760), fps=30, events=events, width=480, crf=34, poster="last")
+```
+
+The techniques: an [`Agent` class](tutorials/agents.qmd) with a typed field, `seek` and
+`wander` for one moth, a random generator passed to `Forager.run`, and
+[`fixed_steps`](tutorials/interaction.qmd#a-fixed-simulation-step).
+
+**Controls.** Move the mouse to lead the coal. `space` pauses, `h` hides the caption, `esc`
+quits.
+
+Run it with `uv run python examples/30_foragers.py`. Source:
+[`examples/30_foragers.py`](https://github.com/slegroux/kiln/blob/main/examples/30_foragers.py).
+:::
+
+::: {.gallery-card}
+### Slow water
+
+Motes and a school of fish drift in a tank of slow water, and the glaze the fish leave
+drifts with them. The water is a `FlowField` with a current: eddies of noise that turn over
+time and run along the walls. A `Mote` only drifts with the water where it is; a `Fish`
+schools, keeps off the glass and drifts too, and the school drags the water along behind
+it, so its wake bends the current and turns the motes. Each fish leaves copper red, gold or
+turquoise in a colour `Field` that the water carries and fades, drawn as light. It is an
+original piece.
+
+```{python}
+#| echo: false
+# Two seconds that end 10 s in, once the glaze has been carried into swirls (frames 241 to 300).
+clip(example("31_currents.py").Currents(), frames=60, start=240, size=(1280, 800), fps=30, width=480, crf=32, poster="last")
+```
+
+The techniques: a [`FlowField`](tutorials/agents.qmd#flow-fields) with `current` and
+`drag`, `drift` in a step, and a colour `Field` stepped with `flow=`
+([currents and trails](tutorials/agents.qmd#currents-and-trails)).
+
+**Controls.** `space` pauses, `h` hides the caption, `esc` quits.
+
+Run it with `uv run python examples/31_currents.py`. Source:
+[`examples/31_currents.py`](https://github.com/slegroux/kiln/blob/main/examples/31_currents.py).
+:::
+
+::: {.gallery-card}
+### Eddies
+
+A school of fish stirs a tank of real water. The water is an `agents.Fluid`: a flow field
+that is solved, so the wake a fish drags behind it is carried by the flow and curled into
+vortices that outlast the swimmer, where on a plain `FlowField` it would only spread and
+fade. Every fish drifts in the water and so is turned by the eddies of the school ahead of
+it, and the paint it leaves is drawn out into swirls; the red and blue light behind is the
+water's curl. Each fish beats its tail at a rate that follows its speed, and the six caught
+in the strongest swirl are heard: their voices beat with their tails. It is an original
+piece, and it needs the sound extra.
+
+```{python}
+#| echo: false
+record_visual(example("34_fluid.py").FluidTank(), frames=180, size=(1280, 800), width=480, crf=34, loudness=-18)
+```
+
+The techniques: a [`Fluid`](tutorials/agents.qmd#a-real-fluid) with `drag` and `curl`, an
+`agents.Rhythm` on the `beat_rate` field, read by the drawing and by `agents.Voices`
+([multimodal agents](tutorials/multimodal-agents.qmd)).
+
+**Controls.** `space` pauses, `h` hides the caption, `esc` quits.
+
+Run it with `uv run python examples/34_fluid.py`. Source:
+[`examples/34_fluid.py`](https://github.com/slegroux/kiln/blob/main/examples/34_fluid.py).
 :::
 
 ::: {.gallery-card}
@@ -583,6 +641,90 @@ record_visual(example("20_gui_synth.py").GuiSynthExample(demo=True), frames=420,
 [`20_gui_synth.py`](https://github.com/slegroux/kiln/blob/main/examples/20_gui_synth.py): a synth you play and shape from a panel, with the sound drawn live. See the [Sound tutorial](tutorials/sound.qmd).
 :::
 
+::: {.gallery-card}
+### Keys and knobs
+
+```{python}
+#| echo: false
+import contextlib
+import io
+
+with contextlib.redirect_stdout(io.StringIO()):  # the example says it is using the fake MIDI port
+    record_visual(example("35_midi_synth.py").MidiSynthExample(), frames=240, size=(1024, 768), width=480, crf=30, loudness=-18)
+```
+
+[`35_midi_synth.py`](https://github.com/slegroux/kiln/blob/main/examples/35_midi_synth.py): a `Synth` played from a MIDI keyboard, its cutoff, resonance and attack turned by the usual knobs, with the keys held, the knobs and the last message on screen; press `l` and move a knob to bind it to the cutoff. With no controller plugged in, as in this video, a fake one plays a tune and sweeps the cutoff by itself. See [MIDI](tutorials/midi.qmd#play-a-synth).
+:::
+
+::: {.gallery-card}
+### SFC-60
+
+```{python}
+#| echo: false
+sfc = example("38_sfc60.py")
+PLATE_SCALE = 1.0  # the plate at its natural size, whatever the screen (the example fits it to 85% of yours)
+PLATE_W, PLATE_H = 936, 737  # the plate's drawn extent at scale 1, in points
+
+
+class Played(sfc.Sfc60Example):
+    """The plate with no MIDI opened: this video plays the synth and works the cutoff itself."""
+
+    def setup(self):
+        self.synth = kiln.Synth(preset="chorus_pad")
+        self.panel = kiln.SynthPanel(self.synth, model="sfc60", x=sfc.PAD, y=sfc.PAD, scale=PLATE_SCALE)
+        self.held = None
+
+    def update(self):
+        t = kiln.clock.time
+        self.panel["cutoff"].value = 300.0 * 2.0 ** (4.0 * (0.5 - 0.5 * math.cos(t * 1.5)))  # 300 Hz to 4.8 kHz
+        note = (220.0, 261.63, 329.63, 392.0)[int(t) % 4]
+        if note != self.held:
+            if self.held:
+                self.synth.note_off(self.held)
+            self.synth.note_on(note)
+            self.held = note
+
+
+record_visual(Played(), frames=240, size=(PLATE_W + 2 * sfc.PAD, PLATE_H + 2 * sfc.PAD), width=480, crf=30, with_gui=True, loudness=-18)
+```
+
+[`38_sfc60.py`](https://github.com/slegroux/kiln/blob/main/examples/38_sfc60.py): the SoundForce SFC-60 drawn as the front plate of a `Synth` set up like a Juno-60 (`kiln.SynthPanel(synth, model="sfc60")`). With the real SFC-60 plugged in its faders move the ones on screen, and a MIDI keyboard plays; without, the mouse works every control. In the video the sketch plays four notes and sweeps the filter fader itself. See [Synth panel](tutorials/synth-panel.qmd).
+:::
+
+::: {.gallery-card}
+### Synth on screen
+
+```{python}
+#| echo: false
+synth_panel = example("39_synth_panel.py")
+
+
+class PlayedPanel(synth_panel.SynthPanelExample):
+    """The panels with no MIDI opened: this video plays the synth itself."""
+
+    def setup(self):
+        self.synth = kiln.Synth(preset="chorus_pad")
+        self.panel = kiln.SynthPanel(self.synth, model="juno", x=12, y=12)
+        self.held = None
+
+    def update(self):
+        t = kiln.clock.time
+        note = (220.0, 261.63, 329.63, 392.0)[int(t) % 4]
+        if note != self.held:
+            if self.held:
+                self.synth.note_off(self.held)
+            self.synth.note_on(note)
+            self.held = note
+
+
+# The layouts, a second each: Juno-60, Minimoog, Prophet-5, OB-X.
+events = [(60, KeyPress(ord("2"))), (120, KeyPress(ord("4"))), (180, KeyPress(ord("5")))]
+record_visual(PlayedPanel(), frames=240, size=(1100, 860), width=480, crf=30, with_gui=True, events=events, loudness=-18)
+```
+
+[`39_synth_panel.py`](https://github.com/slegroux/kiln/blob/main/examples/39_synth_panel.py): every control of a `Synth` as knobs, choices and toggles bound to the sound, in the layout of a Minimoog, a Juno-60, a Prophet-5 or an OB-X (the number keys switch, and the sound stays). A MIDI keyboard plays it, or click the on-screen keyboard. In the video the sketch plays four notes while the layouts change. See [Synth panel](tutorials/synth-panel.qmd).
+:::
+
 ## Graphics
 
 ::: {.gallery-card}
@@ -618,11 +760,14 @@ Run it with `uv run python examples/abyss.py`. Source:
 :::
 
 ::: {.gallery-card}
-### Graphics
+### Rectangles and a fan of lines
 
 A port of [`graphicsExample`](https://github.com/openframeworks/openFrameworks/tree/master/examples/graphics/graphicsExample):
 circles, 200 random rectangles, transparency and a fan of lines. Press `s` to
 toggle thick lines. Source: [`examples/01_graphics.py`](https://github.com/slegroux/kiln/blob/main/examples/01_graphics.py).
+The ported cards keep the mouse and keyboard interaction of their originals, and where Kiln
+has a clearer way to do something they use it; the licence is in
+[`examples/NOTICE`](https://github.com/slegroux/kiln/blob/main/examples/NOTICE).
 
 ```{python}
 #| echo: false
@@ -631,7 +776,7 @@ clip(example("01_graphics.py").GraphicsExample(), frames=60, size=SIZE, fps=30, 
 :::
 
 ::: {.gallery-card}
-### Polygons
+### Star, spiral and curves
 
 A port of [`polygonExample`](https://github.com/openframeworks/openFrameworks/tree/master/examples/graphics/polygonExample):
 winding rules, a star that follows the mouse, a spiral, a Catmull-Rom curve with
@@ -653,7 +798,7 @@ clip(example("02_polygon.py").PolygonExample(), frames=90, size=SIZE, fps=30, ev
 :::
 
 ::: {.gallery-card}
-### Blending
+### Rainbow over text
 
 A port of [`blendingExample`](https://github.com/openframeworks/openFrameworks/tree/master/examples/graphics/blendingExample):
 a rainbow follows the mouse and mixes with the text behind it. Keys `1` to `5`
@@ -672,7 +817,7 @@ clip(example("03_blending.py").BlendingExample(), frames=120, size=SIZE, fps=30,
 :::
 
 ::: {.gallery-card}
-### Noise field
+### Pollen in the wind
 
 A port of [`noiseField2dExample`](https://github.com/openframeworks/openFrameworks/tree/master/examples/math/noiseField2dExample):
 4096 particles of pollen blown by a 2D slice of a 3D noise field, leaving faint
@@ -686,7 +831,7 @@ clip(example("04_noise_field.py").NoiseFieldExample(), frames=60, size=SIZE, fps
 :::
 
 ::: {.gallery-card}
-### Image loader
+### One jar, four ways
 
 Inspired by [`imageLoaderExample`](https://github.com/openframeworks/openFrameworks/tree/master/examples/input_output/imageLoaderExample)
 and [`imageSubsectionExample`](https://github.com/openframeworks/openFrameworks/tree/master/examples/graphics/imageSubsectionExample).
@@ -730,7 +875,48 @@ The techniques: the [Video and webcam tutorial](tutorials/video.qmd). Run it wit
 :::
 
 ::: {.gallery-card}
-### Fbo trails
+### Selfie through a shader
+
+The live camera, mirrored like a selfie, with every pixel run through a shader: a pop-art
+posterize that maps four levels of brightness onto a palette drifting with time, or a
+duotone (`d` switches, `space` shows the plain picture). The corner shows the camera's
+name, size and the frame rate it really delivers. Without a camera, or without permission
+to use it, it says so on screen. The video has no camera in it: a stand-in camera shows a
+bright blob crossing a grey wall, posterized, then in duotone. It needs the `video` extra.
+
+```{python}
+#| echo: false
+webcam = example("32_webcam.py")
+
+
+class StandInCamera(BlobCamera):
+    device = "stand-in camera"  # the corner names the camera: this one opens nothing
+
+
+class StandIn(webcam.WebcamExample):
+    def setup(self):
+        super().setup()
+        self.camera = StandInCamera(
+            lambda t: (0.5 + 0.2 * math.sin(t * 1.5), 0.5 + 0.2 * math.sin(t * 2.3)),
+            lamp=lambda t: 20 * math.sin(t),
+        )
+        self.problem = ""
+
+
+# Two seconds from 2 s in, so the frame rate in the corner has been measured; duotone from the second one.
+clip(StandIn(None), frames=60, start=60, size=(960, 540), fps=30, events=[(90, KeyPress(ord("d")))], width=480, crf=30, poster="last")
+```
+
+The techniques: [the webcam](tutorials/video.qmd#the-webcam) drawn with a negative
+width to mirror it, inside a `with shader:` block
+([shaders](tutorials/shaders.qmd)).
+
+Run it with `uv run python examples/32_webcam.py`. Source:
+[`examples/32_webcam.py`](https://github.com/slegroux/kiln/blob/main/examples/32_webcam.py).
+:::
+
+::: {.gallery-card}
+### Trails that fade, and trails that cannot
 
 A port of [`fboTrailsExample`](https://github.com/openframeworks/openFrameworks/tree/master/examples/gl/fboTrailsExample):
 two Fbos fade a little every frame and get a turning cube, the mouse and a sweeping
@@ -751,7 +937,7 @@ clip(example("06_fbo_trails.py").FboTrailsExample(), frames=120, start=31, size=
 :::
 
 ::: {.gallery-card}
-### Shader
+### Jar shaken by noise
 
 Inspired by [`shaderExample`](https://github.com/openframeworks/openFrameworks/tree/master/examples/gl/shaderExample).
 The original's noise vertex shader (every point shaken by noise and pushed away from the mouse)
@@ -767,7 +953,7 @@ clip(example("07_shader.py").ShaderExample(), frames=120, size=SIZE, fps=30, eve
 :::
 
 ::: {.gallery-card}
-### Vbo
+### Dragon relief
 
 A port of [`vboExample`](https://github.com/openframeworks/openFrameworks/tree/master/examples/gl/vboExample):
 a relief built from the jar's darkness (its cobalt dragon stands up from the white glaze), drawn 25 times, swaying and leaning (here with a key held, so it is the Vbo). Kiln
@@ -795,6 +981,14 @@ Remix of [*gpuParticleSystemExample*](https://github.com/openframeworks/openFram
 
 A quarter of a million sparks lift off a bed of coals on a curl-noise draught, glowing by
 their temperature on the heat ramp until they cool to grey flakes of ash. It keeps the mechanism of the original, positions and velocities in float textures stepped by a ping-pong of Fbos, and fires it.
+
+Every card with the **Remix** badge (the Remixes filter gathers them) is a well-loved sketch
+read again through the kiln: fire, clay, glaze, glass and ash. The remixes keep their
+source's idea and interaction and credit it, share one palette and one pyrometric heat ramp,
+from dull red to white heat, kept in
+[`examples/_kiln_touch.py`](https://github.com/slegroux/kiln/blob/main/examples/_kiln_touch.py),
+and fade their canvases rather than clear them. Each plays here as its first four seconds,
+as the piece builds up; in every one `space` pauses, `h` hides the caption and `esc` quits.
 
 ```{python}
 #| echo: false
@@ -1036,7 +1230,7 @@ fresh plate out of the kiln. Source:
 :::
 
 ::: {.gallery-card .gui}
-### GUI
+### A circle and its controls
 
 Inspired by [`guiExample`](https://github.com/openframeworks/openFrameworks/tree/master/examples/gui/guiExample):
 a panel of controls shapes a circle. The radius, colour and resolution (the circle's
@@ -1077,8 +1271,6 @@ Sisters.seamless, from
 
 ```{python}
 #| echo: false
-from _render import BlobCamera
-
 pool = example("33_ripple_pool.py")
 
 
@@ -1105,4 +1297,52 @@ clip(WakeThenMouse(BlobCamera(crossing)), frames=105, size=(640, 400), fps=30, e
 The techniques: the [Ripples from the camera tutorial](tutorials/ripple-pool.qmd). Run it with
 `uv run python examples/33_ripple_pool.py`. Source:
 [`examples/33_ripple_pool.py`](https://github.com/slegroux/kiln/blob/main/examples/33_ripple_pool.py).
+:::
+
+::: {.gallery-card}
+### Clock to Live
+
+Kiln leads Ableton Live: a `MidiClock` sends 24 pulses a beat from a timer thread of its
+own, steady whatever the frame rate, and a `MidiOutput` sends an arpeggio, one note an
+eighth, played by the clock's beat. Over the IAC Driver, Live follows the tempo and plays
+the notes on an armed track. The circle shrinks with each beat's phase and the lit bar is
+the note sounding. With no MIDI at all the example sends to a fake output and says so.
+
+```{python}
+#| echo: false
+midi_out = example("36_midi_out.py")
+
+
+class PinnedMidiClock:
+    """Stands in for the MidiClock, whose beat is wall time: this one follows the pinned clock."""
+
+    bpm, playing = midi_out.BPM, True
+
+    @property
+    def beat(self):
+        return kiln.clock.time * self.bpm / 60
+
+    @property
+    def phase(self):
+        return self.beat % 1.0
+
+
+class Pinned(midi_out.MidiOutExample):
+    def setup(self):
+        with contextlib.redirect_stdout(io.StringIO()):  # the example says it is using the fake MIDI port
+            super().setup()
+        self.clock.stop()
+        self.clock = PinnedMidiClock()
+
+
+clip(Pinned(), frames=60, size=(1024, 768), fps=30, width=480, crf=30, poster="last")
+```
+
+The techniques: [`MidiOutput` and `MidiClock`](tutorials/midi.qmd#send-midi-out).
+
+**Controls.** `space` stops and starts the transport (Live with it), up and down change
+the tempo.
+
+Run it with `uv run python examples/36_midi_out.py`. Source:
+[`examples/36_midi_out.py`](https://github.com/slegroux/kiln/blob/main/examples/36_midi_out.py).
 :::
