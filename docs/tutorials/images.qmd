@@ -20,33 +20,11 @@ header("images")
 ```
 
 Shapes take you a long way, but sometimes you want a photo, a hand-drawn texture or a
-sprite. `kiln.Image` loads a picture from a file and draws it anywhere, at any size, in any
-colour.
-
-## A picture to load
-
-Any PNG, JPEG or GIF will do. This page uses a Ming porcelain jar from the early 15th
-century, painted with a dragon in cobalt blue; The Met's photograph of it is in the public
-domain. It ships with these docs, so the page builds without the network. We also paint
-one tiny picture with numpy: a soft white dot that fades to transparent, which makes a
-perfect sprite.
-
-```{python}
-import pathlib
-import tempfile
-
-import numpy as np
-from PIL import Image as PILImage
-
-jar_path = pathlib.Path("../assets/images/ming-jar-dragon.jpg")
-
-folder = pathlib.Path(tempfile.mkdtemp())
-y, x = np.mgrid[-1:1:128j, -1:1:128j]
-dot = np.zeros((128, 128, 4), np.uint8)
-dot[..., :3] = 255
-dot[..., 3] = 255 * np.clip(1 - np.hypot(x, y), 0, 1) ** 1.5
-PILImage.fromarray(dot).save(folder / "dot.png")
-```
+sprite. [`kiln.Image`](../reference/images-and-textures.qmd#kiln.Image) loads a picture
+from a file (PNG, JPEG or GIF) and draws it anywhere, at any size, in any colour. This
+page uses a Ming porcelain jar from the early 15th century, painted with a dragon in cobalt
+blue, in The Met's public-domain photograph, and a soft white dot that fades to
+transparent, which makes a perfect sprite. Both ship with these docs.
 
 ## Load and draw
 
@@ -55,6 +33,8 @@ with `draw(x, y, w, h)`. As with rectangles, (x, y) is the top-left corner.
 
 ```{python}
 import kiln
+
+jar_path = "../assets/images/ming-jar-dragon.jpg"
 
 class Jar(kiln.App):
     def setup(self):
@@ -65,26 +45,22 @@ class Jar(kiln.App):
         self.jar.draw(20, 10, 195, 280)
         kiln.fill(230)
         kiln.text(f"{self.jar.width} x {self.jar.height} pixels", 240, 30)
-        kiln.text("Jar with dragon, Ming (1426-35)", 240, 50)
 
 still(Jar(), size=(640, 300), pixel_ratio=2)
 ```
 
-The picture is 390 × 560 pixels and we draw it 195 × 280 **points**. This page renders at
+The picture is 390 × 560 pixels and you draw it 195 × 280 **points**. This page renders at
 2× density (like a Retina screen), where a point is two pixels across, so that's exactly one
-image pixel per screen pixel, and every brushstroke stays crisp.
-
-`draw(x, y)` without a size draws one image pixel per **point**. On a regular screen that's
-pixel for pixel. On a Retina screen each image pixel is stretched over 2 × 2 screen pixels
-and smoothed (linear filtering), so it looks a little soft. Draw at half size, as
-here, when you want it sharp. Crisp, blocky magnification (nearest filtering) is in
-[Pixels and screen](pixels.qmd).
+image pixel per screen pixel, and every brushstroke stays crisp. `draw(x, y)` without a size
+draws one image pixel per point: pixel for pixel on a regular screen, but on a Retina screen
+each image pixel is stretched over 2 × 2 screen pixels and smoothed (linear filtering), so
+it looks a little soft. Draw at half size, as here, when you want it sharp. Crisp, blocky
+magnification (nearest filtering) is in [Pixels](pixels.qmd).
 
 ## Scale and transform
 
 Give `draw` any width and height to stretch the image. Transforms work too, so you can
-`translate`, `rotate` and `scale` pictures like any other shape. A turned image gets
-smooth, anti-aliased edges, like every other shape.
+`translate`, `rotate` and `scale` pictures like any other shape, with smooth, anti-aliased edges.
 
 ```{python}
 jar = kiln.Image(jar_path)
@@ -102,22 +78,18 @@ still(draw, size=(640, 300), pixel_ratio=2)
 ```
 
 An image loaded outside an App, as here, is sent to the GPU the first time it's drawn.
-
-A few things worth knowing about loading:
-
-- Gray 16-bit files (depth maps, scans) keep their top 8 bits, so they look as they should
-  instead of coming out white.
-- EXIF orientation is ignored: a phone photo loads the way the camera stored it,
-  possibly on its side. Rotate it with `rotate`, or fix the file.
+Grey 16-bit files (depth maps, scans) keep their top 8 bits, so they look as they should.
+EXIF orientation is ignored: a phone photo loads the way the camera stored it, possibly on
+its side, so rotate it with `rotate` or fix the file.
 
 ## Tint and transparency
 
-`kiln.tint(...)` tints the image: each pixel is multiplied by
-the tint colour. White (the default) leaves the image as it is, a colour tints it, and the alpha makes
-it see-through. The dot's own transparency blends with what's underneath.
+`kiln.tint(...)` tints the image: each pixel is multiplied by the tint colour. White (the
+default) leaves the image as it is, a colour tints it, and the alpha makes it see-through.
+The dot's own transparency blends with what's underneath.
 
 ```{python}
-dot = kiln.Image(folder / "dot.png")
+dot = kiln.Image("../assets/dot.png")
 
 def draw():
     kiln.background(24, 22, 28)
@@ -132,10 +104,9 @@ still(draw, size=(640, 300), pixel_ratio=2)
 
 ## Centring and anchors
 
-`image.anchor = (0.5, 0.5)` makes (x, y) the centre of the image, which is what you
-want for sprites that move and spin. `image.anchor_point` takes an offset in points
-instead, and `image.anchor = None` goes back to the corner. `rect_mode(kiln.RectMode.CENTER)`
-centres images too.
+`image.anchor = (0.5, 0.5)` makes (x, y) the centre of the image, which is what you want
+for sprites that move and spin. `image.anchor_point` takes an offset in points instead, and
+`image.anchor = None` goes back to the corner. `rect_mode(kiln.RectMode.CENTER)` centres images too.
 
 ```{python}
 def draw():
@@ -149,36 +120,39 @@ def draw():
             dot.draw(100, 0, 40 + i * 4, 20)  # a squashed dot, centred 100 points out
     kiln.tint(255)
     dot.draw(200, 150, 90, 90)
-    dot.anchor = None
 
 still(draw)
 ```
 
-## Sprites in a loop
+## Many sprites in one call
 
-Drawing the same image many times in a row is cheap: Kiln sends all of them to the GPU in
-one draw call, so a thousand sprites cost about what a thousand circles do. With
-`Blend.ADD`, overlapping dots add up to light. Making a fresh `kiln.Texture` every
-frame is fine too: released textures hand their GPU memory to the next one of a similar
-size, so nothing piles up.
+A dozen `draw` calls in a loop are fine. For hundreds or thousands of copies of one image,
+[`kiln.images`](../reference/drawing.qmd#kiln.images) draws them all in one call: an array
+of centres, and optionally a size, an angle and a colour per copy, built with numpy. Each
+copy is centred on its point, so no anchor is needed. With `Blend.ADD`, overlapping dots
+add up to light. Here a thousand sparks swirl on [noise](noise-and-randomness.qmd) paths;
+[Fired bodies](fired-bodies.qmd) builds a whole flock of figures the same way, bent and
+tinted per agent.
 
 ```{python}
+import numpy as np
+
 class Sparks(kiln.App):
     def setup(self):
-        self.dot = kiln.Image(folder / "dot.png")
-        self.dot.anchor = (0.5, 0.5)
+        self.dot = kiln.Image("../assets/dot.png")
+        self.i = np.arange(1000)
+        self.color = np.column_stack([np.full(1000, 255), 120 + self.i % 120,
+                                      np.full(1000, 60), np.full(1000, 120)])
 
     def draw(self):
         kiln.background(10, 10, 25)
         kiln.blend(kiln.Blend.ADD)
         t = kiln.clock.frame / 30  # seconds, at the video's 30 fps
-        for i in range(1000):
-            angle = kiln.noise(i * 0.05, t * 0.2) * 12
-            radius = 20 + (i * 0.13 + t * 30) % 140
-            x = 200 + radius * np.cos(angle)
-            y = 150 + radius * np.sin(angle)
-            kiln.tint(255, 120 + i % 120, 60, 120)
-            self.dot.draw(x, y, 14, 14)
+        angle = kiln.noise(self.i * 0.05, t * 0.2) * 12
+        radius = 20 + (self.i * 0.13 + t * 30) % 140
+        xy = np.column_stack([200 + radius * np.cos(angle), 150 + radius * np.sin(angle)])
+        kiln.images(self.dot, xy, 14, color=self.color)
+        kiln.blend(kiln.Blend.ALPHA)
 
 clip(Sparks(), frames=60, width=300)
 ```
@@ -186,14 +160,14 @@ clip(Sparks(), frames=60, width=300)
 ## Try this: bioluminescence
 
 Tint the jar deep blue and dim, and it sinks to the sea floor like a wreck's cargo; glowing
-plankton drift up over it on noise paths, each pulsing at its own pace. Try a warmer tint, more plankton,
-or `auto_clear=False` for luminous trails.
+plankton drift up over it on noise paths, each pulsing at its own pace. Try a warmer tint,
+more plankton, or `auto_clear=False` for luminous trails.
 
 ```{python}
 class Abyss(kiln.App):
     def setup(self):
         self.jar = kiln.Image(jar_path)
-        self.dot = kiln.Image(folder / "dot.png")
+        self.dot = kiln.Image("../assets/dot.png")
         self.dot.anchor = (0.5, 0.5)
 
     def draw(self):
