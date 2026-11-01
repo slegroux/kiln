@@ -51,8 +51,10 @@ with record():
 Times are in seconds, so a tempo is one line of arithmetic: `60 / bpm` is a beat,
 `* 0.75` makes it a dotted eighth. `feedback` is how much of each echo comes back
 (each one is that much quieter), and `mix` goes from 0, the dry sound alone, to 1,
-the effect alone. The first effect of each kind is compiled the first time you
-create one, a few seconds, once; in a sketch, create your effects in `setup()`.
+the effect alone. Every built-in effect is compiled with the sound engine when you create
+your first instrument, about 20 seconds, once, cached on disk until you upgrade Kiln (Kiln
+says so while it works); an effect made after that is instant. In a sketch, still create
+your effects in `setup()`, not in `draw()` or on a key press.
 
 Effects run in list order: `synth.fx = [kiln.Drive(), kiln.Delay()]` drives the
 sound, then echoes it. Assign a new list whenever you like, even while notes play:

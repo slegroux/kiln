@@ -1916,7 +1916,7 @@ class Showcase(kiln.App):
 
     def mouse_scrolled(self, x, y, scroll_x, scroll_y):
         self.scroll = kiln.clamp(self.scroll + scroll_y, -15, 6)
-        self.depth = int(kiln.clamp(8 + self.scroll / 3, 3, 10))
+        self.depth = int(kiln.clamp(8 + self.scroll / 3, 3, 9))
 
     def mouse_entered(self, x, y):
         self.in_window = True

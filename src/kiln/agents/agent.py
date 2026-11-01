@@ -35,6 +35,21 @@ _DTYPES = {"float": np.float64, "int": np.int64, "bool": np.bool_}
 # threshold serves every step: one per kind of step waits for quieter timings.
 _CORES_FROM = 5_000
 
+# How many times ``rearm`` was called. A step's kernels bake the globals it read at the run
+# that built them; a run that finds this count ahead of the step's arms it again.
+_armed = 0
+
+
+def rearm() -> None:
+    """Makes every agent class freeze its step's globals again at its next run.
+
+    ``kiln.notebook`` calls it before each render: a class from a helper module kept from
+    an earlier render (its file unchanged) then reads this render's values, as a class
+    imported afresh would. Kernels are kept when what the step reads is the same.
+    """
+    global _armed
+    _armed += 1
+
 
 def _dtype(kind, cls: type, field: str) -> type:
     """The dtype of a field annotated ``kind``: float, int or bool."""
@@ -488,6 +503,17 @@ class Agent:
         kinds = [_kind_index(step, pop, kind) for kind in step.kinds]
         _keep_state(pop, step)
         first = step.kernel is None and step.kernel_cores is None
+        # Armed again (rearm): the run starts as a first one, from the module's globals as
+        # they are now, and keeps the kernels only if they read the same values.
+        built = None
+        if not first and not step.debug and step.armed != _armed:
+            from kiln.agents import _compile  # loaded already: the step has kernels
+
+            built = step.kernel, step.kernel_cores
+            step.kernel = step.kernel_cores = None
+            _compile.thaw(step)
+            first = True
+        step.armed = _armed
         if first:
             for part in parts:
                 _checks.calls(part)  # the module's globals are all defined by now
@@ -502,6 +528,18 @@ class Agent:
         # What the step reads, pinned once for the builds of this run (a fingerprint
         # hashes every global array); a build in a later run pins it again.
         pinned = _compile.pin(step) if first and not step.debug else _compile.FRESH
+        if first and not step.debug:
+            # What the step reads: pin's text, or with the cache off, a fingerprint taken
+            # only once rearm is in use (kiln.notebook), so that a step armed again that
+            # reads the same keeps its kernels then too.
+            noted = _compile.CACHE or _armed > 0
+            read = pinned if _compile.CACHE or not noted else _compile.fingerprint(step)
+            read = cast(str | None, read)
+            if built is not None and read is not None and read == step.pinned:
+                step.kernel, step.kernel_cores = built  # it reads the same: the same kernels
+            elif noted:  # its helpers bake what they read now
+                _compile.recompile_helpers(step, changed=built is not None)
+            step.pinned = read
         if step.writes is None and step.kernel is None and not step.debug:
             step.kernel = _compile.build(step, pinned=pinned)  # compiles nothing yet
             step.writes = _compile.recorded_writes(step) or None  # a warm start knows

@@ -339,6 +339,7 @@ what was shown.
 """
 
 import re
+import struct
 import warnings
 import weakref
 from array import array
@@ -409,6 +410,11 @@ _KINDS = {
 }
 
 FLOATS_PER_INSTANCE = 20
+# Packs one record (or its 14-float matrix + geometry head and 6-float colour tail) for
+# ``array.frombytes``: one C loop, about twice as fast as ``array.extend`` of a tuple.
+_PACK = struct.Struct(f"{FLOATS_PER_INSTANCE}f").pack
+_PACK_HEAD = struct.Struct("14f").pack
+_PACK_TAIL = struct.Struct("6f").pack
 FLOATS_PER_MESH_VERTEX = 8
 _TEXELS_PER_RECORD = FLOATS_PER_INSTANCE // 4
 # GL 4.1 guarantees textures at least 16384 texels wide; 2048 records use 10240.
@@ -1171,6 +1177,8 @@ class Renderer2D:
         self.target = None
         # Overlay (kiln.Gui): the presentation image, made on the first overlay.
         self._screen = None
+        # The image ``read_pixels`` flips the frame into on the GPU, sized to the last read.
+        self._flipped = None
         # The window segments' target key: None, or the presentation image in the overlay.
         self._window_slot = None
         self.overlay_shown = False
@@ -2552,5 +2560,14 @@ class Renderer2D:
         """
         w, h = self.pixel_size
         image = self._screen.image if overlay and self.overlay_shown else self.target
-        data = image.read(size=(w, h), offset=(0, 0))
-        return np.frombuffer(data, dtype=np.uint8).reshape(h, w, 4)[::-1].copy()
+        flipped = self._flipped
+        if flipped is None or flipped.size != (w, h):
+            if flipped is not None:
+                self.ctx.release(flipped)
+            flipped = self._flipped = self.ctx.image((w, h), "rgba8unorm", texture=False)
+        # The rows are stored bottom first: the GPU flips them while copying, so the readback
+        # lands top first in the returned array, with no second copy on the CPU.
+        image.blit(flipped, offset=(0, 0), size=(w, -h), crop=(0, 0, w, h))
+        pixels = np.empty((h, w, 4), np.uint8)
+        flipped.read(size=(w, h), offset=(0, 0), into=pixels)
+        return pixels

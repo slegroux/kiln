@@ -8,6 +8,7 @@ import io
 import json
 import multiprocessing
 import os
+import py_compile
 import subprocess
 import sys
 import threading
@@ -489,7 +490,7 @@ def test_code_hash_of_a_class_is_the_same_for_the_same_code(dialog):
 
 
 @gpu
-def test_reload_neighbours_of_two_sketch_folders_do_not_mix_and_load_afresh_each_call(tmp_path):
+def test_reload_neighbours_of_two_sketch_folders_do_not_mix_and_load_again_when_edited(tmp_path):
     sketch = "import kiln\nimport helpers\nclass S(kiln.App):\n    def draw(self):\n"
     sketch += "        kiln.background(helpers.VALUE, helpers.IMPORTS, 0)\n"
     counted = "import builtins\n"
@@ -511,7 +512,7 @@ def test_reload_neighbours_of_two_sketch_folders_do_not_mix_and_load_afresh_each
     assert (a1[0], b1[0], a2[0], b2[0]) == (10, 20, 10, 20)  # each its own helpers.py
     first = pixel("a")
     again = pixel("a")
-    assert again[0] == first[0] and again[1] > first[1]  # nothing changed: imported again anyway
+    assert again == first  # nothing changed: not imported again
     (tmp_path / "a" / "helpers.py").write_text(f"{counted}VALUE = 30\nIMPORTS = _kiln_imports\n")
     changed = pixel("a")
     assert changed[0] == 30 and changed[1] > first[1]  # edited: imported again
@@ -938,6 +939,188 @@ def test_a_show_after_a_sweep_or_a_show_reads_its_helper_modules_afresh(tmp_path
     assert run() == [10, 200, 120, 200]
 
 
+@gpu
+def test_an_unchanged_helper_imported_once_and_its_agent_step_reads_each_requests_value(
+    tmp_path,
+):
+    # Each import of the helper adds a line to imports.log, so the log counts its imports.
+    (tmp_path / "creatures.py").write_text(
+        "from pathlib import Path\n"
+        "with open(Path(__file__).with_name('imports.log'), 'a') as log:\n"
+        "    log.write('imported\\n')\n" + SWEEP_HELPER_MODULE
+    )
+    sketch = tmp_path / "importedonce.py"
+    sketch.write_text(SWEEP_HELPER_SKETCH)
+    target = f"{sketch}:Sweepy"
+
+    def red(params):
+        frames, error = in_cell(lambda: kiln.show(target, size=(16, 16), params=params))
+        assert error is None
+        return int(frames.arrays[0][8, 8, 0])
+
+    reds = [red({}), red({"k": 200.0}), red({"k": 120.0})]
+    assert reds == [10, 200, 120]  # the step reads the value of each show
+    assert (tmp_path / "imports.log").read_text().count("imported") == 1  # one import, not 3
+    sheet, error = in_cell(lambda: kiln.sweep(target, at=[0.1], size=(16, 16), k=[50.0, 200.0]))
+    assert error is None
+    assert [int(row[0][8, 8, 0]) for row in sheet.arrays] == [50, 200]
+    assert (tmp_path / "imports.log").read_text().count("imported") == 1
+    (tmp_path / "creatures.py").write_text(  # an edit is imported again, and shows
+        (tmp_path / "creatures.py").read_text().replace("self.y = K", "self.y = K + 1")
+    )
+    assert red({"k": 200.0}) == 201
+    assert (tmp_path / "imports.log").read_text().count("imported") == 2
+
+
+NJIT_GLOBAL_HELPER = """\
+from numba import njit
+from kiln import agents
+
+F = 1.0
+
+
+@njit
+def scale(x):  # numba bakes the module global F when it compiles scale
+    return x * F
+
+
+class M(agents.Agent):
+    y: float = 0.0
+
+    def step(self):
+        self.y = scale(1.0)
+"""
+
+NJIT_GLOBAL_SKETCH = """\
+import kiln
+import phys
+
+
+class S(kiln.App):
+    def setup(self):
+        self.gui = kiln.Gui("G")
+        self.k = self.gui.slider("k", 10.0, 0.0, 250.0)
+        self.pop = phys.M.population(4)
+
+    def update(self):
+        phys.F = self.k.value
+        phys.M.run(self.pop)
+
+    def draw(self):
+        kiln.background(int(self.pop.y[0]), 0, 0)
+"""
+
+
+@gpu
+def test_an_njit_helper_of_a_kept_module_reads_each_requests_global_and_caches_it(tmp_path):
+    (tmp_path / "phys.py").write_text(NJIT_GLOBAL_HELPER)
+    sketch = tmp_path / "njitglobal.py"
+    sketch.write_text(NJIT_GLOBAL_SKETCH)
+    target = f"{sketch}:S"
+
+    def red(k):
+        frames, error = in_cell(lambda: kiln.show(target, size=(16, 16), params={"k": k}))
+        assert error is None
+        return int(frames.arrays[0][8, 8, 0])
+
+    assert [red(10.0), red(200.0), red(120.0)] == [10, 200, 120]
+    sheet, error = in_cell(lambda: kiln.sweep(target, at=[0.1], size=(16, 16), k=[50.0, 200.0]))
+    assert error is None
+    assert [int(row[0][8, 8, 0]) for row in sheet.arrays] == [50, 200]
+    # A fresh worker loads the step's kernel for k=200 from numba's disk cache: the helper
+    # inside it baked 200 too.
+    notebook.shutdown()
+    assert red(200.0) == 200
+
+
+@gpu
+def test_importlib_reload_of_a_kept_helper_runs_it_again(tmp_path):
+    (tmp_path / "reset_h.py").write_text("SEEN = []\n")
+    sketch = tmp_path / "resets.py"
+    sketch.write_text(
+        "import importlib\nimport kiln\nimport reset_h\n"
+        "importlib.reload(reset_h)  # the sketch resets its helper's state on purpose\n"
+        "assert type(reset_h.__loader__).__module__ != 'kiln.notebook', reset_h.__loader__\n"
+        "reset_h.SEEN.append(1)\n"
+        "class S(kiln.App):\n"
+        "    def draw(self):\n"
+        "        kiln.background(len(reset_h.SEEN) * 10, 0, 0)\n"
+    )
+
+    def red():
+        frames, error = in_cell(lambda: kiln.show(f"{sketch}:S", size=(8, 8)))
+        assert error is None, error
+        return int(frames.arrays[0][4, 4, 0])
+
+    assert [red(), red(), red()] == [10, 10, 10]
+
+
+@gpu
+def test_a_data_file_a_kept_helper_read_at_import_is_read_again_when_it_changes(tmp_path):
+    (tmp_path / "value.txt").write_text("10")
+    (tmp_path / "table.txt").write_text("30\n")
+    (tmp_path / "data_h.py").write_text(
+        "from pathlib import Path\nimport numpy as np\n"
+        "HERE = Path(__file__).parent\n"
+        "VALUE = int((HERE / 'value.txt').read_text())\n"
+        "TABLE = int(np.loadtxt(HERE / 'table.txt'))  # numpy opens it its own way\n"
+    )
+    sketch = tmp_path / "reads.py"
+    sketch.write_text(
+        "import kiln\nimport data_h\nclass S(kiln.App):\n    def draw(self):\n"
+        "        kiln.background(data_h.VALUE, data_h.TABLE, 0)\n"
+    )
+
+    def pixel():
+        frames, error = in_cell(lambda: kiln.show(f"{sketch}:S", size=(8, 8)))
+        assert error is None, error
+        return [int(v) for v in frames.arrays[0][4, 4, :2]]
+
+    assert pixel() == [10, 30]
+    (tmp_path / "value.txt").write_text("20")
+    assert pixel() == [20, 30]
+    (tmp_path / "table.txt").write_text("40\n")
+    assert pixel() == [20, 40]
+
+
+@gpu
+def test_a_module_a_kept_helper_got_from_import_module_counts_as_imported(tmp_path):
+    (tmp_path / "dep.py").write_text("V = 10\n")
+    (tmp_path / "imp_h.py").write_text("import importlib\ndep = importlib.import_module('dep')\n")
+    sketch = tmp_path / "imports_dep.py"
+    sketch.write_text(  # dep is loaded before imp_h's import_module gets it
+        "import kiln\nimport dep\nimport imp_h\nclass S(kiln.App):\n    def draw(self):\n"
+        "        kiln.background(imp_h.dep.V, 0, 0)\n"
+    )
+
+    def red():
+        frames, error = in_cell(lambda: kiln.show(f"{sketch}:S", size=(8, 8)))
+        assert error is None, error
+        return int(frames.arrays[0][4, 4, 0])
+
+    assert red() == 10
+    (tmp_path / "dep.py").write_text("V = 20\n")
+    assert red() == 20
+
+
+@gpu
+def test_a_helper_is_run_from_its_text_not_a_stale_pyc(tmp_path):
+    helper = tmp_path / "pyc_h.py"
+    helper.write_text("V = 10\n")
+    py_compile.compile(str(helper))  # a .pyc for V = 10, stamped with the file's second and size
+    stamp = helper.stat()
+    helper.write_text("V = 20\n")  # the same size, then the same time: the .pyc still matches
+    os.utime(helper, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    sketch = tmp_path / "uses_pyc.py"
+    sketch.write_text(
+        "import kiln\nimport pyc_h\nclass S(kiln.App):\n    def draw(self):\n"
+        "        kiln.background(pyc_h.V, 0, 0)\n"
+    )
+    frames, error = in_cell(lambda: kiln.show(f"{sketch}:S", size=(8, 8)))
+    assert error is None, error
+    assert int(frames.arrays[0][4, 4, 0]) == 20
+
+
 def _pickled_importer(folder, module):
     """A class made in this test (so pickled by value) whose setup imports ``module`` from
     ``folder``, a sketch folder of the worker's."""
@@ -1028,6 +1211,132 @@ def test_sweep_reloads_a_helper_module_for_every_row_on_a_cold_and_a_warm_worker
     sheet, error = in_cell(lambda: kiln.sweep(target, at=[0.1], size=(16, 16), k=[50.0, 200.0]))
     assert error is None
     assert [int(row[0][8, 8, 0]) for row in sheet.arrays] == [50, 200]
+
+
+def _host_script(tmp_path, script, *args, **env):
+    """Runs the host script ``script`` in ``tmp_path``; returns the JSON on its last line."""
+    path = tmp_path / "host.py"
+    path.write_text(script)
+    done = subprocess.run(
+        [sys.executable, str(path), *args],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        env=dict(os.environ, KILN_BACKGROUND="1", KILN_CAMERA="none", **env),
+        cwd=tmp_path,
+    )
+    assert done.returncode == 0, done.stderr[-2000:]
+    return json.loads(done.stdout.splitlines()[-1])
+
+
+OUTSIDE_PACKAGE_SKETCH = SWEEP_HELPER_SKETCH.replace("creatures", "faunaext")
+
+OUTSIDE_PACKAGE_HOST = """\
+import json
+import sys
+from pathlib import Path
+
+import kiln
+
+if sys.argv[1] == "host":
+    import faunaext  # noqa: F401  # the host script imports the project package too
+
+if __name__ == "__main__":
+    target = f"{Path(__file__).parent / 'scene' / 'sketch.py'}:Sweepy"
+    out = []
+    for warm in (False, True):
+        if warm:
+            kiln.show(target, size=(16, 16))
+        sheet = kiln.sweep(target, at=[0.1], size=(16, 16), k=[50.0, 200.0])
+        out.append([[int(row[0][8, 8, 0]) for row in sheet.arrays], sheet.code])
+    kiln.notebook.shutdown()
+    print(json.dumps(out))
+"""
+
+
+@gpu
+def test_host_outside_package(tmp_path):
+    """A project package on PYTHONPATH that the host script also imports reloads per sweep row
+    and is hashed as if the host had not imported it."""
+    (tmp_path / "lib" / "faunaext").mkdir(parents=True)
+    (tmp_path / "lib" / "faunaext" / "__init__.py").write_text(SWEEP_HELPER_MODULE)
+    (tmp_path / "scene").mkdir()
+    (tmp_path / "scene" / "sketch.py").write_text(OUTSIDE_PACKAGE_SKETCH)
+    lib = str(tmp_path / "lib")
+    plain = _host_script(tmp_path, OUTSIDE_PACKAGE_HOST, "plain", PYTHONPATH=lib)
+    host = _host_script(tmp_path, OUTSIDE_PACKAGE_HOST, "host", PYTHONPATH=lib)
+    assert [rows for rows, _ in plain] == [[50, 200], [50, 200]]
+    assert [rows for rows, _ in host] == [[50, 200], [50, 200]]  # cold and warm
+    assert host == plain  # the same code hash, with or without the host's import
+
+
+BY_REFERENCE_HOST = """\
+import json
+from pathlib import Path
+
+import kiln
+from sketch import Sweepy  # the host script imports the sketch's class; it is pickled by reference
+
+
+def rows(sheet):
+    return [int(row[0][8, 8, 0]) for row in sheet.arrays]
+
+
+if __name__ == "__main__":
+    cold = rows(kiln.sweep(Sweepy, at=[0.1], size=(16, 16), k=[50.0, 200.0]))
+    kiln.show(Sweepy, size=(16, 16))
+    warm = rows(kiln.sweep(Sweepy, at=[0.1], size=(16, 16), k=[50.0, 200.0]))
+    helper = Path(__file__).with_name("creatures.py")  # an edit of its helper reaches the render
+    helper.write_text(helper.read_text().replace("self.y = K", "self.y = K + 1"))
+    edited = int(kiln.show(Sweepy, size=(16, 16), params={"k": 200.0}).arrays[0][8, 8, 0])
+    kiln.notebook.shutdown()
+    print(json.dumps([cold, warm, edited]))
+"""
+
+
+@gpu
+def test_pickled_by_reference(tmp_path):
+    """A class the host script imported (so pickled by reference) sweeps per row, cold and
+    after a warm show, and a helper edit reaches it."""
+    pytest.importorskip("cloudpickle")
+    (tmp_path / "sketch.py").write_text(SWEEP_HELPER_SKETCH)
+    (tmp_path / "creatures.py").write_text(SWEEP_HELPER_MODULE)
+    assert _host_script(tmp_path, BY_REFERENCE_HOST) == [[50, 200], [50, 200], 201]
+
+
+NAME_CLASH_HOST = """\
+import json
+import sys
+from pathlib import Path
+
+import kiln
+
+HERE = Path(__file__).parent
+sys.path.insert(0, str(HERE / "proj"))
+import creatures  # noqa: E402,F401  # the host imports one of the two creatures.py
+
+if __name__ == "__main__":
+    pixels = [
+        int(kiln.show(f"{HERE / folder / 'sketch.py'}:S", size=(16, 16)).arrays[0][8, 8, 0])
+        for folder in ("proj", "other", "proj")
+    ]
+    kiln.notebook.shutdown()
+    print(json.dumps(pixels))
+"""
+
+
+@gpu
+def test_name_clash(tmp_path):
+    """Two sketches that each have a creatures.py do not share one through the host."""
+    for folder, who in (("proj", 1), ("other", 77)):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "creatures.py").write_text(f"WHO = {who}\n")
+        (tmp_path / folder / "sketch.py").write_text(
+            "import kiln\nimport creatures\n"
+            "class S(kiln.App):\n"
+            "    def draw(self):\n        kiln.background(creatures.WHO, 0, 0)\n"
+        )
+    assert _host_script(tmp_path, NAME_CLASH_HOST) == [1, 77, 1]
 
 
 # --- a window closes in order when the caller goes away -------------------------------------

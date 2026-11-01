@@ -944,7 +944,7 @@ def test_showcase_reacts_to_input():
     assert shown[13] == (True, True)  # Shift-Tab changed nothing
     assert not app.gui.visible and app.tuner.visible
     assert not_blank(pixels)
-    assert app.depth == 10
+    assert app.depth == 9  # the scroll reached the top: the tree grows to depth 9 at most
     assert app.bg_index == 1
     assert app.style_index == 1
     assert app.dropped == "photo.png"

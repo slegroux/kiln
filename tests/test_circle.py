@@ -2,13 +2,24 @@
 
 from functools import partial
 
+import numpy as np
 import pytest
 from _sketch import DrawSketch, render, rgb
 
 import kiln
 from kiln import _state
 from kiln.graphics._style import Blend
-from kiln.graphics.renderer import FLOATS_PER_INSTANCE, KIND_CIRCLE, SDF, STROKE_FILL
+from kiln.graphics.renderer import (
+    FLOATS_PER_INSTANCE,
+    KIND_CIRCLE,
+    KIND_ELLIPSE,
+    KIND_LINE,
+    KIND_RECT,
+    KIND_RECT_ROUNDED,
+    KIND_TRIANGLE,
+    SDF,
+    STROKE_FILL,
+)
 from kiln.testing import render_frames
 
 BG = (0, 0, 0)
@@ -240,3 +251,63 @@ def test_alpha_blending_keeps_target_opaque():
 def test_drawing_outside_app_raises():
     with pytest.raises(RuntimeError, match="running App"):
         kiln.circle(0, 0, 1)
+
+
+@pytest.mark.gpu
+def test_a_value_past_float32_range_is_stored_as_infinity():
+    """As the records always did: a coordinate that diverged draws nothing, it doesn't raise."""
+
+    def draw():
+        kiln.circle(1e39, -1e39, 5)
+        kiln.rect(10**40, 0, 1, 1)
+        records = np.frombuffer(_state.renderer.instances, np.float32)
+        assert np.isinf(records).sum() >= 3
+
+    render(draw)
+
+
+def test_shape_record_bytes():
+    """Every SDF call's records, byte for byte: matrix, geometry, colour, kind, stroke."""
+
+    def draw():
+        r = _state.renderer
+        kiln.fill(51, 102, 204, 255)
+        kiln.stroke(None)
+        kiln.translate(3, 4)
+        kiln.circle(10.5, 20.25, 5)  # ints and floats alike
+        kiln.ellipse(1, 2, 3.5, 4)
+        kiln.line(0, 1, 2.5, 3)  # no stroke: takes the fill colour
+        kiln.triangle(0, 0, 4, 0, 2, 3)
+        kiln.rect(1, 2, 8, 4)
+        kiln.rect(1, 2, 8, 4, radius=2)
+        kiln.rect(1, 2, 8, 4, radius=(1, 2, 3, 4))
+        kiln.stroke(255, 0, 0, 255)
+        kiln.stroke(width=2)
+        kiln.circle(5, 6, 7)  # fill, then stroke
+        kiln.rect(1, 2, 8, 4, radius=2)
+        kiln.line(0, 1, 2, 3)
+        kiln.fill(None)
+        kiln.triangle(0, 0, 4, 0, 2, 3)  # stroke only
+        records.append(np.frombuffer(r.instances, np.float32).copy())
+
+    records = []
+    render(draw)
+    m = [1, 0, 0, 1, 3, 4]
+    f = [x / 255 for x in (51, 102, 204, 255)]
+    s = [1, 0, 0, 1]
+    expected = [
+        [*m, 10.5, 20.25, 5, 0, 0, 0, 0, 0, *f, KIND_CIRCLE, STROKE_FILL],
+        [*m, 1, 2, 3.5, 4, 0, 0, 0, 0, *f, KIND_ELLIPSE, STROKE_FILL],
+        [*m, 0, 1, 2.5, 3, 0, 0, 0, 0, *f, KIND_LINE, 1],
+        [*m, 0, 0, 4, 0, 2, 3, 0, 0, *f, KIND_TRIANGLE, STROKE_FILL],
+        [*m, 5, 4, 4, 2, 0, 0, 0, 0, *f, KIND_RECT, STROKE_FILL],
+        [*m, 5, 4, 4, 2, 2, 2, 2, 2, *f, KIND_RECT_ROUNDED, STROKE_FILL],
+        [*m, 5, 4, 4, 2, 1, 2, 3, 4, *f, KIND_RECT_ROUNDED, STROKE_FILL],
+        [*m, 5, 6, 7, 0, 0, 0, 0, 0, *f, KIND_CIRCLE, STROKE_FILL],
+        [*m, 5, 6, 7, 0, 0, 0, 0, 0, *s, KIND_CIRCLE, 2],
+        [*m, 5, 4, 4, 2, 2, 2, 2, 2, *f, KIND_RECT_ROUNDED, STROKE_FILL],
+        [*m, 5, 4, 4, 2, 2, 2, 2, 2, *s, KIND_RECT_ROUNDED, 2],
+        [*m, 0, 1, 2, 3, 0, 0, 0, 0, *s, KIND_LINE, 2],
+        [*m, 0, 0, 4, 0, 2, 3, 0, 0, *s, KIND_TRIANGLE, 2],
+    ]
+    assert records[0].tobytes() == np.array(expected, np.float32).tobytes()

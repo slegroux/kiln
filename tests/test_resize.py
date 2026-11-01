@@ -304,3 +304,28 @@ def test_both_size_callbacks_are_registered_as_on_resize():
             assert previous == window._on_resize
     finally:
         window.close()
+
+
+def test_read_pixels_is_top_first_writable_and_follows_the_size():
+    class Corner(kiln.App):
+        def draw(self):
+            kiln.background(0, 0, 80)
+            kiln.fill(255, 0, 0)
+            kiln.rect(0, 0, 10, 5)  # top left only
+
+    window = GlfwWindow(64, 48, visible=False, vsync=False, pixel_ratio=1.0)
+    try:
+        window.loop(Corner(), frames=1)
+        first = window.renderer.read_pixels()
+        window.renderer.resize((40, 30), (40, 30))
+        window.loop(Corner(), frames=1)
+        second = window.renderer.read_pixels()
+    finally:
+        window.close()
+    for pixels, shape in ((first, (48, 64, 4)), (second, (30, 40, 4))):
+        assert pixels.shape == shape
+        assert pixels.dtype == np.uint8
+        assert pixels.flags.c_contiguous and pixels.flags.writeable
+        assert tuple(pixels[2, 3, :3]) == (255, 0, 0)  # top row first
+        assert tuple(pixels[-2, 3, :3]) == (0, 0, 80)
+    first[0, 0] = 1  # a copy of its own: the next read is not affected

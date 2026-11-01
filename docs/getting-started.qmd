@@ -186,8 +186,8 @@ with record():
 ```
 
 The first instrument opens your Mac's default output device, so there is nothing to
-configure; the very first run compiles the sound engine and says so while it works, and the
-result is cached on disk.
+configure; the very first run compiles the sound engine, about 20 seconds (Kiln says so
+while it works), and the result is cached on disk until you upgrade Kiln.
 In a sketch, make the instrument in `setup` and keep it on `self`, or it is gone when
 `setup` returns. The [Sound tutorial](tutorials/sound.qmd) goes on from here.
 

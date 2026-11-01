@@ -3,9 +3,10 @@
 Each effect, the limiter and the agents' bank and crowd voices is a Numba ``@cfunc``
 compiled and cached in its own module (``kiln.sound.fxc``). Its address goes into the
 block's function table (``_shared``, ``FN_*``) on the main thread: the limiter's when
-this module is imported, before any buffer is rendered, an effect's when the first effect
-of its type is created, and the bank's and crowd's when the first ``Voices`` that needs
-them is made. ``mix`` calls it with ``call``: an ``inttoptr`` and an indirect call.
+this module is imported, before any buffer is rendered, and every other built-in entry
+(the effects, the bank and the crowd) when the first instrument is created, so that a
+click or ``setup()`` never waits for a compile. ``mix`` calls it with ``call``: an
+``inttoptr`` and an indirect call.
 Because the address is read from the block at run time, nothing about it is baked
 into ``mix``, so ``mix`` still caches, and the effects are compiled apart from ``mix``
 (inside it they add ~10 s to its cold compile). Calling a cfunc object, or a ctypes
@@ -113,11 +114,28 @@ def function(entry: int):
 def install(entry: int) -> None:
     """Writes table ``entry``'s function address into the shared block.
 
-    An effect's entry is installed when the first effect of its type is created, and the
-    bank's and the crowd's when the first ``kiln.agents.Voices`` with one is made, so the
-    kernel only calls functions that exist; the limiter's when this module loads.
+    The kernel only calls functions that exist: an entry is installed before anything
+    that uses it (see ``install_builtin``, which every instrument calls), and the
+    limiter's when this module loads.
     """
     _shared.block[_shared.FN_OFF + entry] = float(function(entry).address)
+
+
+_builtin_installed = False
+
+
+def install_builtin() -> None:
+    """Installs every built-in entry, once: compiles it, or loads it from the cache.
+
+    Called when an instrument is created, which already pays for loading the engine, so
+    the effects', the bank's and the crowd's compiles are not left for the first
+    ``Effect()`` or ``Voices`` inside a click or ``setup()``. About 20 ms when cached.
+    """
+    global _builtin_installed
+    if not _builtin_installed:
+        for entry in MODULES:
+            install(entry)
+        _builtin_installed = True
 
 
 install(_shared.FN_LIMITER)
