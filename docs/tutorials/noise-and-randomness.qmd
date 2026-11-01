@@ -45,8 +45,8 @@ Every dot is independent of its neighbours, which is why it looks like static.
 
 ## Noise is random with a memory
 
-`kiln.noise(x)` returns a value between 0 and 1, and nearby inputs give nearby
-outputs. Multiply your coordinates by a small number to choose how big the
+[`kiln.noise(x)`](../reference/math.qmd#kiln.noise) returns a value between 0 and 1, and
+nearby inputs give nearby outputs. Multiply your coordinates by a small number to choose how big the
 features are: `0.01` gives hills about a hundred pixels wide. Give it two numbers
 for 2D noise, three for 3D, four for 4D. `signed_noise` is the same thing in
 the range -1 to 1.
@@ -86,14 +86,11 @@ import kiln
 class Flow(kiln.App):
     def setup(self):
         self.xs, self.ys = np.meshgrid(np.arange(10, 400, 20), np.arange(10, 300, 20))
-        self.t = 0.0
-
-    def update(self):
-        self.t += 0.03
 
     def draw(self):
+        t = kiln.clock.frame * 0.03
         kiln.background(14, 16, 28)
-        n = kiln.noise(self.xs * 0.01, self.ys * 0.01, self.t)
+        n = kiln.noise(self.xs * 0.01, self.ys * 0.01, t)
         for x, y, v in zip(self.xs.ravel(), self.ys.ravel(), n.ravel()):
             kiln.fill(kiln.lerp(70, 255, v), 150, kiln.lerp(255, 90, v), 230)
             kiln.circle(x, y, kiln.map(v, 0, 1, 0, 11))

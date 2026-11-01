@@ -17,8 +17,11 @@ from _showcase import header
 header("color")
 ```
 
-`kiln.Color` holds red, green, blue and alpha, each from 0 to 255. Anywhere
-you could give `fill`, `stroke`, `tint` or `background` three numbers, you can give a `Color`.
+[`kiln.Color`](../reference/style.qmd#kiln.Color) holds red, green, blue and alpha, each
+from 0 to 255. Anywhere you could give `fill`, `stroke`, `tint` or `background` three
+numbers, you can give a `Color`, alpha included, so a see-through fill can keep a crisp,
+solid edge ([Shapes](shapes.qmd#fill-and-stroke-together) shows fill and stroke together).
+Pictures, Fbos and meshes have no fill or stroke: they take the third colour, `tint`.
 
 ## Making colours
 
@@ -38,34 +41,10 @@ def draw():
 still(draw)
 ```
 
-## Fill and stroke colours
-
-A shape can have two colours: `fill` fills it and `stroke` outlines it. Each takes any
-colour form, alpha included, so a see-through fill can keep a crisp, solid edge.
-`stroke(None)` drops the outline again, and `fill(None)` the fill. Pictures, Fbos and
-meshes have no fill or stroke: they take the third colour, `tint`.
-
-```{python}
-import math
-import kiln
-from kiln import Color
-
-def draw():
-    kiln.background(Color(24, 26, 38))
-    for i, hue in enumerate((250, 85, 160)):
-        a = i / 3 * math.tau - math.pi / 2
-        kiln.fill(Color.from_hsb(hue, 210, 255, 90))      # translucent fill
-        kiln.stroke(Color.from_hsb(hue, 120, 255), width=4)    # solid outline
-        kiln.circle(200 + 48 * math.cos(a), 160 + 48 * math.sin(a), 82)
-    kiln.stroke(None)
-
-still(draw, pixel_ratio=2)
-```
-
 ## Named colours
 
-The usual suspects are class attributes: `Color.WHITE`, `Color.RED`,
-`Color.ORANGE`, `Color.TEAL`, `Color.SKY_BLUE`, and twenty-five more (30 in all). `fill("teal")` takes the names as strings too.
+The usual suspects are class attributes: `Color.WHITE`, `Color.RED`, `Color.ORANGE`,
+`Color.TEAL`, `Color.SKY_BLUE`, and twenty-five more. `fill("teal")` takes the names as strings too.
 
 ```{python}
 import kiln
@@ -84,8 +63,7 @@ still(draw)
 
 ## Hue, saturation, brightness
 
-HSB makes rainbows easy: change the hue and nothing else.
-Kiln's hue runs 0 to 255 around the wheel.
+HSB makes rainbows easy: change the hue and nothing else. Kiln's hue runs 0 to 255 around the wheel.
 
 ```{python}
 import math
@@ -144,13 +122,11 @@ def draw():
     kiln.circle(230, 150, 60)
 
 still(draw)
-print(hex(Color(255, 107, 82).hex))
 ```
 
 ## Try this
 
-A colour wheel that turns, each ring a slightly different hue, brightness
-fading toward the middle.
+A colour wheel that turns, each ring a slightly different hue, brightness fading toward the middle.
 
 ```{python}
 import math
@@ -158,19 +134,14 @@ import kiln
 from kiln import Color
 
 class Wheel(kiln.App):
-    def setup(self):
-        self.t = 0.0
-
-    def update(self):
-        self.t += 0.04
-
     def draw(self):
+        t = kiln.clock.frame * 0.04
         kiln.background(Color.from_hex(0x10121C))
         for ring in range(6):
             for i in range(24):
-                a = i / 24 * math.tau + self.t * (1 if ring % 2 else -1)
+                a = i / 24 * math.tau + t * (1 if ring % 2 else -1)
                 r = 25 + ring * 22
-                hue = (i / 24 * 255 + ring * 30 + self.t * 40) % 255
+                hue = (i / 24 * 255 + ring * 30 + t * 40) % 255
                 kiln.fill(Color.from_hsb(hue, 200, 120 + ring * 27))
                 kiln.circle(200 + r * math.cos(a), 150 + r * math.sin(a), 5 + ring)
 

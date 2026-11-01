@@ -17,9 +17,9 @@ from _showcase import header
 header("blending")
 ```
 
-Blending decides what happens where a new shape lands on top of old pixels.
-Light adds up, ink multiplies, and a see-through rectangle makes old drawings
-fade. This page tours the modes, then makes trails and a glow.
+Blending decides what happens where a new shape lands on top of old pixels. Light adds
+up, ink multiplies, and a see-through rectangle makes old drawings fade. This page tours
+the modes of [`kiln.blend`](../reference/style.qmd#kiln.blend), then makes trails and a glow.
 
 ## Alpha: the default
 
@@ -135,7 +135,7 @@ Normally every frame starts with a fresh clear. Turn that off with
 clearing, draw a nearly transparent rectangle over everything each frame: old
 pixels fade a little every frame, and anything that moves leaves a tail.
 
-Here noise drives each dot, so the paths wander smoothly.
+Here [noise](noise-and-randomness.qmd) drives each dot, so the paths wander smoothly.
 
 ```{python}
 import kiln

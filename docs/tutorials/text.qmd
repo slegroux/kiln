@@ -20,15 +20,15 @@ header("text")
 
 Kiln has two kinds of text. A tiny pixel font labels a sketch without loading anything:
 every character is an 8 by 8 grid of dots. For text that should look good, a title, a
-caption, a poster, `Font` draws smooth letters from a real font, and Kiln ships
-one, [Inter](https://rsms.me/inter/). Both draw in the current colour. The pixel font
-comes first; [TrueType fonts](#truetype-fonts) are further down.
+caption, a poster, [`Font`](../reference/text.qmd#kiln.Font) draws smooth letters from a
+real font, and Kiln ships one, [Inter](https://rsms.me/inter/). Both draw in the current
+colour. The pixel font comes first; [TrueType fonts](#truetype-fonts) are further down.
 
 ## Hello, world
 
-`text(s, x, y)` puts the text at (x, y), where y is the baseline
-of the first line: capital letters sit just above it. Anything that is not a
-string is shown with `str()`, so numbers just work.
+`text(s, x, y)` puts the text at (x, y), where y is the baseline of the first line: capital
+letters sit just above it. Anything that is not a string is shown with `str()`, so numbers
+just work.
 
 ```{python}
 import kiln
@@ -45,8 +45,8 @@ still(draw)
 
 ## Several lines
 
-A newline starts the next line under the first, and a tab jumps to the next
-multiple of 8 characters, so columns line up.
+A newline starts the next line under the first, and a tab jumps to the next multiple of
+8 characters, so columns line up.
 
 ```{python}
 import kiln
@@ -99,11 +99,10 @@ still(Sketch(), frames=3)
 
 ## Big pixels
 
-The Kiln-only `scale` keyword makes the pixels 2, 3 or more times bigger and
-keeps them sharp. Text also follows the transform, so it can move and turn like
-any shape, but it is only crisp at whole-number positions and scales on an
-unrotated grid: turned or fractionally scaled, the font's big pixels get jagged
-edges (you will see it on the circle below).
+The `scale` keyword makes the pixels 2, 3 or more times bigger and keeps them sharp. The
+pixel font follows the transform like any shape, but it is only crisp at whole-number
+positions and scales on an unrotated grid; turned or fractionally scaled, its big pixels
+get jagged edges. For text that turns, use a TrueType font, below.
 
 ```{python}
 import kiln
@@ -119,59 +118,12 @@ def draw():
 still(draw)
 ```
 
-## Text on a circle
-
-Put each letter at the end of a rotated arm: rotate, move out, draw one
-character. Remember that letters are drawn from their baseline.
-
-```{python}
-import kiln
-
-def draw():
-    kiln.background(20)
-    kiln.fill(120, 220, 255)
-    text = "around and around and around "
-    kiln.translate(200, 150)
-    kiln.rotate(math.radians(-90))
-    for ch in text:
-        with kiln.transform():
-            kiln.translate(100, 0)
-            kiln.rotate(math.radians(90))
-            kiln.text(ch, -4, 4)
-        kiln.rotate(math.radians(360 / len(text)))
-
-still(draw)
-```
-
-## Try this: a poster
-
-Big letters, a tilted block of small ones, and one highlighted caption.
-
-```{python}
-import kiln
-
-def draw():
-    kiln.background(245, 235, 215)
-    kiln.fill(230, 80, 60)
-    kiln.text("KILN", 30, 110, scale=8)
-    kiln.fill(30, 30, 50)
-    with kiln.transform():
-        kiln.translate(40, 150)
-        kiln.rotate(math.radians(-8))
-        kiln.text("pixels, fire,\nand a little code.", 0, 0, scale=2)
-    with kiln.style(fill=kiln.Color(245, 235, 215)):
-        kiln.text("made with kiln", 230, 275, background=kiln.Color(30, 30, 50))
-
-still(draw)
-```
-
 ## TrueType fonts
 
-`kiln.Font(name, size)` loads a font at a size in points. Kiln bundles Inter in
-three weights, `"Inter"`, `"Inter Medium"` and `"Inter SemiBold"`; any other name is the
-path to a `.ttf` or `.otf` file of your own. Make a font once, outside `draw` (or in
-`setup`), then call `kiln.text(s, x, y, font=font)` as often as you like. As with the pixel
-font, y is the baseline.
+`kiln.Font(name, size)` loads a font at a size in points. Kiln bundles Inter in three
+weights, `"Inter"`, `"Inter Medium"` and `"Inter SemiBold"`; any other name is the path to
+a `.ttf` or `.otf` file of your own. Make a font once, outside `draw` (or in `setup`), then
+call `kiln.text(s, x, y, font=font)` as often as you like. As with the pixel font, y is the baseline.
 
 ```{python}
 import kiln
@@ -190,8 +142,7 @@ still(draw, pixel_ratio=2)
 ```
 
 This picture is rendered at twice the pixels, like a Retina screen, and the letters stay
-sharp: Kiln draws the glyphs for the screen's pixel density and puts each one on whole
-pixels.
+sharp: Kiln draws the glyphs for the screen's pixel density and puts each one on whole pixels.
 
 ## Measuring text
 
@@ -245,9 +196,9 @@ still(draw, pixel_ratio=2)
 
 ## Text that turns
 
-Text follows the transform like any shape. Turned or scaled, it is smoothly filtered
-instead of snapped to pixels. All the text drawn in a row costs a single draw call,
-whatever its fonts, so a thousand labels are as cheap as one.
+Text follows the transform like any shape. Turned or scaled, it is smoothly filtered instead
+of snapped to pixels. All the text drawn in a row costs a single draw call, whatever its
+fonts, so a thousand labels are as cheap as one.
 
 ```{python}
 import kiln
@@ -267,9 +218,8 @@ still(draw, pixel_ratio=2)
 
 ## Try this: a type ring
 
-Measure each character with `text_width`, and walk around a circle: turn, step out,
-stand the letter up, draw it centred. A big word sits in the middle, centred with its
-bounding box.
+Measure each character with `text_width`, and walk around a circle: turn, step out, stand
+the letter up, draw it centred. A big word sits in the middle, centred with its bounding box.
 
 ```{python}
 import math
@@ -301,3 +251,5 @@ def draw():
 
 still(draw, pixel_ratio=2)
 ```
+
+The [GUI](gui.qmd) page has a text field you can type into, and [Shaders](shaders.qmd) draws text through a material.
