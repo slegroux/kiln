@@ -367,3 +367,46 @@ kiln.run(Echoes())
 
 Then try a `Bitcrush` before the delay, so each echo is crunchy, or a `Chorus` on a
 pad with a long `Reverb` on the master.
+
+## Sound files
+
+Not every sound is synthesised. A [`Sample`](../reference/sound.qmd#kiln.Sample) plays a
+sound file, a WAV or FLAC you recorded, downloaded or made, and takes effects like any
+instrument.
+`kiln.Sample.load` reads it into memory once, and `play()` starts it from the beginning.
+Plays overlap, so playing a sample again lets the plays before it ring on. This pluck
+was made with Kiln itself, a `Pluck` through a `Reverb` saved to a file:
+
+```{python}
+import kiln
+
+with record():
+    pluck = kiln.Sample.load("../assets/sounds/pluck.flac")
+    for _ in range(4):
+        pluck.play()              # from the start; the plays before ring on
+        wait(0.25)
+    pluck.speed = 1.5             # a fifth higher, and faster
+    pluck.play()
+    wait(1.2)
+```
+
+`volume`, `speed` and `pan` glide like an instrument's controls, and they move every
+play of the sample that is sounding: listen to the last notes slide up together.
+`speed = 2` plays an octave up in half the time. For a sound that keeps going, load it
+with `loop=True` and `stop()` it when you are done:
+
+```python
+pad = kiln.Sample.load("pad.flac", loop=True)
+pad.volume = 0.5
+pad.pan = -0.3                    # a little to the left
+pad.play()
+...
+pad.stop()                        # every play of it fades out within 5 ms
+```
+
+`pad.playing` says whether a play of it is sounding, and `pad.duration` is the file's
+length in seconds. At volume 1, speed 1 and the centre, what you hear is the file,
+sample for sample (for a file at the stream's sample rate, below the limiter's
+ceiling). Every file you load shares 32 MB of memory, about a minute and a half of
+stereo, which Kiln sets aside on the first load. Samples and instruments share 64
+slots, and a stereo Sample takes two, so a soundboard of stereo files tops out at 32.

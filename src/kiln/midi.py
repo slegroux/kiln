@@ -456,6 +456,20 @@ class MidiInput:
         bend: The latest pitch bend, -1 to 1 (0 at rest).
         closed: Whether the port is closed.
 
+    A latching controller such as the SoundForce SFC-60 keeps each switch's state itself
+    and sends its new position as a CC value on every press, spread over 0 to 127 (so
+    0 to 1 in ``cc``):
+
+    | Switch | Values sent |
+    |---|---|
+    | Two-way | 0, 127 |
+    | Three-way | 0, 63, 127 |
+    | LFO SHAPE (five-way) | 0, 31, 63, 94, 127 |
+
+    The top LED is 127 and the bottom one 0, except on LFO SHAPE, where SINE is 0. A
+    toggle is on above the middle, and a momentary button acts once, on the first value
+    above 0 after a 0. ``SynthPanel.map`` reads the SFC-60's buttons this way.
+
     See also: ``MidiMessage``, ``Synth``, ``midi.inputs``.
     """
 

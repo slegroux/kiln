@@ -17,14 +17,14 @@ from _showcase import header
 header("classic-synths")
 ```
 
-The analog synthesizers of the 1970s and 80s each had a sound you can name in one
+The analog synthesisers of the 1970s and 80s each had a sound you can name in one
 note. `kiln.Synth` has the parts to build four of them: a fat mono bass, a chorused
 pad, a tearing sync lead and a wide brass stack. This page builds each one step by
 step, one setting at a time, so you hear what each part adds. Every sound is "in the
-style of" an instrument: it is made from the same ideas, not copied from it.
-
-You should know the basics from [Sound](sound.qmd): `note_on`, `note_off`, `cutoff`
-and the envelopes. Each example is recorded, so press play under it.
+style of" an instrument: it is made from the same ideas, not copied from it. You
+should know the parts from [Synth](synth.qmd); every setting named here is under
+`Synth` on the [Instruments](../reference/sound.qmd) reference page. Each example is
+recorded, so press play under it.
 
 ## In the style of the Minimoog
 
@@ -107,7 +107,8 @@ with record(view="spectrogram"):
 ```
 
 `glide` slides from one note to the next. That is the whole bass: the preset
-`"mono_bass"` is close to this patch, with a few more settings filled in.
+`"mono_bass"` is close to this patch, with a few more settings filled in, and
+`"mono_lead"` is the same three oscillators as a lead.
 
 ## In the style of the Juno-60
 
@@ -198,10 +199,12 @@ with record(stereo=True):
     wait(0.5)
 ```
 
+These two are the presets `"chorus_pad"` and `"pwm_strings"`.
+
 ### Closer to the circuits
 
-The settings above only imitate the Juno. Four more settings model its own parts, and
-the `"juno"` and `"sfc60"` panels already use all of them:
+The settings above only imitate the Juno. Four more model its own parts, and the
+`"juno"` and `"sfc60"` [panels](synth-panel.qmd) use all of them:
 
 - `filter_type="ir3109"` is the Juno's four-pole filter. Unlike `"lp24"`, the sound
   keeps its level as resonance goes up, and from a resonance of about 0.89 it sings on its own.
@@ -213,28 +216,8 @@ the `"juno"` and `"sfc60"` panels already use all of them:
   on its circuit, as in the cells above. `"I+II"`, both buttons together, is not a deeper
   chorus but a fast, shallow shimmer.
 
-The high-pass on those panels has four positions: off, 225, 339 and 720 Hz. Here they are
-together, with the high-pass at 225 Hz:
-
-```{python}
-import kiln
-
-with record(stereo=True):
-    pad = kiln.Synth(polyphony=6)
-    pad.osc1_model, pad.filter_type, pad.env_model = "dco", "ir3109", "juno"
-    pad.osc1_wave, pad.osc2_level = "saw+pulse", 0
-    pad.sub_level, pad.highpass, pad.cutoff = 0.45, 225, 1700
-    pad.attack, pad.release = 0.5, 1.6
-    pad.fx = [kiln.Chorus(mode="II")]
-    for freq in (220, 277, 330):
-        pad.note_on(freq)
-    wait(2.0)
-    pad.note_off()
-    wait(0.5)
-```
-
-Some of these numbers are estimates, such as the sub-oscillator's level and the chorus
-depth, so treat the match as close, not exact.
+Some of these numbers are estimates, such as the sub-oscillator's level and the
+chorus depth, so treat the match as close, not exact.
 
 ## In the style of the Prophet-5
 
@@ -288,23 +271,9 @@ with record(view="spectrogram"):
 
 The other routes are `osc2_to_osc1` (oscillator 2 frequency-modulates oscillator 1,
 in semitones), `osc2_to_pwm`, `osc2_to_cutoff` (in octaves), `filter_env_to_pwm`,
-`osc3_to_pitch` and `osc3_to_cutoff`. A sine pair with oscillator 2 at 3.5 times the
-frequency, and a little FM, makes a bell:
-
-```{python}
-import kiln
-
-with record():
-    bell = kiln.Synth(polyphony=6)
-    bell.osc1_wave, bell.osc2_wave = "sine", "sine"
-    bell.osc2_octave, bell.detune = 1, 969.0   # 3.5 times the pitch
-    bell.osc2_level, bell.osc2_to_osc1 = 0.2, 5.0
-    bell.filter_type, bell.cutoff = "lp24", 900
-    bell.filter_env_amount, bell.filter_decay, bell.filter_sustain = 4.0, 0.35, 0.0
-    bell.attack, bell.decay, bell.sustain, bell.release = 0.001, 7.0, 0.0, 4.0
-    bell.note_on(330)
-    wait(3.0)
-```
+`osc3_to_pitch` and `osc3_to_cutoff`. The lead is the preset `"sync_lead"`, and
+`"polymod_bell"` is a sine pair with oscillator 2 at 3.5 times the frequency and a
+little FM, which makes a bell.
 
 ## In the style of the OB-X
 
@@ -352,209 +321,11 @@ with record(stereo=True):
 ```
 
 Real analog voices are never identical: each has its own tuning, filter and
-envelope times. `tolerance` gives every voice its own small errors, from 0 (every
-voice the same) to 1 (about 10 cents of pitch, a quarter octave of cutoff, and
-envelope times 0.8 to 1.25 times as long). The voices rotate, so the same note
-played twice is slightly different:
+envelope times. `tolerance`, from 0 to 1, gives every voice its own small errors in
+pitch, cutoff and envelope times, and the voices rotate, so the same note played
+twice is slightly different. `"brass_stack"` is this patch; `"wide_pad"` is its
+bigger sibling, with a unison of 4 spread wide and some tolerance.
 
-```{python}
-import kiln
-
-with record(stereo=True):
-    brass = kiln.Synth(polyphony=8)
-    brass.osc2_level, brass.detune = 1.0, 9.0
-    brass.filter_type, brass.cutoff, brass.drive = "lp", 420, 0.45
-    brass.filter_env_amount, brass.filter_attack = 3.6, 0.09
-    brass.attack = 0.05
-    brass.unison, brass.unison_detune, brass.unison_spread = 2, 10.0, 0.5
-    brass.tolerance = 0.5
-    for _ in range(3):
-        brass.note_on(220)
-        wait(0.6)
-        brass.note_off()
-        wait(0.2)
-    wait(0.3)
-```
-
-## Presets
-
-You don't have to type any of this. `kiln.Synth(preset="...")` builds the patch for
-you, and `kiln.sound.PRESETS` lists every name with a one-line description:
-
-```{python}
-import kiln
-
-for name, description in kiln.sound.PRESETS.items():
-    print(f"{name:13s} {description}")
-```
-
-The settings are ordinary controls, so a preset is a starting point. Change one
-afterwards as you would on any synth:
-
-```{python}
-import kiln
-
-with record(stereo=True):
-    pad = kiln.Synth(preset="chorus_pad")
-    pad.cutoff = 900          # darker than the preset
-    for freq in (196, 247, 294):
-        pad.note_on(freq)
-    wait(2.0)
-    pad.note_off()
-    wait(0.5)
-```
-
-## Synth panel
-
-You can turn the knobs on screen instead of typing the settings. `kiln.SynthPanel` draws a
-whole synth as panels of knobs, choices and toggles, with a button per preset, a keyboard
-and a scope. Make it in `setup`; every control is bound to the sound, so a turn changes
-what you hear and the knob shows what is heard:
-
-```{python}
-import kiln
-from _render import still
-
-class Panel(kiln.App):
-    def setup(self):
-        self.synth = kiln.Synth(preset="chorus_pad")
-        self.panel = kiln.SynthPanel(self.synth, model="juno")
-
-    def draw(self):
-        kiln.background(11, 11, 16)
-
-still(Panel(), size=(1100, 520), with_gui=True)
-```
-
-`model` picks the layout, and there are six: `"all"` (every control), the four
-classics, `"moog"`, `"juno"`, `"prophet"` and `"obx"`, each laid out after its front panel,
-and `"sfc60"`, the replica of a controller, described below.
-Switch while it runs and the panels rebuild around the same sound:
-
-```python
-panel.model = "moog"
-```
-
-::: {layout-ncol=2}
-![`model="moog"`](media/synth-panel-moog.png)
-
-![`model="juno"`](media/synth-panel-juno.png)
-
-![`model="prophet"`](media/synth-panel-prophet.png)
-
-![`model="obx"`](media/synth-panel-obx.png)
-:::
-
-A MIDI controller moves the knobs through `panel.map`. This is shown, not run, since it
-needs the hardware:
-
-```python
-panel.map(kiln.MidiInput("SFC-60"))     # the SFC-60's built-in map
-panel.map(kiln.MidiInput("My Knobs"))   # any other: learn
-```
-
-With a controller that has no built-in map, `map` learns. Touch a knob on screen, then move
-a slider or knob on the controller, and that pair is kept; call `map` again to learn another.
-On SoundForce controllers, set the pickup mode to Jump, so a slider takes over at once
-instead of waiting to cross the knob's value.
-
-Use `panel.map`, not `synth.map`, with a panel. `synth.map` turns the sound, but the panel
-knobs would stay where they were, showing a setting that is no longer heard. `panel.map`
-moves the knob and the sound together. Keys play the same way as anywhere:
-`synth.play(kiln.MidiInput("Keyboard"))`. Example 39 puts it together, with the number
-keys switching the model.
-
-### The SFC-60 faceplate
-
-The fifth model is a replica rather than a layout. `model="sfc60"` draws the SoundForce
-SFC-60, a controller shaped like a Juno-60, as its front plate: 53 faders, buttons and lamps
-in the hardware's places. `scale` multiplies the size of the whole plate, so it fits any
-window:
-
-```python
-panel = kiln.SynthPanel(synth, model="sfc60", scale=0.9)
-```
-
-![`model="sfc60"`](media/synth-panel-sfc60.png)
-
-What follows the hardware: a fader moves relative to the pointer (Shift for fine, double-click
-to reset, the wheel to nudge), a button toggles, cycles or holds as on the SFC-60, and
-`panel.map(kiln.MidiInput("SFC-60"))` uses the controller's own CC map, so each real fader
-moves its twin on screen. Keys play without velocity, as on the Juno-60, and pressing both
-chorus buttons gives I+II.
-
-The Juno-specific parts all work: the DCO LFO, PWM and its mode, SUB, NOISE, the HPF in four
-steps, the VCF with its env polarity and the LFO's INV, the VCA's ENV or GATE, the LFO's mode
-and delay, portamento, OCT, TUNE, the bender depths and the arpeggiator. They run on `Synth`
-settings you can also set yourself (below). Still greyed out, with the tip "not in Kiln yet":
-the LFO's SYNC and MAN, POLY, the arpeggiator's SYNC, KEEP, EXT 16, MIDI CLK and HOST, and
-USER and SHIFT, which have nothing to switch.
-
-The faceplate needs no hardware to run. Example 38 shows it at the largest size the display
-allows.
-
-#### Remembering the controller
-
-`panel.map` can keep what the hardware sent. With `remember=True` (the default for the
-SFC-60's built-in map, off for any other map and for learning), the last value of each mapped
-controller is saved in `kiln/controllers/<name>-<digest>.json` in your config folder, and mapping the
-same input again sets the controls to it first, so the screen and the sound start where the
-faders are. Set `KILN_CONTROLLERS_DIR` to keep the files elsewhere. Faders moved while Kiln
-was closed disagree with the file: double-press SHIFT on the SFC-60 and it sends every control.
-Buttons that only act, such as preset < >, aren't kept.
-
-#### How the buttons send
-
-A note for anyone mapping another latching controller. The SFC-60 keeps each switch's state
-itself and sends its new position on every press, spread over 0 to 127:
-
-| Switch | Values sent |
-|--------|-------------|
-| Two-way | 0, 127 |
-| Three-way | 0, 63, 127 |
-| LFO SHAPE (five-way) | 0, 31, 63, 94, 127 |
-
-The top LED is 127 and the bottom one 0, except on LFO SHAPE, where SINE is 0. A toggle is on
-above the middle, and a momentary button acts once, on the first value above 0 after a 0.
-
-#### Settings for a Juno
-
-Six `Synth` settings came with it. They are ordinary attributes, so they work with or
-without a panel:
-
-```python
-synth.transpose = 12            # semitones: every note, held or new, plays an octave up
-synth.tune = -0.3               # -1 to +1 semitone: fine tuning, held notes move with it
-synth.bend_range = 7            # the pitch wheel's reach, 0 to 48 semitones; the default is 2
-synth.velocity_sensitivity = 0  # 0 to 1: at 0 every key plays at full velocity, 1 is as played
-synth.lfo_mode = "free"         # "key": each note restarts the LFO; "free": one LFO under all notes
-synth.lfo_delay = 0.8           # seconds, up to 5: the LFO fades in after each note-on
-```
-
-`transpose` and `tune` differ in kind. `transpose` shifts which note is played, so a
-`note_off` finds the note it began with even if `transpose` changed in between; `tune` bends
-the pitch, and notes already sounding move with it. `bend_range` is how far `Synth.play`
-turns the pitch wheel's full travel. Every default keeps the old behaviour, so existing
-sounds render the same. The sfc60 faceplate sets `velocity_sensitivity` to 0 while it is on
-screen and puts it back when it goes.
-
-#### The arpeggiator
-
-The faceplate's arpeggiator (ON/OFF, MODE, RANGE, TEMPO and HOLD) is
-`kiln.sound.arpeggiator.Arpeggiator`, and it stays out of the public API for now. Its only
-use so far is behind the panel's buttons, its settings are the Juno's (three modes, three
-octave ranges), and a name in `kiln.__all__` is a promise. It is a small class,
-`Arpeggiator(synth, bpm=120, mode="up", octaves=2)` with `on`, `note_on` and `note_off`, and
-it can be exported unchanged once a sketch needs it without a panel. Until then, use the
-panel's buttons; `panel["arp_hold"].value = True` is HOLD, which has no button on the plate.
-
-## The voice budget
-
-All this has a price. Each synth sounds at most 16 voices' worth of work, and a
-patch that costs more per voice gets fewer notes. A unison of 4 uses 4 voices for
-every note, and the modulation routes, sync and the 24 dB filter make a voice dearer
-(a full Poly-Mod patch costs about 1.7 plain voices). Kiln works out how many notes
-fit and holds at most that many notes, whatever `polyphony` reads back, so a stolen
-note rings out instead of cutting off. `brass_stack` holds 8 notes and `wide_pad` 4. A heavy unison patch may hold just
-two. Ask for what you need, and for a thick chord on a heavy patch use a lower
-`unison`.
+That is the four. [Synth panel](synth-panel.qmd) draws any of them as the front
+panel of the synth it imitates, a knob per setting, and [Effects](effects.qmd) has
+the chorus, delay and reverb that give them a room.
