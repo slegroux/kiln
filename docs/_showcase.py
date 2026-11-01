@@ -76,7 +76,8 @@ PANELS = {
     ),
     "p_fbo": Panel("a float Fbo with feedback trails", [("Offscreen drawing", "offscreen")]),
     "p_shader": Panel(
-        "one `Shader`, every pixel; a bad source raises `ShaderError`", [("Shaders", "shaders")]
+        "one `Shader`, every pixel; a bad source raises `ShaderError`",
+        [("Shaders", "shaders"), ("Raw shaders", "raw-shaders")],
     ),
     "p_mesh": Panel("`PrimitiveMode`s, static and streamed `Vbo`s", [("Meshes", "meshes")]),
     "p_text": Panel(
@@ -106,6 +107,7 @@ PANELS = {
         "behaviour tree decides (hover to see it)",
         [
             ("Agents: a flock that decides", "agents"),
+            ("Flows and currents", "flows-and-currents"),
             ("Ecosystems: fields, life and evolved brains", "ecosystems"),
             ("Multimodal agents: one body, seen and heard", "multimodal-agents"),
             ("Agent minds: a model that sets goals", "agent-minds"),
@@ -118,7 +120,10 @@ PANELS = {
         "needs `kiln-gl[sound]`",
         [
             ("Sound", "sound"),
+            ("Synth", "synth"),
             ("Classic synths", "classic-synths"),
+            ("Synth panel", "synth-panel"),
+            ("Sound controls", "sound-controls"),
             ("Plucks and sound effects", "sfx"),
             ("Drums", "drums"),
             ("Sequencer", "sequencer"),
