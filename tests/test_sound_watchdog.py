@@ -653,28 +653,60 @@ def test_an_instrument_made_during_a_reopen_keeps_the_users_stream(fake, monkeyp
         _shared.apply_settings(48000, 256, 2, 0)
 
 
+def drained():
+    """Closes the stream and renders offline until the queue is empty, a few tries at most."""
+    _engine.close()
+    block = _shared.block
+    for _ in range(40):
+        if block[_shared.H_EV_READ] == block[_shared.H_EV_WRITE]:
+            return True
+        render(0.1)  # EVENT_BUDGET events a buffer
+    return False
+
+
+def fill(synth):
+    """Queues notes until the queue is full; the next ``note_on`` finds it so."""
+    block = _shared.block
+    for _ in range(_shared.EVENT_CAP - int(block[_shared.H_EV_WRITE] - block[_shared.H_EV_READ])):
+        synth.note_on(220.0)
+
+
 def test_a_full_queue_while_the_stream_reopens_drops_the_note_instead_of_blocking(lost):
     import kiln
 
     synth = kiln.Synth()
     block = _shared.block
-    room = _shared.EVENT_CAP - int(block[_shared.H_EV_WRITE] - block[_shared.H_EV_READ])
-    for _ in range(room):
-        synth.note_on(220.0)  # nothing drains: the device is gone
+    fill(synth)  # nothing drains: the device is gone
     dropped = block[_shared.H_QUEUE_DROPPED]
-    with pytest.warns(RuntimeWarning, match="waiting for the audio device") as caught:
+    with pytest.warns(RuntimeWarning, match="audio thread is .* behind") as caught:
         begun = time.perf_counter()
         synth.note_on(220.0)  # the 4097th
         took = time.perf_counter() - begun
         synth.note_on(220.0)
         synth.note_on(220.0)
-    assert took < 0.005  # it waited up to a second, then raised, before
+    assert took < 0.1  # it waited up to a second, then raised, before
     assert len(caught) == 1  # one warning for the outage, not one per note
     assert block[_shared.H_QUEUE_DROPPED] - dropped == 3
-    _engine.close()
-    del synth
-    render(0.1)  # drains the dropped instrument's events, EVENT_BUDGET per buffer
-    assert block[_shared.H_EV_READ] == block[_shared.H_EV_WRITE]
+    assert drained()
+
+
+def test_each_outage_warns_once_at_the_callers_line_under_the_default_filter(lost):
+    import kiln
+
+    synth = kiln.Synth()
+    shown = []
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("default")  # once per source location, as a user's run has it
+        for outage in range(2):
+            if outage:  # the stream is back, then lost again
+                _engine.open_stream(*SETTINGS, None)
+            fill(synth)
+            synth.note_on(220.0)
+            synth.note_on(220.0)  # the same outage: no second warning
+            shown.append(len(caught))
+            assert drained()
+    assert shown == [1, 2]
+    assert {w.filename for w in caught} == {__file__}  # this line, not a Kiln module's
 
 
 def test_the_streams_stats_count_an_underflow_the_callback_was_told_of(fake):

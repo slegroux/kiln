@@ -2,6 +2,7 @@
 
 import itertools
 import math
+import sys
 import threading
 import warnings
 import weakref
@@ -315,6 +316,25 @@ def _release_all() -> None:
 _release_all._reset_order = 0  # type: ignore[attr-defined]  (before the sequencers stop)
 
 
+def _warn_dropping() -> None:
+    """Warns that notes are being dropped, at the first frame outside Kiln.
+
+    Not through the warnings registry of that line: the default filter would show only the
+    first outage of the run, and the caller keeps one warning to an outage itself.
+    """
+    frame = sys._getframe(1)
+    while frame.f_back is not None and frame.f_code.co_filename.startswith(_state._INSIDE):
+        frame = frame.f_back
+    warnings.warn_explicit(
+        f"the audio thread is {_shared.EVENT_CAP} notes behind, so notes are dropped until"
+        " it catches up",
+        RuntimeWarning,
+        frame.f_code.co_filename,
+        frame.f_lineno,
+        registry=None,
+    )
+
+
 class Instrument(Bindable):
     """Something you play with notes and shape with named controls.
 
@@ -516,9 +536,11 @@ class Instrument(Bindable):
         ``at`` is a sample of the stream clock (``_events.sample_time``), 0 for "now", at
         most ``MAX_AHEAD_S`` ahead: the schedule holds ``SCHED_CAP`` future events.
         Never waits: the callback drains 16 buffers' worth of a full queue in 85 ms, so a
-        push that finds it full faces a stalled stream (a device being reopened). With a
-        stream running it drops the event, counts it (``H_QUEUE_DROPPED``) and warns once
-        for the outage, returning 0; with none it raises, since nothing will drain it.
+        push that finds it full faces an audio thread that is behind, such as a device
+        being reopened. With a stream running it drops the event, counts it
+        (``H_QUEUE_DROPPED``) and warns once for the outage, returning 0: a burst of more
+        than ``EVENT_CAP`` waiting events loses its tail. With no stream it raises, since
+        nothing will drain it.
         """
         global _dropping
         block = _shared.block
@@ -537,12 +559,7 @@ class Instrument(Bindable):
             block[_shared.H_QUEUE_DROPPED] += 1.0
             if not _dropping:
                 _dropping = True
-                warnings.warn(
-                    f"{_shared.EVENT_CAP} notes are waiting for the audio device; dropping"
-                    " notes until it is back",
-                    RuntimeWarning,
-                    stacklevel=3,
-                )
+                _warn_dropping()
             return 0.0
         _dropping = False
         _shared.publish()
