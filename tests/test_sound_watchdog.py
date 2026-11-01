@@ -690,6 +690,14 @@ def test_a_full_queue_while_the_stream_reopens_drops_the_note_instead_of_blockin
     assert drained()
 
 
+def fill_with_settings(synth):
+    """Fills the queue with control changes, which cost the renderer nothing to drain."""
+    block = _shared.block
+    control, _ = synth._checked_control("volume", 0.5)
+    for _ in range(_shared.EVENT_CAP - int(block[_shared.H_EV_WRITE] - block[_shared.H_EV_READ])):
+        synth._push(_shared.EV_CONTROL, float(control.index), 0.5, 0.0)
+
+
 def test_each_outage_warns_once_at_the_callers_line_under_the_default_filter(lost):
     import kiln
 
@@ -700,7 +708,7 @@ def test_each_outage_warns_once_at_the_callers_line_under_the_default_filter(los
         for outage in range(2):
             if outage:  # the stream is back, then lost again
                 _engine.open_stream(*SETTINGS, None)
-            fill(synth)
+            fill_with_settings(synth)
             synth.note_on(220.0)
             synth.note_on(220.0)  # the same outage: no second warning
             shown.append(len(caught))

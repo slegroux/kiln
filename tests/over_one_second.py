@@ -26,6 +26,10 @@ ALLOWED: dict[str, str] = {
     "tests/test_agents_fields.py::*a_current_runs_as_the_look_dev_water*": "compiles a Field",
     "tests/test_agents_brains.py::*generations_of_brains*": "trains generations in compiled code",
     "tests/test_agents_class_steer.py::*wrong_steering_argument*": "compiles a class per case",
+    "tests/test_agents_class.py::test_steering_flock_on_all_cores_is_the_flock_on_one": (
+        "compiles the steering kernels cold, 2 s on the first run after a change to the agents "
+        "code, 0.04 s warm"
+    ),
     "tests/test_agents_class_runtime.py::*many_fields*": "compiles wide Field classes",
     "tests/test_agents_class_runtime.py::*no_call_numba_must_inline*": "compiles a class",
     "tests/test_agents_class_runtime.py::*calls_count*": "compiles a class",
