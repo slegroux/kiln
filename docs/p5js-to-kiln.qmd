@@ -25,7 +25,7 @@ by line, lists the pitfalls, and ends with a table of the names you use most.
   `kiln.noise` takes arrays too, and an image's pixels are a numpy array you edit in place.
   A sketch of ten thousand particles is a few array expressions, not a loop of objects.
   Agents are kept the same way, a structure of arrays you write one class for
-  ([measured](tutorials/agents.qmd#why-arrays-not-objects)).
+  ([measured](tutorials/performance.qmd#why-arrays-not-objects)).
 - **The Python ecosystem in the same file.** numpy, PyTorch or MLX, the LLM SDKs, pandas and
   the rest of the data tools import into the sketch directly, where a browser sketch reaches
   for ml5.js or TensorFlow.js.
