@@ -652,6 +652,30 @@ def test_an_instrument_made_during_a_reopen_keeps_the_users_stream(fake, monkeyp
         _shared.apply_settings(48000, 256, 2, 0)
 
 
+def test_a_full_queue_while_the_stream_reopens_drops_the_note_instead_of_blocking(lost):
+    import kiln
+
+    synth = kiln.Synth()
+    block = _shared.block
+    room = _shared.EVENT_CAP - int(block[_shared.H_EV_WRITE] - block[_shared.H_EV_READ])
+    for _ in range(room):
+        synth.note_on(220.0)  # nothing drains: the device is gone
+    dropped = block[_shared.H_QUEUE_DROPPED]
+    with pytest.warns(RuntimeWarning, match="waiting for the audio device") as caught:
+        begun = time.perf_counter()
+        synth.note_on(220.0)  # the 4097th
+        took = time.perf_counter() - begun
+        synth.note_on(220.0)
+        synth.note_on(220.0)
+    assert took < 0.005  # it waited up to a second, then raised, before
+    assert len(caught) == 1  # one warning for the outage, not one per note
+    assert block[_shared.H_QUEUE_DROPPED] - dropped == 3
+    _engine.close()
+    del synth
+    render(0.1)  # drains the dropped instrument's events, EVENT_BUDGET per buffer
+    assert block[_shared.H_EV_READ] == block[_shared.H_EV_WRITE]
+
+
 def test_a_stuck_stream_never_frees_the_shared_block_at_exit():
     # A stream given up in its stop may call back into the block while the interpreter
     # clears the modules; a weakref kept in a parked thread's frame sees it freed.

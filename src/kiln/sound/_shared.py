@@ -18,7 +18,7 @@ kernel:
     | header        | [HEADER_LEN]       | both       | settings, clocks, counters (H_*)     |
     | voice table   | [MAX_VOICES, 136]  | audio      | one record per sounding voice (V_*)  |
     | param block   | [MAX_INSTR, 96]    | Python     | one record per instrument (P_*)      |
-    | event queue   | [EVENT_CAP, 5]     | Python     | notes, in order (EV_*), never dropped |
+    | event queue   | [EVENT_CAP, 5]     | Python     | notes, in order (EV_*)               |
     | analysis ring | [2, RING_LEN]      | audio      | output and input, latest samples     |
     | control log   | [CTRL_LOG_LEN, 4]  | audio      | when the audio thread saw a control  |
     | schedule      | [SCHED_CAP, 6]     | audio      | events waiting for their sample time |
@@ -302,6 +302,7 @@ H_SCHED_N = 26  # rows in use in the schedule (audio thread)
 H_NEXT_ROW = 27  # where the next voice-row search starts, with tolerance on (audio thread)
 H_BUDGET_FADES = 40  # voices the sounding-voice budget faded out (_kernel._budget, _admit)
 H_ADMIT_WAITS = 41  # new notes that waited a buffer for the budget's admission limit
+H_QUEUE_DROPPED = 44  # events dropped because the queue was full while a stream ran (Python)
 H_POOL = 42  # the sample pool's address, published last (0: no pool yet)
 H_POOL_LEN = 43  # its length, float32 samples
 HEADER_LEN = 64

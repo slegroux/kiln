@@ -3,7 +3,6 @@
 import itertools
 import math
 import threading
-import time
 import warnings
 import weakref
 from collections.abc import Sequence
@@ -116,7 +115,7 @@ from kiln.sound._shared import (
 from kiln.sound.stream import _ensure_output, _preload_output
 
 _generations = itertools.count(1)  # P_GEN values: never reused, so stale events are recognised
-_QUEUE_WAIT_S = 1.0  # how long a push waits for the audio thread to drain a full queue
+_dropping = False  # a live push found the queue full; the next one that fits ends the outage
 MAX_AHEAD_S = 10.0  # how far ahead of the stream clock an event may be scheduled
 _STARTED_CAP = 256  # the started notes a Synth remembers for a freq-only release
 
@@ -512,30 +511,40 @@ class Instrument(Bindable):
         self._push(EV_NOTE_OFF, freq, float(note), float(at))
 
     def _push(self, kind: int, a: float, b: float, at: float) -> float:
-        """Queues an event for the audio thread, waiting while the queue is full.
+        """Queues an event for the audio thread; returns the event's id (its queue index + 1).
 
         ``at`` is a sample of the stream clock (``_events.sample_time``), 0 for "now", at
         most ``MAX_AHEAD_S`` ahead: the schedule holds ``SCHED_CAP`` future events.
-        Returns the event's id (its queue index + 1).
+        Never waits: the callback drains 16 buffers' worth of a full queue in 85 ms, so a
+        push that finds it full faces a stalled stream (a device being reopened). With a
+        stream running it drops the event, counts it (``H_QUEUE_DROPPED``) and warns once
+        for the outage, returning 0; with none it raises, since nothing will drain it.
         """
+        global _dropping
         block = _shared.block
         if not math.isfinite(at):
             raise ValueError(f"at must be a finite sample time, got {at}")
         if at - block[_shared.H_FRAMES] > MAX_AHEAD_S * block[_shared.H_SR]:
             raise ValueError(f"at is more than {MAX_AHEAD_S:g} s ahead of the stream clock")
         instrument = float(self._slot + MAX_INSTR * self._gen)
-        deadline = None
-        while not (event_id := self._push_event(block, instrument, float(kind), a, b, at)):
+        event_id = self._push_event(block, instrument, float(kind), a, b, at)
+        if not event_id:
             if not _shared.engine_running():
                 raise RuntimeError(
                     f"{_shared.EVENT_CAP} notes are waiting and no audio stream is playing"
                     " them: start the stream, or render offline (kiln.sound.offline.render)"
                 )
-            if deadline is None:
-                deadline = time.monotonic() + _QUEUE_WAIT_S
-            elif time.monotonic() > deadline:
-                raise RuntimeError("the audio thread stopped draining the note queue")
-            time.sleep(0.001)
+            block[_shared.H_QUEUE_DROPPED] += 1.0
+            if not _dropping:
+                _dropping = True
+                warnings.warn(
+                    f"{_shared.EVENT_CAP} notes are waiting for the audio device; dropping"
+                    " notes until it is back",
+                    RuntimeWarning,
+                    stacklevel=3,
+                )
+            return 0.0
+        _dropping = False
         _shared.publish()
         return event_id
 
