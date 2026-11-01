@@ -1083,4 +1083,6 @@ def _clear_master() -> None:
 _clear_master._reset_order = 2  # type: ignore[attr-defined]  (last: notes release through it)
 
 master: Final[Master] = Master()
+"""The master bus, a ``Master``: ``kiln.master.fx``, ``kiln.master.level()``."""
 mic: Final[Mic] = Mic()
+"""The microphone, a ``Mic``: ``kiln.mic.level()``, ``kiln.mic.spectrum()``."""

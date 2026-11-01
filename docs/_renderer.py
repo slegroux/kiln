@@ -27,30 +27,19 @@ from quartodoc.autosummary import Builder
 # The index's headings, each with its section pages (their ``path:``) in order. Every section page
 # must be listed here, or the build fails, so a new section cannot silently drop off the index.
 GROUPS = {
-    "Start here": ["app", "events", "time-and-window"],
-    "Drawing": [
-        "drawing",
-        "color",
-        "style-scopes",
-        "style-types",
-        "transforms",
-        "custom-shapes",
-        "text",
-        "math",
-    ],
-    "Images and GPU": ["images-and-textures", "fbo", "mesh-and-vbo", "instancing", "shader"],
+    "Start here": ["app", "events"],
+    "Drawing": ["drawing", "style", "transforms", "custom-shapes", "text", "math"],
+    "Images and GPU": ["images-and-textures", "video", "mesh-and-vbo", "shader"],
     "Agents": [
         "agents",
-        "fields",
-        "life-and-evolution",
-        "brains-and-generations",
+        "steering",
         "behaviour-trees",
-        "rhythm",
-        "voices",
-        "messages",
-        "minds",
+        "fields",
+        "evolution",
+        "rhythm-and-voices",
+        "messages-and-minds",
     ],
-    "Sound": ["sound", "drums", "plucked-and-sfx", "effects", "analysis", "midi"],
+    "Sound": ["sound", "drums", "effects", "midi"],
     "Tools": ["gui", "notebook", "testing"],
 }
 

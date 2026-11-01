@@ -412,7 +412,9 @@ class Window:
 
 
 clock: Final[Clock] = Clock()
+"""The clock, a ``Clock``: ``kiln.clock.time``, ``kiln.clock.fixed_steps()``."""
 window: Final[Window] = Window()
+"""The window, a ``Window``: ``kiln.window.width``, ``kiln.window.title``."""
 
 
 def exit() -> None:

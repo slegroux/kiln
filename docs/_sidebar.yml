@@ -3,73 +3,57 @@ website:
   - contents:
     - reference/index.qmd
     - href: reference/app.qmd
-      text: App
-    - href: reference/drawing.qmd
-      text: Drawing
-    - href: reference/text.qmd
-      text: Text
-    - href: reference/transforms.qmd
-      text: Transforms
-    - href: reference/style-scopes.qmd
-      text: Style scopes
+      text: App and window
     - href: reference/events.qmd
       text: Events
-    - href: reference/style-types.qmd
-      text: Style types
-    - href: reference/agents.qmd
-      text: Agents
-    - href: reference/fields.qmd
-      text: Fields
-    - href: reference/life-and-evolution.qmd
-      text: Life and evolution
-    - href: reference/brains-and-generations.qmd
-      text: Brains and generations
-    - href: reference/behaviour-trees.qmd
-      text: Behaviour trees
-    - href: reference/rhythm.qmd
-      text: Rhythm
-    - href: reference/voices.qmd
-      text: Voices
-    - href: reference/messages.qmd
-      text: Messages
-    - href: reference/minds.qmd
-      text: Minds
-    - href: reference/testing.qmd
-      text: Testing
-    - href: reference/color.qmd
-      text: Color
-    - href: reference/math.qmd
-      text: Math
-    - href: reference/time-and-window.qmd
-      text: Time and window
+    - href: reference/drawing.qmd
+      text: Shapes
+    - href: reference/style.qmd
+      text: Colour and style
+    - href: reference/transforms.qmd
+      text: Transforms
     - href: reference/custom-shapes.qmd
       text: Custom shapes
+    - href: reference/text.qmd
+      text: Text
+    - href: reference/math.qmd
+      text: Math and noise
     - href: reference/images-and-textures.qmd
       text: Images and textures
-    - href: reference/fbo.qmd
-      text: Fbo
+    - href: reference/video.qmd
+      text: Video and camera
     - href: reference/mesh-and-vbo.qmd
       text: Mesh and Vbo
-    - href: reference/instancing.qmd
-      text: Instancing
     - href: reference/shader.qmd
       text: Shader
+    - href: reference/agents.qmd
+      text: Agent class
+    - href: reference/steering.qmd
+      text: Steering
+    - href: reference/behaviour-trees.qmd
+      text: Behaviour trees
+    - href: reference/fields.qmd
+      text: Fields
+    - href: reference/evolution.qmd
+      text: Evolution
+    - href: reference/rhythm-and-voices.qmd
+      text: Rhythm and voices
+    - href: reference/messages-and-minds.qmd
+      text: Messages and minds
     - href: reference/sound.qmd
-      text: Sound
+      text: Instruments
     - href: reference/drums.qmd
-      text: Drums
+      text: Drums, plucks and sound effects
+    - href: reference/effects.qmd
+      text: Effects and master
     - href: reference/midi.qmd
       text: MIDI
-    - href: reference/plucked-and-sfx.qmd
-      text: Plucks and sound effects
-    - href: reference/analysis.qmd
-      text: Analysis
-    - href: reference/effects.qmd
-      text: Effects
     - href: reference/gui.qmd
       text: GUI
     - href: reference/notebook.qmd
-      text: Notebook
+      text: Dandelion and notebooks
+    - href: reference/testing.qmd
+      text: Testing
     id: reference
   - contents: []
     id: dummy-sidebar

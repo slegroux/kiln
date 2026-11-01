@@ -27,7 +27,8 @@ scripts/docs_publish.sh                       # publish docs/_site as it is
 `--render` is incremental, like make: a page is re-rendered when its `.qmd` or its frozen
 output is newer than its HTML, and a change to a site-wide input (`_quarto.yml`,
 `_sidebar.yml`, the theme, the Lua filters, `assets/`) falls back to a full render, as does
-a deleted or renamed page or more than 30 stale pages. The script copies `_site/` to `$KILN_DOCS_DIR` (default `~/.local/share/kiln-docs`) and starts
+a deleted or renamed page or more than 30 stale pages. The script copies `_site/` to
+`$KILN_DOCS_DIR` (default `~/.local/share/kiln-docs`) and starts
 `scripts/docs_server.py` on `127.0.0.1:$KILN_DOCS_PORT` (default 4040) if nothing is
 listening; `/published.txt` there says which branch and commit you are looking at. A
 `_site/` missing any page's HTML is never published, because every checkout publishes to

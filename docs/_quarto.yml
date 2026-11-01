@@ -163,35 +163,61 @@ quartodoc:
   sidebar: _sidebar.yml
   title: Reference
   sections:
-    - title: App
-      desc: The sketch lifecycle and the window.
+    - title: App and window
+      desc: The sketch lifecycle, the window and the clock.
       contents:
         - kind: page
           path: app
           summary:
-            name: App
+            name: App and window
             desc: |
-              The sketch lifecycle and the window.
-              Taught in: [Getting started](../getting-started.qmd)
+              The sketch lifecycle, the window and the clock.
+              Taught in: [Getting started](../getting-started.qmd) · [Interaction](../tutorials/interaction.qmd)
           contents:
             - App
             - run
-    - title: Drawing
-      desc: Immediate-mode 2D drawing and style.
+            - exit
+            - call_soon
+            - clock
+            - name: utils.Clock
+              package: kiln
+            - window
+            - name: utils.Window
+              package: kiln
+    - title: Events
+      desc: Keys, mouse and dropped files, live and as events.
+      contents:
+        - kind: page
+          path: events
+          summary:
+            name: Events
+            desc: |
+              Keys, mouse and dropped files, live and as events.
+              Taught in: [Interaction](../tutorials/interaction.qmd)
+          contents:
+            - Key
+            - MouseButton
+            - KeyEvent
+            - MouseEvent
+            - DropInfo
+            - mouse
+            - name: events.Mouse
+              package: kiln
+            - keys
+            - name: events.Keys
+              package: kiln
+    - title: Shapes
+      desc: Clearing the window and drawing circles, rectangles, lines and triangles, one or many at a time.
       contents:
         - kind: page
           path: drawing
           summary:
-            name: Drawing
+            name: Shapes
             desc: |
-              Immediate-mode 2D drawing and style.
-              Taught in: [Shapes](../tutorials/shapes.qmd) · [Color](../tutorials/color.qmd)
+              Clearing the window and drawing circles, rectangles, lines and triangles, one or many at a time.
+              Taught in: [Shapes](../tutorials/shapes.qmd)
           contents:
             - background
-            - fill
-            - stroke
-            - tint
-            - blend
             - clear
             - clear_alpha
             - circle
@@ -206,20 +232,33 @@ quartodoc:
             - images
             - rect_mode
             - curve_resolution
-    - title: Text
-      desc: TrueType text (Inter is bundled), and bitmap text in the built-in 8x8 font.
+    - title: Colour and style
+      desc: Fill, stroke, tint and blend, the Color class, and the style they make up.
       contents:
         - kind: page
-          path: text
+          path: style
           summary:
-            name: Text
+            name: Colour and style
             desc: |
-              TrueType text (Inter is bundled), and bitmap text in the built-in 8x8 font.
-              Taught in: [Text](../tutorials/text.qmd)
+              Fill, stroke, tint and blend, the Color class, and the style they make up.
+              Taught in: [Color](../tutorials/color.qmd) · [Shapes](../tutorials/shapes.qmd) · [Blending](../tutorials/blending.qmd)
           contents:
-            - Font
-            - Rect
-            - text
+            - fill
+            - stroke
+            - tint
+            - blend
+            - style
+            - current_style
+            - Color
+            - Style
+            - Blend
+            - RectMode
+            - name: typing.ColorLike
+              package: kiln
+            - name: typing.BlendValue
+              package: kiln
+            - name: typing.RectModeValue
+              package: kiln
     - title: Transforms
       desc: Moving, turning and scaling the coordinate system.
       contents:
@@ -238,78 +277,150 @@ quartodoc:
             - reset_matrix
             - current_matrix
             - apply_matrix
-    - title: Style scopes
-      desc: Saving and restoring fill, stroke and the other drawing style.
+    - title: Custom shapes
+      desc: Polygons, holes, curves and beziers in a with shape() block.
       contents:
         - kind: page
-          path: style-scopes
+          path: custom-shapes
           summary:
-            name: Style scopes
+            name: Custom shapes
             desc: |
-              Saving and restoring fill, stroke and the other drawing style.
-              Taught in: [Shapes](../tutorials/shapes.qmd) · [Color](../tutorials/color.qmd)
+              Polygons, holes, curves and beziers in a with shape() block.
+              Taught in: [Custom shapes](../tutorials/custom-shapes.qmd)
           contents:
-            - style
-            - current_style
-    - title: Events
-      desc: Keys, mouse and files, and the polling functions.
-      contents:
-        - kind: page
-          path: events
-          summary:
-            name: Events
-            desc: |
-              Keys, mouse and files, and the polling functions.
-              Taught in: [Interaction](../tutorials/interaction.qmd)
-          contents:
-            - Key
-            - MouseButton
-            - KeyEvent
-            - MouseEvent
-            - DropInfo
-            - mouse
-            - keys
-    - title: Style types
-      desc: The types a style is made of.
-      contents:
-        - kind: page
-          path: style-types
-          summary:
-            name: Style types
-            desc: |
-              The types a style is made of.
-              Taught in: [Shapes](../tutorials/shapes.qmd) · [Color](../tutorials/color.qmd) · [Blending](../tutorials/blending.qmd)
-          contents:
-            - Blend
-            - RectMode
-            - Style
-            - name: typing.ColorLike
-              package: kiln
-            - name: typing.BlendValue
-              package: kiln
-            - name: typing.RectModeValue
-              package: kiln
+            - shape
+            - vertex
+            - vertices
+            - curve_vertex
+            - bezier_vertex
+            - next_contour
+            - bezier
+            - curve
+            - winding
+            - Winding
             - name: typing.WindingValue
               package: kiln
+    - title: Text
+      desc: TrueType text (Inter is bundled), and bitmap text in the built-in 8x8 font.
+      contents:
+        - kind: page
+          path: text
+          summary:
+            name: Text
+            desc: |
+              TrueType text (Inter is bundled), and bitmap text in the built-in 8x8 font.
+              Taught in: [Text](../tutorials/text.qmd)
+          contents:
+            - Font
+            - text
+    - title: Math and noise
+      desc: Random numbers, simplex noise, number helpers and the Rect tuple.
+      contents:
+        - kind: page
+          path: math
+          summary:
+            name: Math and noise
+            desc: |
+              Random numbers, simplex noise, number helpers and the Rect tuple.
+              Taught in: [Noise and randomness](../tutorials/noise-and-randomness.qmd)
+          contents:
+            - random
+            - random_gaussian
+            - random_seed
+            - noise
+            - signed_noise
+            - map
+            - clamp
+            - lerp
+            - dist
+            - dist_squared
+            - wrap
+            - normalize
+            - in_range
+            - sign
+            - is_power_of_two
+            - next_power_of_two
+            - Rect
+    - title: Images and textures
+      desc: Pictures, textures, Fbos to draw into, cutouts and screen grabs.
+      contents:
+        - kind: page
+          path: images-and-textures
+          summary:
+            name: Images and textures
+            desc: |
+              Pictures, textures, Fbos to draw into, cutouts and screen grabs.
+              Taught in: [Images](../tutorials/images.qmd) · [Pixels](../tutorials/pixels.qmd) · [Offscreen](../tutorials/offscreen.qmd)
+          contents:
+            - Image
+            - Texture
+            - TextureFormat
+            - TextureFilter
+            - TextureWrap
             - name: typing.TextureFormatValue
               package: kiln
             - name: typing.TextureFilterValue
               package: kiln
             - name: typing.TextureWrapValue
               package: kiln
+            - Fbo
+            - save_screen
+            - cutout
+    - title: Video and camera
+      desc: Video files, the webcam, and the motion between frames.
+      contents:
+        - kind: page
+          path: video
+          summary:
+            name: Video and camera
+            desc: |
+              Video files, the webcam, and the motion between frames.
+              Taught in: [Video](../tutorials/video.qmd)
+          contents:
+            - Video
+            - Webcam
+            - Motion
+    - title: Mesh and Vbo
+      desc: Vertices with colours, texture coordinates, normals and attributes, drawn once or instanced.
+      contents:
+        - kind: page
+          path: mesh-and-vbo
+          summary:
+            name: Mesh and Vbo
+            desc: |
+              Vertices with colours, texture coordinates, normals and attributes, drawn once or instanced.
+              Taught in: [Meshes](../tutorials/meshes.qmd) · [Instancing](../tutorials/instancing.qmd)
+          contents:
+            - Mesh
+            - PrimitiveMode
             - name: typing.PrimitiveModeValue
               package: kiln
+            - Vbo
+            - BufferUsage
             - name: typing.BufferUsageValue
               package: kiln
-    - title: Agents
-      desc: Many agents kept as arrays, with senses and steering forces, or written as one class (`agents.Agent`) that decides with a step or a behaviour tree. Import with `from kiln import agents`.
+    - title: Shader
+      desc: Materials, your own GLSL colour for anything Kiln draws, and raw vertex and fragment programs.
+      contents:
+        - kind: page
+          path: shader
+          summary:
+            name: Shader
+            desc: |
+              Materials, your own GLSL colour for anything Kiln draws, and raw vertex and fragment programs.
+              Taught in: [Shaders](../tutorials/shaders.qmd) · [GPGPU](../tutorials/gpgpu.qmd)
+          contents:
+            - Shader
+            - ShaderError
+    - title: Agent class
+      desc: An agent class with a per-agent step, its population and its senses.
       contents:
         - kind: page
           path: agents
           summary:
-            name: Agents
+            name: Agent class
             desc: |
-              Many agents kept as arrays, with senses and steering forces, or written as one class (`agents.Agent`) that decides with a step or a behaviour tree. Import with `from kiln import agents`.
+              An agent class with a per-agent step, its population and its senses.
               Taught in: [Agents](../tutorials/agents.qmd) · [Ecosystems](../tutorials/ecosystems.qmd)
           contents:
             - name: agents.Agent
@@ -318,6 +429,17 @@ quartodoc:
               package: kiln
             - name: agents.Senses
               package: kiln
+    - title: Steering
+      desc: The steering forces, from seek and flee to flocking, paths and obstacles.
+      contents:
+        - kind: page
+          path: steering
+          summary:
+            name: Steering
+            desc: |
+              The steering forces, from seek and flee to flocking, paths and obstacles.
+              Taught in: [Agents](../tutorials/agents.qmd)
+          contents:
             - name: agents.seek
               package: kiln
             - name: agents.arrive
@@ -346,80 +468,15 @@ quartodoc:
               package: kiln
             - name: agents.avoid
               package: kiln
-    - title: Fields
-      desc: Values on a grid over the world, which agents sense, eat and leave behind, and flow fields to steer along.
-      contents:
-        - kind: page
-          path: fields
-          summary:
-            name: Fields
-            desc: |
-              Values on a grid over the world, which agents sense, eat and leave behind, and flow fields to steer along.
-              Taught in: [Agents](../tutorials/agents.qmd) · [Ecosystems](../tutorials/ecosystems.qmd)
-          contents:
-            - name: agents.Field
-              package: kiln
-            - name: agents.FlowField
-              package: kiln
-            - name: agents.Fluid
-              package: kiln
-            - name: agents.FieldEdge
-              package: kiln
-    - title: Life and evolution
-      desc: Genes that set each agent's traits, and the life cycle that hands them down, so traits evolve.
-      contents:
-        - kind: page
-          path: life-and-evolution
-          summary:
-            name: Life and evolution
-            desc: |
-              Genes that set each agent's traits, and the life cycle that hands them down, so traits evolve.
-              Taught in: [Ecosystems](../tutorials/ecosystems.qmd)
-          contents:
-            - name: agents.Genome
-              package: kiln
-            - name: agents.Crossover
-              package: kiln
-            - name: agents.metabolize
-              package: kiln
-            - name: agents.reproduce
-              package: kiln
-            - name: agents.die
-              package: kiln
-    - title: Brains and generations
-      desc: Small neural networks per agent, their weights read from the genes and run in one batched pass, the rays that feed them, and a generational genetic algorithm that evolves them.
-      contents:
-        - kind: page
-          path: brains-and-generations
-          summary:
-            name: Brains and generations
-            desc: |
-              Small neural networks per agent, their weights read from the genes and run in one batched pass, the rays that feed them, and a generational genetic algorithm that evolves them.
-              Taught in: [Ecosystems](../tutorials/ecosystems.qmd)
-          contents:
-            - name: agents.Brains
-              package: kiln
-            - name: agents.Activation
-              package: kiln
-            - name: agents.rays
-              package: kiln
-            - name: agents.ray_directions
-              package: kiln
-            - name: agents.drive
-              package: kiln
-            - name: agents.next_generation
-              package: kiln
-            - name: agents.Selection
-              package: kiln
     - title: Behaviour trees
-      desc: The nodes of an agent class's behaviour tree (composites over the class's own methods as leaves), what a leaf returns, and the view that draws the tree at work.
+      desc: Composites over an agent class's own methods, what a leaf returns, and the view that draws the tree at work.
       contents:
         - kind: page
           path: behaviour-trees
           summary:
             name: Behaviour trees
             desc: |
-              The nodes of an agent class's behaviour tree (composites over the class's own methods as leaves), what a leaf returns, and the view that draws the tree at work.
+              Composites over an agent class's own methods, what a leaf returns, and the view that draws the tree at work.
               Taught in: [Agents](../tutorials/agents.qmd)
           contents:
             - name: agents.Sequence
@@ -442,63 +499,234 @@ quartodoc:
               package: kiln
             - name: agents.RUNNING
               package: kiln
-    - title: Rhythm
-      desc: A periodic quantity per agent, breathing or a wingbeat, as a rule of time that a drawing reads.
+    - title: Fields
+      desc: Values on a grid that agents sense, eat and leave behind, and flow fields to steer along.
       contents:
         - kind: page
-          path: rhythm
+          path: fields
           summary:
-            name: Rhythm
+            name: Fields
             desc: |
-              A periodic quantity per agent, breathing or a wingbeat, as a rule of time that a drawing reads.
+              Values on a grid that agents sense, eat and leave behind, and flow fields to steer along.
+              Taught in: [Agents](../tutorials/agents.qmd) · [Ecosystems](../tutorials/ecosystems.qmd)
+          contents:
+            - name: agents.Field
+              package: kiln
+            - name: agents.FlowField
+              package: kiln
+            - name: agents.Fluid
+              package: kiln
+            - name: agents.FieldEdge
+              package: kiln
+    - title: Evolution
+      desc: Genes and the life cycle that hands them down, small neural brains, and a generational genetic algorithm.
+      contents:
+        - kind: page
+          path: evolution
+          summary:
+            name: Evolution
+            desc: |
+              Genes and the life cycle that hands them down, small neural brains, and a generational genetic algorithm.
+              Taught in: [Ecosystems](../tutorials/ecosystems.qmd)
+          contents:
+            - name: agents.Genome
+              package: kiln
+            - name: agents.Crossover
+              package: kiln
+            - name: agents.metabolize
+              package: kiln
+            - name: agents.reproduce
+              package: kiln
+            - name: agents.die
+              package: kiln
+            - name: agents.Brains
+              package: kiln
+            - name: agents.Activation
+              package: kiln
+            - name: agents.rays
+              package: kiln
+            - name: agents.ray_directions
+              package: kiln
+            - name: agents.drive
+              package: kiln
+            - name: agents.next_generation
+              package: kiln
+            - name: agents.Selection
+              package: kiln
+    - title: Rhythm and voices
+      desc: A periodic quantity per agent, and the most salient agents heard as voices in phase with the drawing.
+      contents:
+        - kind: page
+          path: rhythm-and-voices
+          summary:
+            name: Rhythm and voices
+            desc: |
+              A periodic quantity per agent, and the most salient agents heard as voices in phase with the drawing.
               Taught in: [Agents](../tutorials/agents.qmd) · [Multimodal agents](../tutorials/multimodal-agents.qmd)
           contents:
             - name: agents.Rhythm
               package: kiln
             - name: agents.Wave
               package: kiln
-    - title: Voices
-      desc: The most salient agents heard, each a voice that plays its body's rhythm in phase with the drawing.
-      contents:
-        - kind: page
-          path: voices
-          summary:
-            name: Voices
-            desc: |
-              The most salient agents heard, each a voice that plays its body's rhythm in phase with the drawing.
-              Taught in: [Agents](../tutorials/agents.qmd) · [Multimodal agents](../tutorials/multimodal-agents.qmd)
-          contents:
             - name: agents.Voices
               package: kiln
-    - title: Messages
-      desc: Discrete events between agents, in topics with payload columns, delivered a step after they are sent.
+    - title: Messages and minds
+      desc: Events between agents, delivered a step after they are sent, and a model that possesses a few agents.
       contents:
         - kind: page
-          path: messages
+          path: messages-and-minds
           summary:
-            name: Messages
+            name: Messages and minds
             desc: |
-              Discrete events between agents, in topics with payload columns, delivered a step after they are sent.
+              Events between agents, delivered a step after they are sent, and a model that possesses a few agents.
               Taught in: [Multimodal agents](../tutorials/multimodal-agents.qmd) · [Agent minds](../tutorials/agent-minds.qmd)
           contents:
             - name: agents.Messages
               package: kiln
             - name: agents.Inbox
               package: kiln
-    - title: Minds
-      desc: A model that possesses a few agents, setting their goals and speaking for them, off the frame loop.
-      contents:
-        - kind: page
-          path: minds
-          summary:
-            name: Minds
-            desc: |
-              A model that possesses a few agents, setting their goals and speaking for them, off the frame loop.
-              Taught in: [Agent minds](../tutorials/agent-minds.qmd)
-          contents:
             - name: agents.Minds
               package: kiln
             - name: agents.MindError
+              package: kiln
+    - title: Instruments
+      desc: Instruments played from Python, the presets, the sequencer and the audio stream.
+      contents:
+        - kind: page
+          path: sound
+          summary:
+            name: Instruments
+            desc: |
+              Instruments played from Python, the presets, the sequencer and the audio stream.
+              Taught in: [Sound](../tutorials/sound.qmd) · [Sequencer](../tutorials/sequencer.qmd)
+          contents:
+            - Instrument
+            - Synth
+            - Sample
+            - SoundStream
+            - Sequencer
+            - sound.Hit
+            - sound.PRESETS
+            - note_to_freq
+    - title: Drums, plucks and sound effects
+      desc: Synthesised drums after the TR-808 and TR-909, a synth pluck and retro game sound effects (sfxr).
+      contents:
+        - kind: page
+          path: drums
+          summary:
+            name: Drums, plucks and sound effects
+            desc: |
+              Synthesised drums after the TR-808 and TR-909, a synth pluck and retro game sound effects (sfxr).
+              Taught in: [Drums](../tutorials/drums.qmd) · [Sound effects](../tutorials/sfx.qmd)
+          contents:
+            - Kick
+            - Snare
+            - Clap
+            - HiHat
+            - Tom
+            - Rimshot
+            - Cowbell
+            - Cymbal
+            - Pluck
+            - Sfx
+    - title: Effects and master
+      desc: Effects for one instrument or the master bus, the limiter, and the sound read back to drive visuals.
+      contents:
+        - kind: page
+          path: effects
+          summary:
+            name: Effects and master
+            desc: |
+              Effects for one instrument or the master bus, the limiter, and the sound read back to drive visuals.
+              Taught in: [Effects](../tutorials/effects.qmd) · [Audio-reactive](../tutorials/audio-reactive.qmd)
+          contents:
+            - Effect
+            - Delay
+            - Reverb
+            - Chorus
+            - Flanger
+            - Phaser
+            - Drive
+            - Bitcrush
+            - Instrument.fx
+            - Instrument.pan
+            - Instrument.bind
+            - Instrument.unbind
+            - Effect.bind
+            - Effect.unbind
+            - Limiter
+            - Master
+            - Master.level
+            - Master.spectrum
+            - Master.waveform
+            - Master.time
+            - Master.display_latency
+            - master
+            - mic
+            - name: sound.effects.Mic
+              package: kiln
+              include_inherited: true
+    - title: MIDI
+      desc: Keyboards, controllers and clock in and out, to play and shape a Synth.
+      contents:
+        - kind: page
+          path: midi
+          summary:
+            name: MIDI
+            desc: |
+              Keyboards, controllers and clock in and out, to play and shape a Synth.
+              Taught in: [MIDI](../tutorials/midi.qmd)
+          contents:
+            - MidiInput
+            - MidiMessage
+            - MidiOutput
+            - MidiClock
+            - name: midi.inputs
+              package: kiln
+            - name: midi.outputs
+              package: kiln
+    - title: GUI
+      desc: Control panels drawn by Kiln on top of the sketch, and the Parameters their controls edit.
+      contents:
+        - kind: page
+          path: gui
+          summary:
+            name: GUI
+            desc: |
+              Control panels drawn by Kiln on top of the sketch, and the Parameters their controls edit.
+              Taught in: [GUI](../tutorials/gui.qmd)
+          contents:
+            - Gui
+            - Parameter
+            - SynthPanel
+    - title: Dandelion and notebooks
+      desc: Stills, sweeps, sound and a live window from a notebook or dialog, rendered by worker processes.
+      contents:
+        - kind: page
+          path: notebook
+          summary:
+            name: Dandelion and notebooks
+            desc: |
+              Stills, sweeps, sound and a live window from a notebook or dialog, rendered by worker processes.
+              Taught in: [Dandelion](../tutorials/dandelion.qmd)
+          contents:
+            - show
+            - sweep
+            - listen
+            - launch
+            - name: notebook.Frames
+              package: kiln
+            - name: notebook.Sweep
+              package: kiln
+            - name: notebook.Sound
+              package: kiln
+            - name: notebook.Snapshot
+              package: kiln
+            - name: notebook.LiveWindow
+              package: kiln
+            - name: notebook.NotebookError
+              package: kiln
+            - name: notebook.shutdown
               package: kiln
     - title: Testing
       desc: Rendering frames and feeding events to a sketch in tests.
@@ -535,308 +763,3 @@ quartodoc:
               package: kiln
             - name: testing.Drop
               package: kiln
-    - title: Color
-      desc: The Color class.
-      contents:
-        - kind: page
-          path: color
-          summary:
-            name: Color
-            desc: |
-              The Color class.
-              Taught in: [Color](../tutorials/color.qmd)
-          contents:
-            - Color
-    - title: Math
-      desc: Random numbers, simplex noise and number helpers.
-      contents:
-        - kind: page
-          path: math
-          summary:
-            name: Math
-            desc: |
-              Random numbers, simplex noise and number helpers.
-              Taught in: [Noise and randomness](../tutorials/noise-and-randomness.qmd)
-          contents:
-            - random
-            - random_gaussian
-            - random_seed
-            - noise
-            - signed_noise
-            - map
-            - clamp
-            - lerp
-            - dist
-            - dist_squared
-            - wrap
-            - normalize
-            - in_range
-            - sign
-            - is_power_of_two
-            - next_power_of_two
-    - title: Time and window
-      desc: Elapsed time, fixed steps, frame rate, the window and calls from other threads.
-      contents:
-        - kind: page
-          path: time-and-window
-          summary:
-            name: Time and window
-            desc: |
-              Elapsed time, fixed steps, frame rate, the window and calls from other threads.
-              Taught in: [Interaction](../tutorials/interaction.qmd)
-          contents:
-            - clock
-            - window
-            - call_soon
-            - exit
-    - title: Custom shapes
-      desc: Polygons, holes, curves and beziers in a with shape() block.
-      contents:
-        - kind: page
-          path: custom-shapes
-          summary:
-            name: Custom shapes
-            desc: |
-              Polygons, holes, curves and beziers in a with shape() block.
-              Taught in: [Custom shapes](../tutorials/custom-shapes.qmd)
-          contents:
-            - shape
-            - vertex
-            - vertices
-            - curve_vertex
-            - bezier_vertex
-            - next_contour
-            - bezier
-            - curve
-            - winding
-            - Winding
-    - title: Images and textures
-      desc: Loading, drawing and tinting pictures; filters, wrap modes, pixels and screen grabs.
-      contents:
-        - kind: page
-          path: images-and-textures
-          summary:
-            name: Images and textures
-            desc: |
-              Loading, drawing and tinting pictures; filters, wrap modes, pixels and screen grabs.
-              Taught in: [Images](../tutorials/images.qmd) · [Pixels](../tutorials/pixels.qmd) · [Video](../tutorials/video.qmd)
-          contents:
-            - Image
-            - Texture
-            - TextureFormat
-            - TextureFilter
-            - TextureWrap
-            - save_screen
-            - cutout
-            - Video
-            - Webcam
-            - Motion
-    - title: Fbo
-      desc: Drawing offscreen into an Fbo and reusing it as a texture.
-      contents:
-        - kind: page
-          path: fbo
-          summary:
-            name: Fbo
-            desc: |
-              Drawing offscreen into an Fbo and reusing it as a texture.
-              Taught in: [Offscreen](../tutorials/offscreen.qmd)
-          contents:
-            - Fbo
-    - title: Mesh and Vbo
-      desc: Vertices, colours, texture coordinates, normals and attributes drawn in one call, .obj and .ply loading, and geometry kept on the GPU.
-      contents:
-        - kind: page
-          path: mesh-and-vbo
-          summary:
-            name: Mesh and Vbo
-            desc: |
-              Vertices, colours, texture coordinates, normals and attributes drawn in one call, .obj and .ply loading, and geometry kept on the GPU. Instanced drawing is on the [Instancing](instancing.qmd) page.
-              Taught in: [Meshes](../tutorials/meshes.qmd)
-          contents:
-            - Mesh
-            - PrimitiveMode
-            - name: Vbo
-              exclude: [upload_attribute, instance_count]
-            - BufferUsage
-    - title: Instancing
-      desc: One shape drawn many times in one call, each copy with its own attributes.
-      contents:
-        - kind: page
-          path: instancing
-          summary:
-            name: Instancing
-            desc: |
-              One shape drawn many times in one call, each copy with its own attributes.
-              Taught in: [Instancing](../tutorials/instancing.qmd)
-          contents:
-            - Vbo.upload_attribute
-            - Vbo.instance_count
-    - title: Shader
-      desc: Materials, your own GLSL colour for anything Kiln draws, and raw vertex and fragment programs.
-      contents:
-        - kind: page
-          path: shader
-          summary:
-            name: Shader
-            desc: |
-              Materials, your own GLSL colour for anything Kiln draws, and raw vertex and fragment programs.
-              Taught in: [Shaders](../tutorials/shaders.qmd)
-          contents:
-            - Shader
-            - ShaderError
-    - title: Sound
-      desc: Instruments played from Python, and the audio stream.
-      contents:
-        - kind: page
-          path: sound
-          summary:
-            name: Sound
-            desc: |
-              Instruments played from Python, and the audio stream.
-              Taught in: [Sound](../tutorials/sound.qmd)
-          contents:
-            - Instrument
-            - Synth
-            - Sample
-            - SoundStream
-            - Sequencer
-            - sound.Hit
-            - sound.PRESETS
-            - note_to_freq
-    - title: Drums
-      desc: Synthesised drums after the TR-808 and TR-909, one instrument per drum.
-      contents:
-        - kind: page
-          path: drums
-          summary:
-            name: Drums
-            desc: |
-              Synthesised drums after the TR-808 and TR-909, one instrument per drum.
-              Taught in: [Drums](../tutorials/drums.qmd)
-          contents:
-            - Kick
-            - Snare
-            - Clap
-            - HiHat
-            - Tom
-            - Rimshot
-            - Cowbell
-            - Cymbal
-    - title: MIDI
-      desc: Keyboards, controllers and clock in and out, to play and shape a Synth.
-      contents:
-        - kind: page
-          path: midi
-          summary:
-            name: MIDI
-            desc: |
-              Keyboards, controllers and clock in and out, to play and shape a Synth.
-              Taught in: [MIDI](../tutorials/midi.qmd)
-          contents:
-            - MidiInput
-            - MidiMessage
-            - MidiOutput
-            - MidiClock
-    - title: Plucks and sound effects
-      desc: A synth pluck and retro game sound effects (sfxr).
-      contents:
-        - kind: page
-          path: plucked-and-sfx
-          summary:
-            name: Plucks and sound effects
-            desc: |
-              A synth pluck and retro game sound effects (sfxr).
-              Taught in: [Sound effects](../tutorials/sfx.qmd)
-          contents:
-            - Pluck
-            - Sfx
-    - title: Analysis
-      desc: Reading the sound back, to drive visuals.
-      contents:
-        - kind: page
-          path: analysis
-          summary:
-            name: Analysis
-            desc: |
-              Reading the sound back, to drive visuals.
-              Taught in: [Audio-reactive](../tutorials/audio-reactive.qmd)
-          contents:
-            - Master.level
-            - Master.spectrum
-            - Master.waveform
-            - Master.time
-            - Master.display_latency
-            - mic
-    - title: Effects
-      desc: Effects for one instrument or the master bus, and the master limiter.
-      contents:
-        - kind: page
-          path: effects
-          summary:
-            name: Effects
-            desc: |
-              Effects for one instrument or the master bus, and the master limiter.
-              Taught in: [Effects](../tutorials/effects.qmd)
-          contents:
-            - Effect
-            - Delay
-            - Reverb
-            - Chorus
-            - Flanger
-            - Phaser
-            - Drive
-            - Bitcrush
-            - Instrument.fx
-            - Instrument.pan
-            - Instrument.bind
-            - Instrument.unbind
-            - Effect.bind
-            - Effect.unbind
-            - Limiter
-            - Master
-            - master
-    - title: GUI
-      desc: Control panels drawn by Kiln on top of the sketch, and the Parameters their controls edit.
-      contents:
-        - kind: page
-          path: gui
-          summary:
-            name: GUI
-            desc: |
-              Control panels drawn by Kiln on top of the sketch, and the Parameters their controls edit.
-              Taught in: [GUI](../tutorials/gui.qmd)
-          contents:
-            - Gui
-            - Parameter
-            - SynthPanel
-    - title: Notebook
-      desc: Stills, sweeps, sound and a live window from a notebook or dialog, rendered by worker processes.
-      contents:
-        - kind: page
-          path: notebook
-          summary:
-            name: Notebook
-            desc: |
-              Stills, sweeps, sound and a live window from a notebook or dialog, rendered by worker processes.
-              Taught in: [Dandelion](../tutorials/dandelion.qmd)
-          contents:
-            - show
-            - sweep
-            - listen
-            - launch
-            - name: notebook.Frames
-              package: kiln
-            - name: notebook.Sweep
-              package: kiln
-            - name: notebook.Sound
-              package: kiln
-            - name: notebook.Snapshot
-              package: kiln
-            - name: notebook.LiveWindow
-              package: kiln
-            - name: notebook.NotebookError
-              package: kiln
-            - name: notebook.shutdown
-              package: kiln
-

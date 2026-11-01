@@ -370,4 +370,6 @@ class Keys(Set):
 
 _BUTTONS = MouseButtons()
 mouse: Final[Mouse] = Mouse()
+"""The mouse, a ``Mouse``: ``kiln.mouse.x``, ``kiln.mouse.pressed``."""
 keys: Final[Keys] = Keys()
+"""The keys held now, a ``Keys`` view: ``Key.LEFT in kiln.keys``."""

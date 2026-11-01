@@ -26,6 +26,7 @@ from pathlib import Path
 
 import kiln
 import kiln.agents
+import kiln.midi
 import kiln.notebook
 import kiln.testing
 import kiln.typing
@@ -180,9 +181,12 @@ def main() -> int:
     for name in sorted(documented - set(public)):
         # A method of a public class (``Vbo.draw``) may have a section of its own,
         # and so may a name in the ``kiln.sound`` or ``kiln.notebook`` module
-        # (``sound.note_to_freq``, ``notebook.Frames``: what ``kiln.show`` returns).
+        # (``sound.note_to_freq``, ``notebook.Frames``: what ``kiln.show`` returns),
+        # the class of a public instance (``utils.Clock`` for ``kiln.clock``,
+        # ``events.Mouse`` for ``kiln.mouse``) or a ``kiln.midi`` function.
         head = name.split(".")[0]
-        if "." in name and (head in public or head in ("sound", "notebook")):
+        modules = ("sound", "notebook", "utils", "events", "midi")
+        if "." in name and (head in public or head in modules):
             try:
                 resolve(name)
                 continue
