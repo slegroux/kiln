@@ -968,7 +968,7 @@ NUMBA_REFUSES = [
 
 
 @pytest.mark.parametrize(
-    "step, argument, reason, offset", NUMBA_REFUSES, ids=lambda v: getattr(v, "__name__", None)
+    "step, argument, reason, offset", NUMBA_REFUSES, ids=[s.__name__ for s, *_ in NUMBA_REFUSES]
 )
 def test_the_numba_errors_kiln_parses_still_have_the_shape_it_reads(step, argument, reason, offset):
     import inspect

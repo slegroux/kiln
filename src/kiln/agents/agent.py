@@ -31,8 +31,8 @@ _DTYPES = {"float": np.float64, "int": np.int64, "bool": np.bool_}
 
 # Starting the threads costs about 0.08 ms a run, so run() keeps a step on one core until a
 # run there would take this long (about three launches): then all cores win, by 1.3x for a
-# flock at 5,000 agents and 3x for a step of 200 sines at 2,000, while a three-line step
-# stays on one core up to 50,000. Measured on a 12-core M3 Pro. The time is the step's own,
+# flock at 5,000 agents and 3x for a step of 200 sines at 2,000, while a single scalar update
+# stays on one core past 100,000. Measured on a 12-core M3 Pro. The time is the step's own,
 # taken from its warm one-core runs of 2,000 agents or more.
 _CORES_AT_S = 250e-6
 _MEASURED_FROM = 2_000

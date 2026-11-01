@@ -331,7 +331,7 @@ def _warn_dropping() -> None:
         " it catches up",
         RuntimeWarning,
         frame.f_code.co_filename,
-        frame.f_lineno,
+        frame.f_lineno or 0,
         registry=None,
     )
 

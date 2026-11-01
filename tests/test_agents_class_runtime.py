@@ -1714,7 +1714,9 @@ def test_a_step_moves_to_all_cores_by_its_lowest_of_three_timed_runs(
     monkeypatch.setattr(agent_module, "_CORES_FROM", None)
     monkeypatch.setattr(agent_module, "time", FakeClock(took))
     step = LightStep._step
-    step.cost, step.timed, step.on_cores, step.warm = None, 0, False, False  # as made
+    # as made; monkeypatch puts the step back as it was for the tests after this one
+    for field, made in (("cost", None), ("timed", 0), ("on_cores", False), ("warm", False)):
+        monkeypatch.setattr(step, field, made)
     pop = LightStep.population(2_000)
     seen = []
     for _ in took[:5]:
