@@ -2,9 +2,9 @@
 
 Used by the executed code cells in the tutorials, so each cell stays short:
 
-    from _render import show
-    show(draw_fn)                   # one frame as a PNG
-    show_video(MyApp(), frames=60)  # an animation as a looping MP4
+    from _render import clip, still
+    still(draw_fn)                  # one frame as a PNG
+    clip(MyApp(), frames=60)        # an animation as a looping MP4
 
 A page sets its video defaults once, in its hidden setup cell:
 ``compact_video("page-name")``. Each animation is then written to ``media/``
@@ -36,10 +36,10 @@ from PIL import Image as PILImage
 import kiln
 from kiln.testing import pinned_clock, render_frames
 
-# show_video's settings for the page being rendered (one kernel per page).
+# clip's settings for the page being rendered (one kernel per page).
 _video = {"frames": 60, "fps": 30, "page": None, "count": 0}
 
-STILL_FPS = 60  # the clock `show` pins: frame n is at n / 60 seconds
+STILL_FPS = 60  # the clock `still` pins: frame n is at n / 60 seconds
 
 
 class _DrawApp(kiln.App):
@@ -71,7 +71,7 @@ def _scaled(frames, width: int | None) -> list:
     return images
 
 
-def show(
+def still(
     app_or_draw_fn,
     frames: int = 1,
     size: tuple[int, int] = (400, 300),
@@ -111,7 +111,7 @@ def show(
 def compact_video(page: str, frames: int = 30, fps: int = 15) -> None:
     """Sets this page's video defaults: call it once, in the page's hidden setup cell.
 
-    From then on ``show_video`` defaults to ``frames`` frames at ``fps``, and writes
+    From then on ``clip`` defaults to ``frames`` frames at ``fps``, and writes
     the n-th animation of the page to ``media/<page>-<n>.mp4`` (with a poster,
     ``media/<page>-<n>.jpg``) next to the page. Commit those files with the page's freeze.
     """
@@ -150,7 +150,7 @@ def _encode_mp4(
 
 
 def _video_frames(frames: int, start: int, every: int) -> tuple[int, range]:
-    """How many frames ``show_video`` renders, and which of them it records."""
+    """How many frames ``clip`` renders, and which of them it records."""
     if frames < 1 or start < 0 or every < 1:
         raise ValueError(
             f"need frames >= 1, start >= 0 and every >= 1, got {frames}, {start}, {every}"
@@ -159,7 +159,7 @@ def _video_frames(frames: int, start: int, every: int) -> tuple[int, range]:
     return rendered, range(start, rendered, every)
 
 
-def show_video(
+def clip(
     app_or_draw_fn,
     frames: int | None = None,
     size: tuple[int, int] = (400, 300),
@@ -177,7 +177,7 @@ def show_video(
     ``frames`` and ``fps`` default to 60 at 30 fps, or to ``compact_video``'s settings.
     The clock is pinned to the playback speed: frame n starts at n / fps seconds (see
     ``pinned_clock``). ``width`` scales the video down to that many pixels across.
-    ``with_gui=True`` includes the ``kiln.Gui`` panels, as in ``show``.
+    ``with_gui=True`` includes the ``kiln.Gui`` panels, as in ``still``.
 
     ``crf`` is the H.264 quality (x264's constant rate factor): 25 by default, 28 or 30
     for busy clips that would otherwise weigh too much. ``start`` renders that many
@@ -215,9 +215,9 @@ def show_video(
             with_gui=with_gui,
         )
     images = _scaled(pixels, width)
-    still = images[-1] if poster == "last" else images[len(images) // 2]
+    frame = images[-1] if poster == "last" else images[len(images) // 2]
     poster_jpeg = io.BytesIO()
-    still.save(poster_jpeg, format="JPEG", quality=80, optimize=True)
+    frame.save(poster_jpeg, format="JPEG", quality=80, optimize=True)
     shown, high = images[0].size
     video_src = poster_src = None
     if _video["page"] is not None:
@@ -312,7 +312,7 @@ class BlobCamera(kiln.Webcam):
 # waveform or spectrogram PNG (a 64-colour palette), and shows an <audio> player and the
 # picture. MP3 plays in every browser and keeps the repository small; where libsndfile
 # cannot write MP3, the sound is saved as FLAC instead. Sketches run on the pinned clock,
-# as ``show_video`` does. soundfile (the docs group) loads on the first recording.
+# as ``clip`` does. soundfile (the docs group) loads on the first recording.
 #
 # Every page that renders sound must call ``sound_page()``: besides naming the files it
 # installs the hook that resets the engine before each cell. Without it a cell's sound
@@ -561,11 +561,11 @@ def record_visual(
 
     The sketch runs at ``fps`` on the pinned clock, 1/``fps`` s of sound per frame. The
     video keeps every ``fps // video_fps``-th frame and the sound as an AAC track, and is
-    written with ``show_video``'s encoder to ``media/<page>-<n>.mp4``, with a poster
+    written with ``clip``'s encoder to ``media/<page>-<n>.mp4``, with a poster
     (``media/<page>-<n>.jpg``, the middle frame). It plays with controls, not by itself,
     because it has sound. ``width`` scales the video down to that many pixels across,
     ``crf`` is the H.264 quality (higher is smaller and softer), and ``with_gui=True``
-    includes the ``kiln.Gui`` panels, as in ``show``. ``loudness`` (LUFS, e.g. -18) applies
+    includes the ``kiln.Gui`` panels, as in ``still``. ``loudness`` (LUFS, e.g. -18) applies
     one fixed gain that brings the sound to that integrated loudness, never above a -1 dBFS
     true peak; ``None`` (the default) keeps the engine's level. The run is an offline render
     in progress (``offline.rendering``), so a ``Rhythm`` follows the heard clock and its

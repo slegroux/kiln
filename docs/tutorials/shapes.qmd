@@ -6,7 +6,7 @@ title: "Shapes"
 #| echo: false
 import sys
 sys.path.insert(0, "..")
-from _render import show
+from _render import still
 ```
 
 ```{python}
@@ -34,7 +34,7 @@ def draw():
     kiln.fill(80, 180, 255)
     kiln.ellipse(280, 150, 80, 35)
 
-show(draw)
+still(draw)
 ```
 
 ## Fill and outline
@@ -56,7 +56,7 @@ def draw():
     kiln.stroke(width=16)
     kiln.ellipse(200, 150, 60, 20)
 
-show(draw)
+still(draw)
 ```
 
 ## Fill and stroke together
@@ -83,7 +83,7 @@ def draw():
     kiln.ellipse(200, 240, 150, 30)
     kiln.stroke(None)                     # back to fill only
 
-show(draw, pixel_ratio=2)
+still(draw, pixel_ratio=2)
 ```
 
 ## Rectangles and rect modes
@@ -113,7 +113,7 @@ def draw():
     kiln.stroke(255, 220, 120, width=5)
     kiln.rect(290, 150, 140, 90)
 
-show(draw)
+still(draw)
 ```
 
 ## Rounded corners
@@ -132,7 +132,7 @@ def draw():
     kiln.fill(80, 180, 255)
     kiln.rect(220, 60, 150, 180, radius=(0, 60, 0, 20))
 
-show(draw)
+still(draw)
 ```
 
 ## Lines and triangles
@@ -155,7 +155,7 @@ def draw():
     kiln.stroke(255, 255, 255, width=4)
     kiln.triangle(120, 230, 200, 100, 280, 230)
 
-show(draw)
+still(draw)
 ```
 
 ## Every shape, filled and outlined
@@ -278,7 +278,7 @@ def draw():
                 kiln.text(name, LEFT + c * CELL + CELL // 2 - 4 * len(name), top + 2 * GAP + 20)
 
 
-show(draw, size=(744, 400), pixel_ratio=2)
+still(draw, size=(744, 400), pixel_ratio=2)
 ```
 
 ## Try this: a Bauhaus poster
@@ -317,5 +317,5 @@ def draw():
     kiln.circle(320, 210, 8)
     kiln.rect_mode(kiln.RectMode.CORNER)
 
-show(draw, size=(400, 300))
+still(draw, size=(400, 300))
 ```

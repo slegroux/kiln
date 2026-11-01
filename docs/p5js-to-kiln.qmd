@@ -7,7 +7,7 @@ subtitle: "Why you might move a sketch to Python, and how to bring your p5.js ha
 #| echo: false
 import sys
 sys.path.insert(0, ".")
-from _render import show
+from _render import still
 ```
 
 If you have written a p5.js sketch, most of a Kiln sketch will look familiar: a `setup`, a
@@ -115,7 +115,7 @@ class Tiles(kiln.App):
             kiln.circle(x, 250, 20 * n)  # a radius: half of p5.js's 40 * n
 
 # kiln.run(Tiles(), 600, 300) opens a window. Here we render frame 60 instead.
-show(Tiles(), frames=60, size=(600, 300))
+still(Tiles(), frames=60, size=(600, 300))
 ```
 
 What changed, apart from spelling:

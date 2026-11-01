@@ -8,7 +8,7 @@ import sys
 import math
 
 sys.path.insert(0, "..")
-from _render import compact_video, show, show_video
+from _render import clip, compact_video, still
 compact_video("offscreen", fps=30)  # videos as light files next to the page
 ```
 
@@ -65,7 +65,7 @@ class Poster(kiln.App):
             with kiln.style(tint=tint):
                 self.fbo.draw(10 + i * 157.5, 42, 150, 215)  # shown at half its size
 
-show(Poster(), size=(640, 300), pixel_ratio=2)
+still(Poster(), size=(640, 300), pixel_ratio=2)
 ```
 
 Inside the block the Fbo is its own little world: the origin is its top-left corner, y
@@ -129,7 +129,7 @@ class Trails(kiln.App):
         kiln.tint(255)
         self.read.draw(0, 0)
 
-show_video(Trails(), frames=90)
+clip(Trails(), frames=90)
 ```
 
 `kiln.clear` and `kiln.background` inside the block clear the Fbo, not the window, and
@@ -177,7 +177,7 @@ class Galaxy(kiln.App):
         kiln.text(f"float Fbo, peak {self.peak:.1f}", 340, 290)
 
 galaxy = Galaxy()
-show(galaxy, size=(640, 300))
+still(galaxy, size=(640, 300))
 print(f"The brightest red value in the float Fbo is {galaxy.peak:.2f}, far above 1.0.")
 ```
 
@@ -232,7 +232,7 @@ class Heat(kiln.App):
         kiln.tint(255, 120, 30)  # tint the heat: red first, then orange, then yellow
         self.src.draw(0, 0, 300, 300)
 
-show_video(Heat(), frames=60, size=(300, 300))
+clip(Heat(), frames=60, size=(300, 300))
 ```
 
 To check it, run three steps and compare with the same sum in numpy (where the edges are
@@ -316,7 +316,7 @@ class Kaleidoscope(kiln.App):
         self.read.draw(0, 2 * h, w, -h)            # mirrored top-bottom
         self.read.draw(2 * w, 2 * h, -w, -h)       # both
 
-show_video(Kaleidoscope(), frames=120)
+clip(Kaleidoscope(), frames=120)
 ```
 
 *Picture: "Jar with dragon", China, Ming dynasty, Xuande mark and period (1426–35),

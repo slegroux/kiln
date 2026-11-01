@@ -8,7 +8,7 @@ import sys
 import math
 
 sys.path.insert(0, "..")
-from _render import compact_video, show, show_video
+from _render import clip, compact_video, still
 compact_video("gpgpu", fps=30)
 ```
 
@@ -84,7 +84,7 @@ class RawTriangle(kiln.App):
         with self.shader:
             self.triangle.draw()
 
-show(RawTriangle(), size=(400, 300), pixel_ratio=2)
+still(RawTriangle(), size=(400, 300), pixel_ratio=2)
 ```
 
 Kiln hands your program the Vbo's data through inputs with fixed names, and fills in a few
@@ -321,7 +321,7 @@ class Fountain(kiln.App):
         with self.sparks:
             self.points.draw()
 
-show_video(Fountain(), size=(400, 300), width=320)
+clip(Fountain(), size=(400, 300), width=320)
 ```
 
 Python does almost nothing here: per frame, two draws and a swap. The GPU does 65,536
@@ -469,7 +469,7 @@ class CurlFlow(kiln.App):
         with self.tonemap:
             self.canvas.draw(0, 0)
 
-show_video(CurlFlow(), size=(W, H), width=480)
+clip(CurlFlow(), size=(W, H), width=480)
 ```
 
 On an Apple M3 Pro the step and the draw of a quarter of a million particles take about a

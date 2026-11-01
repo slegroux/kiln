@@ -6,7 +6,7 @@ title: "Noise and randomness"
 #| echo: false
 import sys
 sys.path.insert(0, "..")
-from _render import compact_video, show, show_video
+from _render import clip, compact_video, still
 compact_video("noise-and-randomness", frames=60, fps=30)  # videos as light files next to the page
 ```
 
@@ -38,7 +38,7 @@ def draw():
         kiln.fill(255, 190 + kiln.random(60), 90, 170)
         kiln.circle(x, y, r)
 
-show(draw)
+still(draw)
 ```
 
 Every dot is independent of its neighbours, which is why it looks like static.
@@ -68,7 +68,7 @@ def draw():
         kiln.fill(kiln.lerp(60, 255, t), kiln.lerp(90, 120, t), kiln.lerp(255, 70, t))
         kiln.circle(x, y, kiln.map(s, 0, 1, 1, 10))
 
-show(draw)
+still(draw)
 ```
 
 `kiln.map(value, in_min, in_max, out_min, out_max)` is how you turn a noise value
@@ -98,7 +98,7 @@ class Flow(kiln.App):
             kiln.fill(kiln.lerp(70, 255, v), 150, kiln.lerp(255, 90, v), 230)
             kiln.circle(x, y, kiln.map(v, 0, 1, 0, 11))
 
-show_video(Flow(), frames=90, fps=30)
+clip(Flow(), frames=90, fps=30)
 ```
 
 ## Try this
@@ -129,7 +129,7 @@ class Drift(kiln.App):
             kiln.fill(255, kiln.lerp(120, 220, i / 70), 110, 200)
             kiln.circle(x, y, 4)
 
-show_video(Drift(), frames=120, fps=30)
+clip(Drift(), frames=120, fps=30)
 ```
 
 Change the `0.006` to make the currents tighter or broader, and the `2.2` to

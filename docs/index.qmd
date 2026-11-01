@@ -9,7 +9,7 @@ import sys
 import kiln
 
 sys.path.insert(0, ".")
-from _render import show
+from _render import still
 ```
 
 ![Kiln](assets/logo/kiln-logo-light.svg){.light-content fig-alt="Kiln" width=320}
@@ -43,7 +43,7 @@ def draw():
         kiln.fill(random.randint(200, 255), random.randint(60, 170), random.randint(40, 120), random.randint(40, 140))
         kiln.circle(x, y, r)
 
-show(draw, size=(600, 400))
+still(draw, size=(600, 400))
 ```
 
 That is the whole sketch: 400 translucent circles, each with its own colour, size

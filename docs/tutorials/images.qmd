@@ -8,7 +8,7 @@ import sys
 import math
 
 sys.path.insert(0, "..")
-from _render import compact_video, show, show_video
+from _render import clip, compact_video, still
 compact_video("images", fps=30)  # videos as light files next to the page
 ```
 
@@ -67,7 +67,7 @@ class Jar(kiln.App):
         kiln.text(f"{self.jar.width} x {self.jar.height} pixels", 240, 30)
         kiln.text("Jar with dragon, Ming (1426-35)", 240, 50)
 
-show(Jar(), size=(640, 300), pixel_ratio=2)
+still(Jar(), size=(640, 300), pixel_ratio=2)
 ```
 
 The picture is 390 × 560 pixels and we draw it 195 × 280 **points**. This page renders at
@@ -98,7 +98,7 @@ def draw():
         kiln.rotate(math.radians(-10))
         jar.draw(-95, -135, 190, 270)      # turned around its centre
 
-show(draw, size=(640, 300), pixel_ratio=2)
+still(draw, size=(640, 300), pixel_ratio=2)
 ```
 
 An image loaded outside an App, as here, is sent to the GPU the first time it's drawn.
@@ -127,7 +127,7 @@ def draw():
         kiln.tint(*color, 110)        # the same tint at under half the opacity
         dot.draw(43 + i * 158, 225, 70, 70)
 
-show(draw, size=(640, 300), pixel_ratio=2)
+still(draw, size=(640, 300), pixel_ratio=2)
 ```
 
 ## Centring and anchors
@@ -151,7 +151,7 @@ def draw():
     dot.draw(200, 150, 90, 90)
     dot.anchor = None
 
-show(draw)
+still(draw)
 ```
 
 ## Sprites in a loop
@@ -180,7 +180,7 @@ class Sparks(kiln.App):
             kiln.tint(255, 120 + i % 120, 60, 120)
             self.dot.draw(x, y, 14, 14)
 
-show_video(Sparks(), frames=60, width=300)
+clip(Sparks(), frames=60, width=300)
 ```
 
 ## Try this: bioluminescence
@@ -212,7 +212,7 @@ class Abyss(kiln.App):
             self.dot.draw(x, y, 5, 5)
         kiln.blend(kiln.Blend.ALPHA)
 
-show_video(Abyss(), frames=90, size=(400, 300))
+clip(Abyss(), frames=90, size=(400, 300))
 ```
 
 *Picture: "Jar with dragon", China, Ming dynasty, Xuande mark and period (1426–35),

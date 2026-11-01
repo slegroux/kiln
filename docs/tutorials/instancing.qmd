@@ -6,7 +6,7 @@ title: "Instancing: a swarm in one draw"
 #| echo: false
 import sys
 sys.path.insert(0, "..")
-from _render import compact_video, show, show_video
+from _render import clip, compact_video, still
 compact_video("instancing", fps=30)
 ```
 
@@ -91,7 +91,7 @@ class Spiral(kiln.App):
         with self.shader:
             self.school.draw()                # 4,096 fish, one draw call
 
-show(Spiral(), size=(400, 300), pixel_ratio=2)
+still(Spiral(), size=(400, 300), pixel_ratio=2)
 ```
 
 The fish's `side` attribute is per *vertex*, as in the Meshes tutorial; `center` and
@@ -210,7 +210,7 @@ class Galaxy(kiln.App):
         with self.shader:
             self.swarm.draw()
 
-show_video(Galaxy(), size=(W, H))
+clip(Galaxy(), size=(W, H))
 ```
 
 ## What it costs

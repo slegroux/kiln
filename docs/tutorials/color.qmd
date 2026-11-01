@@ -6,7 +6,7 @@ title: "Color"
 #| echo: false
 import sys
 sys.path.insert(0, "..")
-from _render import compact_video, show, show_video
+from _render import clip, compact_video, still
 compact_video("color", frames=60, fps=30)  # videos as light files next to the page
 ```
 
@@ -35,7 +35,7 @@ def draw():
     kiln.fill(Color(230))                    # a gray
     kiln.circle(310, 150, 40)
 
-show(draw)
+still(draw)
 ```
 
 ## Fill and stroke colours
@@ -59,7 +59,7 @@ def draw():
         kiln.circle(200 + 48 * math.cos(a), 160 + 48 * math.sin(a), 82)
     kiln.stroke(None)
 
-show(draw, pixel_ratio=2)
+still(draw, pixel_ratio=2)
 ```
 
 ## Named colours
@@ -79,7 +79,7 @@ def draw():
         kiln.fill(getattr(Color, name))
         kiln.circle(30 + i * 48, 150, 20)
 
-show(draw)
+still(draw)
 ```
 
 ## Hue, saturation, brightness
@@ -101,7 +101,7 @@ def draw():
         kiln.fill(Color.from_hsb(i / 36 * 255, 120, 255))
         kiln.circle(200 + 55 * math.cos(a), 150 + 55 * math.sin(a), 9)
 
-show(draw)
+still(draw)
 ```
 
 A colour's `hue`, `saturation` and `brightness` are properties: read them, or assign to
@@ -124,7 +124,7 @@ def draw():
         kiln.fill(start.lerp(end, i / 19))
         kiln.circle(30 + i * 18, 150, 14)
 
-show(draw)
+still(draw)
 ```
 
 ## Hex
@@ -143,7 +143,7 @@ def draw():
     kiln.fill(Color.from_hex(0x52C7FF, 180))
     kiln.circle(230, 150, 60)
 
-show(draw)
+still(draw)
 print(hex(Color(255, 107, 82).hex))
 ```
 
@@ -174,5 +174,5 @@ class Wheel(kiln.App):
                 kiln.fill(Color.from_hsb(hue, 200, 120 + ring * 27))
                 kiln.circle(200 + r * math.cos(a), 150 + r * math.sin(a), 5 + ring)
 
-show_video(Wheel(), frames=90, fps=30)
+clip(Wheel(), frames=90, fps=30)
 ```

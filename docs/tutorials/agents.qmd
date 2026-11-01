@@ -10,7 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, "..")
 sys.path.insert(0, "../../examples")
-from _render import compact_video, record_visual, show, show_video, sound_page
+from _render import clip, compact_video, record_visual, sound_page, still
 
 import kiln
 from kiln.testing import MouseMove, MousePress, MouseRelease
@@ -112,7 +112,7 @@ def draw_layers():
         text(SMALL, what, x + 18, y + 35, (255, 255, 255, 160))
 
 
-show(draw_layers, size=(540, 500), pixel_ratio=2)
+still(draw_layers, size=(540, 500), pixel_ratio=2)
 ```
 
 You write one agent; Kiln keeps all of them as **arrays**, one row per agent in `pop.pos`,
@@ -176,7 +176,7 @@ def draw():
     kiln.circles(pop.pos, 3.5, (92, 200, 214, 230))
 
 
-show(draw, size=(400, 300))
+still(draw, size=(400, 300))
 ```
 
 `self` is not an object: the step reads and writes one row of the population's arrays.
@@ -291,7 +291,7 @@ def draw():
     kiln.circles(looks.pos, 3.5, colours)
 
 
-show(draw, size=(400, 300))
+still(draw, size=(400, 300))
 ```
 
 Each agent is joined to its nearest neighbour, and glows more orange the more neighbours it
@@ -367,7 +367,7 @@ class Flock(kiln.App):
         kiln.circles(pop.pos, 1.6, (255, 226, 170, 255))
 
 
-show_video(Flock(), frames=90, size=(W, H))
+clip(Flock(), frames=90, size=(W, H))
 ```
 
 Each step senses, then runs every spark's step, and `fixed_steps(60)` does that 60 times a
@@ -503,7 +503,7 @@ class Watched(Scared):
 
 
 path = [(i, MouseMove(110 + 260 * i / 45, 190 - 80 * np.sin(i / 6))) for i in range(45)]
-show_video(Watched(), frames=45, fps=20, size=(W, H), events=path)
+clip(Watched(), frames=45, fps=20, size=(W, H), events=path)
 ```
 
 The counts change as the mouse moves through the flock: the `RUNNING` bar of `flee_mouse`
@@ -653,7 +653,7 @@ go back to prowling; the clip is too short to show that. The panel is the class'
 ```{python}
 shoal = example("17_predators.py")
 click = [(0, MouseMove(300, 480)), (48, MousePress(x=300, y=480)), (49, MouseRelease())]
-show_video(shoal.Predators(), frames=96, size=(1280, 800), fps=24, events=click, width=560)
+clip(shoal.Predators(), frames=96, size=(1280, 800), fps=24, events=click, width=560)
 ```
 
 Run it with `uv run python examples/17_predators.py`. Press `t` to hide the tree, space to
@@ -713,7 +713,7 @@ the track pushed sideways: `LANE_PATHS` holds the five of them in one array, and
 
 ```{python}
 paths = example("27_paths.py")
-show_video(paths.Paths(), frames=90, start=210, size=(paths.W, paths.H), fps=30, width=640, crf=28, poster="last")
+clip(paths.Paths(), frames=90, start=210, size=(paths.W, paths.H), fps=30, width=640, crf=28, poster="last")
 ```
 
 The whole sketch is `examples/27_paths.py`: run it with `uv run python examples/27_paths.py`.
@@ -762,7 +762,7 @@ Rider.run(pop, dt, flow, rng=rng)
 
 ```{python}
 flow = example("28_flow_field.py")
-show_video(flow.FlowFieldExample(), frames=60, start=240, size=(flow.W, flow.H), fps=30, width=560, crf=34, poster="last")
+clip(flow.FlowFieldExample(), frames=60, start=240, size=(flow.W, flow.H), fps=30, width=560, crf=34, poster="last")
 ```
 
 The whole sketch is `examples/28_flow_field.py`: run it with `uv run python examples/28_flow_field.py`.
@@ -815,7 +815,7 @@ this sketch asks for a livelier one.
 
 ```{python}
 currents = example("31_currents.py")
-show_video(currents.Currents(), frames=90, start=300, size=(currents.W, currents.H), fps=30, width=640, crf=30, poster="last")
+clip(currents.Currents(), frames=90, start=300, size=(currents.W, currents.H), fps=30, width=640, crf=30, poster="last")
 ```
 
 The whole sketch is `examples/31_currents.py`: run it with `uv run python examples/31_currents.py`.

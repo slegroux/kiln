@@ -503,7 +503,7 @@ gliding over the same few milliseconds. There is nothing to write in `update` or
 
 ```{python}
 import kiln
-from _render import show
+from _render import still
 
 class Panel(kiln.App):
     def setup(self):
@@ -521,7 +521,7 @@ class Panel(kiln.App):
         kiln.fill(255, 107, 82)
         kiln.circle(380, 150, self.synth.cutoff / 50)   # it reads back what the slider set
 
-show(Panel(), size=(520, 300), pixel_ratio=2, with_gui=True)
+still(Panel(), size=(520, 300), pixel_ratio=2, with_gui=True)
 ```
 
 A `choice` Parameter drives a control that picks an option (`osc1_wave`, `filter_type`) and

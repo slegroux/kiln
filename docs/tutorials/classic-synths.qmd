@@ -413,7 +413,7 @@ what you hear and the knob shows what is heard:
 
 ```{python}
 import kiln
-from _render import show
+from _render import still
 
 class Panel(kiln.App):
     def setup(self):
@@ -423,7 +423,7 @@ class Panel(kiln.App):
     def draw(self):
         kiln.background(11, 11, 16)
 
-show(Panel(), size=(1100, 520), with_gui=True)
+still(Panel(), size=(1100, 520), with_gui=True)
 ```
 
 `model` picks the layout, and there are six: `"all"` (every control), the four

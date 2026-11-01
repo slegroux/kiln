@@ -10,7 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, "..")
 sys.path.insert(0, "../../examples")
-from _render import compact_video, show, show_video
+from _render import clip, compact_video, still
 
 
 def example(filename):
@@ -116,7 +116,7 @@ def draw():
     kiln.circles(grazers.pos, 2.5, (212, 162, 72))
 
 
-show(draw, size=(W, H), jpeg_quality=85)
+still(draw, size=(W, H), jpeg_quality=85)
 ```
 
 `take` gives every agent what it asked for, or a share of what the cell holds when the agents
@@ -193,7 +193,7 @@ def draw():
     kiln.circles(grazers.pos, genome.trait("size") * 0.6, colours)
 
 
-show(draw, size=(W, H), jpeg_quality=85)
+still(draw, size=(W, H), jpeg_quality=85)
 ```
 
 In the picture each grazer is drawn as big as it is and coloured by its speed gene, from
@@ -250,7 +250,7 @@ class Later(meadow.Ecosystem):
         self.world = hunted
 
 
-show_video(Later(), frames=120, size=(1280, 800), width=720, crf=28)
+clip(Later(), frames=120, size=(1280, 800), width=720, crf=28)
 ```
 
 The hunters select for speed, and for speed only: it climbs to 0.63 with them and to 0.52
@@ -301,7 +301,7 @@ def draw():
     kiln.circles(eyes.pos[:1], 6, (212, 162, 72))
 
 
-show(draw, size=(300, 300))
+still(draw, size=(300, 300))
 ```
 
 The forager faces right, and its seven rays cover the half of the world in front of it. Ray 0
@@ -403,7 +403,7 @@ class Thirteenth(neuro.Neuroevolution):
                 print(f"generation {g:>2}: best {best:.0f}, mean {mean:.2f}")
 
 
-show_video(Thirteenth(), frames=120, size=(1280, 800), width=720)
+clip(Thirteenth(), frames=120, size=(1280, 800), width=720)
 ```
 
 The first generation's weights are random, so most foragers spin or wander. Within a few

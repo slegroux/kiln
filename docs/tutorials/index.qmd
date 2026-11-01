@@ -8,7 +8,7 @@ import sys
 import math
 
 sys.path.insert(0, "..")
-from _render import show
+from _render import still
 ```
 
 Each tutorial teaches one idea with short sketches you can copy and run. The code
@@ -65,7 +65,7 @@ def draw():
     kiln.text("made with kiln", 20, 288, scale=2)
 
 
-show(draw, size=(620, 300))
+still(draw, size=(620, 300))
 ```
 
 ## The tutorials

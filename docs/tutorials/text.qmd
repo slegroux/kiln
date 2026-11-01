@@ -8,7 +8,7 @@ import sys
 import math
 
 sys.path.insert(0, "..")
-from _render import show
+from _render import still
 ```
 
 ```{python}
@@ -40,7 +40,7 @@ def draw():
     kiln.fill(255)
     kiln.text(3.14159, 40, 90)
 
-show(draw)
+still(draw)
 ```
 
 ## Several lines
@@ -56,7 +56,7 @@ def draw():
     kiln.fill(120, 220, 255)
     kiln.text("name\tsize\nsun\t big\nmoon\t small", 40, 80)
 
-show(draw)
+still(draw)
 ```
 
 ## A label that stays readable
@@ -76,7 +76,7 @@ def draw():
     with kiln.style(fill=kiln.Color(255, 240, 150)):
         kiln.text("coloured label", 100, 220, background=kiln.Color(40, 90, 200))
 
-show(draw)
+still(draw)
 ```
 
 ## An FPS counter
@@ -94,7 +94,7 @@ class Sketch(kiln.App):
         with kiln.style(fill="white"):
             kiln.text(f"fps: {kiln.clock.fps:.0f}", 10, 20, background="black")
 
-show(Sketch(), frames=3)
+still(Sketch(), frames=3)
 ```
 
 ## Big pixels
@@ -116,7 +116,7 @@ def draw():
     kiln.fill(255, 220, 120)
     kiln.text("3x", 20, 160, scale=3)
 
-show(draw)
+still(draw)
 ```
 
 ## Text on a circle
@@ -140,7 +140,7 @@ def draw():
             kiln.text(ch, -4, 4)
         kiln.rotate(math.radians(360 / len(text)))
 
-show(draw)
+still(draw)
 ```
 
 ## Try this: a poster
@@ -162,7 +162,7 @@ def draw():
     with kiln.style(fill=kiln.Color(245, 235, 215)):
         kiln.text("made with kiln", 230, 275, background=kiln.Color(30, 30, 50))
 
-show(draw)
+still(draw)
 ```
 
 ## TrueType fonts
@@ -186,7 +186,7 @@ def draw():
     kiln.fill(230)
     kiln.text("Smooth letters, in any colour.", 42, 160, font=body)
 
-show(draw, pixel_ratio=2)
+still(draw, pixel_ratio=2)
 ```
 
 This picture is rendered at twice the pixels, like a Retina screen, and the letters stay
@@ -217,7 +217,7 @@ def draw():
     kiln.fill(30, 30, 40)
     kiln.text(text, x, y, font=font)
 
-show(draw, pixel_ratio=2)
+still(draw, pixel_ratio=2)
 ```
 
 ## Weights and lines
@@ -240,7 +240,7 @@ def draw():
     kiln.fill(170)
     kiln.text("A newline starts\nthe next line,\nline_height below.", 230, 100, font=note)
 
-show(draw, pixel_ratio=2)
+still(draw, pixel_ratio=2)
 ```
 
 ## Text that turns
@@ -262,7 +262,7 @@ def draw():
         kiln.text("kiln", 36, 8, font=font)
         kiln.rotate(math.radians(30))
 
-show(draw, pixel_ratio=2)
+still(draw, pixel_ratio=2)
 ```
 
 ## Try this: a type ring
@@ -299,5 +299,5 @@ def draw():
     kiln.fill(255)
     kiln.text("kiln", -box.x - box.width / 2, -box.y - box.height / 2, font=word)
 
-show(draw, pixel_ratio=2)
+still(draw, pixel_ratio=2)
 ```

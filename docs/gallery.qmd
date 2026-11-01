@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, "..")
 sys.path.insert(0, "../examples")
-from _render import compact_video, record_visual, show, show_video, sound_page
+from _render import clip, compact_video, record_visual, sound_page, still
 
 import kiln
 from kiln import Key
@@ -64,7 +64,7 @@ def remix(name, events=()):
     # The same moments on the video's 30 fps clock: frame f is frame f // 2.
     events = [(0, MouseMove(-1, -1)), *((f // 2, event) for f, event in events)]  # the real cursor stays out of the picture
     # Frames 1 to 120: the clip ends four seconds in.
-    show_video(module.Remix(), frames=REMIX_FRAMES, start=1, size=size, fps=30, events=events, width=640, crf=REMIX_CRF[name], poster="last")
+    clip(module.Remix(), frames=REMIX_FRAMES, start=1, size=size, fps=30, events=events, width=640, crf=REMIX_CRF[name], poster="last")
 ```
 
 Kiln's examples live in `examples/`: a showcase of the whole API, original scenes, nine
@@ -164,7 +164,7 @@ import math
 # The mouse's path, timed in 60 fps frames: frame i is frame i // 2 on the video's 30 fps clock.
 events = [(i // 2, MouseMove(640 + 380 * math.cos(i / 50), 400 + 250 * math.sin(i / 50))) for i in range(100, 420)]
 # Four seconds that end 7 s in, once the flocks have formed (frames 91 to 210).
-show_video(example("16_flocking.py").Flocking(), frames=120, start=91, size=(1280, 800), fps=30, events=events, width=640, crf=30, poster="last")
+clip(example("16_flocking.py").Flocking(), frames=120, start=91, size=(1280, 800), fps=30, events=events, width=640, crf=30, poster="last")
 ```
 
 The techniques: [agents](tutorials/agents.qmd) (an `Agent` class with a tree and a step,
@@ -194,7 +194,7 @@ the goal goes stale. The panel is the tree, with how many agents each node retur
 #| echo: false
 events = [(0, MouseMove(300, 480)), (150, MousePress(x=300, y=480)), (151, MouseRelease())]
 # Four seconds that end 5.5 s in (frames 45 to 164), with the click at 5 s.
-show_video(example("17_predators.py").Predators(), frames=120, start=45, size=(1280, 800), fps=30, events=events, width=640, crf=28, poster="last")
+clip(example("17_predators.py").Predators(), frames=120, start=45, size=(1280, 800), fps=30, events=events, width=640, crf=28, poster="last")
 ```
 
 The techniques: [agents](tutorials/agents.qmd) with `kinds` and `is_kind` branches, a leaf
@@ -233,7 +233,7 @@ class Meadow(meadow.Ecosystem):
         self.world.run(6000, hunters_at=1200)
 
 
-show_video(Meadow(), frames=120, size=(1280, 800), fps=30, width=720, crf=30, poster="last")
+clip(Meadow(), frames=120, size=(1280, 800), fps=30, width=720, crf=30, poster="last")
 ```
 
 The techniques: a moss [`Field`](tutorials/ecosystems.qmd#fields-a-world-that-remembers) with a
@@ -271,7 +271,7 @@ class Neuroevolution(example("24_neuroevolution.py").Neuroevolution):
 
 
 # A time-lapse: 16 s at four times the speed, every 4th frame of 480.
-show_video(Neuroevolution(), frames=120, every=4, size=(1280, 800), fps=30, width=720, crf=28, poster="last")
+clip(Neuroevolution(), frames=120, every=4, size=(1280, 800), fps=30, width=720, crf=28, poster="last")
 ```
 
 The techniques: [`rays`, `Brains`, `drive` and `next_generation`](tutorials/ecosystems.qmd#brains),
@@ -295,7 +295,7 @@ after Craig Reynolds' path following and obstacle avoidance (1999).
 
 ```{python}
 #| echo: false
-show_video(example("27_paths.py").Paths(), frames=120, start=181, size=(1000, 640), fps=30, width=640, crf=28, poster="last")
+clip(example("27_paths.py").Paths(), frames=120, start=181, size=(1000, 640), fps=30, width=640, crf=28, poster="last")
 ```
 
 The techniques: [`follow_path`, `avoid` and `contain`](tutorials/agents.qmd#paths-and-obstacles)
@@ -316,7 +316,7 @@ Craig Reynolds' flow field following (1999).
 
 ```{python}
 #| echo: false
-show_video(example("28_flow_field.py").FlowFieldExample(), frames=90, start=211, size=(1000, 640), fps=30, width=560, crf=34, poster="last")
+clip(example("28_flow_field.py").FlowFieldExample(), frames=90, start=211, size=(1000, 640), fps=30, width=560, crf=34, poster="last")
 ```
 
 The techniques: a [`FlowField`](tutorials/agents.qmd#flow-fields) filled with `fill_noise`,
@@ -599,7 +599,7 @@ between frames, only dimmed, so every motion leaves a trace.
 events = [(0, MouseMove(300, 500))]
 events += [(i, MouseMove(300 + 700 * i / 90, 500 - 250 * math.sin(i / 30))) for i in range(1, 90)]
 events += [(45, MousePress(x=640, y=400)), (46, MouseRelease())]
-show_video(example("abyss.py").Abyss(), frames=90, size=(1280, 800), fps=30, events=events, width=640, poster="last")
+clip(example("abyss.py").Abyss(), frames=90, size=(1280, 800), fps=30, events=events, width=640, poster="last")
 ```
 
 The techniques: [custom shapes](tutorials/custom-shapes.qmd) with holes (`next_contour`)
@@ -626,7 +626,7 @@ toggle thick lines. Source: [`examples/01_graphics.py`](https://github.com/slegr
 
 ```{python}
 #| echo: false
-show_video(example("01_graphics.py").GraphicsExample(), frames=60, size=SIZE, fps=30, width=640, poster="last")
+clip(example("01_graphics.py").GraphicsExample(), frames=60, size=SIZE, fps=30, width=640, poster="last")
 ```
 :::
 
@@ -648,7 +648,7 @@ events = (
     + [(52, MouseRelease())]
     + [(53 + i, MouseMove(380 + 6 * i, 160 - i)) for i in range(37)]
 )
-show_video(example("02_polygon.py").PolygonExample(), frames=90, size=SIZE, fps=30, events=events, width=640, poster="last")
+clip(example("02_polygon.py").PolygonExample(), frames=90, size=SIZE, fps=30, events=events, width=640, poster="last")
 ```
 :::
 
@@ -667,7 +667,7 @@ drawn from rectangles and the text is bitmap text. The video sweeps the mouse an
 events = [(i, MouseMove(round(340 + 280 * math.sin(i / 14)), round(170 + 70 * math.sin(i / 9)))) for i in range(120)] + [
     (24 * k, KeyPress(ord(str(k + 1)))) for k in range(5)
 ]
-show_video(example("03_blending.py").BlendingExample(), frames=120, size=SIZE, fps=30, events=events, width=640, poster="last")
+clip(example("03_blending.py").BlendingExample(), frames=120, size=SIZE, fps=30, events=events, width=640, poster="last")
 ```
 :::
 
@@ -681,7 +681,7 @@ trails. Click to reset, press any key for the debug view of the wind. Source:
 
 ```{python}
 #| echo: false
-show_video(example("04_noise_field.py").NoiseFieldExample(), frames=60, size=SIZE, fps=30, width=640, poster="last")
+clip(example("04_noise_field.py").NoiseFieldExample(), frames=60, size=SIZE, fps=30, width=640, poster="last")
 ```
 :::
 
@@ -699,7 +699,7 @@ loupe (`draw(source=)`), press `c` to colour the halftone. Source: [`examples/05
 ```{python}
 #| echo: false
 events = [(0, MouseMove(190, 330)), (1, KeyPress(ord("c")))]
-show_video(example("05_image_loader.py").ImageLoaderExample(), frames=90, size=SIZE, fps=30, events=events, width=640, poster="last")
+clip(example("05_image_loader.py").ImageLoaderExample(), frames=90, size=SIZE, fps=30, events=events, width=640, poster="last")
 ```
 :::
 
@@ -721,7 +721,7 @@ video_example = example("29_video.py")
 clip_dir = tempfile.mkdtemp()
 clip_path = video_example.make_clip(Path(clip_dir) / "clip.mp4")
 events = [(40, KeyPress(Key.RIGHT)), (41, KeyRelease(Key.RIGHT)), (70, KeyPress(Key.UP)), (71, KeyRelease(Key.UP))]
-show_video(video_example.VideoExample(clip_path), frames=120, size=(960, 400), fps=30, events=events, width=640, crf=30, poster="last")
+clip(video_example.VideoExample(clip_path), frames=120, size=(960, 400), fps=30, events=events, width=640, crf=30, poster="last")
 ```
 
 The techniques: the [Video and webcam tutorial](tutorials/video.qmd). Run it with
@@ -746,7 +746,7 @@ events = [(0, KeyPress(ord("2")))] + [
     (i // 2, MouseMove(300 + 190 * math.cos(i / 20), 300 + 140 * math.sin(i / 20))) for i in range(300)
 ]
 # Four seconds that end 5 s in, once the trails have built up (frames 31 to 150).
-show_video(example("06_fbo_trails.py").FboTrailsExample(), frames=120, start=31, size=(1030, 680), fps=30, events=events, width=640, poster="last")
+clip(example("06_fbo_trails.py").FboTrailsExample(), frames=120, start=31, size=(1030, 680), fps=30, events=events, width=640, poster="last")
 ```
 :::
 
@@ -762,7 +762,7 @@ dark the jar is. Press `s` to turn the shader off. Source:
 
 ```{python}
 #| echo: false
-show_video(example("07_shader.py").ShaderExample(), frames=120, size=SIZE, fps=30, events=[(0, MouseMove(650, 300))], width=640, poster="last")
+clip(example("07_shader.py").ShaderExample(), frames=120, size=SIZE, fps=30, events=[(0, MouseMove(650, 300))], width=640, poster="last")
 ```
 :::
 
@@ -780,7 +780,7 @@ about 1 ms as a Vbo on an M-series Mac. Source:
 ```{python}
 #| echo: false
 # From 1 s in, after the grid has tilted in from face-on, so the loop jumps less.
-show_video(example("08_vbo.py").VboExample(), frames=120, start=30, size=SIZE, fps=30, events=[(0, KeyPress(ord("v")))], width=640, crf=28, poster="last")
+clip(example("08_vbo.py").VboExample(), frames=120, start=30, size=SIZE, fps=30, events=[(0, KeyPress(ord("v")))], width=640, crf=28, poster="last")
 ```
 :::
 
@@ -967,7 +967,7 @@ events = [
     (87, KeyRelease(Key.SPACE)),
     (90, KeyRelease(Key.UP)),
 ]
-show_video(example("pilgrim.py").Pilgrim(), frames=105, size=(1280, 760), fps=30, events=events, width=640, poster="last")
+clip(example("pilgrim.py").Pilgrim(), frames=105, size=(1280, 760), fps=30, events=events, width=640, poster="last")
 ```
 
 The techniques: every dune is a noise ridge drawn as a
@@ -1057,7 +1057,7 @@ events = (
     + [(70, MouseMove(700, 500)), (71, MousePress(x=700, y=500)), (72, MouseRelease())]
     + [(73 + i, MouseMove(700 - 8 * i, 500 - 4 * i)) for i in range(40)]
 )
-show_video(example("09_gui.py").GuiExample(), frames=120, size=SIZE, fps=30, events=events, width=640, with_gui=True, poster="last")
+clip(example("09_gui.py").GuiExample(), frames=120, size=SIZE, fps=30, events=events, width=640, with_gui=True, poster="last")
 ```
 :::
 
@@ -1099,7 +1099,7 @@ def crossing(t):
 # Mouse events count frames of the video's 30 fps clock: a stroke, then two clicks.
 events = [(50 + i, MouseMove(100 + 14 * i, 330 - 8 * i)) for i in range(18)]
 events += [(72, MousePress(x=430, y=120)), (73, MouseRelease()), (80, MousePress(x=180, y=150)), (81, MouseRelease())]
-show_video(WakeThenMouse(BlobCamera(crossing)), frames=105, size=(640, 400), fps=30, events=events, width=400, crf=32, poster="last")
+clip(WakeThenMouse(BlobCamera(crossing)), frames=105, size=(640, 400), fps=30, events=events, width=400, crf=32, poster="last")
 ```
 
 The techniques: the [Ripples from the camera tutorial](tutorials/ripple-pool.qmd). Run it with

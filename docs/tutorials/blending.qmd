@@ -6,7 +6,7 @@ title: "Blending and trails"
 #| echo: false
 import sys
 sys.path.insert(0, "..")
-from _render import compact_video, show, show_video
+from _render import clip, compact_video, still
 compact_video("blending", fps=30)  # videos as light files next to the page
 ```
 
@@ -36,7 +36,7 @@ def draw():
     kiln.fill(80, 160, 255, 128)      # half see-through
     kiln.circle(220, 150, 70)
 
-show(draw)
+still(draw)
 ```
 
 `kiln.blend(Blend.ALPHA)` brings it back after another mode, and
@@ -61,7 +61,7 @@ def draw():
     kiln.fill(0, 0, 255)
     kiln.circle(200, 185, 70)
 
-show(draw)
+still(draw)
 ```
 
 ## Multiply ink
@@ -83,7 +83,7 @@ def draw():
     kiln.fill(40, 200, 255)
     kiln.circle(200, 185, 70)
 
-show(draw)
+still(draw)
 ```
 
 ## Screen and subtract
@@ -119,7 +119,7 @@ def draw():
         kiln.blend(Blend.SUBTRACT)
         circles()
 
-show(draw, size=(400, 200))
+still(draw, size=(400, 200))
 ```
 
 `kiln.blend(Blend.REPLACE)` (or `kiln.blend(None)`) writes colours as they are, with no
@@ -155,7 +155,7 @@ class Trails(kiln.App):
             kiln.fill(255, 120 + i * 30, 90)
             kiln.circle(x, y, 5)
 
-show_video(Trails(), frames=150)
+clip(Trails(), frames=150)
 ```
 
 `kiln.window.auto_clear` tells you which way it is set. `kiln.background(...)`
@@ -192,7 +192,7 @@ class Glow(kiln.App):
                 kiln.fill(255 - hue * 0.6, 120 + hue * 0.3, 90 + hue * 0.6, a)
                 kiln.circle(x, y, r)
 
-show_video(Glow(), frames=180, width=280)
+clip(Glow(), frames=180, width=280)
 ```
 
 Change the fade alpha for longer or shorter tails, and try `SCREEN` instead of

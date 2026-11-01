@@ -6,7 +6,7 @@ title: "GUI: controls and panels"
 #| echo: false
 import sys
 sys.path.insert(0, "..")
-from _render import compact_video, show, show_video
+from _render import clip, compact_video, still
 from kiln.testing import KeyPress, KeyRelease, MousePress, MouseMove, MouseRelease
 
 compact_video("gui", fps=30)  # videos as light files next to the page
@@ -76,7 +76,7 @@ class Sketch(kiln.App):
         kiln.fill(255, 122, 69)
         kiln.circle(360, 170, self.radius)
 
-show(Sketch(), size=(480, 300), pixel_ratio=2, with_gui=True)
+still(Sketch(), size=(480, 300), pixel_ratio=2, with_gui=True)
 ```
 
 The panel is not part of the picture you draw. The docs ask for it with
@@ -115,7 +115,7 @@ class Probe(kiln.App):
         kiln.fill(255, 220, 160)
         kiln.text("\n".join(lines), 300, 40)
 
-show(Probe(), size=(560, 160), with_gui=True)
+still(Probe(), size=(560, 160), with_gui=True)
 ```
 
 | Name | What it does |
@@ -157,7 +157,7 @@ class Kinds(kiln.App):
         for i in range(self.count):          # an int slider works in range()
             kiln.circle(250 + i * 20, 170, 8 * self.scale)
 
-show(Kinds(), size=(480, 240), pixel_ratio=2, with_gui=True)
+still(Kinds(), size=(480, 240), pixel_ratio=2, with_gui=True)
 ```
 
 ### Choosing how a value reads
@@ -179,7 +179,7 @@ class Formats(kiln.App):
     def draw(self):
         kiln.background(20)
 
-show(Formats(), size=(300, 180), pixel_ratio=2, with_gui=True)
+still(Formats(), size=(300, 180), pixel_ratio=2, with_gui=True)
 ```
 
 ## Toggles, buttons and labels
@@ -209,7 +209,7 @@ class Halo(kiln.App):
 
 # The toggle's row is the first one: y = 76. Frame 3 clicks it; it is on from then.
 click = [(3, MousePress(x=100, y=76)), (4, MouseRelease())]
-show(Halo(), frames=30, size=(480, 300), pixel_ratio=2, events=click, with_gui=True)
+still(Halo(), frames=30, size=(480, 300), pixel_ratio=2, events=click, with_gui=True)
 ```
 
 `gui.button(name, on_click)` calls `on_click()` once per click, when the mouse is
@@ -238,7 +238,7 @@ class Next(kiln.App):
 # Two clicks on the button (the first row, y = 76): orange, blue, then green.
 clicks = [(3, MousePress(x=100, y=76)), (4, MouseRelease()),
           (8, MousePress(x=100, y=76)), (9, MouseRelease())]
-show(Next(), frames=20, size=(480, 300), pixel_ratio=2, events=clicks, with_gui=True)
+still(Next(), frames=20, size=(480, 300), pixel_ratio=2, events=clicks, with_gui=True)
 ```
 
 `gui.label(name, value="")` is a read-only row, handy for a frame rate or a count. It
@@ -259,7 +259,7 @@ class Counter(kiln.App):
     def draw(self):
         kiln.background(20)
 
-show(Counter(), frames=30, size=(300, 140), pixel_ratio=2, with_gui=True)
+still(Counter(), frames=30, size=(300, 140), pixel_ratio=2, with_gui=True)
 ```
 
 ## Colour
@@ -291,7 +291,7 @@ class Paint(kiln.App):
 # Frame 2 opens the picker (the first row, y = 76); frame 6 picks a deep orange in its square.
 events = [(2, MousePress(x=100, y=76)), (3, MouseRelease()),
           (6, MousePress(x=26 + 215, y=92 + 20)), (7, MouseRelease())]
-show(Paint(), frames=12, size=(480, 300), pixel_ratio=2, events=events, with_gui=True)
+still(Paint(), frames=12, size=(480, 300), pixel_ratio=2, events=events, with_gui=True)
 ```
 
 The picker remembers the hue you chose even when you drag the colour to white or black,
@@ -335,7 +335,7 @@ class Aim(kiln.App):
 # frame 6 pulls the high end of the range out to about 50 (the range's row is at y 186).
 events = [(2, MousePress(x=230, y=90)), (3, MouseRelease()),
           (6, MousePress(x=146, y=198)), (7, MouseMove(180, 198)), (8, MouseRelease())]
-show(Aim(), frames=14, size=(480, 300), pixel_ratio=2, events=events, with_gui=True)
+still(Aim(), frames=14, size=(480, 300), pixel_ratio=2, events=events, with_gui=True)
 ```
 
 ## Knobs
@@ -370,7 +370,7 @@ class Bloom(kiln.App):
 # The knobs sit at x 66, 146 and 226 (y 90). Frames 2-5 pull "hue" up, frames 8-10 pull "spread" up.
 events = [(2, MousePress(x=66, y=90)), (3, MouseMove(66, 70)), (4, MouseMove(66, 50)), (5, MouseRelease()),
           (8, MousePress(x=226, y=90)), (9, MouseMove(226, 60)), (10, MouseRelease())]
-show(Bloom(), frames=16, size=(480, 300), pixel_ratio=2, events=events, with_gui=True)
+still(Bloom(), frames=16, size=(480, 300), pixel_ratio=2, events=events, with_gui=True)
 ```
 
 ## Choices
@@ -431,7 +431,7 @@ class Marks(kiln.App):
 # Click "dashes" (frame 2), then open the palette (frame 5) and rest on "Moss".
 events = [(2, MousePress(x=183, y=76)), (3, MouseRelease()),
           (5, MousePress(x=200, y=104)), (6, MouseRelease()), (8, MouseMove(200, 184))]
-show(Marks(), frames=30, size=(480, 300), pixel_ratio=2, events=events, with_gui=True)
+still(Marks(), frames=30, size=(480, 300), pixel_ratio=2, events=events, with_gui=True)
 ```
 
 The list is open in the picture, so the art still shows the chosen palette, Ember. Click
@@ -484,7 +484,7 @@ class Caption(kiln.App):
 typing = [(5, KeyPress(ord(" "))), (6, KeyRelease(ord(" "))),
           (8, KeyPress(ord("2"))), (9, KeyRelease(ord("2")))]
 events = [(2, MousePress(x=250, y=76)), (3, MouseRelease())] + typing
-show(Caption(), frames=20, size=(480, 300), pixel_ratio=2, events=events, with_gui=True)
+still(Caption(), frames=20, size=(480, 300), pixel_ratio=2, events=events, with_gui=True)
 ```
 
 ## Monitors
@@ -517,7 +517,7 @@ class Watch(kiln.App):
         kiln.fill(255, 122, 69)
         kiln.circle(380, 150, 30 + 25 * math.sin(self.t * 3))
 
-show_video(Watch(), frames=120, size=(480, 240), with_gui=True)
+clip(Watch(), frames=120, size=(480, 240), with_gui=True)
 ```
 
 The monitors read your own variables, so any number you can compute can go on a graph:
@@ -574,7 +574,7 @@ events = [(2, MousePress(x=86 + 11 * 2.5, y=68 + 14 * 2.5)), (3, MouseMove(86 + 
           (4, MouseMove(86 + 11 * 8.5, 68 + 14 * 2.5)), (5, MouseRelease()),
           (8, KeyPress(kiln.Key.LEFT_SHIFT)), (9, MousePress(x=86 + 11 * 10.5, y=68 + 14 * 2.5)),
           (10, MouseRelease()), (11, KeyRelease(kiln.Key.LEFT_SHIFT))]
-show_video(Beat(), frames=128, size=(480, 260), events=events, with_gui=True)
+clip(Beat(), frames=128, size=(480, 260), events=events, with_gui=True)
 ```
 
 ## Spectrum and scope
@@ -619,7 +619,7 @@ class Sines(kiln.App):
     def draw(self):
         kiln.background(20)
 
-show_video(Sines(), frames=120, size=(340, 240), with_gui=True)
+clip(Sines(), frames=120, size=(340, 240), with_gui=True)
 ```
 
 Give `bands=` to draw a different number of bars than `fn()` returns; each bar shows the
@@ -676,7 +676,7 @@ class Chord(kiln.App):
 # Click the strip to focus it (frame 2), then play a C major chord from the computer keyboard.
 chord = [(f, KeyPress(ord(c))) for f, c in ((6, "a"), (7, "d"), (8, "g"), (9, "k"))]
 events = [(2, MouseMove(40, 120)), (2, MousePress(x=40, y=120)), (3, MouseRelease())] + chord
-show(Chord(), frames=14, size=(640, 300), pixel_ratio=2, events=events, with_gui=True)
+still(Chord(), frames=14, size=(640, 300), pixel_ratio=2, events=events, with_gui=True)
 ```
 
 Pads are the same idea with no gliding: the pad stays lit until you let go.
@@ -689,7 +689,7 @@ class Hits(kiln.App):
 
 # Hold the pad in the second row, third column (note 42).
 events = [(2, MouseMove(150, 135)), (2, MousePress(x=150, y=135))]
-show(Hits(), frames=6, size=(300, 260), pixel_ratio=2, events=events, with_gui=True)
+still(Hits(), frames=6, size=(300, 260), pixel_ratio=2, events=events, with_gui=True)
 ```
 
 ### A panel for a synth
@@ -728,7 +728,7 @@ class Grouped(kiln.App):
         kiln.fill(255, 122, 69, 255 if not self.soft else 160)
         kiln.circle(380, 170, self.size)
 
-show(Grouped(), size=(480, 300), pixel_ratio=2, with_gui=True)
+still(Grouped(), size=(480, 300), pixel_ratio=2, with_gui=True)
 ```
 
 A folded folder's controls take no clicks, and a closed folder costs no height.
@@ -780,7 +780,7 @@ class Drag(kiln.App):
 # The slider row spans x = 26..266 at y = 76 (see the panel's x, y and width).
 events = [(2, MousePress(x=60, y=76))]
 events += [(3 + f, MouseMove(60 + f * 8, 76)) for f in range(20)]   # drag right, no release
-show(Drag(), frames=30, size=(480, 300), pixel_ratio=2, events=events, with_gui=True)
+still(Drag(), frames=30, size=(480, 300), pixel_ratio=2, events=events, with_gui=True)
 ```
 
 ### Several panels
@@ -804,7 +804,7 @@ class Two(kiln.App):
         kiln.fill(255, 100 + self.hue // 2, 70)
         kiln.circle(240 + self.shift, 220, self.size)
 
-show(Two(), size=(480, 300), pixel_ratio=2, with_gui=True)
+still(Two(), size=(480, 300), pixel_ratio=2, with_gui=True)
 ```
 
 ### Controlling a panel from code
@@ -832,7 +832,7 @@ class Hide(kiln.App):
         kiln.circle(360, 170, self.radius)
 
 tab = [(5, KeyPress(kiln.Key.TAB)), (6, KeyRelease(kiln.Key.TAB))]
-show(Hide(), frames=10, size=(480, 300), events=tab, with_gui=True)
+still(Hide(), frames=10, size=(480, 300), events=tab, with_gui=True)
 ```
 
 The sketch is untouched; only the panel is gone. Tab still reaches your
@@ -861,7 +861,7 @@ class Tips(kiln.App):
         kiln.circle(380, 170, self.radius)
 
 # Park the pointer on the slider and wait: the frames are timed, so frame 60 is 1 s.
-show(Tips(), frames=60, size=(480, 300), pixel_ratio=2, events=[(1, MouseMove(100, 76))],
+still(Tips(), frames=60, size=(480, 300), pixel_ratio=2, events=[(1, MouseMove(100, 76))],
      with_gui=True)
 ```
 
@@ -931,7 +931,7 @@ class Remembered(Tuned):
         super().setup()
         self.gui.load(path)
 
-show(Remembered(), size=(480, 300), pixel_ratio=2, with_gui=True)
+still(Remembered(), size=(480, 300), pixel_ratio=2, with_gui=True)
 ```
 
 ## The panel and your sketch
@@ -969,7 +969,7 @@ events = [
     (2, MousePress(x=60, y=76)), (3, MouseRelease()),
     (5, MousePress(x=200, y=200)), (6, MouseRelease()),
 ]
-show(Clicks(), frames=10, size=(480, 300), pixel_ratio=2, events=events, with_gui=True)
+still(Clicks(), frames=10, size=(480, 300), pixel_ratio=2, events=events, with_gui=True)
 ```
 
 Two clicks, one counted: the click on the slider stayed with the panel.
@@ -1007,7 +1007,7 @@ class Trails(kiln.App):
         kiln.fill(255, 122, 69, 160)
         kiln.circle(240 + r * math.cos(t), 170 + r * 0.8 * math.sin(t * 1.3), 5)
 
-show(Trails(), frames=200, size=(480, 340), pixel_ratio=2, with_gui=True)
+still(Trails(), frames=200, size=(480, 340), pixel_ratio=2, with_gui=True)
 ```
 
 ## Screenshots without the panel
@@ -1100,5 +1100,5 @@ class Rose(kiln.App):
                 kiln.circle(cx + r * math.cos(a), cy + r * math.sin(a), small + (big - small) * f)
         kiln.blend(kiln.Blend.ALPHA)
 
-show(Rose(), size=(700, 460), pixel_ratio=2, with_gui=True)
+still(Rose(), size=(700, 460), pixel_ratio=2, with_gui=True)
 ```

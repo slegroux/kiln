@@ -1,4 +1,4 @@
-"""show_video's frame selection: which frames a late start and a time-lapse record (no GPU)."""
+"""clip's frame selection: which frames a late start and a time-lapse record (no GPU)."""
 
 import pytest
 

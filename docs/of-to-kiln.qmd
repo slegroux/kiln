@@ -10,7 +10,7 @@ import kiln
 import math
 
 sys.path.insert(0, ".")
-from _render import show
+from _render import still
 ```
 
 If you have written an openFrameworks (oF) sketch, you can write a Kiln sketch.
@@ -117,7 +117,7 @@ class Ring(kiln.App):
 # kiln.run(Ring(), 600, 300) opens a window. Here we render one frame instead,
 # with the mouse moved to (300, 150).
 from kiln.testing import MouseMove
-show(Ring(), frames=20, size=(600, 300), events=[(0, MouseMove(300, 150))])
+still(Ring(), frames=20, size=(600, 300), events=[(0, MouseMove(300, 150))])
 ```
 
 What changed, apart from spelling:

@@ -8,7 +8,7 @@ import sys
 import math
 
 sys.path.insert(0, "..")
-from _render import compact_video, record_visual, show, show_video, sound_page
+from _render import clip, compact_video, record_visual, sound_page, still
 
 compact_video("fired-bodies", fps=30)  # the silent animations: media/fired-bodies-<n>.mp4
 sound_page("fired-bodies-sound")  # the ones with sound: media/fired-bodies-sound-<n>.mp4
@@ -94,7 +94,7 @@ def sheet():
         x += width + 10
 
 
-show(sheet, size=(560, 330), jpeg_quality=85)
+still(sheet, size=(560, 330), jpeg_quality=85)
 ```
 
 How it decides is a few lines of numpy and Numba, on the CPU and with no window. The ground
@@ -183,7 +183,7 @@ def school():
         )
 
 
-show(school, size=(560, 240), jpeg_quality=85)
+still(school, size=(560, 240), jpeg_quality=85)
 ```
 
 Each copy turns about its centre. `kiln.images` has no pivot argument, and the cut-out has
@@ -232,7 +232,7 @@ class Bends(kiln.App):
             kiln.text(bend, 60 + column * 150, 8)
 
 
-show_video(Bends(), frames=60, size=(450, 270), fps=30, width=450, crf=30)
+clip(Bends(), frames=60, size=(450, 270), fps=30, width=450, crf=30)
 ```
 
 Phases are wrapped to a turn when they are drawn, so a clock that runs for days stays exact.

@@ -17,7 +17,7 @@ from PIL import Image as Picture
 
 sys.path.insert(0, "..")
 sys.path.insert(0, "../../examples")
-from _render import BlobCamera, compact_video, show, show_video
+from _render import BlobCamera, clip, compact_video, still
 
 import kiln
 from kiln.testing import MousePress, pinned_clock, render_frames
@@ -151,7 +151,7 @@ class Stone(pool.RipplePool):
             kiln.rect(0, 0, kiln.window.width, kiln.window.height)
 
 
-show_video(Stone(), frames=45, size=(512, 320), width=400, crf=32, poster="last")
+clip(Stone(), frames=45, size=(512, 320), width=400, crf=32, poster="last")
 ```
 
 **Why the wave speed is clamped.** A step may move a wave by less than one cell, and for this
@@ -337,7 +337,7 @@ def sweep(t):
     return (0.15 + 0.7 * min(t / 1.5, 1.0), 0.45 + 0.15 * np.sin(4 * t))
 
 
-show_video(pool.RipplePool(BlobCamera(sweep)), frames=60, size=(640, 400), width=400, crf=32, poster="last")
+clip(pool.RipplePool(BlobCamera(sweep)), frames=60, size=(640, 400), width=400, crf=32, poster="last")
 ```
 
 ## Without a camera: the mouse
@@ -359,7 +359,7 @@ Clicking drops a stone; moving the mouse stirs. Here is a click, in a window wit
 (`KILN_CAMERA=none` again, so the example says so):
 
 ```{python}
-show(pool.RipplePool(), frames=40, size=(480, 300), events=[(5, MousePress(x=300, y=170))], jpeg_quality=80)
+still(pool.RipplePool(), frames=40, size=(480, 300), events=[(5, MousePress(x=300, y=170))], jpeg_quality=80)
 ```
 
 The camera is `kiln.Webcam`: the newest frame from a camera chosen by name, on a worker thread.

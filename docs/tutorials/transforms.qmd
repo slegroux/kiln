@@ -8,7 +8,7 @@ import sys
 import math
 
 sys.path.insert(0, "..")
-from _render import compact_video, show, show_video
+from _render import clip, compact_video, still
 compact_video("transforms", frames=60, fps=30)  # videos as light files next to the page
 ```
 
@@ -38,7 +38,7 @@ def draw():
     kiln.circle(0, 0, 30)      # at the new origin
     kiln.circle(80, 0, 15)     # 80 to its right
 
-show(draw)
+still(draw)
 ```
 
 `translate` also accepts a `z`. Kiln is 2D, so it is ignored.
@@ -62,7 +62,7 @@ def draw():
     kiln.fill(255, 107, 82)
     kiln.circle(80, 0, 10)       # after: below the origin
 
-show(draw)
+still(draw)
 ```
 
 To rotate around a point, translate there first, then rotate. Transforms
@@ -80,7 +80,7 @@ def draw():
         kiln.circle(100, 0, 8 + i)
         kiln.rotate(math.radians(30))
 
-show(draw)
+still(draw)
 ```
 
 ## Scale
@@ -102,7 +102,7 @@ def draw():
         kiln.scale(1.5)
         kiln.circle(5, 0, 4)       # grows, the ring stays 2 points thick
 
-show(draw)
+still(draw)
 ```
 
 ## `with transform()`: save the coordinate system
@@ -126,7 +126,7 @@ def draw():
     kiln.fill(255)
     kiln.circle(0, 0, 12)
 
-show(draw)
+still(draw)
 ```
 
 ## Orbits
@@ -162,7 +162,7 @@ class Orbits(kiln.App):
                     kiln.fill(220)
                     kiln.circle(0, 0, 4)
 
-show_video(Orbits(), frames=120, fps=40)
+clip(Orbits(), frames=120, fps=40)
 ```
 
 ## A tree
@@ -197,7 +197,7 @@ def draw():
     kiln.translate(200, 290)
     branch(70, 6)
 
-show(draw)
+still(draw)
 ```
 
 ## Style: `with style()`
@@ -226,7 +226,7 @@ def draw():
     halo(130, 150)
     kiln.circle(270, 150, 30)    # still red, filled, normal blending
 
-show(draw)
+still(draw)
 ```
 
 ## Try this
@@ -258,5 +258,5 @@ class Spiral(kiln.App):
                 kiln.fill(120 + i * 2, green, 255 - i * 3, 200)
                 kiln.circle(0, 0, 3 + 4 * (0.5 + 0.5 * math.sin(self.t * 2 - i * 0.3)))
 
-show_video(Spiral(), frames=90, fps=30)
+clip(Spiral(), frames=90, fps=30)
 ```

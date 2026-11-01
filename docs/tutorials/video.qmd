@@ -6,7 +6,7 @@ title: "Video and webcam"
 #| echo: false
 import sys
 sys.path.insert(0, "..")
-from _render import compact_video, show, show_video
+from _render import clip, compact_video, still
 compact_video("video", frames=90, fps=30)
 ```
 
@@ -77,7 +77,7 @@ def make_clip(path, seconds=3, fps=30, size=(320, 180), rotation=None):
     return path
 
 
-clip = make_clip(folder / "clip.mp4")
+movie_file = make_clip(folder / "clip.mp4")
 ```
 
 ## Play a file
@@ -91,7 +91,7 @@ import kiln
 
 class Player(kiln.App):
     def setup(self):
-        self.video = kiln.Video(clip)
+        self.video = kiln.Video(movie_file)
         self.video.loop = True
         self.video.play()
 
@@ -99,7 +99,7 @@ class Player(kiln.App):
         kiln.background(24, 22, 36)
         self.video.draw(0, 0, 320, 180)
 
-show_video(Player(), size=(320, 180))
+clip(Player(), size=(320, 180))
 ```
 
 The video's `time` follows Kiln's clock: while it plays, each frame moves it on by the last
@@ -125,7 +125,7 @@ replaying it raises.
 A file has a size and a length before it plays, and a window isn't needed to ask:
 
 ```{python}
-movie = kiln.Video(clip)
+movie = kiln.Video(movie_file)
 print(f"{movie.width} x {movie.height}, {movie.duration:.1f} s, speed {movie.speed}")
 movie.release()
 ```
@@ -163,7 +163,7 @@ vec4 shade(Material m) {
 
 class Print(kiln.App):
     def setup(self):
-        self.video = kiln.Video(clip)
+        self.video = kiln.Video(movie_file)
         self.video.loop = True
         self.video.play()
         self.look = kiln.Shader(PRINT)
@@ -178,7 +178,7 @@ class Print(kiln.App):
         kiln.tint(255)
         self.trails.draw(0, 0)
 
-show_video(Print(), size=(320, 180))
+clip(Print(), size=(320, 180))
 ```
 
 The Fbo is drawn into with the video at low opacity and never cleared, so the bouncing
@@ -193,7 +193,7 @@ is the array `draw` shows, so it is **read-only**; take a `.copy()` to edit it. 
 picture is a new array, so you can keep it, and reading it needs no window.
 
 ```{python}
-frame = kiln.Video(clip)
+frame = kiln.Video(movie_file)
 pixels = frame.pixels
 print(pixels.shape, pixels.dtype, "writeable:", pixels.flags.writeable)
 mine = pixels.copy()      # a copy can be changed

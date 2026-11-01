@@ -4,8 +4,8 @@ Kiln keeps the drawing style (fill, stroke, blend, tint, rect_mode, ...) from on
 the next; only the transform resets. A sketch that changes the style partway through
 ``draw`` and never sets it back draws its second frame differently from its first, so the
 docs' still (frame 1) is not what ``kiln.run()`` shows. This runs each page's python cells
-in order, as the Quarto kernel does, with ``show`` replaced by a check: every still of one
-frame, without scripted input, is rendered for two frames on show's clock, and the two must
+in order, as the Quarto kernel does, with ``still`` replaced by a check: every still of one
+frame, without scripted input, is rendered for two frames on still's clock, and the two must
 be pixel-identical. A video renders one frame here, and sound nothing.
 """
 
@@ -28,12 +28,12 @@ DOCS = Path(__file__).resolve().parent.parent / "docs"
 PAGES = sorted(
     p.relative_to(DOCS).as_posix()
     for p in [*DOCS.glob("*.qmd"), *DOCS.glob("tutorials/*.qmd")]
-    # a show() call that sets neither frames nor events: a page with a still to check
-    if re.search(r"(?<![\w.])show\((?![^\n]*\b(frames|events)=)", p.read_text())
+    # a still() call that sets neither frames nor events: a page with a still to check
+    if re.search(r"(?<![\w.])still\((?![^\n]*\b(frames|events)=)", p.read_text())
 )
 CELL = re.compile(r"^```\{python\}[^\n]*\n(.*?)^```", re.S | re.M)
 
-# Stills that change from frame to frame by design, as "page:sketch#n" (the n-th show() of
+# Stills that change from frame to frame by design, as "page:sketch#n" (the n-th still() of
 # that sketch name on the page) and why.
 MOVING = {
     "tutorials/gpgpu.qmd:RawTriangle#1": "the bands move with the shader's time uniform",
@@ -53,7 +53,7 @@ def test_one_frame_stills_draw_their_second_frame_the_same(page, monkeypatch):
     render = _load_render()
     leaks, seen, moving = [], {}, set()
 
-    def show(
+    def still(
         app_or_draw_fn, frames=1, size=(400, 300), events=(), pixel_ratio=1.0, with_gui=False, **_
     ):
         app = render._as_app(app_or_draw_fn)
@@ -80,12 +80,12 @@ def test_one_frame_stills_draw_their_second_frame_the_same(page, monkeypatch):
         line = next(f.lineno for f in reversed(traceback.extract_stack()) if f.filename == page)
         leaks.append(f"{page}:{line} ({key})")
 
-    def show_video(app_or_draw_fn, size=(400, 300), **_):
+    def clip(app_or_draw_fn, size=(400, 300), **_):
         # One frame, for the setup that later cells read (``mandala.vbo``).
         render_frames(render._as_app(app_or_draw_fn), size=size)
 
-    monkeypatch.setattr(render, "show", show)
-    monkeypatch.setattr(render, "show_video", show_video)
+    monkeypatch.setattr(render, "still", still)
+    monkeypatch.setattr(render, "clip", clip)
     for quiet in "compact_video sound_page wait record_app record_visual save_frame".split():
         monkeypatch.setattr(render, quiet, lambda *a, **k: None)
     monkeypatch.setattr(render, "record", lambda *a, **k: contextlib.nullcontext())

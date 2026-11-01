@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, "..")
 sys.path.insert(0, "../../examples")
-from _render import compact_video, show, show_video
+from _render import clip, compact_video, still
 
 import kiln
 from kiln.testing import KeyPress, MouseMove
@@ -127,7 +127,7 @@ def draw():
     kiln.background(14, 16, 28)
     kiln.circles(xy, radius, colors)
 
-show(draw)
+still(draw)
 ```
 
 The arguments are plain arrays:
@@ -252,7 +252,7 @@ clock of 30 fps, so those two always read 30.0 and 33.3 ms. Run the example to s
 events = [(0, MouseMove(500, 450)), (2, KeyPress(ord("+"))), (3, KeyPress(ord("+")))]
 events += [(i, MouseMove(500 + 250 * math.sin(i / 30), 450 + 120 * math.cos(i / 30))) for i in range(1, 120)]
 kiln.random_seed(0)
-show_video(example("stress.py").Supernova(), frames=120, size=(1440, 900), events=events, width=640, crf=28)
+clip(example("stress.py").Supernova(), frames=120, size=(1440, 900), events=events, width=640, crf=28)
 ```
 
 **Keys.** `1` to `5` toggle a layer, `+` and `-` double or halve the particles, `a`
@@ -299,7 +299,7 @@ class FlowField(kiln.App):
         kiln.circles(self.p, 0.9, colors)
         kiln.blend(kiln.Blend.ALPHA)
 
-show_video(FlowField(), frames=45, fps=30, width=300)
+clip(FlowField(), frames=45, fps=30, width=300)
 ```
 
 Change `0.005` for tighter or broader currents, the `1.2` for speed, and the

@@ -8,7 +8,7 @@ import sys
 import math
 
 sys.path.insert(0, "..")
-from _render import compact_video, show, show_video
+from _render import clip, compact_video, still
 compact_video("pixels", fps=30)  # videos as light files next to the page
 ```
 
@@ -64,7 +64,7 @@ class Threshold(kiln.App):
         self.image.draw(95, 10, 210, 140)
         kiln.text(f"level {level:.0f}", 10, 165)
 
-show_video(Threshold(), frames=60, size=(400, 180))
+clip(Threshold(), frames=60, size=(400, 180))
 ```
 
 `kiln.Image.from_pixels(array)` makes an image from any array, and `image.pixels = array`
@@ -88,7 +88,7 @@ class Posterise(kiln.App):
             kiln.tint(255)
             self.image.draw(10 + i * 130, 10, 120, 172)
 
-show(Posterise(), size=(400, 190), pixel_ratio=2)
+still(Posterise(), size=(400, 190), pixel_ratio=2)
 ```
 
 ## Nearest or linear
@@ -116,7 +116,7 @@ class Magnify(kiln.App):
         kiln.text("linear", 10, 220)
         kiln.text("nearest", 214, 220)
 
-show(Magnify(), size=(416, 232), pixel_ratio=2)
+still(Magnify(), size=(416, 232), pixel_ratio=2)
 ```
 
 Both are the same 24 × 24 pixels from the jar (the dragon's eye), drawn 8 times larger. Changing the filter
@@ -151,7 +151,7 @@ class Shrink(kiln.App):
         kiln.text("plain", 10, 165)
         kiln.text("mipmaps", 120, 165)
 
-show_video(Shrink(), frames=48, size=(230, 180))
+clip(Shrink(), frames=48, size=(230, 180))
 ```
 
 Mipmaps cost a third more GPU memory, and the texture gets an image of exactly its size
@@ -180,7 +180,7 @@ class Wallpaper(kiln.App):
         # A 400 x 300 area showing 4 x 3 tiles, scrolled by t pixels each way.
         self.tile.draw(0, 0, 400, 300, source=(t * 1.5, t, 400, 300))
 
-show_video(Wallpaper(), frames=100, size=(400, 300), width=260)
+clip(Wallpaper(), frames=100, size=(400, 300), width=260)
 ```
 
 `MIRRORED_REPEAT` flips every other copy, which hides seams in textures that don't tile.
@@ -229,7 +229,7 @@ class Tunnel(kiln.App):
         self.last.grab_screen(0, 0, w, h)             # keep this frame for the next
         self.have_last = True
 
-show_video(Tunnel(), frames=90, size=(400, 300))
+clip(Tunnel(), frames=90, size=(400, 300))
 ```
 
 Each pass resamples the grab linearly, rotated and scaled, so edges soften a little more
@@ -277,7 +277,7 @@ class Unravel(kiln.App):
         self.last.grab_screen(0, 0, w, h)
         self.have_last = True
 
-show_video(Unravel(), frames=100, size=(400, 300), width=280)
+clip(Unravel(), frames=100, size=(400, 300), width=280)
 ```
 
 *Picture: "Jar with dragon", China, Ming dynasty, Xuande mark and period (1426–35),

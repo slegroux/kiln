@@ -8,7 +8,7 @@ import sys
 import math
 
 sys.path.insert(0, "..")
-from _render import compact_video, show, show_video
+from _render import clip, compact_video, still
 compact_video("meshes", fps=30)  # videos as light files next to the page
 ```
 
@@ -46,7 +46,7 @@ def draw():
     kiln.background(20)
     fan.draw()
 
-show(draw)
+still(draw)
 ```
 
 Colours are 0-255 like `fill`, and they multiply the current tint, so
@@ -81,7 +81,7 @@ def draw():
         kiln.fill(200)
         kiln.text(mode.name.lower(), 20 + col * 125, 120 + row * 110)
 
-show(draw, size=(520, 260))
+still(draw, size=(520, 260))
 ```
 
 ## A picture on a warped grid
@@ -120,7 +120,7 @@ class Water(kiln.App):
         with self.jar:
             self.mesh.draw()
 
-show_video(Water(), frames=60, size=(400, 460), width=280)
+clip(Water(), frames=60, size=(400, 460), width=280)
 ```
 
 Texture coordinates are plain data, so you can animate them (as above), the vertices, or both.
@@ -149,7 +149,7 @@ class Tiled(kiln.App):
         with self.tile:
             self.quad.draw()
 
-show(Tiled(), size=(340, 440))
+still(Tiled(), size=(340, 440))
 ```
 
 `MIRRORED_REPEAT` flips every other copy, and `mipmaps = True` keeps a mesh drawn small
@@ -184,7 +184,7 @@ def draw():
     for r in ribbons:
         r.draw()
 
-show(draw, size=(420, 300))
+still(draw, size=(420, 300))
 ```
 
 ## The wireframe view
@@ -205,7 +205,7 @@ class Both(Water):
         with kiln.style(tint=(255, 255, 255, 70), stroke_width=1):
             self.mesh.draw(wireframe=True)
 
-show_video(Both(), frames=105, size=(400, 460))
+clip(Both(), frames=105, size=(400, 460))
 ```
 
 ## Meshes into Fbos
@@ -242,7 +242,7 @@ class Mirrors(kiln.App):
         with self.fbo.texture:
             self.fan.draw()
 
-show(Mirrors(), size=(400, 400))
+still(Mirrors(), size=(400, 400))
 ```
 
 The one thing you can't do is bind an Fbo's texture while drawing into that same Fbo: the
@@ -310,7 +310,7 @@ class Mandala(kiln.App):
                 self.vbo.draw()
 
 mandala = Mandala()
-show_video(mandala, size=(400, 400), width=400)
+clip(mandala, size=(400, 400), width=400)
 ```
 
 The same sketch with a `Mesh` has to move 800,000 vertices to the GPU every frame, which
@@ -347,7 +347,7 @@ class Partial(kiln.App):
                 kiln.scale(0.38, 0.38)
                 self.vbo.draw(first=0, count=int(self.vbo.vertex_count * share))
 
-show(Partial(), size=(420, 200))
+still(Partial(), size=(420, 200))
 ```
 
 ### Changing a few vertices
@@ -382,7 +382,7 @@ class Glow(Mandala):
                 self.vbo.draw()
 
 glow = Glow()
-show_video(glow, size=(400, 400), width=400)
+clip(glow, size=(400, 400), width=400)
 ```
 
 ```{python}
@@ -490,7 +490,7 @@ class Relief(kiln.App):
         with self.shader:
             relief.draw()
 
-show(Relief(), size=(400, 300), pixel_ratio=2)
+still(Relief(), size=(400, 300), pixel_ratio=2)
 ```
 
 ### Loading a model
@@ -573,7 +573,7 @@ class Shell(kiln.App):
         with self.shader:
             shell.draw()
 
-show(Shell(), size=(400, 300), pixel_ratio=2)
+still(Shell(), size=(400, 300), pixel_ratio=2)
 ```
 
 A model you draw every frame belongs in a `Vbo`: `kiln.Vbo(shell)` keeps its positions,
@@ -609,5 +609,5 @@ class Stream(kiln.App):
         with self.jar:
             m.draw()
 
-show_video(Stream(), frames=60, size=(400, 300))
+clip(Stream(), frames=60, size=(400, 300))
 ```

@@ -6,7 +6,7 @@ title: "Custom shapes"
 #| echo: false
 import sys
 sys.path.insert(0, "..")
-from _render import compact_video, show, show_video
+from _render import clip, compact_video, still
 compact_video("custom-shapes", frames=60, fps=30)  # videos as light files next to the page
 ```
 
@@ -52,7 +52,7 @@ def draw():
     with kiln.shape():
         kiln.vertices([(30, 270), (90, 240), (150, 270), (210, 240), (270, 270), (330, 240)])
 
-show(draw)
+still(draw)
 ```
 
 `vertices(points)` adds a whole list (or a NumPy array of shape `(n, 2)`) at once.
@@ -95,7 +95,7 @@ def draw():
     kiln.fill(80, 180, 255)
     pentagram(330, 155, 62)
 
-show(draw)
+still(draw)
 ```
 
 The rule shapes outlines too. Under `fill(None)` with a rule other than `ODD`,
@@ -128,7 +128,7 @@ def draw():
         kiln.stroke(*colour)
         petals(70 + i * 130, 150)
 
-show(draw)
+still(draw)
 ```
 
 ## Holes
@@ -164,7 +164,7 @@ def draw():
         kiln.next_contour()
         kiln.vertices(ring(290, 150, 50))
 
-show(draw)
+still(draw)
 ```
 
 ## Curves and beziers
@@ -226,7 +226,7 @@ def draw():
     kiln.stroke(80, 180, 255, 110)
     kiln.bezier(*start, *c1, *c2, *end)
 
-show(draw)
+still(draw)
 ```
 
 `curve` and `bezier` draw one stretch in a single call. Like the other shapes they
@@ -257,7 +257,7 @@ class Blob(kiln.App):
                 r = 70 + 60 * kiln.noise(math.cos(a) + 1, math.sin(a) + 1, self.t)
                 kiln.vertex(200 + r * math.cos(a), 150 + r * math.sin(a))
 
-show_video(Blob(), frames=90, fps=30)
+clip(Blob(), frames=90, fps=30)
 ```
 
 ## Tips
@@ -316,5 +316,5 @@ def draw():
     for k in range(9):
         frond(30 + k * 42, 300, kiln.random(60, 140), kiln.random(-30, 30), k * 1.7)
 
-show(draw)
+still(draw)
 ```
