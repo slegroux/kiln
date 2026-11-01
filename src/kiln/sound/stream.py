@@ -17,13 +17,16 @@ _device: int | str | None = None  # what the last open asked for
 class StreamStats:
     """What the audio thread has counted, as of ``SoundStream.stats``.
 
+    ``underruns`` and ``buffers`` start again at 0 whenever the stream opens (a device
+    reopened after a loss too) or starts; the other three count since Kiln was imported.
+
     Attributes:
-        underruns: Buffers PortAudio reported late since the stream opened. macOS reports
-            none: compare ``buffers`` with the time that passed instead.
+        underruns: Buffers PortAudio reported late. macOS reports none: compare
+            ``buffers`` with the time that passed instead.
         steals: Held notes released, or voices reused, to make room for a new note.
         budget_fades: Voices faded out to keep the sounding voices within the budget.
-        queue_dropped: Notes dropped because the queue was full while the stream was
-            stalled, such as a device being reopened.
+        queue_dropped: Notes dropped because the queue was full while the audio thread
+            was behind, such as a device being reopened.
         buffers: Buffers rendered.
     """
 
