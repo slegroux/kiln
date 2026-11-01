@@ -955,6 +955,33 @@ def stopped(
     return f"{step.where}, line {line}: `{code}`: {what}"
 
 
+# The words of numba's own messages that Kiln reads to say an error on the user's line, with
+# what reads them. numba rewords messages between releases (0.59, 0.62), so the numba
+# range in pyproject.toml is closed, and tests/test_agents_class_errors.py checks that each
+# phrase is still in the installed numba's source: a bump that loses one fails there, not in
+# thirty behaviour tests. Last checked against numba 0.68.
+NUMBA_PHRASES = {
+    "NameError": "_REASONS, the line that says what went wrong",
+    "Untyped global": "_REASONS",
+    "No implementation": "_REASONS, and _reason's call it has none for",
+    "Cannot": "_REASONS",
+    "Unknown attribute": "_REASONS",
+    "Invalid use": "_REASONS",
+    "Unsupported": "_REASONS",
+    "Use of unsupported": "_REASONS",
+    "The use of": "_REASONS",
+    "Failed in": "_NOT_REASONS, a line that says where",
+    "During:": "_NOT_REASONS",
+    "Resolution failure": "_NOT_REASONS",
+    "- Resolution": "_NOT_REASONS",
+    'File "%s", line %d': "_lines, the line a message names",
+    ">>> ": "_reason, _WRITE: the signature line of a failed call",
+    "readonly ": "_WRITE: a write into a read-only array",
+    "Calling a closure with *args": "_STAR_CALL, _refused_call",
+    "CALL_FUNCTION_EX": "_STAR_CALL, _refused_call",
+    "no locator available": "_compile._locatable: a function with no source file",
+}
+
 # The lines of numba's message that say what went wrong, as opposed to where.
 _REASONS = (
     "NameError",

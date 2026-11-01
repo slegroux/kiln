@@ -14,6 +14,7 @@ import re
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import pytest
 
@@ -870,3 +871,18 @@ def test_loop_local_set_in_a_loop_every_agent_runs_alike_runs(tmp_path, name):
     rc, stdout, stderr, _, _ = _loop_local_run(tmp_path, LOOP_LOCALS_RUN[name], False)
     assert rc == 0, stderr[-3000:]
     assert stdout.startswith("ran"), stdout
+
+
+def test_every_numba_phrase_kiln_reads_is_still_in_numbas_source():
+    import numba
+
+    from kiln.agents._checks import NUMBA_PHRASES
+
+    root = Path(numba.__file__).parent
+    source = "\n".join(
+        path.read_text(encoding="utf-8")
+        for path in root.rglob("*.py")
+        if "tests" not in path.relative_to(root).parts
+    )
+    gone = [phrase for phrase in NUMBA_PHRASES if phrase not in source]
+    assert not gone, f"numba {numba.__version__} no longer says {gone}: see agents/_checks.py"
