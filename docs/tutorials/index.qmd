@@ -11,13 +11,12 @@ sys.path.insert(0, "..")
 from _render import still
 ```
 
-Each tutorial teaches one idea with short sketches you can copy and run. The code
-on every page is executed when the site is built, and every image is a real render
-from Kiln. New to Kiln? Start with [Getting started](../getting-started.qmd).
-
-Here is a taste of what the tutorials cover, all in one sketch:
+Each tutorial teaches one idea with short sketches you can copy and run. The code on every
+page is executed when the site is built, and every image is a real render from Kiln. New to
+Kiln? Start with [Getting started](../getting-started.qmd).
 
 ```{python}
+#| echo: false
 import math
 
 import kiln
@@ -25,31 +24,23 @@ import kiln
 
 def draw():
     kiln.background(14, 14, 22)
-
-    # Noise and colour: a field of circles tinted by hue.
-    for i in range(24):
+    for i in range(24):  # noise and colour
         for j in range(10):
             n = kiln.noise(i * 0.15, j * 0.15)
             kiln.fill(kiln.Color.from_hsb(150 + 80 * n, 160, 255, 150))
             kiln.circle(20 + i * 25, 20 + j * 25, 3 + 9 * n)
-
-    # Blending: additive light.
-    kiln.blend(kiln.Blend.ADD)
+    kiln.blend(kiln.Blend.ADD)  # additive light
     for k, (r, g, b) in enumerate(((255, 60, 40), (40, 200, 90), (60, 90, 255))):
         kiln.fill(r, g, b, 200)
         kiln.circle(470 + 34 * k, 120 + 18 * (k % 2), 60)
     kiln.blend(kiln.Blend.ALPHA)
-
-    # Transforms: a ring of rotated rounded rectangles.
-    with kiln.transform():
+    with kiln.transform():  # a ring of rotated rounded rectangles
         kiln.translate(150, 150)
         for k in range(12):
             kiln.rotate(math.radians(30))
             kiln.fill(kiln.Color.from_hsb(k * 21, 200, 255))
             kiln.rect(40, -6, 50, 12, radius=6)
-
-    # Custom shapes: a star with a round hole.
-    kiln.fill(255, 210, 120)
+    kiln.fill(255, 210, 120)  # a star with a round hole
     with kiln.shape(close=True):
         for k in range(10):
             a = math.radians(k * 36 - 90)
@@ -59,16 +50,12 @@ def draw():
         for k in range(16):
             a = math.radians(k * 22.5)
             kiln.vertex(330 + 12 * math.cos(a), 160 + 12 * math.sin(a))
-
-    # Text.
     kiln.fill(255, 255, 255)
     kiln.text("made with kiln", 20, 288, scale=2)
 
 
 still(draw, size=(620, 300))
 ```
-
-## The tutorials
 
 ```{python}
 #| echo: false

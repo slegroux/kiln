@@ -10,6 +10,9 @@ in a theme; to add a theme, add one entry.
       from _themes import index_lists
       index_lists()
 
+* ``getting-started.qmd`` prints its "What's next" the same way, from ``whats_next()``:
+  a line per theme, with its blurb and its first pages.
+
 * The Tutorials menu in ``_quarto.yml`` sits between ``# BEGIN tutorials menu`` and
   ``# END tutorials menu``. After editing ``THEMES`` run ``python docs/_themes.py`` to
   rewrite it; ``tests/test_docs_themes.py`` fails while the menu, the index or the files in
@@ -223,6 +226,17 @@ THEMES = {
 }
 # fmt: on
 
+# One sentence per theme, for getting started's "What's next" (whats_next).
+THEME_BLURBS = {
+    "Drawing": "The 2D toolbox: shapes, colour, transforms, custom paths, blending and text.",
+    "Images and GPU": "Pictures, video and the camera, then the GPU: offscreen buffers, shaders, meshes, instancing and particles.",
+    "Motion and interaction": "Mouse, keyboard and dropped files, noise, and panels that tune a sketch while it runs.",
+    "Agents": "Agents written as a class and run compiled: flocks, ecosystems, bodies with a sound, and minds set by a model.",
+    "Sound": "Synths, drums, a sequencer, effects and MIDI, and visuals drawn from the sound.",
+    "Performance": "Why Kiln is fast and how to draw hundreds of thousands of shapes.",
+    "Notebooks": "Sketch from a notebook: stills, contact sheets, sound and a live window from a cell.",
+}
+
 
 def pages() -> list[str]:
     """Every tutorial page, in menu order."""
@@ -254,6 +268,21 @@ def index_lists() -> None:
         print(f"\n### {theme}\n\n| Tutorial | What you'll learn |\n|---|---|")
         for t in tutorials:
             print(f"| [{t.label}]({t.page}.qmd) | {t.blurb} |")
+
+
+def whats_next(first: int = 3) -> None:
+    """Print getting started's "What's next": a line per theme with its blurb and ``first`` pages.
+
+    The links are relative to ``docs/`` (the page lives there); the theme's name links to
+    its section of the tutorials index.
+    """
+    for theme, tutorials in THEMES.items():
+        anchor = "".join(c if c.isalnum() else "-" for c in theme.lower())
+        links = ", ".join(f"[{t.label}](tutorials/{t.page}.qmd)" for t in tutorials[:first])
+        lead = "Read" if len(tutorials) == 1 else "Start with"
+        print(
+            f"- **[{theme}](tutorials/index.qmd#{anchor}).** {THEME_BLURBS[theme]} {lead} {links}."
+        )
 
 
 if __name__ == "__main__":

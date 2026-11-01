@@ -7,6 +7,7 @@ project:
     - tutorials/media/*.png
     - tutorials/media/*.mp4
     - media/*.jpg
+    - media/*.mp3
     - tutorials/media/*.jpg
     - assets/gallery.js
   output-dir: _site
