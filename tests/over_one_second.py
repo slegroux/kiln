@@ -33,6 +33,8 @@ ALLOWED: dict[str, str] = {
     "tests/test_agents_class_runtime.py::*many_fields*": "compiles wide Field classes",
     "tests/test_agents_class_runtime.py::*no_call_numba_must_inline*": "compiles a class",
     "tests/test_agents_class_runtime.py::*calls_count*": "compiles a class",
+    # 1-6 s on the first run after a change to the agents code, 0.1 s warm (gate logs 2026-10).
+    "tests/test_agents_class_random.py::*random_edge_cases*": "compiles a class per case",
     "tests/test_agents_class_runtime.py::*run_leaves_pythons_random_alone*": "compiles a class",
     "tests/test_agents_class_random.py::*random_draws_run_on_3_threads*": "compiles, 3 threads",
     "tests/test_agents_class_steer.py::*compiled_kernel_calls_no_steering*": "compiles a class",
