@@ -215,8 +215,10 @@ wander) and a flock (separation, alignment and cohesion, about 10 neighbours eac
 size) both ways. The objects get their best case: `__slots__`, plain floats, and their own
 grid of cells to find neighbours. The flock's forces agree across all versions to 3e-13.
 Milliseconds per step (median) on a 12-core Apple Silicon Mac, Python 3.13, numpy 2.5, load
-average 3.4 (other jobs running, so timings run high). "Class" is the class as Kiln runs it:
-one core until a step costs about 0.25 ms a run, all cores from there.
+average 3.4 (other jobs running, so timings run high). "Class" is the class as Kiln ran it
+then: on one core below 5,000 agents, on all cores from there. Kiln now moves a step to all
+cores by what a run costs on one (about 0.25 ms), so the rows from 10,000 up are not
+re-measured.
 
 | agents | flock, objects | flock, arrays | flock, class | forage, objects | forage, class |
 |---:|---:|---:|---:|---:|---:|

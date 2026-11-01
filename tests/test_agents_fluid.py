@@ -638,6 +638,8 @@ STEP_BESIDE_AN_AGENT = """
 import sys, threading, time
 import numpy as np
 from kiln import agents
+from kiln.agents import agent
+agent._CORES_FROM = 1  # all cores whatever the step costs on this machine
 if len(sys.argv) > 1:  # the control: this module's kernels without the lock
     import contextlib
     from kiln.agents import _cores
@@ -664,7 +666,7 @@ thread = threading.Thread(target=worker)
 thread.start()
 start = time.time()
 while time.time() - start < 2.0:
-    Swimmer.run(pop, 1 / 60)  # all cores, from 5,000 agents
+    Swimmer.run(pop, 1 / 60)  # all cores
 stop = True
 thread.join()
 print("survived")

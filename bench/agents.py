@@ -12,7 +12,7 @@ median is above BOIDS_GATE_MS.
 "tree tick" ticks a 12-node tree (four branches: recharge with memory, flee, take off
 with memory, perform), written as an ``agents.Agent`` class (``Flyer``), for 5,000 agents
 whose leaves move them, drain and charge their batteries, so agents spread over every
-branch and preempt each other. It ticks where ``run`` puts it (all cores at 5,000 agents),
+branch and preempt each other. It ticks where ``run`` puts it (by its measured cost),
 then again forced onto one core, and reports the median and the fastest tick of each;
 --check exits 1 if the first median is above TREE_GATE_MS or the one-core median above
 TREE_ONE_CORE_GATE_MS. Each tick keeps what every node
@@ -40,7 +40,7 @@ FORWARD32_GATE_MS.
 coheres, in a world that grows with the agents so each has about 10 neighbours; its rows
 time the whole step, sensing included. The forager seeks the food when hungry and wanders
 when fed (``seek``, ``wander`` and ``np.where`` as arrays). The class runs where ``run``
-puts it (all cores from about 5,000 agents); at 10,000 the flock is also timed forced
+puts it (all cores once a run costs about 0.25 ms on one); at 10,000 the flock is also timed forced
 onto one core and onto all of them. The flock is timed a third way, as a class whose step
 calls ``agents.separate(self, ...)``, ``align`` and ``cohere`` for its forces; its row
 says how it compares with the hand-written step too. The arrays and each class take
@@ -141,7 +141,7 @@ def bench_tree(ticks, one_core=False):
 
     Args:
         ticks: How many ticks to time, after WARMUP (the first compiles, or loads the cache).
-        one_core: Whether to tick on one core, instead of where ``run`` puts 5,000 agents.
+        one_core: Whether to tick on one core, instead of where ``run`` puts the agents.
 
     Returns:
         The median and the fastest ms, and how many agents reached recharge, flee, take off
@@ -379,7 +379,7 @@ class Flyer(agents.Agent):
 
 @contextlib.contextmanager
 def cores_from(n):
-    """Runs the class on all cores from ``n`` agents, instead of from about 5,000."""
+    """Runs the class on all cores from ``n`` agents, instead of where its measured cost puts it."""
     was, agent_module._CORES_FROM = agent_module._CORES_FROM, n
     try:
         yield
