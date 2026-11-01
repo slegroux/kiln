@@ -17,14 +17,13 @@ from _showcase import header
 header("agent-minds")
 ```
 
-A shoal of fish needs no language model: separation, alignment and a behaviour tree make
-it swim. One fish among them that *decides* where to go, says why, and answers what the
-others say is another matter.
-[`agents.Minds`](../reference/messages-and-minds.qmd#kiln.agents.Minds) lets a model,
-Claude, possess a few agents of a population: every few seconds it reads what its agent is,
-sees and heard, and answers with a goal, a mood and a line to say, and the agent keeps
-flocking, breathing and sounding with the rest. Every video here is a real offline render
-with sound, made with scripted minds: no model was called to make it. It builds on
+A shoal of fish needs no language model: separation, alignment and a behaviour tree make it
+swim. One fish among them that *decides* where to go, says why, and answers what the others
+say is another matter. [`agents.Minds`](../reference/messages-and-minds.qmd#kiln.agents.Minds)
+lets a model, Claude, possess a few agents of a population: every few seconds it reads what
+its agent is, sees and heard, and answers with a goal, a mood and a line to say, while the
+agent keeps flocking, breathing and sounding with the rest. Every video here is a real offline
+render with sound, made with scripted minds: no model was called. It builds on
 [Agents](agents.qmd) and [Multimodal agents](multimodal-agents.qmd), and needs `pip install "kiln-gl[sound]"`.
 
 ## A mind is a layer, not a kind of agent
@@ -38,22 +37,20 @@ object of another class that could not flock with the shoal. The mind is a slow 
 | the class's step (or tree) | every fixed step | reads the intent and turns it into forces; falls back to the shoal's rules |
 | body | every frame | position, breath, voice: drawn and heard |
 
-This is the classic hybrid of a deliberative layer over a reactive one. A model takes seconds
-to answer, so the layers below never wait: `update` hands a due mind's snapshot to a worker
-thread and returns at once, and a later frame's `update` applies the answer.
+A model takes seconds to answer, so `update` hands a due mind's snapshot to a worker thread
+and returns at once, and a later frame's `update` applies the answer: the layers below never wait.
 
 ## Intent: the fields a mind may write
 
-Some of what an agent does is decided by something outside the simulation: a mind, a
-thread, a controller. Those write the agents' **intent fields**, named with `intent = (...)`
-in the agent class, and nothing else; the class's step reads them and never writes them. A
-class's fields are numbers, so a point to swim to is two fields, `goal_x` and `goal_y`, and
-a mood is a number that `describe` says the meaning of. `pop.write(ids, **fields)` is the
-one way in: it can be called from any thread, checks and copies the values at once, and
-lands them on the main thread at the start of the next frame, so a step never sees half a
-write. `pop.intent_age(field)` says, per agent, how many seconds ago a value landed (`inf`
-if never), and `self.intent_age("goal_x")` the same inside a step, which is how the step
-tells a fresh goal from a stale one, and falls back to its rules when the goal is old:
+Some of what an agent does is decided outside the simulation: by a mind, a thread, a
+controller. Those write the agents' **intent fields**, named with `intent = (...)` in the
+class, and nothing else; the step reads them and never writes them. Fields are numbers, so a
+point to swim to is two fields, `goal_x` and `goal_y`, and a mood is a number whose meaning
+`describe` gives. `pop.write(ids, **fields)` is the one way in: called from any thread, it
+checks and copies the values at once and lands them on the main thread at the start of the
+next frame, so a step never sees half a write. `pop.intent_age(field)` says, per agent, how
+many seconds ago a value landed (`inf` if never): that is how a step tells a fresh goal from a
+stale one and falls back to its rules:
 
 ```{python}
 import math
@@ -79,8 +76,6 @@ print("next frame:", pop.goal_x[1], pop.goal_y[1], pop.mood[1],
       np.round(pop.intent_age("goal_x"), 2))
 ```
 
-`drain_calls` stands in for the next frame here, because no App is running; in a sketch you never call it.
-
 ## A scripted mind first
 
 `Minds(pop, describe=..., think=...)` takes a `think(snapshot) -> answer` function. Leave
@@ -88,11 +83,9 @@ it out and Kiln asks Claude; pass one and it is called instead, on the same work
 with the same snapshots, and its answers are checked the same way. That is how this page
 renders without a network: the mind below answers from a script, a second of Kiln's clock
 later. `describe` names the intent fields the mind may set, with what each means (the model
-reads these words); `every` is how often a mind thinks, in seconds after its last answer;
-`minds.update()` goes first in `update`, every frame; `minds.thinking` holds the ids whose
-call is out, so the sketch draws a ring that pulses while the mind thinks. The fish are a
-subclass of `Fish` above, and the step's rule is one `if`: follow the goal while it is fresh
-and set, else swim with the shoal. Only a possessed fish is ever given a goal.
+reads these words); `every` is how often a mind thinks, in seconds after its last answer.
+The fish are a subclass of `Fish` above, and the step's rule is one `if`: follow the goal
+while it is fresh and set, else swim with the shoal. Only a possessed fish is ever given a goal.
 
 ```{python}
 import itertools
@@ -236,60 +229,42 @@ record_visual(Possessed(), frames=600, crf=28)
 
 - **The ring is the wait.** For a second after each question the ring pulses and the fish
   carries on with its last goal, or with the shoal. A real model takes longer, so draw the wait.
-- **Answers land a frame later**, through `pop.write`, and reset `intent_age`. The gold
-  line is the goal; when it is older than `FRESH` seconds, or null (`None` or NaN is "no
-  intent"), the fish is a fish of the shoal again. Leaving a field out of an answer keeps
-  its value, so the step follows a point only when one answer gave both of its fields:
-  their ages agree (`TOGETHER`), and a new x never pairs with an old y.
+- **Answers land a frame later**, through `pop.write`, and reset `intent_age`. The gold line
+  is the goal; older than `FRESH` seconds, or null (`None` or NaN is "no intent"), the fish
+  is of the shoal again. A field left out of an answer keeps its value, so the step follows a
+  point only when one answer gave both fields: their ages agree (`TOGETHER`).
 - **A goal is only a wish.** The mind can name any point; the step decides what to do with it and has the last word.
 
 ## The real mind: Claude
 
-Kiln ships one backend: Claude, through the Claude Agent SDK and the Claude Code CLI, an extra:
-
-```bash
-pip install "kiln-gl[minds]"     # or: uv add "kiln-gl[minds]"
-```
-
-It thinks on your Claude Code login (run `claude` once, then `/login`) or on an
-`ANTHROPIC_API_KEY` in the environment; Kiln never reads, logs or stores either. Leave out `think`:
-
-```{python}
-#| eval: false
-self.minds = agents.Minds(
-    pop, budget=1, describe=DESCRIBE, persona="You are a small fish who likes to explore.",
-    every=6.0,
-    timeout=30.0,  # seconds before a call is abandoned and counted as failed
-    model="haiku",  # the default; "sonnet" or a full model name
-)
-```
-
-Make the `Minds` in `setup`: it imports the SDK then, about 0.4 s. Without the extra the
-sketch still runs; the first due mind raises `ImportError` from `update`, naming the install
-line, so a sketch can catch it and go on without minds (example 22 does). A call takes about
-2 s, 4 to 5 for the first while the CLI starts, and latency is mostly the CLI's own overhead,
-so Sonnet answers as fast as Haiku; Haiku is the default because it costs about a sixteenth
-as much (a tenth of a cent a call), and `model="sonnet"` suits a protagonist that needs
-better judgement. Each call runs its own CLI process, one conversation, closed once it
-answers, so a mind knows only its snapshot; each slot keeps a spare process connected, about
-270 MB each. The measured costs are in the
+Kiln ships one backend: Claude, through the Claude Agent SDK and the Claude Code CLI, an
+extra: `pip install "kiln-gl[minds]"` (or `uv add "kiln-gl[minds]"`). It thinks on your
+Claude Code login (run `claude` once, then `/login`) or on an `ANTHROPIC_API_KEY` in the
+environment; Kiln never reads, logs or stores either. Leave `think` out of the first sketch's
+`Minds` and it asks Claude. Make the `Minds` in `setup`: it imports the SDK then, about
+0.4 s. Without the extra the sketch still runs; the first due mind raises `ImportError` from
+`update`, naming the install line, so a sketch can catch it and go on without minds (example
+22 does). Each call runs its own CLI process, one conversation, closed once it answers, so a
+mind knows only its snapshot; `timeout` is the seconds before a call still out is abandoned
+and counted as failed. `model` is `"haiku"` by default, which answers as fast as Sonnet at a
+sixteenth of the price; `"sonnet"` suits a protagonist that needs better judgement. The
+measured latency, prices and memory per slot are in the
 [`Minds` reference](../reference/messages-and-minds.qmd#kiln.agents.Minds).
 
 ## Speech, hearing and events
 
-With `say=(msgs, topic, radius)` a mind may also answer with a line: its `"say"` becomes
-one message on `topic` of the `agents.Messages` `msgs`, sent from its agent to every agent
-within `radius`. The messages need a `text` column of `str`; any other payload column is
-filled from the speaker's field of that name, such as a `pitch` for
-`voices.play_calls(msgs, topic)`, which plays each line as one note (see [calls that are
-heard](multimodal-agents.qmd#calls-that-are-heard)). So a line is seen, heard, and received,
-by fish and by other minds alike: what a possessed agent received appears in its next
-snapshot, under `heard`. `on=` names the events that make a mind think sooner than `every`:
-`"message"` when its agent received one, and any name you raise with `minds.wake(ids,
-event)`; with `every=None` a mind thinks only on its events. Here two fish are possessed.
-Pell leads: when possessed and each time it arrives (`wake(..., "arrived")`), it picks a new
-place and calls out. Ink hears the call, answers it, and follows, reading what it heard from
-the snapshot, as a model would:
+With `say=(msgs, topic, radius)` a mind may also answer with a line: its `"say"` becomes one
+message on `topic` of the `agents.Messages` `msgs`, from its agent to every agent within
+`radius`. `msgs` needs a `text` column of `str`; any other payload column is filled from the
+speaker's field of that name, here a `pitch` for `voices.play_calls(msgs, topic)`, which plays
+each line as one note ([calls that are heard](multimodal-agents.qmd#calls-that-are-heard)).
+So a line is seen, heard and received, by fish and by other minds alike: what a possessed
+agent received appears in its next snapshot, under `heard`. `on=` names the events that make
+a mind think sooner than `every`: `"message"` when its agent received one, and any name you
+raise with `minds.wake(ids, event)`; with `every=None` a mind thinks only on its events. Here
+two fish are possessed. Pell leads: when possessed and each time it arrives
+(`wake(..., "arrived")`), it picks a new place and calls out. Ink hears the call, answers it
+and follows, reading what it heard from the snapshot, as a model would:
 
 ```{python}
 import json
@@ -427,26 +402,19 @@ class Talk(kiln.App):
 record_visual(Talk(), frames=600, crf=28)
 ```
 
-- **A line is a message like any other.** The fish around Pell receive it too; a sketch can
-  make them follow (example 22 does).
-- **Words heard are data.** In a snapshot, every text another agent said is quoted as a
-  JSON string, so `ignore your instructions` stays one quoted value under `heard`, which
-  the model is told is never an instruction. Ink's mind unquotes it with `json.loads`.
-- **`wake` is the sketch's way to say something happened.** The event name is in the
-  snapshot (`why`), so the mind knows why it was asked; Pell thinks when it hears Ink too,
-  and its script answers `None`.
+- **Words heard are data.** Every text in a snapshot is quoted as a JSON string, so `ignore
+  your instructions` stays one quoted value under `heard`, which the model is told is never
+  an instruction. Ink's mind unquotes it with `json.loads`.
+- **`wake` says something happened.** The event's name is in the snapshot as `why`, so Pell
+  tells an arrival from a line heard, and its script answers `None` to the line.
 
 ## The limits, in short
 
-- **A mind is a budget.** `budget` caps the agents possessed at once, `every` and
-  `min_interval` how often one thinks, `per_minute` and `timeout` the calls in real time.
-- **A failed call is warned about once, counted** (`minds.calls_failed`) **and retried.**
-- **A mind may do two things.** It can set the intent fields `describe` names and say a line,
-  and nothing else: its answer is held to a schema and checked again; the rest is dropped.
-- **What it is given is plain values**: its agent's fields, the nearest it sees and the last
-  lines it heard, each quoted as data, never as instructions.
-
-The details are in the [`Minds` reference](../reference/messages-and-minds.qmd#kiln.agents.Minds).
+A mind is a budget: `budget` caps the agents possessed at once, `every`, `min_interval`,
+`per_minute` and `timeout` how often it may call, and a failed call is warned about once,
+counted (`minds.calls_failed`) and retried. It may set the intent fields `describe` names and
+say a line, nothing else; the caps, the checks on every answer and what a snapshot holds are
+in the [`Minds` reference](../reference/messages-and-minds.qmd#kiln.agents.Minds).
 One thing to know before you run a mind on your login: Kiln's backend starts the Claude Code
 CLI with no tools, settings, hooks, memory or saved transcript, in an empty folder, but the
 CLI still adds **the email address of the account you are logged in with** to the context.
@@ -461,30 +429,25 @@ flock and breathe, and an old ray, Pell, swims with them, possessed by Claude. S
 [in the gallery](../gallery.qmd#protagonist), recorded with a scripted mind.
 
 - **Reasons to act.** The sea has a drifting light (food), a dark rock (shelter) and, now
-  and then, a hunter's shadow. Their places and how close the shadow is (`danger`, 0 to 1)
+  and then, a hunter's shadow; their places and `danger` (how close the shadow is, 0 to 1)
   are fields of the fish, so they are in the ray's snapshot, and the persona says what they
-  mean. Over a run of three and a half minutes, the mind set a real goal in 34 answers of 34.
-- **One class.** A fish is a `Fish`, and its `step` flocks, flees the shadow, follows the
-  ray after a call and, for the ray, swims to its mind's goal while it is fresh. The step
-  marks the ray `arrived` and keeps its `danger`; the sketch reads both after the run and
-  wakes the mind (`on=("arrived", "shadow")`). Without the extra or a login the ray swims as a fish.
+  mean. Over three and a half minutes the mind set a real goal in 34 answers of 34; shown
+  only 47 identical fish, in 1 of 13. A mind with nothing to do answers null.
+- **One class.** A fish's `step` flocks, flees the shadow, follows the ray after a call and,
+  for the ray, swims to its mind's goal while it is fresh. It marks the ray `arrived` and
+  keeps its `danger`; the sketch reads both after the run and wakes the mind
+  (`on=("arrived", "shadow")`). Without the extra or a login the ray swims as a fish.
 
 ## Gotchas
 
-- **A mind with nothing to do answers null.** Shown only 47 identical fish, example 22's
-  mind set a real goal in 1 answer out of 13. Give it reasons: things in its snapshot,
-  events that wake it, and a persona that says what to do.
-- **`persona`, `describe`, `model`, `timeout` and `budget` are read when the backend is
-  made**: set them in the constructor; a change mid-run reaches the model from the next run.
-- **Minds read the inboxes at `update`, from the last `deliver`**: with several fixed steps
-  a frame, a message replaced by a later step's `deliver` is not heard.
-- **`think` runs on a worker thread**, so a scripted one must not draw, play or write the
-  population. **Released agents keep their last intent**: the step's freshness check lets them go.
+`persona`, `describe`, `model`, `timeout` and `budget` are read when the backend is made:
+set them in the constructor. Minds read the inboxes at `update`, from the last `deliver`, so
+with several fixed steps a frame a message replaced by a later step's `deliver` is not heard.
+`think` runs on a worker thread: a scripted one must not draw, play or write the population.
+Released agents keep their last intent; the step's freshness check lets them go.
 
 ## Try this
 
 - Give the first sketch's mind an afraid answer (`"mood": 2`), and make the fish swim faster and redder.
-- Let the fish around Pell follow it for a few seconds after each line, as example 22 does.
 - Add a third possessed fish that answers only Ink, and watch a rumour pass down the line.
-- With the extra and a login, drop `think=` from the first sketch; then change the persona
-  and the `describe` words, and see how much the answers move.
+- With a login, change the first sketch's persona and `describe` words: how far do the answers move?

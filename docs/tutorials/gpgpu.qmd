@@ -19,63 +19,42 @@ from _showcase import header
 header("gpgpu")
 ```
 
-A quarter of a million particles, each following its own path through a swirling flow,
-every frame, with Python barely noticing. Python can't loop over that many things sixty
-times a second, and it doesn't have to: the GPU can move them all at once, if you store the
-particles in a picture.
-
-That trick is called **GPGPU** (general-purpose computing on the GPU), and it takes three
-ideas, each one a section below:
-
-1. **Particles live in a texture.** One pixel per particle, its four channels holding
-   x, y and the velocity. A float Fbo keeps any number, exactly.
-2. **One draw moves them all.** Drawing a rectangle over that Fbo runs a shader once per
-   pixel, so once per particle: that shader is the simulation step.
-3. **Points read their position from the texture.** A Vbo of N points, drawn with your
-   own vertex shader, looks up particle number `gl_VertexID` and puts the point there.
-
-The third idea needs a [raw shader](raw-shaders.qmd), a whole vertex and fragment program
-of your own; that tutorial comes first. The step itself is a material, as in
-[Shaders](shaders.qmd), and the state lives in float [Fbos](offscreen.qmd).
+A quarter of a million particles, each following its own path through a swirling flow, every
+frame, with Python barely noticing. Python can't loop over that many things sixty times a
+second, and it doesn't have to: the GPU can move them all at once, if you store the particles
+in a picture. That trick is **GPGPU** (general-purpose computing on the GPU), and it takes
+three ideas, one section each: particles live in a texture, one draw moves them all, and
+points read their position from the texture. The third needs a [raw shader](raw-shaders.qmd),
+a whole vertex and fragment program of your own; that tutorial comes first. The step is a
+material, as in [Shaders](shaders.qmd), and the state lives in float [Fbos](offscreen.qmd).
 
 ## Particles live in a texture
 
-A texture is a grid of pixels with four channels each. Usually those are red, green, blue
-and alpha, but nothing stops you from storing **x, y, vx, vy** instead: one pixel per
-particle. A 256 × 256 texture holds 65,536 particles.
-
-Colours are bytes, 0 to 255, which is no good for positions. An Fbo with
-`TextureFormat.RGBA32F` stores 32-bit floats, the same numbers numpy uses, any size, any
-sign. And `texture.upload` fills it from a numpy array:
+A texture's four channels are usually red, green, blue and alpha, but nothing stops you from
+storing **x, y, vx, vy** instead: one pixel per particle, so a 256 × 256 texture holds 65,536.
+Colours are bytes, 0 to 255, no good for positions; an Fbo with `TextureFormat.RGBA32F` stores
+32-bit floats, the same numbers numpy uses, any size, any sign, and `texture.upload` fills it
+from a numpy array. Particle `i` is the pixel at column `i % SIDE`, row `i // SIDE`, counting
+from the top-left, like the array:
 
 ```python
 SIDE = 256
-state = np.zeros((SIDE, SIDE, 4), np.float32)    # one row of the array = one row of pixels
-state[..., 0:2] = positions                      # x, y
-state[..., 2:4] = velocities                     # vx, vy
+state = np.zeros((SIDE, SIDE, 4), np.float32)   # one row of the array = one row of pixels
+state[..., 0:2], state[..., 2:4] = positions, velocities
 fbo = kiln.Fbo(SIDE, SIDE, kiln.TextureFormat.RGBA32F)
 fbo.texture.upload(state)
 ```
-
-Particle `i` is the pixel at column `i % SIDE`, row `i // SIDE`, counting from the
-top-left, like the numpy array.
 
 ## One draw moves them all
 
 To move every particle, draw a rectangle that covers the whole Fbo *into* the Fbo, with a
 material. The GPU runs `shade()` once for each pixel, so once for each particle, all in
-parallel. Each run reads its own particle with `texelFetch` (the texel at
-`m.position`, the pixel it is writing) and returns the particle's next state as its
-"colour".
-
-Two settings make it a computation rather than a drawing:
-
-- **`Blend.REPLACE`**: the result is written as is, instead of being blended with
-  what was there. (Kiln also reads the input as stored, so nothing gets divided by an alpha
-  that is really a velocity.)
-- **A float Fbo**: nothing is rounded or clamped to 0-1.
-
-Here is one step of `x += v` on 16 particles, checked against numpy:
+parallel; each run reads its own particle with `texelFetch` (the texel at `m.position`, the
+pixel it is writing) and returns the particle's next state as its "colour". Two settings make
+it a computation rather than a drawing: **`Blend.REPLACE`**, so the result is written as is
+instead of blended with what was there (Kiln also reads the input as stored, so nothing is
+divided by an alpha that is really a velocity), and **a float Fbo**, so nothing is rounded or
+clamped to 0-1. Here is one step of `x += v` on 16 particles, checked against numpy:
 
 ```{python}
 import numpy as np
@@ -138,21 +117,18 @@ class SameFbo(kiln.App):
 render_frames(SameFbo(), size=(64, 64));
 ```
 
-So keep **two** state Fbos and swap them after every step: read A, write B; then read
-B, write A; and so on, back and forth like a ping-pong ball. In Python the swap is one
-line, `self.state.reverse()`.
+So keep **two** state Fbos and swap them after every step: read A, write B, then read B, write
+A, back and forth like a ping-pong ball. In Python the swap is `self.state.reverse()`.
 
 ## Drawing them: a Vbo of points
 
-Now the particles move, but they are still pixels in an Fbo. To see them, make a `Vbo` of
-N points. Its vertices don't matter (zeros will do): what matters is that it has N of them,
-numbered 0 to N - 1 in `gl_VertexID`. A raw vertex shader turns that number into a pixel
-of the state texture, reads the particle, and puts the point where the particle is.
-N needn't fill the texture: pad the texture to whole rows, and the Vbo's N decides which
-texels are particles (the padding texels are never read).
-
-Here are 65,536 sparks in a fountain. The step adds gravity, bounces off the floor and
-sends sparks that leave back to the nozzle; the points glow additively.
+Now the particles move, but they are still pixels in an Fbo. To see them, make a `Vbo` of N
+points. Its vertices don't matter (zeros will do): what matters is that it has N of them,
+numbered 0 to N - 1 in `gl_VertexID`, and a raw vertex shader turns that number into a pixel
+of the state texture, reads the particle, and puts the point there. N needn't fill the
+texture: pad it to whole rows, and the Vbo's N decides which texels are particles. Here are
+65,536 sparks in a fountain: the step adds gravity, bounces off the floor and sends sparks
+that leave back to the nozzle, and the points glow additively.
 
 ```{python}
 SIDE = 256
@@ -245,25 +221,20 @@ class Fountain(kiln.App):
 clip(Fountain(), size=(400, 300), width=320)
 ```
 
-Python does almost nothing here: per frame, two draws and a swap. The GPU does 65,536
-little simulations and draws 65,536 points.
-
-Two details are worth knowing. `texelFetch` in a Kiln shader counts pixels from the
-top-left, like numpy, so particle `i` sits at `(i % size.x, i / size.x)` in every shader
-and in your array. And `random(id, frame)` gives each particle, each frame, its own random
-number, from nothing but its pixel and the frame number.
+Python does almost nothing here: per frame, two draws and a swap. The GPU does 65,536 little
+simulations and draws 65,536 points. `texelFetch` counts pixels from the top-left too, so
+particle `i` is at `(i % size.x, i / size.x)` in every shader and in your array; and
+`random(id, frame)` gives each particle, each frame, its own random number, from its pixel and the frame.
 
 ## Try this: a quarter of a million particles in a curl-noise flow
 
 Now everything at once, and bigger: 229,376 particles in a 512 × 448 state texture, drifting
-through **curl noise**. Noise gives a smooth hilly landscape; its *curl* turns it into a
-flow that swirls around the hills and never piles up, like water. Each particle eases its
-velocity toward the flow, so the streams curve smoothly, and now and then respawns at a
-random place.
-
-The particles are drawn additively into a float **canvas** Fbo that fades a little every
-frame, which leaves glowing trails, and the canvas is shown through a tone-mapping
-material that rolls bright light off smoothly instead of clipping it.
+through **curl noise**. Noise gives a smooth hilly landscape; its *curl* turns it into a flow
+that swirls around the hills and never piles up, like water. Each particle eases its velocity
+toward the flow, so the streams curve smoothly, and now and then respawns somewhere new. The
+particles are drawn additively into a float **canvas** Fbo that fades a little every frame,
+which leaves glowing trails, shown through a tone-mapping material that rolls bright light
+off smoothly instead of clipping it.
 
 ```{python}
 W, H = 640, 400
@@ -395,13 +366,11 @@ clip(CurlFlow(), size=(W, H), width=480)
 
 The step and the draw of a quarter of a million particles together take a small fraction of
 a 60 fps frame ([Performance](performance.qmd) has the numbers). The
-[Shader reference](../reference/shader.qmd) lists what a raw program reads and writes.
+[Shader reference](../reference/shader.qmd) lists what a raw program reads and writes. Things to try:
 
-Things to try:
-
-- Change `2.2` (the size of the swirls) and `0.003` (how fast the flow drifts).
-- Push `0.1` toward 1 for particles that turn sharply, or toward 0 for heavy, lazy ones.
-- Make the fade alpha `40` smaller for long silk trails, or larger for sparks.
+- Change `2.2` (the size of the swirls), `0.003` (how fast the flow drifts) and the fade
+  alpha `40` (smaller for long silk trails); push `0.1` toward 1 for particles that turn
+  sharply, or toward 0 for heavy, lazy ones.
 - Add the mouse: a `uniform vec2 target;` in `FLOW`, set from `kiln.mouse.x` and
   `kiln.mouse.y`, and pull `v` toward it.
 - Store more per particle: a second state Fbo pair for colour or age, read with a second
