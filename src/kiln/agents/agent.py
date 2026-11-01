@@ -36,6 +36,9 @@ _DTYPES = {"float": np.float64, "int": np.int64, "bool": np.bool_}
 # taken from its warm one-core runs of 2,000 agents or more.
 _CORES_AT_S = 250e-6
 _MEASURED_FROM = 2_000
+# The run right after the compile is slower than the steady ones, and noise only ever adds
+# time, so the lowest of this many timed runs decides, never one.
+_TIMED_RUNS = 3
 
 # None: a step moves to all cores by its measured cost. A number: from that many agents it
 # is on all cores, measured or not. The tests set it to pick a side.
@@ -165,20 +168,22 @@ class Agent:
     each run draws afresh; with ``debug=True`` the step draws the same numbers, bit for
     bit, on one machine. An agent keeps its numbers when others are spawned or killed.
     ``random.random()`` and ``np.random`` still work in a step, but their draws on all
-    cores depend on how the agents fall to the threads: ``self.random()`` is the way to
-    random numbers that come out the same.
+    cores depend on how the agents fall to the threads, and whether a step runs on all
+    cores depends on its measured cost, so on the machine and its load:
+    ``self.random()`` is the way to random numbers that come out the same.
 
-    Once a run would take about a quarter of a millisecond on one core (a few thousand
-    agents for a flock, 50,000 for a three-line step), ``run`` spreads the agents over all
-    cores, and each agent writes only its own fields; an array passed to ``run`` is
-    read-only to them. A step that calls an ``@numba.njit(parallel=True)`` function, or is
-    passed one, stays on one core, since that function already uses them, and Kiln runs
-    one all-cores step at a time; so does one passed a tuple of tuples, such as the
-    corners ``((0, 0), (w, h))``, or that writes one, which numba's all-cores loop can't
-    take (a numpy array or a module constant can be). On all cores numba reads what is
-    the same for every agent, such as ``arr[20]`` of an array passed to ``run``, once
-    before the agents, even inside an ``if`` that guards it; a run in which that read is
-    out of range runs on one core, with the same result.
+    Once a run would take about a quarter of a millisecond on one core, which depends on
+    what each agent does (a flock reaches it at a few thousand agents, a step of two lines
+    of arithmetic at about 8,000, a single scalar update past 100,000), ``run`` spreads the
+    agents over all cores, and each agent writes only its own fields; an array passed to
+    ``run`` is read-only to them. A step that calls an ``@numba.njit(parallel=True)``
+    function, or is passed one, stays on one core, since that function already uses them,
+    and Kiln runs one all-cores step at a time; so does one passed a tuple of tuples, such
+    as the corners ``((0, 0), (w, h))``, or that writes one, which numba's all-cores loop
+    can't take (a numpy array or a module constant can be). On all cores numba reads what is
+    the same for every agent, such as ``arr[20]`` of an array passed to ``run``, once before
+    the agents, even inside an ``if`` that guards it; a run in which that read is out of
+    range runs on one core, with the same result.
     A step that writes into an array passed to ``run``, such as ants laying scent in a grid,
     always runs on one core instead, at any number of agents: the agents take their turns
     in order, each one seeing what the ones before it wrote, the same from run to run.
@@ -990,8 +995,9 @@ def _timed(step: _rewrite.Step, n: int, took: float) -> None:
         return
     if n < _MEASURED_FROM or step.on_cores:
         return
+    step.timed += 1
     step.cost = min(took / n, step.cost or math.inf)
-    step.on_cores = step.cost * n >= _CORES_AT_S
+    step.on_cores = step.timed >= _TIMED_RUNS and step.cost * n >= _CORES_AT_S
 
 
 def _unshared(value, columns: list):  # list[X] would make beartype draw from random

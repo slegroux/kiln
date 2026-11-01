@@ -1678,9 +1678,46 @@ def test_a_step_moves_to_all_cores_by_what_a_run_costs_not_by_how_many_agents(
 ):
     monkeypatch.setattr(agent_module, "_CORES_FROM", None)
     pop = cls.population(n)
-    for _ in range(4):  # the first run compiles; the next ones are timed
+    for _ in range(5):  # the first run compiles; the next three are timed, the fifth uses them
         cls.run(pop, 0.01)
     step = cls._step
     assert (step.on_cores, step.kernel_cores is not None) == (on_cores, on_cores)
     cls.run(pop, 0.01)
     assert step.on_cores == on_cores  # it never moves back
+
+
+class FakeClock:
+    """``time`` for ``agent_module``, where the Nth run takes ``took[N]`` seconds."""
+
+    def __init__(self, took):
+        self.took, self.now, self.reads = iter(took), 0.0, 0
+
+    def perf_counter(self):
+        self.reads += 1
+        if self.reads % 2 == 0:  # the end of a run's timing: that run's duration has passed
+            self.now += next(self.took)
+        return self.now
+
+
+@pytest.mark.parametrize(
+    "took, on_cores_after",
+    [
+        # run 1 compiles; the first timed run is slow, the steady ones are under the line
+        ([5e-3, 600e-6, 100e-6, 100e-6, 100e-6], [False, False, False, False, False]),
+        # every timed run is over the line: it moves once three have been timed
+        ([5e-3, 600e-6, 600e-6, 600e-6, 600e-6], [False, False, False, True, True]),
+    ],
+)
+def test_a_step_moves_to_all_cores_by_its_lowest_of_three_timed_runs(
+    monkeypatch, took, on_cores_after
+):
+    monkeypatch.setattr(agent_module, "_CORES_FROM", None)
+    monkeypatch.setattr(agent_module, "time", FakeClock(took))
+    step = LightStep._step
+    step.cost, step.timed, step.on_cores, step.warm = None, 0, False, False  # as made
+    pop = LightStep.population(2_000)
+    seen = []
+    for _ in took[:5]:
+        LightStep.run(pop, 0.01)
+        seen.append(step.on_cores)
+    assert seen == on_cores_after
