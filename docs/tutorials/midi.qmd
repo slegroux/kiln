@@ -29,6 +29,7 @@ Kiln talks to keyboards, controllers and other programs over MIDI: it receives n
 and clock, plays a `Synth` from them, and sends notes, controllers and clock out, to
 Ableton Live for one. You need the midi extra, `pip install "kiln-gl[midi]"`; nothing loads
 it until you list or open a port. Values are 0 to 1 (not 0 to 127) and channels are 1 to 16.
+Every class and message type is on the [MIDI](../reference/midi.qmd) reference page.
 
 The cells below run on a fake MIDI backend, so they need no hardware; the cells that touch a
 device are shown, not run. On a Mac, `KILN_MIDI_BACKEND=fake` gives any script the same
@@ -136,7 +137,8 @@ synth.map(sfc)              # or: change a setting (code or a Gui knob), then mo
 
 The second form pairs the next setting written with the next controller moved, in either
 order, so you can touch a slider on screen and then a knob on the controller. Calling `map`
-again stops the learning.
+again stops the learning. A synth with a [`SynthPanel`](synth-panel.qmd) maps its knobs with
+`panel.map` instead, so the knob on screen and the sound move together.
 
 ## Send MIDI out
 

@@ -17,24 +17,16 @@ from _showcase import header
 header("effects")
 ```
 
-Effects turn a plain synth into a sound with a place and a character: echoes that
-bounce from left to right, a plate reverb's shimmering tail, the wide chorus of a
-1980s Juno, a flanger's whoosh, a phaser's swirl, warm or fuzzy drive, lo-fi crunch.
-
-| Effect | What it does | Its knobs (and `mix`) |
-|---|---|---|
-| `kiln.Delay` | echoes, stereo or ping-pong | `time`, `feedback`, `tone`, `ping_pong` |
-| `kiln.Reverb` | a plate reverb (Dattorro's) | `size`, `decay`, `damping` |
-| `kiln.Chorus` | a swept short delay, wide and shimmering; `mode` is the Roland Juno-60's | `rate`, `depth`, `mode` |
-| `kiln.Flanger` | a very short, sweeping delay | `rate`, `depth`, `feedback` |
-| `kiln.Phaser` | notches that sweep the spectrum | `rate`, `depth`, `feedback` |
-| `kiln.Drive` | saturation, warm to fuzzy | `drive` |
-| `kiln.Bitcrush` | fewer bits, a lower sample rate | `bits`, `rate` |
+Effects turn a plain synth into a sound with a place and a character: the echoes of
+`kiln.Delay`, the shimmering tail of `kiln.Reverb` (a plate), the wide chorus of a
+1980s Juno (`kiln.Chorus`), a `kiln.Flanger`'s whoosh, a `kiln.Phaser`'s swirl, the
+warm or fuzzy `kiln.Drive` and the lo-fi crunch of `kiln.Bitcrush`. Every one has a
+`mix` knob and a few of its own, all on the
+[Effects and master](../reference/effects.qmd) reference page.
 
 You need the sound extra (`pip install "kiln-gl[sound]"`). As on the
 [Sound](sound.qmd) page, the examples are recorded with `with record():` and
-`wait(seconds)`, and each recording is raised to a comfortable listening level.
-Most are mono; the ones where left and right matter are stereo, with the left
+`wait(seconds)`; the ones where left and right matter are stereo, with the left
 channel drawn above the right.
 
 ## Effects in a list
@@ -59,41 +51,22 @@ with record():
 Times are in seconds, so a tempo is one line of arithmetic: `60 / bpm` is a beat,
 `* 0.75` makes it a dotted eighth. `feedback` is how much of each echo comes back
 (each one is that much quieter), and `mix` goes from 0, the dry sound alone, to 1,
-the effect alone.
-
-The first effect of each kind is compiled the first time you create one: a few
-seconds, once (it is cached after that). In a sketch, create your effects in
-`setup()`, not in `draw()` or when a key is pressed.
+the effect alone. The first effect of each kind is compiled the first time you
+create one, a few seconds, once; in a sketch, create your effects in `setup()`.
 
 Effects run in list order: `synth.fx = [kiln.Drive(), kiln.Delay()]` drives the
 sound, then echoes it. Assign a new list whenever you like, even while notes play:
 effects that leave fade out and new ones fade in, over 20 ms, so it never clicks.
-`synth.fx = []` takes them all off.
-
-## Ping-pong
-
-With `ping_pong=True` the echoes bounce between the speakers: left, right, left.
-`tone` darkens each repeat, as tape and analog delays do (1 keeps them bright):
-
-```{python}
-import kiln
-
-with record(stereo=True):
-    synth = kiln.Synth()
-    synth.volume, synth.sustain, synth.decay = 1.0, 0.0, 0.2
-    synth.fx = [kiln.Delay(time=0.25, feedback=0.6, tone=0.4, ping_pong=True, mix=0.5)]
-    synth.note_on(330)
-    wait(0.1)
-    synth.note_off()
-    wait(1.6)
-```
+`synth.fx = []` takes them all off. Two more knobs on the delay: `ping_pong=True`
+bounces the echoes between the speakers, left, right, left, and `tone` darkens each
+repeat as tape and analog delays do (1 keeps them bright).
 
 ## Reverb
 
-`kiln.Reverb` is a plate, the studio classic: Jon Dattorro's design from 1997, a
-web of short delays that smears each note into a dense, smooth tail. `decay` is how
-many seconds the tail takes to die away (60 dB down), `size` how big the plate
-sounds, and `damping` how fast its highs fade:
+`kiln.Reverb` is a plate, the studio classic: Jon Dattorro's design from 1997, a web
+of short delays that smears each note into a dense, smooth tail. `decay` is how many
+seconds the tail takes to die away (60 dB down), `size` how big the plate sounds, and
+`damping` how fast its highs fade:
 
 ```{python}
 import kiln
@@ -136,12 +109,11 @@ with record(stereo=True):
 
 ## Flanger and phaser
 
-Both sweep notches through the spectrum. A flanger mixes the sound with a copy
-delayed by 0.3 to 4 ms, so the notches are evenly spaced, like a comb, and
-`feedback` makes them ring: the jet plane. A phaser runs the sound through four
-all-pass filters, so it has just two notches, spread wider: the swirl. In the
-pictures (spectrograms: time across, pitch up), watch the notches move. First the
-flanger, on a buzzy drone:
+Both sweep notches through the spectrum. A flanger mixes the sound with a copy delayed
+by 0.3 to 4 ms, so the notches are evenly spaced, like a comb, and `feedback` makes
+them ring: the jet plane. A phaser runs the sound through four all-pass filters, so it
+has just two notches, spread wider: the swirl. In the spectrograms (time across, pitch
+up), watch the notches move. First the flanger, on a buzzy drone:
 
 ```{python}
 import kiln
@@ -195,10 +167,6 @@ with record(view="spectrogram"):
     wait(0.2)
 ```
 
-Kiln runs the drive at four times the sample rate with an anti-aliasing trick
-(antiderivative anti-aliasing), so even at full drive the new harmonics stay
-musical instead of folding back as harsh, out-of-tune grit.
-
 ## Bitcrush
 
 `kiln.Bitcrush` sounds like an old sampler or a game console: `bits` rounds every
@@ -223,10 +191,10 @@ with record():
 
 ## The master bus, and panning
 
-`synth.fx` processes only that synth. `kiln.master.fx` processes everything you
-hear, after the instruments are mixed: one reverb for the whole sketch puts every
-instrument in the same room. Each instrument's `pan` places it from left (-1) to
-right (1), with equal power, so a sound is as loud at the side as in the centre:
+`synth.fx` processes only that synth. `kiln.master.fx` processes everything you hear,
+after the instruments are mixed: one reverb for the whole sketch puts every instrument
+in the same room. Each instrument's `pan` places it from left (-1) to right (1), with
+equal power, so a sound is as loud at the side as in the centre:
 
 ```{python}
 import kiln
@@ -247,10 +215,8 @@ with record(stereo=True):
 ```
 
 When a sketch's window closes, `kiln.master.fx` empties, like the sequencers stop,
-so nothing a sketch started outlives it. `kiln.master.gain`, `kiln.master.volume` and
-the limiter's settings also return to their defaults, so every run starts from the
-same sound. Settings made before `kiln.run` apply to that run; the next run in the
-same process sets them again (or sets them in `setup`).
+and `kiln.master.gain`, `kiln.master.volume` and the limiter's settings return to
+their defaults, so every run starts from the same sound.
 
 ### Which volume knob?
 
@@ -260,24 +226,19 @@ same process sets them again (or sets them in `setup`).
 | `kiln.master.gain` (dB) | The whole mix, *before* the limiter | Making the mix louder: push it into the limiter. |
 | `kiln.master.volume` (0 to 1) | The whole mix, *after* the limiter | A final fader: turning everything down without changing how the limiter acts. |
 
-`master.gain` and `master.volume` reset when a run ends, as described above.
-
 ## The limiter
 
 After the master effects, every sound goes through Kiln's **limiter**, which is
 always on. It watches the sound 2 ms ahead (its `lookahead`) and, just before a peak
-that would go over the `ceiling` (-1 dBFS: just under full scale), turns the
-volume down smoothly, just enough. It holds that gain through the rest of the note
-and lets it back up over its `release`, so a loud chord is turned down evenly,
-not distorted. It recovers fast, in about a tenth of a second, so a mix with heavy
-kicks gets a gentle pump on the beat: the sound dips with each kick and comes
-straight back, which is part of the sound. However many instruments you stack, nothing clips, and below the
-ceiling the sound passes through untouched, only 2 ms late.
+would go over the `ceiling` (-1 dBFS, just under full scale), turns the volume down
+smoothly, just enough, then lets it back up over its `release`, about a tenth of a
+second: a loud chord is turned down evenly, not distorted, and a mix with heavy kicks
+dips with each kick and comes straight back. However many instruments you stack,
+nothing clips, and below the ceiling the sound passes through untouched, 2 ms late.
 
-Here a kick, a clap, a driven bass and two four-note pads all play at full volume,
-which is too loud: their peaks would go over full scale. The limiter keeps every one
-at -1 dBFS, and `reduction` says how much it turned the sound down (since you last
-asked):
+Here a kick, a driven bass and an eight-note pad all play at full volume, which is
+too loud: their peaks would go over full scale. The limiter keeps every one at
+-1 dBFS, and `reduction` says how much it turned the sound down (since you last asked):
 
 ```{python}
 import numpy as np
@@ -285,97 +246,44 @@ import numpy as np
 import kiln
 from kiln.sound.offline import render
 
-kick, clap, bass = kiln.Kick(), kiln.Clap(), kiln.Synth(polyphony=1)
-pads = [kiln.Synth(), kiln.Synth()]
-for instrument in (kick, clap, bass, *pads):
+kick, bass, pad = kiln.Kick(), kiln.Synth(polyphony=1), kiln.Synth()
+for instrument in (kick, bass, pad):
     instrument.volume = 1.0
 bass.drive = 1.0
 bass.note_on(55)
-for pad, octave in zip(pads, (1, 2)):
-    for freq in (110, 131, 165, 196):
-        pad.note_on(freq * octave)
+for freq in (110, 131, 165, 196, 220, 262, 330, 392):
+    pad.note_on(freq)
 for beat in range(4):
     kick.hit()
-    if beat % 2:
-        clap.hit()
     audio = render(60 / 122)
     peak = 20 * np.log10(np.abs(audio).max())
     print(f"beat {beat + 1}: peak {peak:.2f} dBFS, turned down {-kiln.master.limiter.reduction:.1f} dB")
 bass.note_off()
-for pad in pads:
-    pad.note_off()
+pad.note_off()
 _ = render(0.5)  # let them fade
 ```
 
-Its settings are on `kiln.master.limiter`: `ceiling` in dBFS, `release` and
-`lookahead` in seconds (at most 5 ms; it is also the latency it adds).
-
-A limiter is also how you make a mix loud. `kiln.master.gain` raises the whole mix
-by up to 24 dB just before the limiter (and lowers it by as much), and the limiter
-holds the peaks at the ceiling. A mix that peaks near -11 dBFS, pushed in by 12 dB,
-comes out at the ceiling with the limiter turning it down a little. The gain glides
-over 20 ms, so you can move it like a knob:
-
-```{python}
-synth = kiln.Synth()
-synth.volume = 0.6
-for freq in (110, 165, 220, 277):
-    synth.note_on(freq)
-for gain in (0, 12):
-    kiln.master.gain = gain                        # push the mix into the limiter
-    _ = render(0.1)                                # let the gain settle
-    kiln.master.limiter.reduction                  # (start the meter afresh)
-    peak = 20 * np.log10(np.abs(render(0.3)).max())
-    print(f"gain {gain:+d} dB: peak {peak:.2f} dBFS, turned down {-kiln.master.limiter.reduction:.1f} dB")
-kiln.master.gain = 0
-synth.note_off()
-_ = render(0.5)
-```
+Its settings are on [`kiln.master.limiter`](../reference/effects.qmd#kiln.Limiter):
+`ceiling` in dBFS, `release` and `lookahead` in seconds (at most 5 ms; it is also the
+latency it adds). A limiter is also how you make a mix loud: `kiln.master.gain` raises
+the whole mix by up to 24 dB just before the limiter, the limiter holds the peaks at
+the ceiling, and every kick then dips the whole mix a little and lets it spring back:
+the pump of [Making a track](melodic-techno.qmd#the-mix), which pushes its mix in by
+13.5 dB. The gain glides over 20 ms, so you can move it like a knob.
 
 ## Try this
 
-Play the effects with the mouse: across the screen, the delay's feedback; up and
-down, how much reverb.
-
-```{python}
-#| eval: false
-import kiln
-
-class Echoes(kiln.App):
-    def setup(self):
-        self.synth = kiln.Synth()
-        self.synth.sustain, self.synth.decay = 0.0, 0.15
-        self.delay = kiln.Delay(time=60 / 122 * 0.75, ping_pong=True, mix=0.4)
-        self.reverb = kiln.Reverb(decay=3.0, mix=0.0)
-        self.synth.fx = [self.delay, self.reverb]
-
-    def update(self):
-        self.delay.feedback = kiln.mouse.x / kiln.window.width * 0.9
-        self.reverb.mix = 1 - kiln.mouse.y / kiln.window.height
-
-    def mouse_pressed(self, x, y, button):
-        self.synth.note_on(220 * 2 ** (int(x / kiln.window.width * 12) / 12))
-
-    def mouse_released(self, x, y, button):
-        self.synth.note_off()
-
-    def draw(self):
-        kiln.background(20)
-
-kiln.run(Echoes())
-```
-
-Then try a `Bitcrush` before the delay, so each echo is crunchy, or a `Chorus` on a
-pad with a long `Reverb` on the master.
+Play the effects with the mouse: across the screen, the delay's `feedback`; up and
+down, the reverb's `mix` (every knob glides, so set them in `update()`). Then put a
+`Bitcrush` before the delay, so each echo is crunchy, or a `Chorus` on a pad with a long `Reverb` on the master.
 
 ## Sound files
 
 Not every sound is synthesised. A [`Sample`](../reference/sound.qmd#kiln.Sample) plays a
 sound file, a WAV or FLAC you recorded, downloaded or made, and takes effects like any
-instrument.
-`kiln.Sample.load` reads it into memory once, and `play()` starts it from the beginning.
-Plays overlap, so playing a sample again lets the plays before it ring on. This pluck
-was made with Kiln itself, a `Pluck` through a `Reverb` saved to a file:
+instrument. `kiln.Sample.load` reads it into memory once, and `play()` starts it from
+the beginning. Plays overlap, so playing a sample again lets the plays before it ring
+on. This pluck was made with Kiln itself, a `Pluck` through a `Reverb` saved to a file:
 
 ```{python}
 import kiln
@@ -392,21 +300,6 @@ with record():
 
 `volume`, `speed` and `pan` glide like an instrument's controls, and they move every
 play of the sample that is sounding: listen to the last notes slide up together.
-`speed = 2` plays an octave up in half the time. For a sound that keeps going, load it
-with `loop=True` and `stop()` it when you are done:
-
-```python
-pad = kiln.Sample.load("pad.flac", loop=True)
-pad.volume = 0.5
-pad.pan = -0.3                    # a little to the left
-pad.play()
-...
-pad.stop()                        # every play of it fades out within 5 ms
-```
-
-`pad.playing` says whether a play of it is sounding, and `pad.duration` is the file's
-length in seconds. At volume 1, speed 1 and the centre, what you hear is the file,
-sample for sample (for a file at the stream's sample rate, below the limiter's
-ceiling). Every file you load shares 32 MB of memory, about a minute and a half of
-stereo, which Kiln sets aside on the first load. Samples and instruments share 64
-slots, and a stereo Sample takes two, so a soundboard of stereo files tops out at 32.
+`speed = 2` plays an octave up in half the time; `playing` says whether a play is sounding
+and `duration` is the file's length in seconds. A looping sound (`loop=True`) ends with
+`stop()`, which fades every play out within 5 ms. The files you load share 32 MB of memory.

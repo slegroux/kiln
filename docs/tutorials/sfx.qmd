@@ -42,7 +42,7 @@ with record():
     wait(1.0)
 ```
 
-Under the name is the analog voice of [`Synth`](sound.qmd): two saws a few cents
+Under the name is the analog voice of [`Synth`](synth.qmd): two saws a few cents
 apart and a sub-oscillator, through a resonant ladder filter with a touch of drive.
 Each note throws the filter wide open and snaps it shut within a couple of hundred
 milliseconds, which is the "pluck"; the amp envelope has no sustain, so the note
@@ -156,7 +156,7 @@ with record():
 The parameters are attributes, in seconds, Hz and octaves: `tune` (where the pitch
 starts), `slide` (octaves per second), `attack`, `sustain`, `punch`, `decay`,
 `vibrato_depth`, `arp` (a jump in pitch), `cutoff`, `resonance` and more; the
-`kiln.Sfx` reference lists them all. After a `play`, they hold that preset's
+[`kiln.Sfx`](../reference/drums.qmd#kiln.Sfx) reference lists them all. After a `play`, they hold that preset's
 values. Change any of them and `hit()` plays the sound again:
 
 ```{python}
@@ -177,7 +177,7 @@ with record():
 
 Controls you set before a `hit()` are the ones it plays with, even several hits in
 one frame. `note_on(freq)` plays the sound transposed so it starts at `freq`, and
-`kiln.Sequencer` plays an `Sfx` in a pattern at its `tune`, like a drum.
+a [`kiln.Sequencer`](sequencer.qmd) plays an `Sfx` in a pattern at its `tune`, like a drum.
 
 ## In a game
 
@@ -185,7 +185,16 @@ one frame. `note_on(freq)` plays the sound transposed so it starts at `freq`, an
 pluck it, each at its own note of A minor pentatonic. They fall from heights chosen
 so that their bounces keep time, so together they play a looping melody, like a music
 box. Balls that fly through a coin collect it, with a coin sound; click to add a
-ball or pop one, and press space to fire a laser at the mouse:
+ball or pop one, and press space to fire a laser at the mouse. Each event is one
+line, and `play` looks the event's preset and seed up in a table so that every coin
+sounds the same:
+
+```python
+self.play("coin")       # a ball flew through a coin
+self.play("laser")      # space: the cannon fires at the mouse
+...
+self.sounds[name].play(preset, seed=seed)       # inside play(): the same sound every time
+```
 
 ```{python}
 #| echo: false
