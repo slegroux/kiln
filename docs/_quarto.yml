@@ -662,10 +662,8 @@ quartodoc:
             - Effect.bind
             - Effect.unbind
             - Limiter
-            - Master
-            - Master.level
-            - Master.spectrum
-            - Master.waveform
+            - name: Master
+              include_inherited: true
             - Master.time
             - Master.display_latency
             - master

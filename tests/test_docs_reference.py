@@ -1,8 +1,10 @@
-"""The API reference is one page per quartodoc section, and its index links every name.
+"""The API reference is one page per section, covers the public API, and its index links every name.
 
 No GPU needed. Skipped where the ``docs`` group (quartodoc) is not installed.
 """
 
+import copy
+import inspect
 import json
 import re
 from pathlib import Path
@@ -16,9 +18,9 @@ DOCS = Path(__file__).resolve().parent.parent / "docs"
 CONFIG = yaml.safe_load((DOCS / "_quarto.yml").read_text())["quartodoc"]
 
 
-def _pages():
+def _pages(config=CONFIG):
     """Yields (page path, [documented names]) for each section of ``_quarto.yml``."""
-    for section in CONFIG["sections"]:
+    for section in config["sections"]:
         (page,) = section["contents"]
         assert page["kind"] == "page", f"section {section['title']!r} is not one page"
         names = [c["name"] if isinstance(c, dict) else c for c in page["contents"]]
@@ -235,3 +237,114 @@ def test_wrapped_tuple_return_keeps_the_tuple_type(builder):
     rows = [ln for ln in section.splitlines()[:6] if ln.startswith("|") and "ndarray" in ln]
     assert len(rows) == 1, rows
     assert "tuple" in rows[0] and "(index, distance)" in rows[0], rows[0]
+
+
+# Modules whose members may have a reference entry of their own without being top-level
+# names: ``sound.note_to_freq``, ``notebook.Frames`` (what ``kiln.show`` returns), the classes
+# of public instances (``utils.Clock`` for ``kiln.clock``, ``events.Mouse`` for ``kiln.mouse``)
+# and the ``kiln.midi`` functions.
+MEMBER_MODULES = ("sound", "notebook", "utils", "events", "midi")
+
+
+def _public_names() -> set[str]:
+    """Every public name as the reference lists it: ``X``, ``agents.X``, ``typing.X``...
+
+    ``kiln.__all__`` plus the lazily imported sound, effect, GUI, MIDI and notebook names, every
+    name in ``kiln.agents.__all__`` and ``kiln.typing.__all__``, ``sound.Hit`` (returned by the
+    sequencer, never built by a sketch, so not top-level) and every class or function that
+    ``kiln.testing`` defines.
+    """
+    import kiln
+    import kiln.agents
+    import kiln.testing
+    import kiln.typing
+
+    lazy = (
+        *kiln._GUI_NAMES,
+        *kiln._MIDI_NAMES,
+        *kiln._NOTEBOOK_NAMES,
+        *kiln._SOUND_NAMES,
+        *kiln._EFFECT_NAMES,
+    )
+    names = set(kiln.__all__) | set(lazy) | {"sound.Hit"}
+    names |= {f"agents.{n}" for n in kiln.agents.__all__}
+    names |= {f"typing.{n}" for n in kiln.typing.__all__}
+    for n, obj in vars(kiln.testing).items():
+        owned = getattr(obj, "__module__", None) == "kiln.testing"
+        if not n.startswith("_") and owned and (inspect.isclass(obj) or inspect.isfunction(obj)):
+            names.add(f"testing.{n}")
+    return names
+
+
+def _resolve(dotted: str):
+    """Looks a reference entry up in ``kiln``; AttributeError when it is missing or private."""
+    import importlib
+
+    import kiln
+
+    path = dotted.split(".")
+    if any(part.startswith("_") for part in path):
+        raise AttributeError(f"private name: {dotted}")
+    if path[0] in MEMBER_MODULES:
+        importlib.import_module(f"kiln.{path[0]}")  # ``kiln.notebook`` and friends load lazily
+    obj = kiln
+    for part in path:
+        try:
+            obj = getattr(obj, part)
+        except RuntimeError:  # a ``kiln.window`` property, which needs a running App
+            obj = inspect.getattr_static(obj, part)
+    return obj
+
+
+def _reference_gaps(config) -> list[str]:
+    """What keeps the reference from covering exactly the public API, as messages."""
+    documented = [n for _, names in _pages(config) for n in names]
+    public = _public_names()
+    gaps = [f"public but on no reference page: {n}" for n in sorted(public - set(documented))]
+    twice = sorted(n for n in set(documented) if documented.count(n) > 1)
+    gaps += [f"on two reference pages: {n}" for n in twice]
+    for name in sorted(set(documented) - public):
+        head = name.split(".")[0]
+        ok = "." in name and (head in public or head in MEMBER_MODULES)
+        if ok:
+            try:
+                _resolve(name)
+            except AttributeError:
+                ok = False
+        if not ok:
+            gaps.append(f"on a reference page but not public: {name}")
+    return gaps
+
+
+def test_every_public_name_is_on_a_reference_page():
+    """Each public name is listed in exactly one quartodoc section, and nothing private is."""
+    assert _reference_gaps(CONFIG) == []
+    assert len(_public_names()) > 150, "the public surface shrank: is a lazy name list missing?"
+
+
+def test_reference_coverage_notices_a_dropped_name():
+    config = copy.deepcopy(CONFIG)
+    for _, section in zip(_pages(config), config["sections"], strict=True):
+        (page,) = section["contents"]
+        page["contents"] = [
+            c
+            for c in page["contents"]
+            if not (isinstance(c, dict) and c["name"] == "agents.TreeView")
+        ]
+    assert "agents.TreeView" not in [n for _, names in _pages(config) for n in names]
+    assert "public but on no reference page: agents.TreeView" in _reference_gaps(config)
+
+
+def test_reference_coverage_rejects_a_missing_member_and_a_private_name():
+    """A method of a public class may have its own entry, but it must exist and be public."""
+    config = copy.deepcopy(CONFIG)
+    (page,) = next(s for s in config["sections"] if s["title"] == "Effects and master")["contents"]
+    assert "Instrument.fx" in page["contents"]
+    page["contents"] = [
+        "Instrument.no_such" if c == "Instrument.fx" else c for c in page["contents"]
+    ] + ["events._BUTTONS", "midi._state"]
+    gaps = _reference_gaps(config)
+    assert "on a reference page but not public: Instrument.no_such" in gaps
+    assert "on a reference page but not public: events._BUTTONS" in gaps
+    assert "on a reference page but not public: midi._state" in gaps
+    assert not [g for g in gaps if "Instrument.fx" in g or "Instrument.pan" in g]

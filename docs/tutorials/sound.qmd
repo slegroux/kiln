@@ -273,6 +273,18 @@ works out how many notes fit and holds at most that many, whatever `polyphony` r
 back. In practice you only meet the budget with very long releases or a thick chord
 on a heavy patch; for the chord, use a lower `unison`.
 
+## How the engine runs
+
+Instruments run as compiled code on a thread of their own, and Python only sets their
+notes and controls: a Python audio callback would have to take the interpreter lock, and
+a busy `draw()` holds it for longer than one 5 ms audio buffer. The first instrument opens
+the default output device; `kiln.SoundStream` is for another device or other settings, and
+if the device goes away during a sketch Kiln reopens the stream within about a second, on
+the default device if the chosen one is gone. A control that picks an option, such as
+`synth.filter_type` or `synth.osc1_wave`, takes and returns a name (`"ladder"`, `"saw"`),
+never a number. Tests and these pages set `KILN_AUDIO=offline`, which keeps the audio device
+closed; `kiln.sound.offline.render` then renders the sound to an array.
+
 ## Where next
 
 - [Synth](synth.qmd): the waveforms, the second oscillator, the filter's types and
