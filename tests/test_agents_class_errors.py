@@ -16,7 +16,10 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import numpy as np
 import pytest
+
+from kiln import agents
 
 HEADER = """import math
 import random
@@ -873,10 +876,10 @@ def test_loop_local_set_in_a_loop_every_agent_runs_alike_runs(tmp_path, name):
     assert stdout.startswith("ran"), stdout
 
 
-def test_every_numba_phrase_kiln_reads_is_still_in_numbas_source():
+def test_every_numba_wording_kiln_matches_is_still_in_numbas_source():
     import numba
 
-    from kiln.agents._checks import NUMBA_PHRASES
+    from kiln.agents import _checks
 
     root = Path(numba.__file__).parent
     source = "\n".join(
@@ -884,5 +887,102 @@ def test_every_numba_phrase_kiln_reads_is_still_in_numbas_source():
         for path in root.rglob("*.py")
         if "tests" not in path.relative_to(root).parts
     )
-    gone = [phrase for phrase in NUMBA_PHRASES if phrase not in source]
+    words = _checks.NUMBA_WORDS
+    # what the checks match is all in the table, so that the table is what gets checked
+    assert {*_checks._REASONS, *_checks._NOT_REASONS} <= words.keys()
+    for key, wordings in words.items():
+        assert all(key in wording for wording in wordings), (key, wordings)
+    gone = {key: [w for w in wordings if w not in source] for key, wordings in words.items()}
+    gone = {key: lost for key, lost in gone.items() if lost}
     assert not gone, f"numba {numba.__version__} no longer says {gone}: see agents/_checks.py"
+
+
+class Plain(agents.Agent):
+    def step(self):
+        self.vel[0] += 1.0
+
+
+OBJECT = object()
+FROZEN = np.zeros(3)
+FROZEN.flags.writeable = False
+
+
+def refuses_undefined(a):
+    return a + undefined_name  # noqa: F821
+
+
+def refuses_untyped_global(a):
+    return a + OBJECT
+
+
+def refuses_missing_implementation(a):
+    return np.sin("x")
+
+
+def refuses_write(a):
+    a[0] = 1.0
+
+
+def refuses_fill(a):
+    a.fill(1.0)
+
+
+def refuses_star_closure(a):
+    def f(*args):
+        return args[0]
+
+    pair = (a, a)
+    return f(*pair)
+
+
+def refuses_attribute(a):
+    return a.nothing
+
+
+def refuses_empty_list(a):
+    x = []
+    return x
+
+
+# (step, argument, how numba's reason reads in Kiln's sentence, the step's line it names)
+NUMBA_REFUSES = [
+    (refuses_undefined, 1.0, "NameError: name 'undefined_name' is not defined", None),
+    (refuses_untyped_global, 1.0, "Untyped global name 'OBJECT': Cannot determine Numba type", 1),
+    (
+        refuses_missing_implementation,
+        1.0,
+        "No implementation of function Function(<ufunc 'sin'>) for sin(",
+        1,
+    ),
+    (refuses_write, FROZEN, "No implementation of function setitem for setitem(readonly array(", 1),
+    (
+        refuses_fill,
+        FROZEN,
+        "No implementation of function arr_fill for arr_fill(readonly array(",
+        1,
+    ),
+    (refuses_star_closure, 1.0, "Calling a closure with *args is unsupported", 5),
+    (refuses_attribute, 1.0, "Unknown attribute 'nothing' of type float64", 1),
+    (refuses_empty_list, 1.0, "Cannot infer the type of variable 'x'", 1),
+]
+
+
+@pytest.mark.parametrize(
+    "step, argument, reason, offset", NUMBA_REFUSES, ids=lambda v: getattr(v, "__name__", None)
+)
+def test_the_numba_errors_kiln_parses_still_have_the_shape_it_reads(step, argument, reason, offset):
+    import inspect
+
+    import numba
+
+    from kiln.agents import _checks
+
+    with pytest.raises(numba.core.errors.NumbaError) as caught:
+        numba.njit(step)(argument)
+    text = _checks.text_of(caught.value)
+    assert _checks._reason(text, Plain._step).startswith(reason)
+    first = inspect.getsourcelines(step)[1]
+    named = _checks._lines(text, __file__)
+    assert (offset is None and not named) or (offset is not None and first + offset in named)
+    assert _checks.writes_shared(caught.value) == (step in (refuses_write, refuses_fill))
+    assert bool(_checks._STAR_CALL.search(text)) == (step is refuses_star_closure)
