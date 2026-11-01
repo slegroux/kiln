@@ -96,6 +96,30 @@ class Gui:
         def draw(self):
             kiln.circle(320, 240, self.radius)
 
+    **The controls.**
+
+    | Call | Returns | Read it as |
+    |---|---|---|
+    | ``slider(name, value, min, max)`` | a number Parameter (int or float) | ``radius * 2`` |
+    | ``toggle(name, value=False)`` | a bool Parameter | ``if halo:`` |
+    | ``button(name, on_click)`` | nothing; calls ``on_click()`` | |
+    | ``label(name, value="")`` | a text Parameter | set ``.value`` to show something |
+    | ``color(name, value)`` | a Parameter holding a ``Color`` | ``kiln.fill(ink)`` |
+    | ``xy(name, value, min, max)`` | a Parameter holding ``(x, y)`` | ``x, y = pad`` |
+    | ``range(name, value, min, max)`` | a Parameter holding ``(low, high)`` | ``lo, hi = span`` |
+    | ``knobs((name, value, min, max), ...)`` | one number Parameter per knob | a number |
+    | ``steps(name, tracks, steps=16)`` | a grid Parameter: rows of 0, 1 or 2 | ``grid.patterns`` |
+    | ``choice(name, options, value=None)`` | a Parameter holding the chosen str | ``shape == s`` |
+    | ``text(name, value="")`` | a text Parameter | ``str(caption)`` |
+    | ``graph(name, fn, min, max)``, ``meter(name, fn)`` | nothing; read ``fn()`` every frame | |
+    | ``spectrum(name, fn)``, ``scope(name, fn)`` | nothing; read an array from ``fn()`` | |
+    | ``keyboard(name, low, octaves)``, ``pads(name, rows, cols)`` | nothing; call ``on_note`` | |
+    | ``with folder(name):`` | nothing; groups the controls made inside | |
+
+    Anything that holds a tuple or a colour is used as a plain value: unpack it, or pass
+    it to a drawing call. Wherever a real ``str``, ``tuple`` or ``Color`` is needed (a
+    dictionary key, say), take its ``.value``.
+
     There is no ``draw`` call: every panel is drawn after ``App.draw``, on top,
     on the window (even if an Fbo was left open), with its own transform and
     style, which are put back afterwards. The panels are drawn on a copy of the
@@ -117,11 +141,48 @@ class Gui:
     Polling agrees: ``kiln.mouse.pressed`` is False while a panel holds the pointer, and
     ``kiln.keys`` leaves out keys a focused text field or an open popup took.
 
-    Drag the header to move the panel (it stays inside the window, even after a
-    resize) and click the chevron to collapse it. Sliders: click to jump, drag
-    to adjust, hold Shift to drag a tenth as far, double-click to reset. Toggles
-    flip on a click, buttons call back when released on them, and a folder's
-    caption folds the controls made inside its ``with`` block.
+    **Using the panel.** Nearly everything is by mouse.
+
+    | Do this | To get this |
+    |---|---|
+    | Click a slider | The value jumps there. |
+    | Drag a slider | The value follows the mouse. |
+    | Hold Shift while dragging | Fine control: the value moves a tenth as far. |
+    | Double-click a slider | It resets to its default. |
+    | Click a toggle | It flips. |
+    | Click or drag an XY pad, a range, a knob | It moves; Shift for a tenth, double-click resets. |
+    | Click a choice or a colour row | Picks that option, or opens the list or the picker. |
+    | Click a text field | You type; Return, Esc or Tab finishes. |
+    | Click a button | It does its thing (on release, with the pointer still on it). |
+    | Click a folder's caption | Folds the controls under it, and back. |
+    | Rest on a control | Its tip appears, if it has one. |
+    | Drag the header | Moves the panel (it stays inside the window, even after a resize). |
+    | Click the chevron | Folds the panel to its header, and back. |
+    | Press Tab | Hides every panel, or shows them all again. |
+
+    **From code.**
+
+    | Name | What it does |
+    |---|---|
+    | ``visible`` | Whether the panel is drawn and takes the mouse. Tab flips it on every panel. |
+    | ``collapsed`` | True shows only the header. The chevron flips it. |
+    | ``remove()`` | Takes the panel away for good. Its Parameters keep working. |
+    | ``x``, ``y``, ``width`` | Where it is. Dragging the header changes ``x`` and ``y``. |
+
+    **What a panel costs.** A panel with forty controls of every kind adds two draw
+    calls: one for every shape, one for every string. The CPU it adds to a frame is
+    mostly the copy of the frame that the panel is drawn on, which grows with the
+    window's pixels:
+
+    | Window | Panel's cost per frame |
+    |---|---|
+    | 1280 x 800 px | about 0.07 to 0.11 ms |
+    | 2560 x 1600 px | about 0.3 to 1.9 ms |
+    | full screen, 3456 x 2234 px (a Retina laptop) | about 2 to 3 ms |
+
+    A hidden panel (Tab, or ``visible = False``) costs nothing: it is not drawn, and the
+    functions of its ``graph``, ``meter``, ``spectrum`` and ``scope`` rows are not called.
+    While it is shown, those rows call ``fn()`` once per frame, so keep it cheap.
 
     Each control's Parameter has a ``path``, its folders' names and its own
     joined by ``/`` (``"Flow/speed"``). Paths are unique in a panel: making a
@@ -148,6 +209,7 @@ class Gui:
         y: The panel's top edge, in window points.
         width: The panel's width, in points.
         collapsed: Whether only the header shows. The chevron toggles it.
+        visible: Whether the panel is drawn and takes the mouse. Tab toggles it.
 
     See also: ``Parameter``, ``SynthPanel``, ``kiln.mouse``.
     """

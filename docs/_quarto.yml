@@ -67,6 +67,8 @@ website:
           - text: "GPU"
           - text: "Shaders"
             href: tutorials/shaders.qmd
+          - text: "Raw shaders"
+            href: tutorials/raw-shaders.qmd
           - text: "Meshes"
             href: tutorials/meshes.qmd
           - text: "Instancing"
@@ -85,6 +87,8 @@ website:
           - text: "Sound"
           - text: "Sound"
             href: tutorials/sound.qmd
+          - text: "Synth"
+            href: tutorials/synth.qmd
           - text: "Drums"
             href: tutorials/drums.qmd
           - text: "Sequencer"
@@ -101,6 +105,10 @@ website:
             href: tutorials/sfx.qmd
           - text: "MIDI"
             href: tutorials/midi.qmd
+          - text: "Synth panel"
+            href: tutorials/synth-panel.qmd
+          - text: "Sound controls"
+            href: tutorials/sound-controls.qmd
           - text: "---"
           - text: "Agents"
           - text: "Agents"
@@ -388,7 +396,7 @@ quartodoc:
             name: Mesh and Vbo
             desc: |
               Vertices with colours, texture coordinates, normals and attributes, drawn once or instanced.
-              Taught in: [Meshes](../tutorials/meshes.qmd) · [Instancing](../tutorials/instancing.qmd)
+              Taught in: [Meshes](../tutorials/meshes.qmd) · [Raw shaders](../tutorials/raw-shaders.qmd) · [Instancing](../tutorials/instancing.qmd)
           contents:
             - Mesh
             - PrimitiveMode
@@ -407,7 +415,7 @@ quartodoc:
             name: Shader
             desc: |
               Materials, your own GLSL colour for anything Kiln draws, and raw vertex and fragment programs.
-              Taught in: [Shaders](../tutorials/shaders.qmd) · [GPGPU](../tutorials/gpgpu.qmd)
+              Taught in: [Shaders](../tutorials/shaders.qmd) · [Raw shaders](../tutorials/raw-shaders.qmd) · [GPGPU](../tutorials/gpgpu.qmd)
           contents:
             - Shader
             - ShaderError
@@ -693,7 +701,7 @@ quartodoc:
             name: GUI
             desc: |
               Control panels drawn by Kiln on top of the sketch, and the Parameters their controls edit.
-              Taught in: [GUI](../tutorials/gui.qmd)
+              Taught in: [GUI](../tutorials/gui.qmd) · [Sound controls](../tutorials/sound-controls.qmd)
           contents:
             - Gui
             - Parameter

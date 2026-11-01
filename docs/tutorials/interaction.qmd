@@ -8,10 +8,8 @@ import sys
 import kiln
 
 sys.path.insert(0, "..")
-from _render import clip, compact_video, still
-from kiln.testing import (
-    Drop, KeyPress, KeyRelease, MouseEnter, MouseExit, MouseMove, MousePress, MouseRelease, MouseScroll,
-)
+from _render import clip, compact_video
+from kiln.testing import KeyPress, KeyRelease, MouseMove, MousePress, MouseRelease, MouseScroll
 compact_video("interaction", frames=60, fps=30)  # videos as light files next to the page
 ```
 
@@ -24,16 +22,16 @@ header("interaction")
 
 A sketch that reacts to you is a sketch that feels alive. In Kiln you override a
 method, and Kiln calls it when something happens: `mouse_moved`, `mouse_pressed`,
-`key_pressed`, and friends: each names the event that happened.
+`key_pressed`, and friends: each names the event that happened. Every callback, key
+and event type is listed on the [Events](../reference/events.qmd) reference page.
 
 ## Scripted input
 
 These docs have no mouse, so every example below is driven by **simulated
 events**. `kiln.testing.render_frames` (and the docs' `still` / `clip`) takes an
 `events` list of `(frame, event)` pairs. Each event goes through the same
-dispatch as real input, right before that frame's `update`. You can use the same
-trick in your own tests. A wrong event (a typo, a missing argument) fails
-immediately with a message naming it, before any frame runs.
+dispatch as real input, right before that frame's `update`; your own tests can use the
+same trick. A wrong event fails before any frame runs, naming itself.
 
 | Event | Meaning |
 |---|---|
@@ -43,8 +41,6 @@ immediately with a message naming it, before any frame runs.
 | `MouseEnter()`, `MouseExit()` | the cursor enters or leaves the window |
 | `KeyPress(key)`, `KeyRelease(key)` | a `kiln.Key` or `ord("a")` |
 | `Drop(files)` | a list of file paths |
-
-Everything else in this page is the code you would write in a real `App`.
 
 ## Follow the mouse
 
@@ -111,42 +107,12 @@ for i, (f, x, y) in enumerate([(5, 90, 90), (20, 250, 80), (35, 160, 200), (50, 
 clip(Spawner(), frames=80, events=clicks)
 ```
 
-## Drag to draw
-
-When a button is held, moves arrive as `mouse_dragged(x, y, button)` instead of
-`mouse_moved`. Here every drag drops a dot, so you paint with the mouse.
-
-```{python}
-import math
-import kiln
-
-class Paint(kiln.App):
-    def setup(self):
-        self.dots = []
-
-    def mouse_dragged(self, x, y, button):
-        self.dots.append((x, y))
-
-    def draw(self):
-        kiln.background(20)
-        kiln.fill(120, 220, 180)
-        for x, y in self.dots:
-            kiln.circle(x, y, 7)
-
-stroke = [(0, MousePress(x=60, y=150))]
-stroke += [
-    (1 + f, MouseMove(60 + f * 3, 150 + 80 * math.sin(f * 0.15))) for f in range(90)
-]
-stroke += [(91, MouseRelease())]
-clip(Paint(), frames=92, events=stroke)
-```
-
 ## Keys change colour
 
 `key_pressed(key)` gets a number. For printable keys it is the character's code,
 so `key == ord("r")`; shift gives `ord("R")`. Special keys are in `kiln.Key`
 (`Key.LEFT`, `Key.SPACE`, `Key.F1`, ...). `key in kiln.keys` tells you
-whether a key is held right now.
+whether a key is held right now; a held key never repeats `key_pressed`.
 
 ```{python}
 import kiln
@@ -174,40 +140,17 @@ for frame, letter in [(10, "r"), (30, "g"), (50, "b")]:
 clip(Palette(), frames=70, events=typing)
 ```
 
-## Scroll to resize
+## Dragging, scrolling and the rest
 
-`mouse_scrolled(x, y, scroll_x, scroll_y)` reports the wheel or trackpad.
-
-```{python}
-import kiln
-
-class Resize(kiln.App):
-    def setup(self):
-        self.radius = 40
-
-    def mouse_scrolled(self, x, y, scroll_x, scroll_y):
-        self.radius = max(5, self.radius + scroll_y * 3)
-
-    def draw(self):
-        kiln.background(20)
-        kiln.fill(255, 200, 80)
-        kiln.circle(200, 150, self.radius)
-
-wheel = [(f, MouseScroll(0, 1)) for f in range(5, 35)] + [(f, MouseScroll(0, -1)) for f in range(45, 70)]
-clip(Resize(), frames=80, events=wheel)
-```
-
-## More events
-
-There are more callbacks to override when you need them: `key_released`,
-`mouse_released`, `mouse_entered` / `mouse_exited`, `window_resized(w, h)`
-(in points) and `files_dropped(info)` with `info.files` and `info.position` for
-files dropped on the window. For modifiers and scancodes, override
-`key_pressed_event(event)` and friends, which get a `kiln.KeyEvent` or
-`kiln.MouseEvent` and by default call the simple versions. Their
-`modifiers` are bit flags, so `event.modifiers & kiln.Key.COMMAND` is true
-while Command is held; `kiln.Key.SHIFT in kiln.keys` polls either
-shift key.
+While a button is held, moves arrive as `mouse_dragged(x, y, button)` instead of
+`mouse_moved`, and `mouse_scrolled(x, y, scroll_x, scroll_y)` reports the wheel or
+trackpad; the comet at the end of this page paints with one and grows with the other.
+The other callbacks are `key_released`, `mouse_released`, `mouse_entered` / `mouse_exited`,
+`window_resized(w, h)` (in points) and `files_dropped(info)`, with `info.files` and
+`info.position` for files dropped on the window. For modifiers and scancodes, override
+`key_pressed_event(event)` and friends, which get a `kiln.KeyEvent` or `kiln.MouseEvent`
+and by default call the simple versions: `event.modifiers & kiln.Key.COMMAND` is true
+while Command is held, and `kiln.Key.SHIFT in kiln.keys` polls either shift key.
 
 Polling works too: `kiln.mouse.x`, `kiln.mouse.y`, `kiln.mouse.previous_x`,
 `kiln.mouse.pressed` and `button in kiln.mouse.buttons`. ESC closes the window; pass
@@ -219,40 +162,9 @@ Everything in a sketch runs on one thread, so a worker, a network listener or a
 model cannot change the sketch's state or call Kiln functions directly. Hand it a
 call instead: `kiln.call_soon(fn, *args)` is safe from any thread, and Kiln runs
 `fn(*args)` on the main thread at the start of the next frame, before the frame's
-input events and before `update`. Calls run in the order they were queued, and a call
-queued by a call waits for the next frame. An exception in a call ends the run, as one
-in `update` does.
-
-Here three threads each add a row of dots; the main thread draws them. The page
-joins the threads in `setup` so every render is the same; in a real sketch they would
-run on their own and the dots would arrive as they are ready.
-
-```{python}
-import threading
-import kiln
-
-class Rows(kiln.App):
-    def setup(self):
-        self.dots = []
-
-        def make_row(row):  # runs on its own thread
-            for i in range(12):
-                kiln.call_soon(self.dots.append, (30 + i * 30, 60 + row * 90, row))
-
-        threads = [threading.Thread(target=make_row, args=(row,)) for row in range(3)]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join()  # only so the page renders the same every time
-
-    def draw(self):
-        kiln.background(20)
-        for x, y, row in self.dots:
-            kiln.fill(kiln.Color.from_hsb(row * 70, 200, 255))
-            kiln.circle(x, y, 12)
-
-still(Rows())
-```
+input events and `update`, in the order the calls were queued. An exception in a call
+ends the run, as one in `update` does. A worker hands over a result with
+`kiln.call_soon(self.results.append, result)`.
 
 ## A fixed simulation step
 
@@ -260,7 +172,9 @@ A simulation that moves by the length of the last frame behaves differently at 3
 and 144 frames per second. `kiln.clock.fixed_steps(rate)` gives the steps due this frame,
 each exactly `1 / rate` seconds long, counted on Kiln's clock. At 144 fps some frames
 have no step and some have one; at 30 fps every frame has two. Over a second there
-are `rate` steps either way, so the simulation looks the same on any screen.
+are `rate` steps either way, so the simulation looks the same on any screen. After a
+stall the steps past `max_steps` (4 by default) are dropped: a slow frame slows the
+simulation instead of spiralling.
 
 ```{python}
 import kiln
@@ -284,17 +198,9 @@ class Bounce(kiln.App):
 clip(Bounce(), frames=90, fps=30)
 ```
 
-No more than `max_steps` (4 by default) run in a frame. After a stall, such as a
-breakpoint or a heavy first frame, the steps past that are dropped, not run later:
-the simulation slows down instead of spiralling into ever longer frames. The result
-has `count` (steps this frame) and `dropped` (steps skipped), so a sketch can show
-or log a slow frame. Calling `fixed_steps(120)` again in the same frame, in `draw`
-say, gives the same steps without advancing the clock; each `rate` keeps its own
-count. The count starts at the first call after `setup`, and a new run starts it over.
-
 ## Try this
 
-Hold the mouse to leave a rainbow comet; scroll to change its size.
+Drag to leave a rainbow comet; scroll to change its size.
 
 ```{python}
 import math
@@ -308,9 +214,10 @@ class Comet(kiln.App):
     def mouse_scrolled(self, x, y, scroll_x, scroll_y):
         self.size = max(3, self.size + scroll_y * 2)
 
+    def mouse_dragged(self, x, y, button):
+        self.dots.append([x, y, self.size, len(self.dots)])
+
     def update(self):
-        if kiln.mouse.pressed:
-            self.dots.append([kiln.mouse.x, kiln.mouse.y, self.size, len(self.dots)])
         for d in self.dots:
             d[2] *= 0.97
 

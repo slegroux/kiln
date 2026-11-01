@@ -106,6 +106,11 @@ THEMES = {
             "Colour anything with your own GLSL material: gradients, patterns, duotones.",
         ),
         Tutorial(
+            "raw-shaders",
+            "Raw shaders",
+            "Write the whole vertex and fragment program: a triangle, a relief lit from its normals, a model loaded from a file.",
+        ),
+        Tutorial(
             "meshes",
             "Meshes",
             "Vertices, colours and primitive modes; textured, warped images; generative ribbons and wireframes.",
@@ -118,7 +123,7 @@ THEMES = {
         Tutorial(
             "gpgpu",
             "GPGPU particles",
-            "Raw shaders, and a quarter of a million particles simulated on the GPU with ping-pong float Fbos.",
+            "A quarter of a million particles simulated on the GPU with ping-pong float Fbos.",
         ),
         Tutorial(
             "ripple-pool",
@@ -143,6 +148,11 @@ THEMES = {
             "sound",
             "Sound",
             "Play a synth from your sketch: notes, pitch, and a filter you can turn with the mouse.",
+        ),
+        Tutorial(
+            "synth",
+            "Synth",
+            "Shape a sound: waveforms, two oscillators, the filter's types and resonance, envelopes, an LFO, drive and the presets.",
         ),
         Tutorial(
             "drums",
@@ -183,6 +193,16 @@ THEMES = {
             "midi",
             "MIDI",
             "Play and shape a synth from a keyboard or controller, and lead Ableton with notes and clock.",
+        ),
+        Tutorial(
+            "synth-panel",
+            "Synth panel",
+            "Every control of a synth as knobs on screen, in the layout of a classic or the SFC-60's faceplate, with a MIDI controller on them.",
+        ),
+        Tutorial(
+            "sound-controls",
+            "Sound controls",
+            "Put a step grid, a spectrum, a scope, a keyboard and pads on a panel, and bind a slider to a synth.",
         ),
     ],
     "Agents": [
