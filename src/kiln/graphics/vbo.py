@@ -28,6 +28,8 @@ class BufferUsage(Mode):
     - ``STATIC``: set once, drawn many times (the default).
     - ``DYNAMIC``: changed now and then, drawn many times.
     - ``STREAM``: changed every frame.
+
+    See also: ``Vbo``, ``Mesh``.
     """
 
     __module__ = "kiln"  # documented and pickled as kiln.BufferUsage
@@ -130,32 +132,24 @@ class Vbo:
     A Vbo draws exactly as the Mesh it came from would: positions in the
     current transform's local coordinates (z is stored and ignored in 2D),
     vertex colours times the current colour, a texture bound with
-    ``with texture:`` sampled with the texture
-    coordinates, any blend mode, inside an Fbo, and under a Shader material.
-    The differences: lines are one pixel wide hairlines and points are
+    ``with texture:`` sampled with the texture coordinates (at texel (0, 0)
+    everywhere without them), any blend mode, inside an Fbo, and under a Shader
+    material. The differences: lines are one pixel wide hairlines and points are
     squares ``stroke(width=)`` pixels across (a Mesh strokes real lines and
     round dots; the GPU draws only these), and triangles are not
     anti-aliased, as for Mesh. Vertex colours are stored as 8 bits per channel.
 
-    A texture bound to a Vbo that has no ``tex_coords`` is sampled at its
-    texel (0, 0) everywhere, exactly as for a Mesh without them. Keywords
-    given with a ``mesh`` override that mesh's arrays: ``Vbo(mesh,
+    Keywords given with a ``mesh`` override that mesh's arrays: ``Vbo(mesh,
     vertices=xy)`` takes the mesh's colours, texture coordinates and indices
     and the new vertices; ``mode`` overrides the mesh's mode too.
 
     Change data with the ``upload_*`` methods (they replace an attribute,
     possibly with a different size) or, for a few vertices, the
     ``write_*`` methods, which upload only the range you give. Earlier
-    draws of the frame always keep the data they were drawn with. Replacing
-    a whole attribute costs only its upload, even after the Vbo was drawn in
-    the same frame (in ``update`` or ``draw``): it goes into a fresh copy of
-    the buffer. Two cases render the frame so far first instead: a rewrite
-    once all 16 copies of an attribute were drawn in the frame, and new data
-    that outgrows the Vbo's buffers. A *partial*
-    update of a Vbo already drawn in the frame first renders the frame so
-    far and then writes into a buffer the GPU may still be reading, which on
-    macOS stalls the CPU for about 0.1 ms per update; do those at the top of
-    the frame (in ``update``), or rewrite the whole attribute.
+    draws of the frame always keep the data they were drawn with: a whole
+    attribute goes into a fresh copy of the buffer, and only a partial write
+    after a draw in the same frame waits for the GPU (the Performance tutorial
+    has the cost and the two cases that render the frame so far first).
 
     Memory is pooled: a released or garbage-collected Vbo gives its GPU
     buffers (and the pipelines built for them) to the next Vbo of a similar
@@ -171,17 +165,11 @@ class Vbo:
     xy}``, or ``divisor=1``) hold one value per *instance*: ``draw()`` under a
     raw shader then draws the whole Vbo once per row of them, in one draw
     call, and the vertex shader places each copy with its values (and
-    ``gl_InstanceID``)::
+    ``gl_InstanceID``); rewriting them every frame is cheap::
 
         swarm = kiln.Vbo(fish_mesh, instance_attributes={"center": xy, "tint": rgba})
         with shader:
             swarm.draw()                   # len(xy) fish; or draw(instances=n)
-
-    Rewriting per-instance data every frame is cheap, even after a draw in
-    the same frame: a whole rewrite (``upload_attribute``, or a
-    ``write_attribute`` of all of it) goes into another copy of the
-    buffer while the earlier draw keeps reading its own, so nothing waits
-    for the GPU (within the two limits above).
 
     Args:
         mesh: Optional Mesh to copy (see ``upload_mesh``); its mode becomes the
@@ -204,6 +192,9 @@ class Vbo:
         uploads: How many GPU buffer writes this Vbo has made. Drawing never
             adds to it; tests and profiles can watch it.
         uploaded_bytes: How many bytes those writes moved.
+
+    See also: ``Mesh``, ``BufferUsage``, ``Shader``.
+    See the Meshes tutorial, and Instancing for per-instance attributes.
     """
 
     def __init__(
@@ -292,7 +283,7 @@ class Vbo:
 
         Raises:
             ValueError: The mesh's data has an unsupported shape.
-            RuntimeError: No App is running.
+            RuntimeError: No sketch is running.
         """
         formats = self._formats
         try:
@@ -315,7 +306,7 @@ class Vbo:
 
         Raises:
             ValueError: The array has another shape.
-            RuntimeError: No App is running.
+            RuntimeError: No sketch is running.
         """
         self._set("vertices", vertices, usage)
 
@@ -331,7 +322,7 @@ class Vbo:
 
         Raises:
             ValueError: The array has another shape.
-            RuntimeError: No App is running.
+            RuntimeError: No sketch is running.
         """
         self._set("colors", colors, usage)
 
@@ -346,7 +337,7 @@ class Vbo:
 
         Raises:
             ValueError: The array has another shape.
-            RuntimeError: No App is running.
+            RuntimeError: No sketch is running.
         """
         self._set("tex_coords", tex_coords, usage)
 
@@ -363,7 +354,7 @@ class Vbo:
 
         Raises:
             ValueError: The array has another shape.
-            RuntimeError: No App is running.
+            RuntimeError: No sketch is running.
         """
         self._set("normals", normals, usage)
 
@@ -397,7 +388,7 @@ class Vbo:
         Raises:
             ValueError: A bad name, shape or divisor, or integers out of 32-bit range.
             TypeError: The data isn't numbers.
-            RuntimeError: No App is running.
+            RuntimeError: No sketch is running.
         """
         key, array, layout = _named(name, data, divisor)
         self._set_usage(usage)
@@ -420,7 +411,7 @@ class Vbo:
         Raises:
             ValueError: The Vbo has no such attribute, the range is outside
                 it, or the data's components or type differ.
-            RuntimeError: No App is running.
+            RuntimeError: No sketch is running.
         """
         have = self._formats.get(_NAMED + name, "")
         key, array, layout = _named(name, data, int(_per_instance(have)))
@@ -443,7 +434,7 @@ class Vbo:
         Raises:
             TypeError: The indices are not integers.
             ValueError: An index is negative.
-            RuntimeError: No App is running.
+            RuntimeError: No sketch is running.
         """
         self._set("indices", indices, usage)
 
@@ -566,7 +557,7 @@ class Vbo:
         Raises:
             ValueError: The range ``offset`` to ``offset + m`` is outside the
                 vertices, or the array has another shape.
-            RuntimeError: No App is running.
+            RuntimeError: No sketch is running.
         """
         self._update("vertices", vertices, offset)
 
@@ -579,7 +570,7 @@ class Vbo:
 
         Raises:
             ValueError: The Vbo has no colours, or the range is outside them.
-            RuntimeError: No App is running.
+            RuntimeError: No sketch is running.
         """
         self._update("colors", colors, offset)
 
@@ -592,7 +583,7 @@ class Vbo:
 
         Raises:
             ValueError: The Vbo has no tex_coords, or the range is outside them.
-            RuntimeError: No App is running.
+            RuntimeError: No sketch is running.
         """
         self._update("tex_coords", tex_coords, offset)
 
@@ -605,7 +596,7 @@ class Vbo:
 
         Raises:
             ValueError: The Vbo has no normals, or the range is outside them.
-            RuntimeError: No App is running.
+            RuntimeError: No sketch is running.
         """
         self._update("normals", normals, offset)
 
@@ -619,7 +610,7 @@ class Vbo:
         Raises:
             ValueError: The Vbo has no indices, or the range is outside them.
             TypeError: The indices are not integers.
-            RuntimeError: No App is running.
+            RuntimeError: No sketch is running.
         """
         self._update("indices", indices, offset)
 
@@ -680,7 +671,7 @@ class Vbo:
 
     @property
     def attribute_names(self) -> list[str]:
-        """The names of the Vbo's named attributes, in the order set. Kiln-specific.
+        """The names of the Vbo's named attributes, in the order set.
 
         ``"age" in vbo.attribute_names`` tests for one.
         """
@@ -728,7 +719,7 @@ class Vbo:
                 is out of range, or a per-instance attribute has fewer rows
                 than ``instances`` (or, without it, they differ).
             TypeError: ``instances`` is not an integer.
-            RuntimeError: No App is running, the Vbo's window has closed, or
+            RuntimeError: No sketch is running, the Vbo's window has closed, or
                 ``instances`` is given without a raw shader.
         """
         self._draw("draw", mode, self._counts["indices"] > 0, first, count, instances)
@@ -751,7 +742,7 @@ class Vbo:
         Raises:
             ValueError: The Vbo has no indices, or as for ``draw``.
             TypeError: As for ``draw``.
-            RuntimeError: No App is running, or as for ``draw``.
+            RuntimeError: No sketch is running, or as for ``draw``.
         """
         if not self.has_indices():
             raise ValueError("Vbo.draw_elements(): the Vbo has no indices; use draw()")

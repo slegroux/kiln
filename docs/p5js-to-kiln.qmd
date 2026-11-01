@@ -7,7 +7,7 @@ subtitle: "Why you might move a sketch to Python, and how to bring your p5.js ha
 #| echo: false
 import sys
 sys.path.insert(0, ".")
-from _render import show
+from _render import still
 ```
 
 If you have written a p5.js sketch, most of a Kiln sketch will look familiar: a `setup`, a
@@ -25,7 +25,7 @@ by line, lists the pitfalls, and ends with a table of the names you use most.
   `kiln.noise` takes arrays too, and an image's pixels are a numpy array you edit in place.
   A sketch of ten thousand particles is a few array expressions, not a loop of objects.
   Agents are kept the same way, a structure of arrays you write one class for
-  ([measured](tutorials/agents.qmd#why-arrays-not-objects)).
+  ([measured](tutorials/performance.qmd#why-arrays-not-objects)).
 - **The Python ecosystem in the same file.** numpy, PyTorch or MLX, the LLM SDKs, pandas and
   the rest of the data tools import into the sketch directly, where a browser sketch reaches
   for ml5.js or TensorFlow.js.
@@ -49,8 +49,11 @@ by line, lists the pitfalls, and ends with a table of the names you use most.
 - **The DOM and the web APIs.** No HTML elements and no `fetch`. `kiln.Gui` covers the
   sliders and buttons; `kiln.Video` and `kiln.Webcam` cover `createVideo` and
   `createCapture`; for the rest, Python's own libraries take the place of the web APIs.
-- **3D and sound, for now.** Kiln draws in 2D: there is no WEBGL-style 3D scene, camera or
-  lighting yet, and nothing like p5.sound yet (sound is being worked on).
+- **3D, and streaming sound.** Kiln draws in 2D: there is no WEBGL-style 3D scene, camera
+  or lighting yet. Sound is here: synths, drums, a sequencer, effects, MIDI and your
+  microphone (see [Sound](tutorials/sound.qmd)). A sound file plays from memory through
+  `kiln.Sample`, which loads WAV, FLAC and the other formats `soundfile` reads, about 87
+  seconds of stereo at 48 kHz in all; nothing streams a long file from disk yet.
 - **A large community.** p5.js has years of examples, courses and forum answers. Kiln is new.
 
 Kiln makes no claim to be faster than p5.js here: nobody has measured the two side by side.
@@ -112,7 +115,7 @@ class Tiles(kiln.App):
             kiln.circle(x, 250, 20 * n)  # a radius: half of p5.js's 40 * n
 
 # kiln.run(Tiles(), 600, 300) opens a window. Here we render frame 60 instead.
-show(Tiles(), frames=60, size=(600, 300))
+still(Tiles(), frames=60, size=(600, 300))
 ```
 
 What changed, apart from spelling:

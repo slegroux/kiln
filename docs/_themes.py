@@ -10,6 +10,9 @@ in a theme; to add a theme, add one entry.
       from _themes import index_lists
       index_lists()
 
+* ``getting-started.qmd`` prints its "What's next" the same way, from ``whats_next()``:
+  a line per theme, with its blurb and its first pages.
+
 * The Tutorials menu in ``_quarto.yml`` sits between ``# BEGIN tutorials menu`` and
   ``# END tutorials menu``. After editing ``THEMES`` run ``python docs/_themes.py`` to
   rewrite it; ``tests/test_docs_themes.py`` fails while the menu, the index or the files in
@@ -20,6 +23,7 @@ so delete ``docs/_freeze/tutorials/index`` too when only this table changed.
 """
 
 import json
+import re
 from pathlib import Path
 from typing import NamedTuple
 
@@ -58,6 +62,11 @@ THEMES = {
             "Polygons, stars, holes, curves and beziers with `with shape()`.",
         ),
         Tutorial(
+            "noise-and-randomness",
+            "Noise and randomness",
+            "Random scatter, simplex noise fields and animated flow.",
+        ),
+        Tutorial(
             "blending",
             "Blending and trails",
             "Additive light, multiply, screen, and fading trails with `window.auto_clear = False`.",
@@ -68,7 +77,7 @@ THEMES = {
             "The pixel font (labels, highlights, an FPS counter, text on a circle), then TrueType: the bundled Inter weights, measuring and centring, line height, turned text and a type ring.",
         ),
     ],
-    "Images and GPU": [
+    "Pictures and video": [
         Tutorial(
             "images",
             "Images",
@@ -80,24 +89,26 @@ THEMES = {
             "Edit pixels, filter and tile textures, shrink with mipmaps, grab the screen.",
         ),
         Tutorial(
-            "video",
-            "Video and webcam",
-            "Play a movie file and draw the live camera like a picture: playback controls, shaders and Fbos, and the frame as a numpy array.",
-        ),
-        Tutorial(
-            "ripple-pool",
-            "Ripples from the camera",
-            "A pool of water your movement ripples: the wave equation in a float Fbo, refraction and caustics, and `kiln.Motion` turning the camera into a force.",
-        ),
-        Tutorial(
             "offscreen",
             "Offscreen drawing",
             "Draw into an `Fbo` and reuse it: posters, feedback trails, float glow and ping-pong simulations.",
         ),
         Tutorial(
+            "video",
+            "Video and webcam",
+            "Play a movie file and draw the live camera like a picture: playback controls, shaders and Fbos, and the frame as a numpy array.",
+        ),
+    ],
+    "GPU": [
+        Tutorial(
             "shaders",
             "Shaders",
             "Colour anything with your own GLSL material: gradients, patterns, duotones.",
+        ),
+        Tutorial(
+            "raw-shaders",
+            "Raw shaders",
+            "Write the whole vertex and fragment program: a triangle, a relief lit from its normals, a model loaded from a file.",
         ),
         Tutorial(
             "meshes",
@@ -112,51 +123,24 @@ THEMES = {
         Tutorial(
             "gpgpu",
             "GPGPU particles",
-            "Raw shaders, and a quarter of a million particles simulated on the GPU with ping-pong float Fbos.",
+            "A quarter of a million particles simulated on the GPU with ping-pong float Fbos.",
+        ),
+        Tutorial(
+            "ripple-pool",
+            "Ripples from the camera",
+            "A worked example: a pool of water your movement ripples, with the wave equation in a float Fbo, refraction and caustics, and `kiln.Motion` turning the camera into a force.",
         ),
     ],
-    "Motion and interaction": [
+    "Interaction": [
         Tutorial(
             "interaction",
             "Interaction",
             "Mouse, keyboard, scrolling and dropped files, shown with scripted input.",
         ),
         Tutorial(
-            "noise-and-randomness",
-            "Noise and randomness",
-            "Random scatter, simplex noise fields and animated flow.",
-        ),
-        Tutorial(
             "gui",
-            "GUI: controls and panels",
+            "GUI",
             "`kiln.Gui`: sliders, toggles, buttons, colour pickers, XY pads, ranges, knobs, choices, text fields, monitors and folders that tune your sketch while it runs; presets, and how panels and your mouse code coexist.",
-        ),
-    ],
-    "Agents": [
-        Tutorial(
-            "agents",
-            "Agents: a flock that decides",
-            "`kiln.agents`: one agent written as a class with a `step`, run for every agent; senses, steering forces and a behaviour tree of its own leaves; a flock that runs from the mouse, then hunters and prey.",
-        ),
-        Tutorial(
-            "ecosystems",
-            "Ecosystems: fields, life and evolved brains",
-            "Food `Field`s that agents eat and that grow back; genes, `metabolize`, `reproduce` and `die`, so traits evolve under selection; `rays`, batched `Brains` and `next_generation`, so foragers' brains evolve to find food.",
-        ),
-        Tutorial(
-            "multimodal-agents",
-            "Multimodal agents: one body, seen and heard",
-            "An agent that breathes on screen and in the speakers by one `Rhythm`; `Voices` for the most salient, then thousands heard as voices, partials and a crowd; `Messages` and calls that are heard where they are made.",
-        ),
-        Tutorial(
-            "fired-bodies",
-            "Fired bodies: clay and glass that swim",
-            "`kiln.cutout` cuts the figures off a photograph of public-domain museum objects; `kiln.images` draws them many times in one call, and `bend=` makes each swim, pulse or flap; a `Rhythm` whose rate follows speed drives the bodies and `Voices` plays the same beat.",
-        ),
-        Tutorial(
-            "agent-minds",
-            "Agent minds: a model that sets goals",
-            "`Minds`: a few agents possessed by Claude, off the frame loop; intent fields and `intent_age`, a scripted mind first, then the real model's cost and latency; minds that speak, hear and wake on events; caps, bounded authority and what reaches the model.",
         ),
     ],
     "Sound": [
@@ -166,19 +150,14 @@ THEMES = {
             "Play a synth from your sketch: notes, pitch, and a filter you can turn with the mouse.",
         ),
         Tutorial(
-            "classic-synths",
-            "Classic synths",
-            "Build the sound of the Minimoog, Juno-60, Prophet-5 and OB-X from oscillators, filters, sync, unison and presets.",
-        ),
-        Tutorial(
-            "sfx",
-            "Plucks and sound effects",
-            "A bright plucked synth for melodies, and game-style sound effects from presets or a seed.",
+            "synth",
+            "Synth",
+            "Shape a sound: waveforms, two oscillators, the filter's types and resonance, envelopes, an LFO, drive and the presets.",
         ),
         Tutorial(
             "drums",
             "Drums",
-            "Eight drums synthesized the way the TR-808 and TR-909 make them, no recordings: kick, snare, clap, hats, toms and more.",
+            "Eight drums synthesised the way the TR-808 and TR-909 make them, no recordings: kick, snare, clap, hats, toms and more.",
         ),
         Tutorial(
             "sequencer",
@@ -196,32 +175,94 @@ THEMES = {
             "Draw the sound: loudness, a spectrum of 64 bands and the waveform, live from a synth or your microphone.",
         ),
         Tutorial(
+            "melodic-techno",
+            "Making a track",
+            "All the pieces together: synth, drums, sequencer and effects in one track, with visuals on the beat.",
+        ),
+        Tutorial(
+            "classic-synths",
+            "Classic synths",
+            "Build the sound of the Minimoog, Juno-60, Prophet-5 and OB-X from oscillators, filters, sync, unison and presets.",
+        ),
+        Tutorial(
+            "sfx",
+            "Plucks and sound effects",
+            "A bright plucked synth for melodies, and game-style sound effects from presets or a seed.",
+        ),
+        Tutorial(
             "midi",
             "MIDI",
             "Play and shape a synth from a keyboard or controller, and lead Ableton with notes and clock.",
         ),
         Tutorial(
-            "melodic-techno",
-            "Making a track",
-            "All the pieces together: synth, drums, sequencer and effects in one track, with visuals on the beat.",
+            "synth-panel",
+            "Synth panel",
+            "Every control of a synth as knobs on screen, in the layout of a classic or the SFC-60's faceplate, with a MIDI controller on them.",
+        ),
+        Tutorial(
+            "sound-controls",
+            "Sound controls",
+            "Put a step grid, a spectrum, a scope, a keyboard and pads on a panel, and bind a slider to a synth.",
         ),
     ],
-    "Performance": [
+    "Agents": [
+        Tutorial(
+            "agents",
+            "Agents",
+            "`kiln.agents`: one agent written as a class with a `step`, run for every agent; senses, steering forces and a behaviour tree of its own leaves; a flock that runs from the mouse, then hunters and prey.",
+        ),
+        Tutorial(
+            "flows-and-currents",
+            "Flows and currents",
+            "Steer agents by the world: along a path and round obstacles, down a noise `FlowField`, through a current they stir and that carries their paint, and through a real `Fluid` whose eddies outlast the swimmer.",
+        ),
+        Tutorial(
+            "ecosystems",
+            "Ecosystems",
+            "Food `Field`s that agents eat and that grow back; genes, `metabolize`, `reproduce` and `die`, so traits evolve under selection; `rays`, batched `Brains` and `next_generation`, so foragers' brains evolve to find food.",
+        ),
+        Tutorial(
+            "multimodal-agents",
+            "Multimodal agents",
+            "An agent that breathes on screen and in the speakers by one `Rhythm`; `Voices` for the most salient, then thousands heard as voices, partials and a crowd; `Messages` and calls that are heard where they are made.",
+        ),
+        Tutorial(
+            "agent-minds",
+            "Agent minds",
+            "`Minds`: a few agents possessed by Claude, off the frame loop; intent fields and `intent_age`, a scripted mind first, then the real model's cost and latency; minds that speak, hear and wake on events; caps, bounded authority and what reaches the model.",
+        ),
+        Tutorial(
+            "fired-bodies",
+            "Fired bodies",
+            "The capstone: `kiln.cutout` cuts the figures off a photograph of public-domain museum objects; `kiln.images` draws them many times in one call, and `bend=` makes each swim, pulse or flap; a `Rhythm` whose rate follows speed drives the bodies and `Voices` plays the same beat.",
+        ),
+    ],
+    "Workflow": [
         Tutorial(
             "performance",
             "Performance",
             "Why Kiln is fast, the bulk numpy API for hundreds of thousands of shapes, and a stress scene that pushes it to the limit.",
         ),
-    ],
-    "Notebooks": [
         Tutorial(
             "dandelion",
-            "Design in Dandelion",
+            "Dandelion",
             "`kiln.show`, `kiln.sweep`, `kiln.listen` and `kiln.launch`: stills, contact sheets and sound inline in a dialog, a live window you steer from a cell, and the trace of how each picture was made.",
         ),
     ],
 }
 # fmt: on
+
+# One sentence per theme, for getting started's "What's next" (whats_next): the outcome, what
+# you can do once you have read it.
+THEME_BLURBS = {
+    "Drawing": "You can draw any 2D picture you can describe, still or moving, and give it grain with noise.",
+    "Pictures and video": "You can bring in a picture, a movie or the camera, work on its pixels and draw into buffers of your own.",
+    "GPU": "You can colour anything with your own GLSL, draw thousands of copies in one call and run a simulation on the GPU.",
+    "Interaction": "You can make a sketch answer the mouse and keyboard and tune it from a panel while it runs.",
+    "Sound": "You can play synths and drums from a sketch, sequence and shape them, drive them from MIDI and draw what you hear.",
+    "Agents": "You can write an agent as a class and run thousands of them compiled, from a flock to bodies with a voice and minds set by a model.",
+    "Workflow": "You can keep a sketch fast as it grows and design it from a notebook, with stills, contact sheets and a live window.",
+}
 
 
 def pages() -> list[str]:
@@ -254,6 +295,21 @@ def index_lists() -> None:
         print(f"\n### {theme}\n\n| Tutorial | What you'll learn |\n|---|---|")
         for t in tutorials:
             print(f"| [{t.label}]({t.page}.qmd) | {t.blurb} |")
+
+
+def whats_next(first: int = 3) -> None:
+    """Print getting started's "What's next": a line per theme with its blurb and ``first`` pages.
+
+    The links are relative to ``docs/`` (the page lives there); the theme's name links to
+    its section of the tutorials index.
+    """
+    for theme, tutorials in THEMES.items():
+        anchor = re.sub(r"[^a-z0-9]+", "-", theme.lower()).strip("-")
+        links = ", ".join(f"[{t.label}](tutorials/{t.page}.qmd)" for t in tutorials[:first])
+        lead = "Read" if len(tutorials) == 1 else "Start with"
+        print(
+            f"- **[{theme}](tutorials/index.qmd#{anchor}).** {THEME_BLURBS[theme]} {lead} {links}."
+        )
 
 
 if __name__ == "__main__":

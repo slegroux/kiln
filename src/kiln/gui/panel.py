@@ -96,6 +96,30 @@ class Gui:
         def draw(self):
             kiln.circle(320, 240, self.radius)
 
+    **The controls.**
+
+    | Call | Returns | Read it as |
+    |---|---|---|
+    | ``slider(name, value, min, max)`` | a number Parameter (int or float) | ``radius * 2`` |
+    | ``toggle(name, value=False)`` | a bool Parameter | ``if halo:`` |
+    | ``button(name, on_click)`` | nothing; calls ``on_click()`` | |
+    | ``label(name, value="")`` | a text Parameter | set ``.value`` to show something |
+    | ``color(name, value)`` | a Parameter holding a ``Color`` | ``kiln.fill(ink)`` |
+    | ``xy(name, value, min, max)`` | a Parameter holding ``(x, y)`` | ``x, y = pad`` |
+    | ``range(name, value, min, max)`` | a Parameter holding ``(low, high)`` | ``lo, hi = span`` |
+    | ``knobs((name, value, min, max), ...)`` | one number Parameter per knob | a number |
+    | ``steps(name, tracks, steps=16)`` | a grid Parameter: rows of 0, 1 or 2 | ``grid.patterns`` |
+    | ``choice(name, options, value=None)`` | a Parameter holding the chosen str | ``shape == s`` |
+    | ``text(name, value="")`` | a text Parameter | ``str(caption)`` |
+    | ``graph(name, fn, min, max)``, ``meter(name, fn)`` | nothing; read ``fn()`` every frame | |
+    | ``spectrum(name, fn)``, ``scope(name, fn)`` | nothing; read an array from ``fn()`` | |
+    | ``keyboard(name, low, octaves)``, ``pads(name, rows, cols)`` | nothing; call ``on_note`` | |
+    | ``with folder(name):`` | nothing; groups the controls made inside | |
+
+    Anything that holds a tuple or a colour is used as a plain value: unpack it, or pass
+    it to a drawing call. Wherever a real ``str``, ``tuple`` or ``Color`` is needed (a
+    dictionary key, say), take its ``.value``.
+
     There is no ``draw`` call: every panel is drawn after ``App.draw``, on top,
     on the window (even if an Fbo was left open), with its own transform and
     style, which are put back afterwards. The panels are drawn on a copy of the
@@ -107,21 +131,58 @@ class Gui:
     ``Image.grab_screen`` and ``kiln.testing.render_frames`` return the sketch
     without them (``render_frames(..., with_gui=True)`` keeps them, for docs).
 
-    Input reaches the panels before the App. A press on a visible panel is
+    Input reaches the panels before the sketch. A press on a visible panel is
     theirs, along with the drags and the release that follow it, so
     ``mouse_pressed``, ``mouse_dragged`` and ``mouse_released`` never see it;
-    a press elsewhere goes to the App as usual. A scroll over a panel is the
+    a press elsewhere goes to the sketch as usual. A scroll over a panel is the
     panel's too (the control under the pointer may use it). Mouse moves always
     reach ``mouse_moved``. A click raises the panel above the others. Tab on
     its own shows or hides every panel, and still reaches ``key_pressed``.
     Polling agrees: ``kiln.mouse.pressed`` is False while a panel holds the pointer, and
     ``kiln.keys`` leaves out keys a focused text field or an open popup took.
 
-    Drag the header to move the panel (it stays inside the window, even after a
-    resize) and click the chevron to collapse it. Sliders: click to jump, drag
-    to adjust, hold Shift to drag a tenth as far, double-click to reset. Toggles
-    flip on a click, buttons call back when released on them, and a folder's
-    caption folds the controls made inside its ``with`` block.
+    **Using the panel.** Nearly everything is by mouse.
+
+    | Do this | To get this |
+    |---|---|
+    | Click a slider | The value jumps there. |
+    | Drag a slider | The value follows the mouse. |
+    | Hold Shift while dragging | Fine control: the value moves a tenth as far. |
+    | Double-click a slider | It resets to its default. |
+    | Click a toggle | It flips. |
+    | Click or drag an XY pad, a range, a knob | It moves; Shift for a tenth, double-click resets. |
+    | Click a choice or a colour row | Picks that option, or opens the list or the picker. |
+    | Click a text field | You type; Return, Esc or Tab finishes. |
+    | Click a button | It does its thing (on release, with the pointer still on it). |
+    | Click a folder's caption | Folds the controls under it, and back. |
+    | Rest on a control | Its tip appears, if it has one. |
+    | Drag the header | Moves the panel (it stays inside the window, even after a resize). |
+    | Click the chevron | Folds the panel to its header, and back. |
+    | Press Tab | Hides every panel, or shows them all again. |
+
+    **From code.**
+
+    | Name | What it does |
+    |---|---|
+    | ``visible`` | Whether the panel is drawn and takes the mouse. Tab flips it on every panel. |
+    | ``collapsed`` | True shows only the header. The chevron flips it. |
+    | ``remove()`` | Takes the panel away for good. Its Parameters keep working. |
+    | ``x``, ``y``, ``width`` | Where it is. Dragging the header changes ``x`` and ``y``. |
+
+    **What a panel costs.** A panel with forty controls of every kind adds two draw
+    calls: one for every shape, one for every string. The CPU it adds to a frame is
+    mostly the copy of the frame that the panel is drawn on, which grows with the
+    window's pixels:
+
+    | Window | Panel's cost per frame |
+    |---|---|
+    | 1280 x 800 px | about 0.07 to 0.11 ms |
+    | 2560 x 1600 px | about 0.3 to 1.9 ms |
+    | full screen, 3456 x 2234 px (a Retina laptop) | about 2 to 3 ms |
+
+    A hidden panel (Tab, or ``visible = False``) costs nothing: it is not drawn, and the
+    functions of its ``graph``, ``meter``, ``spectrum`` and ``scope`` rows are not called.
+    While it is shown, those rows call ``fn()`` once per frame, so keep it cheap.
 
     Each control's Parameter has a ``path``, its folders' names and its own
     joined by ``/`` (``"Flow/speed"``). Paths are unique in a panel: making a
@@ -140,7 +201,7 @@ class Gui:
         width: The panel's width, in points.
 
     Raises:
-        RuntimeError: No App is running: make panels in ``setup`` (or later).
+        RuntimeError: No sketch is running: make panels in ``setup`` (or later).
 
     Attributes:
         title: The header's text.
@@ -148,6 +209,9 @@ class Gui:
         y: The panel's top edge, in window points.
         width: The panel's width, in points.
         collapsed: Whether only the header shows. The chevron toggles it.
+        visible: Whether the panel is drawn and takes the mouse. Tab toggles it.
+
+    See also: ``Parameter``, ``SynthPanel``, ``kiln.mouse``.
     """
 
     title: str = "Controls"
@@ -598,7 +662,7 @@ class Gui:
         ends the editing.
 
         While the field is being edited it takes every key: none reaches the
-        App's key handlers, Esc does not quit and Tab does not hide the panels.
+        sketch's key handlers, Esc does not quit and Tab does not hide the panels.
         A key's release goes where its press went.
 
         Args:
@@ -652,7 +716,7 @@ class Gui:
         one line from ``min`` (the bottom) to ``max`` (the top); a value outside
         them is clamped on the graph. The row also shows the current value as
         text. It is read-only: it takes no input, and a click on it never
-        reaches the App.
+        reaches the sketch.
 
         Args:
             name: The name shown on the row.
@@ -722,7 +786,7 @@ class Gui:
         ``theme.SPECTRUM_HOLD`` seconds, then fall at ``theme.SPECTRUM_FALL``
         per second, timed by the frame clock. The bars are one
         ``rects`` call and the caps another. Read-only: a click on it
-        never reaches the App.
+        never reaches the sketch.
 
         Args:
             name: The name shown on the row.
@@ -756,7 +820,7 @@ class Gui:
         infinity reads as 0. The first sample is at the left and the last at the
         right, over a faint centre line, and an empty array draws the centre
         line alone. The wave is one ``lines`` call however many samples it
-        has. Read-only: a click on it never reaches the App.
+        has. Read-only: a click on it never reaches the sketch.
 
         Args:
             name: The name shown on the row.
@@ -794,10 +858,10 @@ class Gui:
         computer keyboard plays: A W S E D F T G Y H U J K are the keys from the
         C at or below ``low`` up to the next, and Z and X move that octave down
         and up. Esc, Tab or a click elsewhere ends the focus; no other key
-        reaches the App meanwhile except the ones the strip does not use.
+        reaches the sketch meanwhile except the ones the strip does not use.
 
         It holds no Parameter, so presets skip it, and a press on it never reaches
-        the App. With ``kiln.sound``, turn the number into Hz for a synth,
+        the sketch. With ``kiln.sound``, turn the number into Hz for a synth,
         ``440 * 2 ** ((note - 69) / 12)``: ``synth.note_on(kiln.note_to_freq(note),
         velocity)`` does it.
 
@@ -843,7 +907,7 @@ class Gui:
         calls ``on_release(base + i)``. Hiding the panel or the window losing focus
         releases a held pad. Pads map naturally to drums: with ``kiln.sound``,
         ``drum.hit(velocity)``. They hold no Parameter, and a press on them never
-        reaches the App.
+        reaches the sketch.
 
         Args:
             name: Names the row (it is not drawn).
@@ -1041,7 +1105,7 @@ class Gui:
                 return row
         return None
 
-    # --- input (called by the window, before the App) -----------------------------------------
+    # --- input (called by the window, before the sketch) -----------------------------------------
 
     def _press(self, x: float, y: float, button: int, modifiers: int) -> None:
         """A press on the panel (the layer hit-tested it). Only LEFT works the controls."""

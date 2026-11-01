@@ -30,9 +30,13 @@ class Mode(enum.StrEnum):
 # before the other modules load) can read them: a mode name is checked by its enum's lookup,
 # which ignores case and lists the valid names, so beartype only checks that it is a str.
 BlendValue = Literal["replace", "alpha", "add", "subtract", "multiply", "screen"]
+"""A ``Blend`` mode as its lower-case name, which ``blend()`` and ``style()`` accept."""
 RectModeValue = Literal["corner", "center"]
+"""A ``RectMode`` as its lower-case name, which ``rect_mode()`` and ``style()`` accept."""
 WindingValue = Literal["odd", "nonzero", "positive", "negative", "abs_geq_two"]
+"""A ``Winding`` rule as its lower-case name, which ``winding()`` and ``style()`` accept."""
 TextureFormatValue = Literal["rgba8", "rgba16f", "rgba32f"]
+"""A ``TextureFormat`` as its lower-case name, which ``Texture`` and ``Fbo`` accept."""
 TextureFilterValue = Literal[
     "nearest",
     "linear",
@@ -41,11 +45,15 @@ TextureFilterValue = Literal[
     "nearest_mipmap_linear",
     "linear_mipmap_linear",
 ]
+"""A ``TextureFilter`` as its lower-case name, which ``Texture.filter`` accepts."""
 TextureWrapValue = Literal["clamp_to_edge", "repeat", "mirrored_repeat"]
+"""A ``TextureWrap`` as its lower-case name, which ``Texture.wrap`` accepts."""
 BufferUsageValue = Literal["static", "dynamic", "stream"]
+"""A ``BufferUsage`` as its lower-case name, which ``Vbo`` accepts."""
 PrimitiveModeValue = Literal[
     "triangles", "triangle_strip", "triangle_fan", "lines", "line_strip", "line_loop", "points"
 ]
+"""A ``PrimitiveMode`` as its lower-case name, which ``Mesh`` and ``Vbo`` accept."""
 VALUE_ALIASES = (
     BlendValue,
     RectModeValue,

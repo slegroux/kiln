@@ -8,7 +8,7 @@ import sys
 import math
 
 sys.path.insert(0, "..")
-from _render import compact_video, show, show_video
+from _render import clip, compact_video, still
 compact_video("meshes", fps=30)  # videos as light files next to the page
 ```
 
@@ -46,7 +46,7 @@ def draw():
     kiln.background(20)
     fan.draw()
 
-show(draw)
+still(draw)
 ```
 
 Colours are 0-255 like `fill`, and they multiply the current tint, so
@@ -81,7 +81,7 @@ def draw():
         kiln.fill(200)
         kiln.text(mode.name.lower(), 20 + col * 125, 120 + row * 110)
 
-show(draw, size=(520, 260))
+still(draw, size=(520, 260))
 ```
 
 ## A picture on a warped grid
@@ -120,41 +120,13 @@ class Water(kiln.App):
         with self.jar:
             self.mesh.draw()
 
-show_video(Water(), frames=60, size=(400, 460), width=280)
+clip(Water(), frames=60, size=(400, 460), width=280)
 ```
 
 Texture coordinates are plain data, so you can animate them (as above), the vertices, or both.
-Use `mesh.vertices` to edit positions in place.
-
-### Wrapping and mipmaps on meshes
-
-Texture wrap and mipmaps work on meshes exactly as they do for `draw`. Set the texture to
-`REPEAT` and let `tex_coords` run past 1: the picture tiles. Here a patch of the jar (the
-dragon's head) repeats three times across and four down a single quad.
-
-```{python}
-class Tiled(kiln.App):
-    def setup(self):
-        patch = kiln.Image(jar_path).pixels[220:320, 160:260]
-        self.tile = kiln.Image.from_pixels(patch)
-        self.tile.texture.wrap = "repeat"   # once, in setup
-        self.quad = kiln.Mesh(
-            vertices=[(20, 20), (320, 20), (320, 420), (20, 420)],
-            tex_coords=[(0, 0), (3, 0), (3, 4), (0, 4)],
-            indices=[0, 1, 2, 0, 2, 3],
-        )
-
-    def draw(self):
-        kiln.background(24, 22, 28)
-        with self.tile:
-            self.quad.draw()
-
-show(Tiled(), size=(340, 440))
-```
-
-`MIRRORED_REPEAT` flips every other copy, and `mipmaps = True` keeps a mesh drawn small
-free of shimmer. Set these once in `setup`: changing them moves the pixels to another GPU
-image.
+Use `mesh.vertices` to edit positions in place. Texture wrap and mipmaps work on a mesh as
+they do for `draw`: set the texture to `REPEAT` and let `tex_coords` run past 1 and the
+picture tiles, as [Pixels](pixels.qmd#tiling-with-repeat) shows.
 
 ## A generative ribbon
 
@@ -184,7 +156,7 @@ def draw():
     for r in ribbons:
         r.draw()
 
-show(draw, size=(420, 300))
+still(draw, size=(420, 300))
 ```
 
 ## The wireframe view
@@ -205,7 +177,7 @@ class Both(Water):
         with kiln.style(tint=(255, 255, 255, 70), stroke_width=1):
             self.mesh.draw(wireframe=True)
 
-show_video(Both(), frames=105, size=(400, 460))
+clip(Both(), frames=105, size=(400, 460))
 ```
 
 ## Meshes into Fbos
@@ -242,7 +214,7 @@ class Mirrors(kiln.App):
         with self.fbo.texture:
             self.fan.draw()
 
-show(Mirrors(), size=(400, 400))
+still(Mirrors(), size=(400, 400))
 ```
 
 The one thing you can't do is bind an Fbo's texture while drawing into that same Fbo: the
@@ -259,7 +231,7 @@ nothing but a command. The transform, colour, blend mode, texture and shader sti
 each draw, so one Vbo can be drawn as often as you like in as many ways as you like.
 
 Here is a ribbon of 50,000 steps, which is 100,000 vertices, traced along a spirograph curve.
-We build it with numpy, and hand it to `Vbo` in one call, with `mode` saying how to read the
+Build it with numpy, and hand it to `Vbo` in one call, with `mode` saying how to read the
 vertices (a strip, as in the ribbon above).
 
 ```{python}
@@ -286,7 +258,7 @@ print(len(ribbon_xy), "vertices")
 ```
 
 Drawing it eight times, each copy turned a little further than the one before, makes a
-mandala. We open the fan up and close it again, so the eight copies bloom out of a single
+mandala. The fan opens up and closes again, so the eight copies bloom out of a single
 ribbon. That is 800,000 vertices a frame, from one 100,000-vertex Vbo that never leaves the
 GPU. `rotate` just changes the matrix for the next `draw()`.
 
@@ -310,274 +282,29 @@ class Mandala(kiln.App):
                 self.vbo.draw()
 
 mandala = Mandala()
-show_video(mandala, size=(400, 400), width=400)
+clip(mandala, size=(400, 400), width=400)
 ```
 
 The same sketch with a `Mesh` has to move 800,000 vertices to the GPU every frame, which
-takes about 50 milliseconds on an M-series Mac, three frames' worth at 60 fps. The Vbo takes under
-two, and `mandala.vbo.uploads` tells you why:
+is slow: several frames' worth at 60 fps, where the Vbo is a small fraction of one
+([Performance](performance.qmd) has the numbers). `mandala.vbo.uploads` tells you why:
 
 ```{python}
 print("uploads:", mandala.vbo.uploads, "-", mandala.vbo.uploaded_bytes, "bytes, "
       "after drawing the whole animation")
 ```
 
-Every upload happened in `setup`, one per attribute. Drawing never adds to the count, which is
-how Kiln's own tests check that a static Vbo costs nothing per frame.
+Every upload happened in `setup`, one per attribute. Drawing never adds to the count: a
+static Vbo costs nothing per frame.
 
-### Drawing part of it
-
-`draw(mode, first, count)` takes a range, counted in vertices (or in indices, for a Vbo with
-indices). The mode defaults to the Vbo's own. Here the same ribbon is drawn a quarter, a half
-and all the way: nothing is re-sent, only the count changes.
-
-```{python}
-class Partial(kiln.App):
-    def setup(self):
-        solid = ribbon_rgba.copy()
-        solid[:, 3] = 255                      # opaque: there is only one copy here
-        self.vbo = kiln.Vbo(vertices=ribbon_xy, colors=solid,
-                            mode=kiln.PrimitiveMode.TRIANGLE_STRIP)
-
-    def draw(self):
-        kiln.background(10, 10, 18)
-        for k, share in enumerate((0.25, 0.5, 1.0)):
-            with kiln.transform():
-                kiln.translate(70 + k * 140, 100)
-                kiln.scale(0.38, 0.38)
-                self.vbo.draw(first=0, count=int(self.vbo.vertex_count * share))
-
-show(Partial(), size=(420, 200))
-```
-
-### Changing a few vertices
-
-A Vbo is for geometry that stays put, but you can still edit it. `upload_vertices`,
+A Vbo is for geometry that stays put, but you can still edit it. `draw(first=, count=)`
+draws a range of its vertices without re-sending anything; `upload_vertices`,
 `upload_colors`, `upload_tex_coords` and `upload_indices` replace a whole attribute, and the
-`write_*` versions overwrite just a range: `write_colors(colors, offset)` uploads only
-those colours. Here a glow travels down the ribbon. Each frame recolours 8,500 of the 100,000
-vertices (the band's new position, plus the tail it just left), so only a few kilobytes move
-instead of the 400 KB of all the colours.
-
-```{python}
-class Glow(Mandala):
-    WIDTH, STEP = 5000, 3500          # the band is 5,000 vertices wide and moves 3,500 a frame
-
-    def update(self):                 # edit at the top of the frame, before anything is drawn
-        head = (kiln.clock.frame % 30) * self.STEP
-        lo = max(head - self.STEP, 0)                    # from the tail just left...
-        hi = min(head + self.WIDTH, len(ribbon_rgba))    # ...to the band's new head
-        if hi > lo:
-            colors = ribbon_rgba[lo:hi].copy()
-            colors[head - lo:] = (255, 255, 255, 255)    # the band: everything from the head on
-            self.vbo.write_colors(colors, offset=lo)
-
-    def draw(self):
-        kiln.background(10, 10, 18)
-        kiln.blend(kiln.Blend.ADD)
-        kiln.translate(200, 200)
-        for i in range(self.COPIES):
-            with kiln.transform():
-                kiln.rotate(math.radians(i * 360 / self.COPIES))
-                self.vbo.draw()
-
-glow = Glow()
-show_video(glow, size=(400, 400), width=400)
-```
-
-```{python}
-per_frame = (glow.vbo.uploaded_bytes - 100_000 * (12 + 4)) / 30
-print(f"{per_frame / 1000:.0f} KB uploaded per frame, against {100_000 * 4 / 1000:.0f} KB for "
-      f"all the colours")
-```
-
-Do partial edits like this one at the top of the frame, in `update`, as above. Draws keep
-the data they were drawn with, as in any immediate-mode drawing: if you update part of a Vbo that
-was already drawn *in the same frame*, Kiln first renders the frame so far and then writes
-into a buffer the GPU may still be reading, which on macOS stalls for about a tenth of a
-millisecond. Replacing a whole attribute doesn't wait, even mid-frame or after a draw in
-`update`: Kiln writes it into a fresh copy of the buffer (the [Instancing](instancing.qmd)
-tutorial rewrites 4,096 rows every frame this way). Two cases render the frame so far
-first: a rewrite once all 16 copies of an attribute were drawn in the frame, and new data
-that outgrows the Vbo's buffers.
-
-Two details match `Mesh`. A texture bound while you draw a Vbo that has no `tex_coords` is
-sampled at its top-left texel everywhere, just as for a Mesh without them, so give the Vbo
-texture coordinates to see the picture. And `Vbo(mesh, vertices=...)` lets a keyword replace
-that array of the mesh while the mesh's other arrays and its mode are kept. An invalid `mode`
-(`vbo.draw(mode=99)`, `vbo.mode = 99`) raises `ValueError` at once, and `first`, `count` and
-`offset` must be integers.
-
-## Normals, attributes and models
-
-So far each vertex has had a position, a colour and a texture coordinate, the things Kiln's
-own drawing uses. A [raw shader](gpgpu.qmd#raw-shaders-a-whole-program-of-your-own), your
-own vertex and fragment program, can use anything else you give a vertex. A mesh (or a Vbo)
-also carries:
-
-- **normals**, the direction each vertex faces, which a raw shader reads as
-  `in vec3 normal;`;
-- **named attributes** of your own: `mesh.attributes["height"] = values` reaches
-  `in float height;`. Floats and integers work, with 1 to 4 components each (`float` to
-  `vec4`, `int` to `ivec4`);
-- **z**, the third coordinate, which `in vec4 position;` receives (Kiln's own drawing is 2D
-  and ignores it).
-
-Kiln binds each input by its name, so you never write a `layout(location = ...)`. An input
-your mesh doesn't have raises a clear error when you draw. If the mesh has an attribute the
-shader never reads, Kiln warns once, since that is usually a typo.
-
-### Light on a surface
-
-Here a numpy height map becomes a mesh. Its normals come from the slope, and its height
-goes along as an attribute. The fragment shader lights each pixel with `dot(normal,
-light)` and picks its colour by height:
-
-```{python}
-W, H, N = 400, 300, 160
-x, y = np.meshgrid(np.linspace(0, W, N), np.linspace(0, H, N * H // W))
-r = np.hypot(x - 200, y - 150)
-z = 7 * np.sin(r / 9) * np.exp(-r / 220) + 3 * np.sin(x / 23 + 2 * np.sin(y / 31))
-# The normal of a height map z(x, y) is (-dz/dx, -dz/dy, 1), made unit length.
-dz_dy, dz_dx = np.gradient(z, y[:, 0], x[0])
-normals = np.dstack((-dz_dx, -dz_dy, np.ones_like(z)))
-normals /= np.linalg.norm(normals, axis=2, keepdims=True)
-rows, cols = z.shape
-corner = (np.arange(rows - 1)[:, None] * cols + np.arange(cols - 1)).ravel()
-cells = np.stack((corner, corner + 1, corner + cols + 1,
-                  corner, corner + cols + 1, corner + cols), 1)
-
-relief = kiln.Mesh(vertices=np.dstack((x, y, z)).reshape(-1, 3),
-                   normals=normals.reshape(-1, 3), indices=cells)
-relief.attributes["height"] = z.ravel() / 10
-
-LIT_VERTEX = """
-in vec4 position;
-in vec3 normal;
-in float height;                 // the mesh's "height" attribute
-uniform mat4 modelViewProjectionMatrix;
-out vec3 v_normal;
-out float v_height;
-void main() {
-    v_normal = normal;
-    v_height = height;
-    gl_Position = modelViewProjectionMatrix * position;
-}
-"""
-LIT_FRAGMENT = """
-in vec3 v_normal;
-in float v_height;
-uniform vec3 light;
-out vec4 fragColor;
-void main() {
-    vec3 n = normalize(v_normal);
-    float diffuse = max(dot(n, light), 0.0);
-    float shine = pow(max(reflect(-light, n).z, 0.0), 24.0);
-    vec3 base = mix(vec3(0.10, 0.18, 0.30), vec3(0.95, 0.78, 0.52),
-                    smoothstep(-0.8, 0.9, v_height));
-    fragColor = vec4(base * (0.25 + 0.85 * diffuse) + 0.35 * shine, 1.0);
-}
-"""
-
-class Relief(kiln.App):
-    def setup(self):
-        self.shader = kiln.Shader(vertex=LIT_VERTEX, fragment=LIT_FRAGMENT)
-        light = np.array([-0.5, -0.6, 0.62])
-        self.shader["light"] = light / np.linalg.norm(light)  # from the top-left
-
-    def draw(self):
-        kiln.background(0)
-        with self.shader:
-            relief.draw()
-
-show(Relief(), size=(400, 300), pixel_ratio=2)
-```
-
-### Loading a model
-
-`Mesh.load` reads `.obj` files and `.ply` files (ASCII, or binary little-endian), with their
-normals, texture coordinates and PLY colours. The shell below is a small PLY made by a numpy
-script next to it in the docs' `assets/models` folder. If you already use
-[trimesh](https://trimesh.org), hand its arrays over instead:
-`kiln.Mesh(vertices=tm.vertices, normals=tm.vertex_normals, indices=tm.faces)`.
-
-Kiln still draws in 2D, with no camera and no depth test (those come with 3D). So the vertex
-shader turns the model itself, with a rotation matrix, and we sort the triangles once so the
-far ones are drawn first, the *painter's algorithm*. The fragment shader adds growth ribs from
-the model's own coordinates, which it gets through a varying:
-
-```{python}
-shell = kiln.Mesh()
-shell.load("../assets/models/seashell.ply")
-print(f"{shell.vertex_count} vertices, {shell.index_count // 3} triangles, "
-      f"normals: {shell.has_normals()}")
-
-def turn(yaw, pitch):
-    cy, sy, cp, sp = np.cos(yaw), np.sin(yaw), np.cos(pitch), np.sin(pitch)
-    around_y = np.array([[cy, 0, sy], [0, 1, 0], [-sy, 0, cy]])
-    around_x = np.array([[1, 0, 0], [0, cp, -sp], [0, sp, cp]])
-    return around_x @ around_y
-
-rotation = turn(0.0, -1.4)
-points = shell.vertices
-points -= (points.min(0) + points.max(0)) / 2      # centre it, in place
-seen = points @ rotation.T
-zoom = 0.85 * min(400 / np.ptp(seen[:, 0]), 300 / np.ptp(seen[:, 1]))
-triangles = shell.indices.reshape(-1, 3)
-far_first = np.argsort(seen[:, 2][triangles].mean(axis=1))
-shell.indices = triangles[far_first]
-
-SHELL_VERTEX = """
-in vec4 position;
-in vec3 normal;
-uniform mat4 modelViewProjectionMatrix;
-uniform mat3 rotation;
-uniform float zoom;
-out vec3 v_normal;
-out vec3 v_model;
-void main() {
-    vec3 p = rotation * position.xyz;
-    v_normal = rotation * normal;
-    v_model = position.xyz;
-    gl_Position = modelViewProjectionMatrix * vec4(p.xy * zoom, 0.0, 1.0);
-}
-"""
-SHELL_FRAGMENT = """
-in vec3 v_normal;
-in vec3 v_model;
-uniform vec3 light;
-out vec4 fragColor;
-void main() {
-    vec3 n = normalize(v_normal);
-    if (n.z < 0.0) n = -n;       // the shell's inside faces us too
-    float diffuse = max(dot(n, light), 0.0);
-    float ribs = 0.85 + 0.15 * sin(atan(v_model.y, v_model.x) * 14.0);
-    vec3 shell = mix(vec3(0.55, 0.28, 0.20), vec3(1.0, 0.86, 0.70), diffuse) * ribs;
-    float rim = pow(1.0 - n.z, 3.0);
-    fragColor = vec4(shell * (0.2 + 0.9 * diffuse) + rim * vec3(0.3, 0.5, 0.7), 1.0);
-}
-"""
-
-class Shell(kiln.App):
-    def setup(self):
-        self.shader = kiln.Shader(vertex=SHELL_VERTEX, fragment=SHELL_FRAGMENT)
-        self.shader["rotation"] = rotation
-        self.shader["zoom"] = zoom
-        light = np.array([-0.4, -0.7, 0.6])
-        self.shader["light"] = light / np.linalg.norm(light)
-
-    def draw(self):
-        kiln.background(12, 14, 22)
-        middle = (seen.min(0) + seen.max(0))[:2] / 2 * zoom
-        kiln.translate(200 - middle[0], 150 - middle[1])
-        with self.shader:
-            shell.draw()
-
-show(Shell(), size=(400, 300), pixel_ratio=2)
-```
-
-A model you draw every frame belongs in a `Vbo`: `kiln.Vbo(shell)` keeps its positions,
-normals and attributes on the GPU, and the same shader draws it.
+`write_*` versions overwrite just a range, so a glow travelling down the ribbon recolours a
+few thousand vertices a frame instead of all of them. Do such edits at the top of the frame,
+in `update`, before the Vbo is drawn. The [Mesh and Vbo reference](../reference/mesh-and-vbo.qmd)
+has the whole API, and the [raw shaders](raw-shaders.qmd) page shows what else a mesh can carry:
+normals, attributes of your own, and models loaded from a file.
 
 ## Try this
 
@@ -609,5 +336,5 @@ class Stream(kiln.App):
         with self.jar:
             m.draw()
 
-show_video(Stream(), frames=60, size=(400, 300))
+clip(Stream(), frames=60, size=(400, 300))
 ```

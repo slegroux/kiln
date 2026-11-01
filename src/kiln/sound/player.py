@@ -101,6 +101,8 @@ class Sample:
             so a hard pan plays that channel 3 dB (a factor of sqrt 2) louder.
         loop: Whether a play starts over at the end of the file instead of stopping
             (default False). Changing it applies to the plays already sounding.
+
+    See also: ``Instrument``, ``Sequencer``, ``Effect``.
     """
 
     def __init__(self) -> None:

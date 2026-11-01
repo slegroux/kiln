@@ -266,7 +266,7 @@ class Popup:
     ``drag`` and ``release``, as a panel's would; a scroll on it goes to
     ``scroll``; a key press goes to ``key`` first, and Esc closes it if ``key``
     did not take it. A press anywhere else closes it and goes nowhere: not to a
-    panel, not to the App. Hover beneath it is off, tooltips are hidden, and it
+    panel, not to the sketch. Hover beneath it is off, tooltips are hidden, and it
     is drawn after every panel (``draw_shapes`` then ``draw_text``, two segments,
     budgeted as ``theme.POPUP_SEGMENTS``).
 
@@ -1740,7 +1740,7 @@ class TextField(_Field):
     """A single-line text box: click it to type, Return, Esc or Tab to finish.
 
     A press focuses it (``gui._layer.focus``) and puts the caret at the nearest
-    character. While focused it takes every key, so none reaches the App, Esc
+    character. While focused it takes every key, so none reaches the sketch, Esc
     does not quit and Tab does not hide the panels: printable ASCII types at the
     caret, Backspace and Delete delete, Left, Right, Home and End move the
     caret, and Return, Esc or Tab end the editing. A held key repeats. The
@@ -1795,7 +1795,7 @@ class TextField(_Field):
         self.caret = caret
         self.param.value = text
         self._since = _state.frame_start
-        return True  # every key, typed or not: nothing reaches the App while editing
+        return True  # every key, typed or not: nothing reaches the sketch while editing
 
     def draw_shapes(self, fonts: Fonts, accent: tuple[float, float, float], hot: bool) -> None:
         focused = self.focused

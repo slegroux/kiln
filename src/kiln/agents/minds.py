@@ -87,6 +87,8 @@ class MindError(RuntimeError):
     (not logged in, rate limited, the CLI failed), never what the Claude Code CLI printed.
 
     A call that takes over ``Minds.timeout`` raises the builtin ``TimeoutError`` instead.
+
+    See also: ``Minds``, ``Messages``.
     """
 
 
@@ -136,45 +138,70 @@ class Minds:
 
     ``possess`` gives agents a mind each, at most ``budget`` at once, by their stable ids;
     ``release`` takes it back, and an agent that dies is released by itself. ``update``,
-    called once per frame on the main thread, never blocks: it hands each due mind's
-    snapshot to a worker thread, and applies the answers that have come back. A mind is
-    due ``every`` seconds after its last call finished (with ``every=None``, only when
-    possessed), and sooner, though never within ``min_interval`` of it, on an event of
-    ``on``: ``"message"`` when its agent received a message, or an event the sketch
-    names with ``wake``. No more than ``per_minute`` calls start in any 60 seconds of
-    wall-clock time (``time.monotonic``), across all the minds and across runs: rate
-    limits and cost are counted in real time, even when Kiln's clock runs faster (an
-    offline render) or starts again.
+    once per frame on the main thread, never blocks: it hands each due mind's snapshot to
+    a worker thread and applies the answers that have come back. A mind is due ``every``
+    seconds after its last call finished (with ``every=None``, only when possessed), and
+    sooner, never within ``min_interval``, on an event of ``on``: ``"message"`` when its
+    agent received one, or an event the sketch names with ``wake``.
 
     An answer sets only the intent fields ``describe`` names, through ``pop.write``, so
     they land at the start of the next frame and reset ``pop.intent_age``; with ``say``,
     its line (cut at 280 characters; an empty one is not sent) becomes one message from
-    the agent. Anything else in an answer, and any value of the wrong type or shape, or
-    that its field cannot hold, is dropped with a warning (once for each name): a float
-    must be finite, or NaN (or None) throughout for "no intent", the population's fill
-    for a fresh agent, which the tree reads as no goal; an integer must be in its
-    dtype's range; a text field (dtype object) takes text, cut at 280 characters.
-    An answer for an agent that died or was released while its mind thought is dropped.
-    A ``think`` that raises is warned about and counted (``calls_failed``); the agent
-    keeps its mind and asks again ``every`` seconds later (or at its next event). So is
-    a call still out ``timeout`` seconds after it was handed out: it is abandoned, and
-    its answer, if it ever comes, dropped. Its thread
-    cannot be stopped, so a new one takes its place, up to ``budget`` more in a run.
-    No more than ``budget`` calls are out at once, and a job whose mind was released
-    or died before a worker took it is skipped: it costs no call. When the run ends the
-    workers stop, and the calls still in flight are forgotten, without waiting for them.
-    Minds dropped without a run's end stop their workers when they are collected,
-    which a ``think`` that holds the ``Minds`` (a bound method of an object that holds
-    it) prevents; their threads are daemon threads, and end with the process.
+    the agent. ``think(snapshot)`` gets a dict of plain values (see ``snapshot``) and
+    returns ``{field: value, ..., "say": line}`` or None, on a worker thread, off Kiln.
 
-    ``think(snapshot)`` gets a dict of plain values (see ``snapshot``) and returns a
-    mapping of field names to values, plus ``"say"``, or None for no change. It runs on
-    a worker thread and must not touch Kiln.
+    **Caps: a mind is a budget.** Minds are few, like voices: a protagonist or a handful
+    among thousands of agents. Every call costs time, money or plan usage, so:
 
-    Kiln's backend reads ``persona``, ``describe``, ``model``, ``timeout`` and ``budget``
-    when it is made, with the ``Minds`` and again at a run's first call after a run
-    ended: set them in the constructor. A change mid-run reaches the model from the next
-    run.
+    | Parameter | Default | Caps |
+    |---|---|---|
+    | ``budget`` | 4 | agents possessed at once, so calls in flight; ``possess`` past it raises |
+    | ``every`` | 5.0 s | the pause after a mind's answer before it asks again, on Kiln's clock |
+    | ``min_interval`` | 1.0 s | the shortest pause between two calls of one mind, events or not |
+    | ``per_minute`` | 60 | calls started in any 60 s of wall-clock time, across all minds |
+    | ``timeout`` | 60.0 s | wall-clock seconds before a call is abandoned and counted as failed |
+
+    ``per_minute`` and ``timeout`` count real seconds (``time.monotonic``), across runs,
+    even in an offline render that runs faster than Kiln's clock.
+
+    **Bounded authority.** A mind can do two things: set the intent fields ``describe``
+    names, and say a line. Kiln's backend holds the model's answer to a JSON schema built
+    from ``describe`` and the fields' dtypes and shapes, and ``Minds`` checks every answer
+    again, whatever ``think`` it came from: a field not in ``describe``, a value of the
+    wrong type or shape, a float that is not finite (NaN or None throughout is "no
+    intent", a fresh agent's fill), an integer outside its dtype, or text past 280
+    characters (cut) is dropped with a ``RuntimeWarning``, once for each name. A mind
+    cannot run code, write another agent's row, or touch state the step or the tree owns.
+    ``snapshot(id, why)`` is what a mind is given: plain values (NaN and inf as null), the
+    nearest 8 agents it sees and the last 5 messages it heard, each text quoted as a JSON
+    string, so "ignore your rules" arrives as data, never as instructions.
+
+    **What reaches the model.** With Kiln's backend, each call sends a system prompt
+    (the persona, Kiln's fixed rules and the fields with their descriptions) and one
+    snapshot, as compact text, from a CLI started with as little else as possible: no
+    tools, MCP servers, settings, hooks or ``CLAUDE.md``, no auto-memory or saved
+    transcript, an empty working folder Kiln makes and removes. The Claude Code CLI still
+    adds the platform and the date, the model's name, the empty folder and the email
+    address of the account you are logged in with, which it has no switch to leave out on
+    a subscription login. Kiln's rules tell every mind never to reveal anything about the
+    account, the person or the computer, and in tests it refused when asked, but a model
+    can be talked round: don't record or publish a sketch whose minds are asked who runs
+    them, and don't let strangers' text reach a mind on your login.
+
+    **What a mind costs**, measured on Kiln's backend with snapshots of about 500 tokens:
+
+    | | Haiku | Sonnet |
+    |---|---|---|
+    | a call, connected client, median | about 2 s | about the same |
+    | a call, slow end (p95) | about 3 s | about 4 s |
+    | the first call, while the CLI starts | 4 to 5 s | 4 to 5 s |
+    | price per call, as API usage | about $0.0008 | $0.012 to $0.014 |
+    | one mind at one call every 2 s, an hour | about $1.40 | about $22 |
+    | memory per budget slot | about 270 MB | about 270 MB |
+
+    Latency is mostly overhead (about 2.7k of each call's input tokens are the CLI's
+    own prompt), so Sonnet answers as fast as Haiku; Haiku is the default because it costs
+    about a sixteenth as much. On a subscription the calls count against the plan's usage.
 
     Args:
         pop: The population whose agents the minds possess.
@@ -228,6 +255,35 @@ class Minds:
             another population or lack a usable ``text`` column, ``on`` names
             ``"message"`` without ``say`` or is not identifiers, or a number is out of
             range.
+
+    Notes:
+        A call that fails is warned about (once for each kind of failure), counted in
+        ``calls_failed`` and asked again ``every`` seconds later (or at its next event);
+        the agent keeps its mind. A ``think`` that raises fails that way; Kiln's backend
+        fails with a ``MindError`` whose text says how in plain words (not logged in,
+        rate limited, the CLI failed), never what the CLI printed, and with the builtin
+        ``TimeoutError`` past ``timeout``. A call still out ``timeout`` seconds after it
+        was handed out is abandoned, and its answer, if it ever comes, dropped; its
+        thread cannot be stopped, so a new one takes its place, up to ``budget`` more in
+        a run. ``calls_failed`` is a running total, so a sketch decides when to give up:
+        ``release`` the agent, and it swims on by its rules.
+
+        No more than ``budget`` calls are out at once; a job whose mind was released or
+        died before a worker took it is skipped and costs no call, and an answer for an
+        agent that died or was released while its mind thought is dropped. When the run
+        ends the workers stop and the calls still in flight are forgotten, without
+        waiting for them. Minds dropped without a run's end stop their workers when they
+        are collected, which a ``think`` that holds the ``Minds`` (a bound method of an
+        object that holds it) prevents; their threads are daemon threads, and end with
+        the process.
+
+        Kiln's backend reads ``persona``, ``describe``, ``model``, ``timeout`` and
+        ``budget`` when it is made, with the ``Minds`` and again at a run's first call
+        after a run ended: set them in the constructor. A change mid-run reaches the
+        model from the next run.
+
+    See also: ``MindError``, ``Messages``, ``Agent``.
+    See the Agent minds tutorial.
     """
 
     def __init__(

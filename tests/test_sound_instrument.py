@@ -181,3 +181,15 @@ for use in (kiln.Synth, lambda: render(0.1), lambda: kiln.SoundStream().open()):
         raise AssertionError(f"{use} did not raise ImportError")
 """
     subprocess.run([sys.executable, "-c", code], check=True)
+
+
+def test_rendered_defaults_match_the_constants():
+    """The reference shows the numbers, so the signatures repeat the constants: keep them equal."""
+    import inspect
+
+    from kiln.sound import sequencer
+
+    for cls in (kiln.Instrument, kiln.Sfx):
+        assert inspect.signature(cls).parameters["polyphony"].default == _shared.DEFAULT_POLYPHONY
+    for method in (kiln.Sequencer.pattern, kiln.Sequencer.notes, kiln.Sequencer.chords):
+        assert inspect.signature(method).parameters["gate"].default == sequencer.DEFAULT_GATE

@@ -544,6 +544,29 @@ class Video(_Frames):
     after ``stop()`` by decoding from the start, which is slow on a long file. A pipe or
     a URL that can't seek plays once; looping, seeking or replaying it raises.
 
+    **Playback.**
+
+    | Member | What it does |
+    |---|---|
+    | ``play()``, ``pause()``, ``stop()`` | ``stop`` pauses and goes back to the start. |
+    | ``time`` | Seconds from the start. Set it to seek: ``video.time = 1.5``. |
+    | ``speed`` | 1.0 is real time; 2.0 doubles it, 0.5 halves it. |
+    | ``loop`` | True starts again at the end; False stops on the last frame. |
+    | ``duration``, ``width``, ``height`` | The length in seconds and the size in pixels. |
+    | ``playing``, ``ended`` | Moving; reached the end (not looping). |
+    | ``new_frame`` | True in the frame where a new picture appears, else False. |
+
+    Setting ``time`` to where the video already is does nothing, so a slider that writes
+    it every frame is fine.
+
+    **Pixels elsewhere.** ``pixels`` is a read-only ``(h, w, 4)`` uint8 RGBA array that
+    goes to other libraries without a conversion step, one line each (the libraries are
+    yours to install):
+
+        bgr = cv2.cvtColor(video.pixels, cv2.COLOR_RGBA2BGR)  # OpenCV wants BGR
+        t = torch.from_numpy(video.pixels.copy())  # PyTorch; a copy, as it is read-only
+        x = mx.array(video.pixels)  # MLX
+
     Args:
         path: The video file.
 

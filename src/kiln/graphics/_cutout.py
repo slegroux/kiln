@@ -169,6 +169,23 @@ def cutout(
     right, where a row is the figures whose centres lie between the top and bottom of
     its first figure (a very tall first figure takes the figures beside it into its row).
 
+    Its limits, the ones that bite:
+
+    - A ground that is not plain and light. A photograph shot on a sweep that darkens
+      toward the corners, or a printed ground that fills the page, makes one figure of
+      the whole picture. Even the ground out first, as ``scripts/make_shelf.py`` does for
+      museum photographs: fit a smooth model of the backdrop to the pixels that look like
+      ground, divide by it, and set the ground to one grey.
+    - Touching figures. Two figures that touch, or whose strokes come within a few
+      pixels, are one figure. Leave clear gaps, and keep the figures you want by index.
+    - Head and tail. Look at the result: a figure whose head is at -X is drawn head-first
+      by ``kiln.images`` with a negative width, which mirrors it.
+    - Soft shadows. A shadow under an object is darker than the ground, so it is kept as
+      a grey rim. Trim it before the cut, or raise ``threshold``.
+    - Scan edges. Ink in the band along the picture's edge (a scan's border, a fold) is
+      dropped, with a ``RuntimeWarning`` when it is big enough to have been a figure; a
+      figure that reaches the edge is cut by it, not dropped. See ``border``.
+
     It runs on the CPU and needs no window. A scan of 1,000 to 2,000 pixels takes about
     a second (the first call compiles for a second or two more); the work and the memory
     grow with the pixels, about 2 GB for 3,000 x 4,000, so downscale larger scans first.

@@ -28,7 +28,11 @@ def fit(fraction=0.85):
     left, top, right, bottom = SFC60["extent"]
     w, h = (right - left) * width, (bottom - top) * height
     glfw.init()
-    _, _, screen_w, screen_h = glfw.get_monitor_workarea(glfw.get_primary_monitor())
+    monitor = glfw.get_primary_monitor()
+    if monitor:
+        _, _, screen_w, screen_h = glfw.get_monitor_workarea(monitor)
+    else:  # no display to ask (asleep, or a headless render): a laptop-sized work area
+        screen_w, screen_h = 1440, 900
     scale = min(fraction * screen_w / w, fraction * screen_h / h)
     return scale, round(w * scale) + 2 * PAD, round(h * scale) + 2 * PAD
 

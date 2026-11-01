@@ -15,6 +15,7 @@ from kiln import _state
 from kiln.gui import faceplate, faceplate_layouts, synth_layouts
 from kiln.gui.panel import Gui, _write_atomic
 from kiln.gui.parameter import Parameter, choice_kind
+from kiln.midi import MidiInput
 from kiln.sound import _shared, effects, instrument, note_to_freq, presets
 from kiln.sound.arpeggiator import Arpeggiator
 from kiln.sound.instrument import Synth
@@ -107,11 +108,17 @@ class SynthPanel:
 
     ``panel["cutoff"]`` is the Parameter of a control, by its Synth name.
 
+    The ``"sfc60"`` faceplate's arpeggiator (ON/OFF, MODE, RANGE, TEMPO and HOLD) is
+    ``kiln.sound.arpeggiator.Arpeggiator``, which stays out of the public API: its
+    settings are the Juno's (three modes, three octave ranges) and its only use is
+    behind the panel's buttons, so a sketch drives it through them;
+    ``panel["arp_hold"].value = True`` is HOLD, which has no button on the plate.
+
     Args:
         synth: The Synth to edit.
-        model: The layout, a name in ``kiln.gui.synth_layouts.LAYOUTS`` ("all": every
-            control), or a hardware replica in ``kiln.gui.faceplate_layouts.FACEPLATES``
-            ("sfc60": the SoundForce SFC-60, drawn as its faceplate).
+        model: The layout: ``"all"`` (every control), ``"moog"``, ``"juno"``,
+            ``"prophet"`` or ``"obx"`` (the controls of that classic, as Gui panels), or
+            ``"sfc60"`` (the SoundForce SFC-60, drawn as its faceplate).
         x: The first panel's left edge, in window points; the others follow to its right.
         y: The panels' top edge, in window points.
         midi: A MIDI controller to map onto the knobs (``map``); None for none.
@@ -119,7 +126,9 @@ class SynthPanel:
 
     Raises:
         ValueError: An unknown model.
-        RuntimeError: No App is running (as for ``kiln.Gui``).
+        RuntimeError: No sketch is running (as for ``kiln.Gui``).
+
+    See also: ``Synth``, ``Gui``, ``MidiInput``.
     """
 
     def __init__(
@@ -128,7 +137,7 @@ class SynthPanel:
         model: str = "all",
         x: float = 16,
         y: float = 16,
-        midi=None,
+        midi: MidiInput | None = None,
         scale: float = 1.0,
     ) -> None:
         self.synth = synth
@@ -213,7 +222,10 @@ class SynthPanel:
         return self._params[name]
 
     def map(
-        self, midi_input, cc_map: "dict[int, str] | None" = None, remember: bool | None = None
+        self,
+        midi_input: MidiInput,
+        cc_map: "dict[int, str] | None" = None,
+        remember: bool | None = None,
     ) -> None:
         """Lets a MIDI controller's knobs and sliders turn the panel's knobs.
 
@@ -237,11 +249,12 @@ class SynthPanel:
         input, lets it go.
 
         With ``remember``, the last value each mapped controller sent is kept in a file
-        per input (``kiln/controllers/<name>-<digest>.json`` in the user's config folder, written
-        at most once a second and on ``remove`` or the input's close), and mapping that
-        input again first sets the controls to it, so the screen and the Synth start
-        where the hardware was (buttons that only act, such as preset < >, aren't kept).
-        Double-press SHIFT on the SFC-60 to have it send every control.
+        per input (``kiln/controllers/<name>-<digest>.json`` in the user's config folder, or
+        under ``KILN_CONTROLLERS_DIR`` when that is set; written at most once a second and
+        on ``remove`` or the input's close), and mapping that input again first sets the
+        controls to it, so the screen and the Synth start where the hardware was (buttons
+        that only act, such as preset < >, aren't kept). Faders moved while Kiln was closed
+        disagree with the file: double-press SHIFT on the SFC-60 to have it send every control.
 
         Use this, not ``Synth.map``, for a Synth with a panel: ``Synth.map`` writes the
         Synth directly, so the knobs would not follow.

@@ -18,8 +18,9 @@ header("sequencer")
 ```
 
 A drum machine plays in **steps**: a bar cut into 16 little slots, each one a hit or
-a rest. `kiln.Sequencer` is that machine. You give each instrument a row of steps,
-press `start()`, and it plays them in time, while `draw()` gets on with the pictures.
+a rest. [`kiln.Sequencer`](../reference/sound.qmd#kiln.Sequencer) is that machine. You
+give each instrument a row of steps, press `start()`, and it plays them in time, while
+`draw()` gets on with the pictures.
 
 Why not just call `note_on` in `update()` when the frame count says so? Because frames
 are not a clock you can hear by. At 60 fps a frame lasts 16.7 ms, and a note started
@@ -34,23 +35,14 @@ As in the [Sound](sound.qmd) tutorial, the examples on this page are recorded:
 
 ## A first beat
 
-Two synths dressed up as drums: a kick (a sine whose pitch falls fast) and a hat (a
-burst of noise through a high-pass filter). A pattern is a string, one character per
-step: `x` is a hit and `.` a rest. With 16 steps to a bar (four to a beat), `"x..."`
-is a kick on every beat:
+A kick and a hat from the [Drums](drums.qmd) page. A pattern is a string, one
+character per step: `x` is a hit and `.` a rest. With 16 steps to a bar (four to a
+beat), `"x..."` is a kick on every beat:
 
 ```{python}
 import kiln
 
-kick = kiln.Synth()
-kick.osc1_wave, kick.osc2_level = "sine", 0.0
-kick.pitch_env_amount, kick.filter_decay, kick.filter_sustain = 30, 0.04, 0
-kick.decay, kick.sustain, kick.volume = 0.3, 0, 1.0
-
-hat = kiln.Synth()
-hat.osc1_level, hat.osc2_level, hat.noise_level = 0, 0, 1
-hat.filter_type, hat.cutoff = "hp", 8000
-hat.decay, hat.sustain, hat.release, hat.volume = 0.04, 0, 0.03, 0.35
+kick, hat = kiln.Kick(), kiln.HiHat()
 
 seq = kiln.Sequencer(bpm=122)
 seq.pattern(kick, "x...x...x...x...")
@@ -232,7 +224,7 @@ record_visual(Pulse(), frames=150)
 `beat` tells where the music is; `heard()` tells **what was just played**. Call it once a
 frame in `draw()`: it returns the hits that reached the speakers since your last call,
 oldest first, so a picture reacts to the notes the sequencer played and never needs a
-copy of the pattern strings. Each is a `kiln.sound.Hit`:
+copy of the pattern strings. Each is a [`kiln.sound.Hit`](../reference/sound.qmd#kiln.sound.Hit):
 
 - `instrument`: the instrument that played it, so `hit.instrument is kick` picks the
   kick out;
@@ -250,7 +242,9 @@ Call it in `draw()`, once a frame: in `update()` it reads the clock of the frame
 so the hits come a frame late. `hit.time` is on `kiln.master.time`'s
 clock; a sketch that animates on `kiln.clock` converts it with
 `kiln.clock.time - (kiln.master.time - hit.time)`, the clock time at which the hit was
-heard. `start()` forgets hits not yet asked for, so ask before you restart.
+heard. `start()` forgets hits not yet asked for, so ask before you restart. `heard()`
+tells what was played; for what is heard, the loudness and the spectrum of the sound
+itself, see [Audio-reactive visuals](audio-reactive.qmd).
 
 ## How it keeps time
 

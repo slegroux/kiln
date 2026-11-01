@@ -77,14 +77,15 @@ _NO_LIGATURES = ["-liga", "-calt"] if _pil_features.check_feature("raqm") else N
 class Rect(NamedTuple):
     """An axis-aligned rectangle: top-left corner and size.
 
-    A plain named tuple, so ``x, y, w, h = rect`` works; it has no methods
-    (``inside``, ``intersects``, ...) yet.
+    A plain named tuple, so ``x, y, w, h = rect`` works.
 
     Attributes:
         x: Left edge.
         y: Top edge.
         width: Width.
         height: Height.
+
+    See also: ``text``, ``Font``, ``rect``.
     """
 
     x: float
@@ -405,7 +406,7 @@ class Font:
     names ``"Inter"``, ``"Inter Medium"`` and ``"Inter SemiBold"`` are bundled,
     and any other string is a path to a ``.ttf`` or ``.otf`` file. Loading
     reads the font's metrics only, so a font can be made anywhere, even before
-    the App runs; its glyphs are rasterized the first
+    the sketch runs; its glyphs are rasterized the first
     time it draws in a window, at that window's pixel ratio, and again if the
     ratio changes (a window moved to a Retina screen, or drawing into an Fbo,
     whose pixels are points).
@@ -442,6 +443,8 @@ class Font:
         FileNotFoundError: ``font`` is neither a bundled name nor a file.
         ValueError: ``size`` is not a positive finite number.
         OSError: Pillow can't read the file as a font.
+
+    See also: ``text``, ``Rect``, ``Image``.
     """
 
     def __init__(self, font: str | Path = "Inter", size: float = 14.0) -> None:
@@ -697,7 +700,7 @@ class Font:
         smooth. Text drawn in a row is one draw call, whatever its fonts.
 
         Raises:
-            RuntimeError: No App is running.
+            RuntimeError: No sketch is running.
             ValueError: The font draws nothing (a blank font), or its glyphs at
                 this size need more than the largest texture.
         """

@@ -53,6 +53,8 @@ class Inbox:
         distance: (m,) float64 distance between the two agents at ``deliver`` (a sender
             that has died is measured from where it stood at ``send``); for a send to
             ids, the distance between sender and recipient.
+
+    See also: ``Messages``, ``Agent``, ``Population``.
     """
 
     def __init__(
@@ -136,6 +138,8 @@ class Messages:
         ValueError: If ``topics`` is empty or repeats a name, or a payload column is
             named ``recipient``, ``sender_id``, ``distance`` or ``columns``, is not an
             identifier, or has a dtype numpy cannot make.
+
+    See also: ``Inbox``, ``Agent``, ``Minds``.
     """
 
     def __init__(

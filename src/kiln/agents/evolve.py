@@ -38,6 +38,8 @@ class Selection(Mode):
             are as likely. It suits fitness that is 0 or more, such as food eaten: one
             very low score (a large penalty) squeezes everyone else's odds together,
             so for signed fitness, or fitness with outliers, use ``TOURNAMENT``.
+
+    See also: ``next_generation``, ``Genome``, ``Crossover``.
     """
 
     TOURNAMENT = "tournament"

@@ -8,7 +8,7 @@ import sys
 import math
 
 sys.path.insert(0, "..")
-from _render import compact_video, record_visual, show, show_video, sound_page
+from _render import clip, compact_video, record_visual, sound_page, still
 
 compact_video("fired-bodies", fps=30)  # the silent animations: media/fired-bodies-<n>.mp4
 sound_page("fired-bodies-sound")  # the ones with sound: media/fired-bodies-sound-<n>.mp4
@@ -23,41 +23,33 @@ header("fired-bodies")
 
 Potters, glassblowers and faience makers have been shaping fish and turtles for four thousand
 years: a bolti fish in glazed steatite from Egypt, a Roman glass bottle in the shape of a fish,
-a Tang lamp, a Nasca vessel of two fish. Museums have photographed them and released the
-photographs into the public domain, and a Kiln sketch can cut them off their backdrops, give each
-to a crowd of agents as a body, make the bodies swim, and let the same swimming be heard. This
-page walks that path, one idea at a time:
+a Tang lamp, a Nasca vessel of two fish. Museums have released their photographs into the
+public domain, and a Kiln sketch can cut them off their backdrops, give each to a crowd of agents
+as a body, make the bodies swim, and let the same swimming be heard: everything the Agents theme taught.
 
 1. `kiln.cutout` cuts the figures off a photograph, one transparent `Image` each;
 2. `kiln.images` draws one image many times, in one call;
 3. `bend=` makes each copy swim, pulse or flap;
-4. an `agents.Rhythm` whose rate follows each agent's speed drives the bodies, and an
+4. an `agents.Rhythm` that follows each agent's speed drives the bodies, and an
    `agents.Voices` bound to the same rhythm plays them.
 
-The last step needs the sound extra: `pip install "kiln-gl[sound]"`. The finished sketch is
-[`examples/37_sprites.py`](https://github.com/slegroux/kiln/blob/main/examples/37_sprites.py),
-and [Images](images.qmd) and [Multimodal agents](multimodal-agents.qmd) are the pages to read
-alongside.
+The last step needs the sound extra: `pip install "kiln-gl[sound]"`. [Images](images.qmd) and
+[Multimodal agents](multimodal-agents.qmd) are the pages to read alongside.
 
 ## Cut the figures off a picture
 
-`kiln.cutout(source)` takes a path or a loaded `Image` of a whole picture and returns a list of
-`Image`s, one per figure. The ground becomes transparent, each figure is cropped, and its long
-axis is turned to lie along +x, so that a fish is ready to swim to the right. This page uses one
-picture, a shelf of ten museum objects from the Metropolitan Museum of Art, the Art Institute of
-Chicago and the Cleveland Museum of Art, all CC0; the credits are in the repository's `NOTICE`.
+[`kiln.cutout(source)`](../reference/images-and-textures.qmd#kiln.cutout) takes a path or a
+loaded `Image` of a whole picture and returns a list of `Image`s, one per figure: the ground
+transparent, each figure cropped and turned so its long axis lies along +x, ready to swim to
+the right. This page uses one picture, a shelf of ten museum objects from the Metropolitan
+Museum of Art, the Art Institute of Chicago and the Cleveland Museum of Art, all CC0; the
+credits are in the repository's `NOTICE`.
 
-A word on the picture, because it is the one thing `cutout` is fussy about: it wants a plain
-light ground. Museum photographs of objects are shot on a sweep that darkens toward the corners,
-and a cut-out reads every dark corner as ink. Evening out means fitting a smooth model of the
-backdrop to the pixels that look like ground, dividing the photograph by it, and setting the
-ground to one grey, so the object keeps its colour and the corners vanish; nearly every museum
-photo of an object is shot this way and needs it. So the shelf was made by cutting each object from
-its own photograph (evening out the backdrop first, where it was graded), setting them on one even
-grey ground with clear gaps, and trimming the soft shadows under them. That is a few lines of
-numpy and Pillow, done once, outside Kiln, by
-[`scripts/make_shelf.py`](https://github.com/slegroux/kiln/blob/main/scripts/make_shelf.py), which also
-fetches the photographs; after it a single call does the rest.
+`cutout` wants a plain light ground, and museum photographs are shot on a sweep that darkens
+toward the corners, so the shelf was made first, once, outside Kiln, by
+[`scripts/make_shelf.py`](https://github.com/slegroux/kiln/blob/main/scripts/make_shelf.py):
+each object cut from its own photograph, its backdrop evened out, set on one grey ground with
+clear gaps. After it a single call does the rest:
 
 ```{python}
 import pathlib
@@ -78,8 +70,7 @@ print({name: len(figures) for name, figures in cut.items()}, "figures")
 print(cut["shelf"][3].width, "x", cut["shelf"][3].height, "px")
 ```
 
-Here they all are, drawn on a dark ground to show the transparency. The figures come out in
-reading order (rows from the top, each row left to right):
+Here they all are, on a dark ground to show the transparency, in reading order:
 
 ```{python}
 #| echo: false
@@ -94,52 +85,22 @@ def sheet():
         x += width + 10
 
 
-show(sheet, size=(560, 330), jpeg_quality=85)
+still(sheet, size=(560, 330), jpeg_quality=85)
 ```
 
-How it decides is a few lines of numpy and Numba, on the CPU and with no window. The ground
-colour is the median of the picture's border. A pixel is ink by how far it is from the ground,
-how much darker and how much more saturated. Ink is joined into regions a few pixels apart,
-and a region is a figure when its ink covers a share of the page (`min_area`); specks, page
-numbers and captions are smaller. Each figure's alpha comes from its own ink only, so a
-label beside a figure is not glued on. The keywords:
+A pixel is ink by how far it is from the ground, the median of the picture's border, and ink
+a few pixels apart is one figure when it covers a share of the page (`min_area`). `holes` is
+how a figure keeps its pale washes: paper the ink encloses is filled, a larger gap stays
+transparent, and the shelf's glazes have pale patches that are the body's, so it asks for a
+bigger `holes` than the default. Two limits bite, both about the picture: the ground must be
+plain and light, or the whole picture comes out as one figure; and figures that touch are one
+figure, so leave clear gaps and keep the ones you want by index. The turn gives the long axis,
+not a direction, so look at the result: a head may be at either end. The keywords and the
+other limits are in the [`cutout` reference](../reference/images-and-textures.qmd#kiln.cutout).
 
-| keyword | what it does | default |
-|---|---|---|
-| `threshold` | how far from the paper a pixel must be to be ink; raise it for a mottled scan | 0.1 |
-| `min_area` | the share of the page a figure's ink must cover | 0.004 |
-| `holes` | the largest hole in a figure to fill, as a share of the *page* | 0.0002 |
-| `border` | the share of each page edge sampled for the paper colour; scan-edge noise there is dropped | 0.02 |
-| `pad` | transparent pixels left around each figure | 2 |
-
-`holes` is how a figure keeps its pale washes. Paper that the ink encloses, a pinhole or a
-speck, belongs to the body and is filled; a larger gap, between tentacles or inside lace,
-stays transparent. The shelf's glazes have pale patches and pinholes that are the body's, so it
-asks for a bigger `holes` than the default, 0.02 (2% of the picture).
-
-What it cannot do:
-
-- **A ground that is not plain and light.** `cutout` assumes a light ground and darker or more
-  saturated ink. A picture with a graded backdrop, or a printed ground that fills it, makes one
-  figure of the whole picture, and `cutout` warns when a figure covers about half of it. Light
-  objects on a dark ground find nothing. Even the ground out first, as the shelf's was.
-- **Touching figures.** Two figures that touch, or whose strokes come within a few pixels, are
-  one figure. Leave clear gaps; the example keeps the figures it likes by index and asserts how
-  many it found.
-- **Head and tail.** The turn gives the long axis, not a direction: a figure's head is at
-  either end of it. Look at the result. On the shelf the bolti fish, the Tell el-Yahudiya fish,
-  the Tang lamp and the Roman bottle have their heads at -x; the trout, the amulet and the Roman
-  flask have them at +x.
-- **Soft shadows.** A shadow under an object is darker than the ground, so it is kept as a
-  grey rim. Trim it before the cut, or raise `threshold`.
-- **Scan edges.** Ink in the edge band that runs along the picture's edge, a scan's border or
-  a fold, is dropped, with a `RuntimeWarning` when it is big enough to have been a figure. A
-  figure that reaches the edge is cut by it, not dropped.
-
-The rest of the page uses these figures, and picks them in one place: which figure of which
-picture, how it bends, which way round it is drawn (a negative `side` mirrors it, for one whose
-head is at its left, so that the head leads) and about how long a swimmer wearing it is, in
-points. Another picture would change only this cell and the one above it:
+The rest of the page picks its figures in one place: which figure, how it bends, which way
+round it is drawn (a negative `side` mirrors one whose head is at its left, so that the head
+leads) and about how long a swimmer wearing it is, in points:
 
 ```{python}
 CHOSEN = {  # name: (figure, bend, side, length)
@@ -155,13 +116,13 @@ CHOSEN = {  # name: (figure, bend, side, length)
 
 ## One image, many bodies
 
-`kiln.images(image, xy, size, angle, color)` draws one image at many places in one call, built
-with numpy into one draw segment: `xy` are the centres, `size` is a width (one number or one
-per image; the height keeps the image's aspect) or `(n, 2)` widths and heights, `angle` is in
-radians, clockwise on screen like `rotate`, and `color` tints each copy as `tint` does. It is
-the same picture as calling `image.draw` for each row inside a `with transform()` block, but
-10,000 sprites take under a millisecond to build. A negative width mirrors the image, which
-matters next: a figure with its head at its left becomes one with its head at its right.
+[`kiln.images(image, xy, size, angle, color)`](../reference/drawing.qmd#kiln.images)
+draws one image at many places in one call: `xy` are the centres, `size` is a width (one
+number or one per image; the height keeps the image's aspect) or `(n, 2)` widths and heights,
+`angle` is in radians, clockwise on screen like `rotate`, and `color` tints each copy as `tint`
+does. It is the same picture as calling `image.draw` for each row, but 10,000 sprites take
+under a millisecond to build. A negative width mirrors the image, which matters next: a figure
+with its head at its left becomes one with its head at its right.
 
 ```{python}
 import numpy as np
@@ -183,31 +144,25 @@ def school():
         )
 
 
-show(school, size=(560, 240), jpeg_quality=85)
+still(school, size=(560, 240), jpeg_quality=85)
 ```
 
-Each copy turns about its centre. `kiln.images` has no pivot argument, and the cut-out has
-already put the long axis along x, so a heading of 0 swims to the right and the angle you
-pass is the way the agent is going.
+Each copy turns about its centre, and the cut-out has already put the long axis along x, so
+a heading of 0 swims to the right and the angle you pass is the way the agent is going.
 
 ## Bend a body
 
 A drawing does not move. With `bend=` each copy is drawn on a grid of 24 by 12 cells, in one
-draw call, and the grid is bent by one of three motions adapted from the meshes of the
-dreamfauna project (the pulse is new): `"wave"`, `"pulse"` and `"flap"`. `phase` is where each copy is in its
-cycle, in radians, one value or one per image; `amp` is how far it is bent, from 0 (exactly the
-straight image) to 1, one value or one per image.
-
-The head of a body is its +x end, and the bends follow it, whatever picture is drawn on it.
-That is why a figure whose head is at its left is mirrored by a negative width: `size=-w` puts
-its head at +x. There is no pivot to give; the bends work about the centre and the
-long axis.
+draw call, and the grid is bent by one of three motions: `"wave"`, `"pulse"` and `"flap"`.
+`phase` is where each copy is in its cycle, in radians, one value or one per image; `amp` is
+how far it is bent, from 0 (exactly the straight image) to 1. The head of a body is its +x
+end, and the bends follow it, whatever picture is drawn on it: that is why a figure whose head
+is at its left is mirrored by a negative width. The bends work about the centre and the long axis.
 
 - **wave** sends a wave from the head down to the tail, the head almost still, the way a
   fish swims. At `amp` 1 the tail's tip moves sideways by about a quarter of the length.
-- **pulse** is a top-view pulse: the whole figure contracts toward its centre and relaxes,
-  like a jellyfish seen from above. The centre leads and the rim lags, and the figure never
-  grows past its image.
+- **pulse** contracts the whole figure toward its centre and relaxes it, like a jellyfish
+  seen from above; the centre leads, the rim lags, and the figure never grows past its image.
 - **flap** hinges the two halves toward the long axis and opens them again, the tips lagging
   the roots. It shows on wide figures and little on long thin ones.
 
@@ -232,42 +187,24 @@ class Bends(kiln.App):
             kiln.text(bend, 60 + column * 150, 8)
 
 
-show_video(Bends(), frames=60, size=(450, 270), fps=30, width=450, crf=30)
+clip(Bends(), frames=60, size=(450, 270), fps=30, width=450, crf=30)
 ```
 
-Phases are wrapped to a turn when they are drawn, so a clock that runs for days stays exact.
-Without `amp` a bend is half strength (0.5).
+Phases are wrapped to a turn when they are drawn, so a long-running clock stays exact; without
+`amp` a bend is half strength.
 
 ## Let the agents drive their bodies
 
-Now the bodies need a clock of their own. In [Multimodal agents](multimodal-agents.qmd) an
-`agents.Rhythm` gave every agent a phase that advances at the agent's rate, as a rule of
-time; the same rule can be drawn and heard. Here the rate is how fast the agent swims:
-`beat_rate = BEAT * speed`, written in the agent's `step`. A fish at rest holds its phase and
-a darting one beats fast, and how far it bends (`amp`) can be its speed too:
-
-```python
-beat = agents.Rhythm(pop, rate="beat_rate", rng=rng)        # one phase per agent
-...
-phase = math.tau * beat.phase()                            # cycles to radians, now
-kiln.images(fish, pop.pos, -length, heading, bend="wave",
-            phase=phase, amp=speed / top)
-```
-
-The `Rhythm` reads Kiln's clock, or the heard clock while sound is in use, so `beat.phase()`
-in `draw` is the phase `agents.Voices` plays by. If one call draws all the agents of a
-population, you can pass the `Rhythm` itself as `phase=beat`; `kiln.images` reads it at the
-drawn time and converts it. A flock wearing several figures draws each figure's agents, a
-subset, so it passes their phases: `phase=math.tau * beat.phase()[mask]`.
-
-And the sound is the bodies' own behaviour. A `Voices` gives the most salient agents, here the
-fastest, a voice each, and `bind(amp=beat, cutoff=(beat, low, high))` makes the loudness and
-the brightness of each voice follow the same beat, per sample. So a tail is heard to beat when
-it is seen to. The other agents stay quiet.
-
-This sketch is the whole thing in miniature: sixty fish and vessels, one flock, one rhythm,
-six voices. It runs a few seconds before the clip starts, so the video opens on swimming
-bodies; press play to hear it.
+Now the bodies need a clock of their own: an
+[`agents.Rhythm`](../reference/rhythm-and-voices.qmd#kiln.agents.Rhythm), the phase per agent
+that [Multimodal agents](multimodal-agents.qmd#one-agent-that-breathes) draws and plays by.
+Here its rate is how fast the agent swims, `beat_rate = BEAT * speed`, written in the agent's
+`step`: a fish at rest holds its phase and a darting one beats fast, and how far it bends
+(`amp`) is its speed too. `beat.phase()` is cycles, so `math.tau` makes it the radians
+`kiln.images` wants, and each figure's agents, a subset, get their phases, `phase[mask]`.
+The sound is the bodies' own behaviour: a `Voices` gives the fastest agents a voice each, bound
+to the same beat, so a tail is heard to beat when it is seen to. This sketch is the whole thing
+in miniature: sixty fish and vessels, one flock, one rhythm, six voices; press play to hear it.
 
 ```{python}
 from kiln import agents
@@ -356,21 +293,17 @@ class Swim(kiln.App):
 record_visual(Swim(), frames=180, size=(W, H), width=440, crf=32, loudness=-18)
 ```
 
-That is a mixed flock: the fish and the vessels flock with one another and flee one another,
-because they are one population. The agents wear their figures through a `wears` field, and
-each figure is one `kiln.images` call. The voices belong to the six fastest swimmers, and pass
-from one to another as the speeds change.
+That is a mixed flock: the fish and the vessels flock with one another because they are one
+population. The agents wear their figures through a `wears` field, each figure is one
+`kiln.images` call, and the voices belong to the six fastest swimmers, passing as the speeds change.
 
 ## Where to go next
 
 - [`examples/37_sprites.py`](https://github.com/slegroux/kiln/blob/main/examples/37_sprites.py)
   is the finished piece: three hundred agents wearing ten figures, with a mouse that scatters
   them, a caption with its credits and ten voices.
-- [Images](images.qmd) covers `Image` and `Texture` drawing; [Instancing](instancing.qmd) draws one
-  shape many times from a raw shader, where `kiln.images` is the image-shaped shortcut.
-- [Multimodal agents](multimodal-agents.qmd) goes deeper on `Rhythm` and `Voices`: voices for
-  the nearest, partials and a crowd, and agents that call to each other.
+- [Images](images.qmd) covers `Image` and `Texture` drawing; [Instancing](instancing.qmd) draws
+  one shape many times from a raw shader, where `kiln.images` is the image-shaped shortcut.
 - Public-domain objects are waiting: the Met, the Art Institute of Chicago and the Cleveland
-  Museum of Art release their photographs as CC0, and Wikimedia Commons holds many more. Even the
-  ground out, set the objects apart on a shelf, try `kiln.cutout` on it, and look at what comes
-  out before you bend it.
+  Museum of Art release their photographs as CC0, and Wikimedia Commons holds many more. Even
+  the ground out, set the objects apart on a shelf, and look at what `kiln.cutout` gives before you bend it.

@@ -10,7 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, "..")
 sys.path.insert(0, "../../examples")
-from _render import compact_video, show, show_video
+from _render import clip, compact_video, still
 
 
 def example(filename):
@@ -35,29 +35,18 @@ The [Agents](agents.qmd) tutorial gave a population senses, steering forces and 
 tree. This page puts the population in a world and lets it live there. Agents eat from a
 **field** that grows back, pay for living, have children with their genes and die. Nobody
 sets the traits: the ones that keep agents fed spread, so they **evolve**. Last, agents get
-small **brains**, neural networks whose weights are genes, run for the whole population at
-once and evolved over generations rather than trained.
-
-The agents are written as a class, as in the [Agents](agents.qmd#an-agent-is-a-class)
-tutorial: its `step` steers and moves one agent. The world around them stays arrays. A
-field is a numpy grid, which a step can't read, so what an agent needs from it is put in
-the agent's fields before the run. Eating, birth and death change the population, so they
-run over the arrays between runs. The genes are one `(n, g)` column of the population, and
-the brains are one batched pass.
-
-```python
-from kiln import agents
-```
+small **brains**, neural networks whose weights are genes, evolved rather than trained. The
+agents are [a class](agents.qmd#an-agent-is-a-class) whose `step` steers and moves one agent;
+the world around them stays arrays, and eating, birth and death run over those between runs.
 
 ## Fields: a world that remembers
 
 A [`Field`](../reference/fields.qmd#kiln.agents.Field) is a grid of values laid over the world:
 food, a scent, heat. Agents read it where they stand (`sample`, `gradient`), eat from it
-(`take`) and leave things in it (`deposit`). `step(dt)` lets it spread (`diffusion`), fade
+(`take`) and leave things in it (`deposit`); `step(dt)` lets it spread (`diffusion`), fade
 (`decay`) and grow back toward its `cap` (`regrowth`). Here 150 grazers wander over moss and
-eat what is under them, so they leave trails that slowly grow back. A grazer's `step`
-meanders it and moves it; the eating is one call over the arrays after the run, because
-`take` shares a cell's moss out among all the grazers in it.
+eat what is under them, leaving trails that slowly grow back. A grazer's `step` meanders it; the
+eating is one call after the run, because `take` shares a cell's moss out among all the grazers in it.
 
 ```{python}
 import math
@@ -116,28 +105,25 @@ def draw():
     kiln.circles(grazers.pos, 2.5, (212, 162, 72))
 
 
-show(draw, size=(W, H), jpeg_quality=85)
+still(draw, size=(W, H), jpeg_quality=85)
 ```
 
-`take` gives every agent what it asked for, or a share of what the cell holds when the agents
-in it ask for more, and the field loses exactly what they got. So energy is moss, moved
-around. `gradient` says which way the field rises, and steering up it is how an agent smells
-its way to food. A field wraps around its edges by default; `edge=agents.FieldEdge.CLOSED`
-walls it in, as the Meadow example below does.
+The field loses exactly what the grazers got: energy is moss, moved around. A field wraps
+around its edges by default; `edge="closed"` walls it in, as the Meadow does.
 
 ## The life cycle
 
-Now each grazer gets genes. A [`Genome`](../reference/life-and-evolution.qmd#kiln.agents.Genome)
+Now each grazer gets genes. A [`Genome`](../reference/evolution.qmd#kiln.agents.Genome)
 adds a `genome` column to the population, one gene in [0, 1] per trait, and maps each gene
 through its range to a trait. Four calls make the life cycle:
 
 - `metabolize(pop, dt, cost)` takes `cost * dt` of every agent's energy: a body, a pace and
   a pair of eyes all cost something.
 - `reproduce(pop, mask, rng=...)` gives every agent in `mask` a child. The child gets
-  `share` of its parent's energy and a copy of its genes, each gene changed with odds
-  `mutation` by a normal step of `sigma`. Energy is handed over, never made.
-- `die(pop, mask, leave=field, amount=...)` removes agents, and their bodies feed a field.
-- the field's `step` grows the food back.
+  `share` of its parent's energy (half, by default) and a copy of its genes, each gene
+  changed with odds `mutation` by a normal step of `sigma`. Energy is handed over, never made.
+- `die(pop, mask, leave=field, amount=...)` removes agents, and their bodies feed a field,
+  whose `step` grows the food back.
 
 ```{python}
 moss.regrowth = 0.05  # slower: the meadow now feeds a few hundred
@@ -158,10 +144,9 @@ print("children:", len(children), " energy before and after:", before, grazers.e
 print("a parent and its child:", grazers.energy[[0, children[0]]])
 ```
 
-The three parents gave each child half their energy (`share=0.5`, the default), so the total
-is unchanged. Here is the whole life cycle in one loop, run for a minute. Each grazer now
-climbs the moss's slope, and before every run the sketch puts in its fields what its
-step can't read: its top speed, from its genes, and the slope where it stands.
+Here is the whole life cycle in one loop, run for a minute. Each grazer now climbs the moss's
+slope, and before every run the sketch puts in its fields what its step can't read: its top
+speed, from its genes, and the slope of the moss where it stands.
 
 ```{python}
 def live(seconds):
@@ -193,39 +178,28 @@ def draw():
     kiln.circles(grazers.pos, genome.trait("size") * 0.6, colours)
 
 
-show(draw, size=(W, H), jpeg_quality=85)
+still(draw, size=(W, H), jpeg_quality=85)
 ```
 
-In the picture each grazer is drawn as big as it is and coloured by its speed gene, from
-deep amber for slow to pale gold for fast, over moss that is as bright as it is thick.
-
-The population settles at a few hundred, where the moss that grows back feeds the grazers
-that eat it: no extinction and no explosion, though nothing sets the number. And the genes
-drift down. A bigger mouth asks for more, but `take` never gives more than the cell holds,
-and the grazers keep the moss grazed down to between 0.13 and 0.18 of full (the last column).
-On moss that thin a big mouth gains little, but a big body pays its whole cost every second.
-Speed costs `v²` and there is nothing to outrun. So small, slow grazers have more children,
-and the means fall. That is selection with no one selecting: John Holland's genetic algorithm (1975), with energy in place
-of a score, as in Larry Yaeger's PolyWorld (1994), where creatures lived, ate, mated and died
-in a world of food rather than being scored.
+The population settles at a few hundred, where the moss that grows back feeds the grazers that
+eat it: no extinction and no explosion, though nothing sets the number. And the genes drift
+down. A bigger mouth asks for more, but `take` never gives more than the cell holds, and the
+grazers keep the moss grazed down to about 0.15 of full (the last column), where a big mouth
+gains little but a big body pays its whole cost every second. Speed costs `v²` and there is
+nothing to outrun. So small, slow grazers have more children, and the means fall: selection
+with no one selecting, a genetic algorithm with energy in place of a score.
 
 ## Evolution you can see
 
 [`examples/23_ecosystem.py`](https://github.com/slegroux/kiln/blob/main/examples/23_ecosystem.py)
-grows this into a Meadow. Fertile patches drift with the seasons (the moss's `cap` is a map,
+grows this into a Meadow: fertile patches drift with the seasons (the moss's `cap` is a map,
 one value per cell), grazers carry genes for size, speed and sight and look ahead for thicker
-moss, and the meadow is walled. Press `p` and hunters come in: a second kind in the same
-population, with the same genes scaled up. Grazers run from hunters they see, and hunters
-eat the smaller grazers they catch. Now speed pays its way. Both kinds are one class,
-`Creature` (`kinds = ("grazer", "hunter")`), whose step forages, runs from the nearest
-hunter it sees or chases the nearest grazer, and keeps inside the walls. Before each run the
-sketch puts in its fields its traits, from its genes, and what it sees of the moss: the
-moss under it and the way to the thickest it sees ahead.
-
-Here the same meadow, from the same seed, runs twice for 100 seconds: once with the hunters
-let in after 20 seconds, and once with none. `World.run(steps, hunters_at=...)` steps it
-headless. The video is the run with hunters. The histograms on the right are the grazers'
-genes, with red dashes where they started.
+moss, and the meadow is walled. Press `p` and hunters come in, a second kind of the one class
+`Creature` (`kinds = ("grazer", "hunter")`) with the same genes scaled up: grazers flee the
+hunters they see, hunters eat the smaller grazers they catch, and now speed pays its way. Here
+the same meadow, from the same seed, runs twice for 100 seconds, headless: with the hunters
+let in after 20 seconds, and with none. The video is the run with hunters; the histograms on
+the right are the grazers' genes, with red dashes where they started.
 
 ```{python}
 meadow = example("23_ecosystem.py")
@@ -250,31 +224,30 @@ class Later(meadow.Ecosystem):
         self.world = hunted
 
 
-show_video(Later(), frames=120, size=(1280, 800), width=720, crf=28)
+clip(Later(), frames=120, size=(1280, 800), width=720, crf=28)
 ```
 
 The hunters select for speed, and for speed only: it climbs to 0.63 with them and to 0.52
-without. Size climbs either way, to about 0.6. In the Meadow a grazer bites a share of the
-moss under it, more for a bigger mouth, and a big body costs less than its size
-(`size ** 0.85`), so size pays with or without hunters. Sight, which costs energy every
-second, slips a little in both. Run it with `uv run python examples/23_ecosystem.py` and
-press `p` to let the hunters in or drive them out.
+without. Size climbs either way, to about 0.6: in the Meadow a big body costs less than its
+size (`size ** 0.85`), so it pays with or without hunters. Sight, which costs energy every
+second, slips a little in both. Run it with `uv run python examples/23_ecosystem.py`.
 
 ## Brains
 
-Steering forces and trees are rules you write. A brain is a rule the genes write. Each agent
-gets a small neural network, its weights read from its own genes, and everyone's network runs
-in one batched pass. Its inputs are what the agent sees, its outputs turn it and set its speed.
-Networks of a fixed shape have long been evolved by genetic algorithms; an early, widely
-cited example is David Montana and Lawrence Davis (1989).
+Steering forces and trees are rules you write. A brain is a rule the genes write: each agent
+gets a small neural network, its weights read from its own genes, its inputs what the agent
+sees, its outputs a turn and a speed. A brain is not part of the class's step: everyone's
+network runs in **one batched pass** over the whole population, a few matrix products with no
+loop over agents. That batched pass (brains here, the [voices and
+messages](multimodal-agents.qmd) of a population) is the one exception to the class, by
+design: the step decides for one agent, and a pass over all of them is where the arrays are faster.
 
 ### Seeing: rays
 
-[`rays`](../reference/brains-and-generations.qmd#kiln.agents.rays) casts `k` rays from every
-agent, fanned across `fov` radians around its heading, and reads how close the first body of
-each kind lies along each ray: its **closeness**, `1 - distance / reach`. So 0 means nothing
-in reach and 1 means touching, and a brain's input grows as the thing it sees comes near.
-`ray_directions` gives the same rays as unit vectors, for drawing them.
+[`rays`](../reference/evolution.qmd#kiln.agents.rays) casts `k` rays from every agent, fanned
+across `fov` radians around its heading, and reads how close the first body of each kind lies
+along each ray: its **closeness**, `1 - distance / reach`, 0 for nothing in reach and 1 for
+touching, so a brain's input grows as what it sees comes near. `ray_directions` gives the same rays as unit vectors.
 
 ```{python}
 eyes = agents.Population(
@@ -301,19 +274,17 @@ def draw():
     kiln.circles(eyes.pos[:1], 6, (212, 162, 72))
 
 
-show(draw, size=(300, 300))
+still(draw, size=(300, 300))
 ```
 
-The forager faces right, and its seven rays cover the half of the world in front of it. Ray 0
-is the one turned furthest toward −y, the top of the window. Two rays see food: the one
-straight ahead and the one turned toward the food above. The food off to the side, past the
-last ray, is out of view, and
-so is anything between two rays: rays are thin, so use enough of them for the size of what
-they must see.
+The forager faces right, and its seven rays cover the half of the world in front of it; ray 0
+is the one turned furthest toward −y, the top of the window. Two rays see food: straight ahead,
+and toward the food above. The food past the last ray is out of view, and so is anything
+between two rays: use enough of them for the size of what they must see.
 
 ### Thinking: `Brains`
 
-[`Brains(layers)`](../reference/brains-and-generations.qmd#kiln.agents.Brains) describes the
+[`Brains(layers)`](../reference/evolution.qmd#kiln.agents.Brains) describes the
 network, such as `(16, 16, 4)`: 16 inputs, 16 hidden, 4 outputs, `tanh` between them. It
 holds no weights. Those are genes: give the `Genome` `weight_count=brains.weight_count`
 extra genes, and `forward(genome.weights, inputs)` runs every agent's own network at once.
@@ -329,46 +300,22 @@ print(brains)
 print("outputs:", out.shape)
 ```
 
-That pass is one `matmul` per layer over all 5,000 networks, and costs about 0.75 ms (0.45 ms
-with `dtype=np.float32` and the genes cast once).
+That pass is one `matmul` per layer over all 5,000 networks, and takes under a millisecond.
 
 ### Acting: `drive`
 
 `drive(pop, outputs, dt, max_speed=..., max_turn=...)` turns two outputs in [−1, 1] into
 velocities: output 0 turns the heading by up to `max_turn` radians a second, and output 1 sets
 the speed, from standing still at −1 to `max_speed` at 1. Brains that set a raw force tend to
-jitter; a turn and a speed read as intent.
-
-Here it is with example 24's setup: 8 rays toward food and 8 toward hunters make 16 inputs,
-and a 16 → 12 → 2 brain gives a turn and a speed.
-
-```{python}
-rng24 = np.random.default_rng(24)
-pop = agents.Population(
-    300,
-    kinds=("forager", "food", "hunter"),
-    kind=rng24.integers(0, 3, 300),
-    pos=rng24.uniform((0, 0), (W, H), (300, 2)),
-    vel=rng24.normal(0, 20, (300, 2)),
-)
-brains = agents.Brains((16, 12, 2))
-genome = agents.Genome(pop, {}, weight_count=brains.weight_count)
-genome.randomize(rng24)
-seen = agents.rays(pop, 8, 1.5 * np.pi, 140, kinds=("food", "hunter"))  # 8 rays x 2 kinds
-out = brains.forward(genome.weights, seen)
-pop.vel = agents.drive(pop, out, 1 / 60, max_speed=110, max_turn=5)
-print("inputs:", seen.shape, " outputs:", out.shape, " velocities:", pop.vel.shape)
-```
+jitter; a turn and a speed read as intent. A forager's loop is `rays`, `forward`, `drive`.
 
 ### Generations: `next_generation`
 
 A brain is not trained. A generation lives for a while and is scored, then
-[`next_generation(genes, fitness, rng)`](../reference/brains-and-generations.qmd#kiln.agents.next_generation)
+[`next_generation(genes, fitness, rng)`](../reference/evolution.qmd#kiln.agents.next_generation)
 breeds the next one: the best few (`elite`) kept as they are, the rest children of tournament
-winners, their genes crossed and mutated. Tournament selection is compared with the other
-schemes in David Goldberg and Kalyanmoy Deb (1991); keeping an elite goes back to Kenneth De
-Jong (1975). Here it finds a hidden target, with the distance to
-it as the score:
+winners, their genes crossed and mutated. Here it finds a hidden target, with the distance
+to it as the score:
 
 ```{python}
 target = rng.random(10)
@@ -383,10 +330,10 @@ for generation in range(31):
 With the elite kept, the best never gets worse.
 [`examples/24_neuroevolution.py`](https://github.com/slegroux/kiln/blob/main/examples/24_neuroevolution.py)
 puts it all together. 240 foragers each have a brain of 16 ray readings in (8 toward food,
-8 toward hunters), 12 hidden and 2 out to `drive`. A forager scores a point for each piece of
-food it eats and loses two when a hunter catches it. Each generation lives 20 seconds. This is the
-thirteenth generation from ten seconds in, with the best forager ringed and its rays drawn, and
-the best (gold) and mean (ash) score of each of the twelve before it on the right.
+8 toward hunters), 12 hidden and 2 out to `drive`; a forager scores a point for each piece of
+food it eats and loses two when a hunter catches it, and a generation lives 20 seconds. This
+is the thirteenth generation, the best forager ringed with its rays drawn, and on the right
+the best (gold) and mean (ash) score of each generation before it.
 
 ```{python}
 neuro = example("24_neuroevolution.py")
@@ -403,59 +350,35 @@ class Thirteenth(neuro.Neuroevolution):
                 print(f"generation {g:>2}: best {best:.0f}, mean {mean:.2f}")
 
 
-show_video(Thirteenth(), frames=120, size=(1280, 800), width=720)
+clip(Thirteenth(), frames=120, size=(1280, 800), width=720)
 ```
 
-The first generation's weights are random, so most foragers spin or wander. Within a few
-generations they turn toward food, and the mean score climbs.
-
 **What it does not learn.** The hunter rays are wired, so a brain could learn to dodge. Over
-15 generations at the defaults it doesn't: the catches rise from about 25 a generation to
-about 45, then level off, while the mean score climbs. A harsher variant, a 5-point penalty
-with hunters nearly as fast as the foragers, didn't help over 30 generations either. Eating is easy to stumble on and pays at once; dodging pays only when a hunter is
-near, and a random brain almost never does it. Evolving it would take longer runs, or a
-richer world.
+15 generations at the defaults it doesn't: the catches rise, then level off, while the mean
+score climbs; a harsher penalty with faster hunters didn't help either. Eating is easy to
+stumble on and pays at once; dodging pays only when a hunter is near, and a random brain
+almost never does it. Evolving it would take longer runs, or a richer world.
 
-## What it costs
-
-`uv run python bench/agents.py` times the step and the brains; the rays were timed apart, as
-the table says. On an Apple M3 Pro, numpy only, at a load average of 2 to 3.5:
-
-| Step | 5,000 agents | Gate |
-|---|---|---|
-| One ecosystem step: sense, steer up a 256×256 field, move, eat (`take`), `metabolize`, `die`, `reproduce`, `step` the field | about 1.4 ms (fastest about 1.1) | 4 ms |
-| One brain pass, 16 → 16 → 4, float64 | about 0.75 ms | 1 ms |
-| The same in float32 | about 0.45 ms | 0.6 ms |
-| `rays`: 4,000 of the 5,000 cast 8 rays × 2 kinds (800 food, 200 hunters, radii 9 and 16) in a 1024×1024 world, reach 60 | about 9 ms | |
-| The same at reach 140, example 24's | about 32 ms | |
-
-The ecosystem step and the brain pass fit in a 16.7 ms frame many times over. The rays are
-the expensive part, and their cost grows with the reach, since a longer ray has more of the
-world to search: for 4,000 seers they fit in a frame at reach 60 and take about two at reach
-140. Example 24 casts them for 240 foragers, where they are cheap. For thousands of seers,
-keep the reach short or the rays few.
+**What it costs.** The ecosystem step and the brain pass fit in a frame many times over, for
+thousands of agents. The rays are the expensive part, and their cost grows with the reach:
+for thousands of seers, keep the reach short or the rays few. The measurements are in the
+[`Brains` reference](../reference/evolution.qmd#kiln.agents.Brains).
 
 ## Where the ideas come from
 
 - Steering behaviours: Craig Reynolds, *Steering Behaviors For Autonomous Characters* (1999).
-- Genetic algorithms: John Holland, *Adaptation in Natural and Artificial Systems* (1975).
+- Genetic algorithms: John Holland, *Adaptation in Natural and Artificial Systems* (1975);
+  tournament selection, David Goldberg and Kalyanmoy Deb (1991); elitism, Kenneth De Jong (1975).
 - Neural networks evolved by a genetic algorithm: David Montana and Lawrence Davis, *Training
   Feedforward Neural Networks Using Genetic Algorithms* (1989).
-- Tournament selection: David Goldberg and Kalyanmoy Deb, *A Comparative Analysis of
-  Selection Schemes Used in Genetic Algorithms* (1991). Elitism: Kenneth De Jong, *An
-  Analysis of the Behavior of a Class of Genetic Adaptive Systems* (1975).
-- Creatures that eat, mate and die in a world, with evolved brains: Larry Yaeger, PolyWorld
-  (1994).
-
-For further reading, Daniel Shiffman's *The Nature of Code* walks through these ideas in
-its second half.
+- Creatures that eat, mate and die in a world, with evolved brains: Larry Yaeger, PolyWorld (1994).
+- Daniel Shiffman's *The Nature of Code* walks through these ideas in its second half.
 
 ## Try this
 
-Every name on this page is in the [reference](../reference/index.qmd), under Fields, Life and
-evolution, and Brains and generations. To go further, `next_generation` takes
-`selection=` and `crossover=`, `Brains` takes `activation=`, and a `FlowField` gives agents a
-current to steer by.
+Every name here is in the reference, under [Fields](../reference/fields.qmd) and
+[Evolution](../reference/evolution.qmd); a `FlowField` gives agents a current to steer by, in
+[Flows and currents](flows-and-currents.qmd).
 
 - Give the grazers a `sight` gene and make them steer to the thickest moss they see, as the
   Meadow does. What does it cost, and does it pay?
@@ -463,5 +386,3 @@ current to steer by.
   avoid it: they will spread out.
 - Feed the Meadow's grazers a brain instead of a rule: `rays` toward moss with `fields=` and
   toward hunters with `kinds=`, and the energy they keep as the fitness.
-- Score example 24's foragers by food alone, then by food and catches, and compare the
-  graphs.

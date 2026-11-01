@@ -6,64 +6,26 @@ subtitle: "Shape ideas in code. Fire them into art."
 ```{python}
 #| echo: false
 import sys
-import kiln
-
 sys.path.insert(0, ".")
-from _render import show
+from _render import still
 ```
 
 ![Kiln](assets/logo/kiln-logo-light.svg){.light-content fig-alt="Kiln" width=320}
 ![Kiln](assets/logo/kiln-logo-dark.svg){.dark-content fig-alt="Kiln" width=320}
 
-**Kiln** is a small creative-coding framework for Python. Subclass `App`, fill in
-`setup`, `update` and `draw`, and call functions like `kiln.fill` and `kiln.circle`.
-Live state reads like data (`kiln.mouse.x`), and scopes are `with` blocks
-(`with kiln.transform():`). [Naming](naming.qmd) has the rules behind the names.
-
-![One live window, every API name: `examples/showcase.py`, twenty panels and a sound row, from primitives to shaders, instancing, GPGPU particles and agents.](media/showcase.jpg){fig-alt="Kiln's showcase window: twenty panels covering shapes, colour, blending, transforms, curves, bulk draws, noise, input, images, an Fbo, a shader, meshes, TrueType text, a GUI panel, instancing, GPGPU particles and agents, over a wide sound panel."}
-
-*The picture above is a single live Kiln window exercising every name in the API. Run it
-yourself with `uv run python examples/showcase.py`, and see
-[the gallery](gallery.qmd#showcase) for a map of its panels.*
-
-It is fast because drawing calls never touch the GPU one by one. Each call adds a
-record to a batch, and the whole frame is flushed to the GPU, through
-[zengl](https://github.com/szabolcsdombi/zengl), in a handful of draw calls.
-
-```{python}
-import random
-import kiln
-
-def draw():
-    kiln.background(18, 16, 28)
-    random.seed(7)
-    for _ in range(400):
-        x, y = random.uniform(0, 600), random.uniform(0, 400)
-        r = random.uniform(4, 46)
-        kiln.fill(random.randint(200, 255), random.randint(60, 170), random.randint(40, 120), random.randint(40, 140))
-        kiln.circle(x, y, r)
-
-show(draw, size=(600, 400))
-```
-
-That is the whole sketch: 400 translucent circles, each with its own colour, size
-and alpha.
-
-## Why Kiln
-
 **Sketch with agents. Sketch agents.**
 
-### Sketch with agents
+Kiln is a creative-coding framework for Python on macOS. A sketch is a class: subclass
+`kiln.App`, fill in `setup`, `update` and `draw`, and call functions like `kiln.fill` and
+`kiln.circle`. Live state reads like data (`kiln.mouse.x`), scopes are `with` blocks, and
+each concept has one name ([conventions](naming.qmd)).
 
-Kiln is the creative-coding framework your agents can see: a coding agent can write a Kiln
-sketch, run it, look at what it drew and fix it, without you in the loop. Three things make
-that work, and they help you as much as the agent.
+## Sketch with agents
 
-**A sketch renders to an array.** `kiln.testing.render_frames` runs any `App` in a hidden
-window, with scripted mouse and keyboard input, and returns the last frame as a numpy array
-(every frame through `on_frame`). An agent, a test or a notebook on a Mac with a display
-session gets pixels back. This sketch draws a disc wherever the mouse is;
-the script moves the mouse at frame 10 and reads the pixel under it at the end:
+A sketch renders to an array, so a coding agent can write one, run it, look at what it
+drew and fix it, with no one at the window. `kiln.testing.render_frames` runs any `App` in
+a hidden window, with scripted mouse and keyboard input, and returns the last frame as
+numpy pixels. Here the script moves the mouse at frame 10 and reads the pixel under it:
 
 ```{python}
 import kiln
@@ -75,96 +37,75 @@ class Follow(kiln.App):
         kiln.fill(255, 122, 69)
         kiln.circle(kiln.mouse.x, kiln.mouse.y, 40)
 
-frame = render_frames(Follow(), frames=30, size=(400, 300), events=[(10, MouseMove(200, 150))])
-frame.shape, frame[150, 200]
+events = [(10, MouseMove(200, 150))]
+frame = render_frames(Follow(), frames=30, size=(400, 300), events=events)
+print(frame.shape, frame[150, 200])   # 300 rows of 400 RGBA pixels; the disc's orange
+still(Follow(), frames=30, events=events)
 ```
 
-The frame is 300 rows of 400 RGBA pixels, and the pixel at the mouse is the disc's orange:
-the sketch saw the mouse move and drew where it went, with no one at the window.
+Arrays go in too: the bulk draw calls take numpy arrays and an image's pixels are one you
+edit in place. Every code cell in these docs is executed when the site is built, so the
+examples an agent learns from are known to run; from a notebook, `kiln.show`, `kiln.sweep`
+and `kiln.launch` give stills, contact sheets and a live window ([Dandelion](tutorials/dandelion.qmd)).
 
-Every example takes `--frames N` to run N frames and exit. A [shader](tutorials/shaders.qmd)
-that fails to compile raises an error that names the lines of your own GLSL.
+## Sketch agents
 
-**Arrays in, arrays out.** The bulk draw calls take numpy arrays and an image's
-[pixels](tutorials/pixels.qmd) are an array you edit in place, so anything in Python that
-produces arrays, from PyTorch or MLX to a data frame, can feed a sketch from the same file.
+`kiln.agents` puts agents inside the sketch. You write one agent as a class, its fields and
+a `step` in plain Python, and Kiln runs every agent's step compiled, over arrays, with
+senses, steering forces and a behaviour tree whose leaves are written for one agent too.
+Two thousand dots, each sinking as fast as the energy it has left:
 
-**One obvious way.** One name per concept, a small public API (`kiln`, `kiln.agents` and
-`kiln.testing`), names a model already knows, and docs whose every code cell is executed
-(this one included), so the examples an agent learns from are known to run.
+```{python}
+import numpy as np
+import kiln
+from kiln import agents
 
-### Sketch agents
+class Dot(agents.Agent):
+    energy: float = 1.0        # a field: its type, and the value every dot starts with
 
-`kiln.agents` puts agents inside the sketch. You write one agent as a class, its fields
-and a `step` in plain Python, and Kiln runs every agent's step compiled, over arrays, with
-senses, steering forces and a behaviour tree whose leaves are written for one agent too, so
-a thousand of them can perceive, decide and act sixty times a second. The
-[agents tutorial](tutorials/agents.qmd) builds a flock that runs from the mouse, and the
-[ecosystems tutorial](tutorials/ecosystems.qmd) lets agents eat, breed and evolve small brains.
+    def step(self, dt):        # one agent; Kiln runs it compiled for all of them
+        self.energy -= 0.1 * dt
+        self.pos[1] += 60 * self.energy * dt
+
+class Sketch(kiln.App):
+    def setup(self):
+        rng = np.random.default_rng(3)
+        self.pop = Dot.population(2000, pos=rng.uniform(0, 400, (2000, 2)), energy=rng.uniform(0.2, 1, 2000))
+    def draw(self):
+        kiln.background(18, 18, 23)
+        Dot.run(self.pop, kiln.clock.dt)   # every dot's step
+        kiln.circles(self.pop.pos, 2.5, (92, 200, 214))
+
+still(Sketch(), frames=30)
+```
+
+The [agents tutorial](tutorials/agents.qmd) builds a flock that runs from the mouse, and
+[ecosystems](tutorials/ecosystems.qmd) lets agents eat, breed and evolve small brains.
 
 ## What it does
 
-Shapes with a fill and a stroke of their own colour, custom paths, transforms, blending,
-bitmap and TrueType [text](tutorials/text.qmd), mouse and keyboard, [GUI panels](tutorials/gui.qmd),
-noise and colour make up the 2D core. On top of it Kiln
-puts the GPU in reach:
+- **Drawing.** Shapes, custom paths, transforms, blending, noise, [text](tutorials/text.qmd) and
+  [GUI panels](tutorials/gui.qmd); a frame is drawn in a handful of GPU calls ([performance](tutorials/performance.qmd)).
+- **Pictures, video and the camera.** [Images](tutorials/images.qmd) and their [pixels](tutorials/pixels.qmd)
+  as an array; a [movie or the webcam](tutorials/video.qmd) drawn like a picture.
+- **The GPU.** [Offscreen buffers](tutorials/offscreen.qmd), your own [GLSL](tutorials/shaders.qmd),
+  [meshes](tutorials/meshes.qmd), [instancing](tutorials/instancing.qmd) and [GPGPU particles](tutorials/gpgpu.qmd).
+- **Sound and MIDI.** [Synths](tutorials/sound.qmd) and the [classic synths](tutorials/classic-synths.qmd),
+  [drums](tutorials/drums.qmd), a [sequencer](tutorials/sequencer.qmd), [effects](tutorials/effects.qmd),
+  [audio-reactive visuals](tutorials/audio-reactive.qmd) and [MIDI](tutorials/midi.qmd) in and out.
+- **Agents.** [Flocks](tutorials/agents.qmd), [ecosystems](tutorials/ecosystems.qmd), [bodies heard as well as seen](tutorials/multimodal-agents.qmd) and [minds a model sets goals for](tutorials/agent-minds.qmd).
+- **Notebooks and tests.** Stills, contact sheets and a live window from a cell ([Dandelion](tutorials/dandelion.qmd)); `render_frames` and `--frames N` for scripts and tests.
 
-- **Pictures.** Load an [image](tutorials/images.qmd), draw it scaled, tinted and cropped,
-  [edit its pixels](tutorials/pixels.qmd) as a numpy array, and send thousands of sprites
-  in one batch.
-- **Offscreen buffers.** Draw into an [Fbo](tutorials/offscreen.qmd) with `with fbo:`, in 8
-  bits or float, and use it as a texture: posters, feedback trails, simulations.
-- **Your own shaders.** Colour anything with one [GLSL function](tutorials/shaders.qmd), and
-  keep every shape's anti-aliasing; or write whole programs.
-- **Meshes and Vbos.** Draw [meshes](tutorials/meshes.qmd), load `.obj` and `.ply` models,
-  and keep geometry on the GPU in a `Vbo`.
-- **Instancing and GPGPU.** Draw one shape [thousands of times](tutorials/instancing.qmd) in
-  one call, and simulate [a quarter of a million particles](tutorials/gpgpu.qmd) on the GPU.
-- **Sound.** Play [instruments](tutorials/sound.qmd) from Python, add effects, a
-  [sequencer](tutorials/sequencer.qmd) and [drums](tutorials/drums.qmd), and draw from the
-  sound ([audio-reactive visuals](tutorials/audio-reactive.qmd)). Install it with
-  `pip install "kiln-gl[sound]"`, then, in a Python shell:
-
-  ```python
-  import kiln
-  synth = kiln.Synth()
-  synth.note_on(220)    # an A, through your speakers; synth.note_off() lets it go
-  ```
-
-  The tutorials end with [a whole track](tutorials/melodic-techno.qmd).
-
-The [Gallery](gallery.qmd) shows the examples running: the showcase above, eight original
-scenes (*Abyss*, after Haeckel, *Pilgrim*, inspired by thatgamecompany's *Journey*, and six
-agent scenes) and nine ported sketches, and it lists the seven sound examples; nine [remixes](gallery.qmd) of
-well-loved sketches, read through the kiln, sit among them with a Remix badge. The
-[Performance](tutorials/performance.qmd) page
-has a stress scene that drives all of it as hard as it goes. Coming from
-[openFrameworks](of-to-kiln.qmd) or [p5.js](p5js-to-kiln.qmd)? A page for each maps its names to Kiln's.
+The [Gallery](gallery.qmd) shows the examples running. Coming from [p5.js](p5js-to-kiln.qmd)
+or [openFrameworks](of-to-kiln.qmd)? A page for each maps its names to Kiln's.
 
 ## Install
 
-Kiln needs macOS on Apple Silicon, Python 3.11 or newer and OpenGL 4.1. Install it from PyPI:
-
-```bash
-pip install kiln-gl
-# or, with uv:
-uv add kiln-gl
-```
-
-For sound, add the extra: `pip install "kiln-gl[sound]"` (or `uv add "kiln-gl[sound]"`). To work
-from source, use `uv add "kiln-gl @ git+https://github.com/slegroux/kiln"`.
-
-## Status
-
-Kiln is 0.x: a minor version may break the API, and every break is listed in the
-[changelog](https://github.com/slegroux/kiln/blob/main/CHANGELOG.md). The `App` lifecycle,
-shapes, `Style` and transforms, `Color`, `Image`, `Texture`, `Fbo`, `Mesh`, `Font`, the math
-helpers and `run()` are stable for 0.x. `kiln.agents`, `kiln.sound`, the `Shader` material API
-(`shade(Material)`, raw GLSL, custom `Vbo` attributes and instancing), `kiln.testing`, the more
-advanced `Gui` widgets and the presets JSON format are experimental and may change in any release.
-
-## Next
-
-Head to [Getting started](getting-started.qmd) to write your first sketch.
+Kiln needs macOS on Apple Silicon, Python 3.11 or newer and OpenGL 4.1: `pip install kiln-gl`
+(or `uv add kiln-gl`). Sound, video, MIDI, notebooks and minds are extras, and
+[Getting started](getting-started.qmd#install) has the table of what each brings. Kiln is
+0.x; the README's [Status](https://github.com/slegroux/kiln/blob/main/README.md#status) says
+which parts are stable and which may change in any release. Head to
+[Getting started](getting-started.qmd) to write your first sketch.
 
 Kiln is made by [Sisyphe](https://slegroux.github.io/sisyphe/).

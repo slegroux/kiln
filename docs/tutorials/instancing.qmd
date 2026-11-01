@@ -6,7 +6,7 @@ title: "Instancing: a swarm in one draw"
 #| echo: false
 import sys
 sys.path.insert(0, "..")
-from _render import compact_video, show, show_video
+from _render import clip, compact_video, still
 compact_video("instancing", fps=30)
 ```
 
@@ -22,8 +22,9 @@ Four thousand creatures, each with its own colour, size, speed and wriggle, draw
 table with one row per copy, and it draws the shape once for every row. Your vertex shader
 reads the copy's row and puts that copy where it belongs.
 
-This page builds on [raw shaders](gpgpu.qmd#raw-shaders-a-whole-program-of-your-own) and
-on the named attributes of the [Meshes](meshes.qmd#normals-attributes-and-models) tutorial.
+This page builds on [Raw shaders](raw-shaders.qmd): the vertex program, and the named
+attributes a mesh can carry. The
+[Mesh and Vbo reference](../reference/mesh-and-vbo.qmd) has the instancing methods.
 
 ## One shape, many copies
 
@@ -31,7 +32,7 @@ A `Vbo` holds the shape: here, a little fish made of 30 vertices. The table of c
 given as **per-instance attributes**: `instance_attributes={"center": xy, "heading": a}`
 holds one `center` and one `heading` per fish, and the vertex shader reads them as
 `in vec2 center;` and `in float heading;`, new values for each copy. `gl_InstanceID`
-numbers the copies, 0 to 4,095; we use it for the colour and the size.
+numbers the copies, 0 to 4,095; here it picks the colour and the size.
 
 Under the raw shader, `vbo.draw()` draws as many copies as the per-instance attributes
 have rows (or `vbo.draw(instances=n)`). Placed on a sunflower's
@@ -91,18 +92,17 @@ class Spiral(kiln.App):
         with self.shader:
             self.school.draw()                # 4,096 fish, one draw call
 
-show(Spiral(), size=(400, 300), pixel_ratio=2)
+still(Spiral(), size=(400, 300), pixel_ratio=2)
 ```
 
-The fish's `side` attribute is per *vertex*, as in the Meshes tutorial; `center` and
+The fish's `side` attribute is per *vertex*, as in Raw shaders; `center` and
 `heading` are per *instance*. A Vbo holds both kinds, and a vertex shader reads both the
 same way.
 
 ## Twelve numbers per fish
 
 A real creature needs more than a position. These fish carry twelve floats each, in six
-per-instance attributes; dreamfauna's creatures, which this page imitates, carry about the
-same:
+per-instance attributes:
 
 | Attribute | GLSL | What it does |
 |---|---|---|
@@ -116,16 +116,11 @@ same:
 The vertex shader bends each fish with a travelling sine wave along its body, turns it to
 its heading and scales it; the fragment shader fades the colour towards the edges with
 the per-vertex `side`, so each fish glows softly. Every frame, numpy moves all 4,096 fish,
-and we hand the new rows to the Vbo with `upload_attribute` (below).
+and `upload_attribute` hands the new rows to the Vbo (below).
 
-Rewriting the whole table every frame is cheap: 4,096 rows of 12 floats are 196 KB, and
-the upload takes a few tens of microseconds. Even a rewrite after the Vbo was already
-drawn in the same frame doesn't wait for the GPU: Kiln writes it into a fresh copy of the
-buffer while the earlier draw keeps reading its own, so you can draw the swarm, change it
-and draw it again. (Kiln keeps up to 16 copies of an attribute per frame; past that, or for
-new data that outgrows the buffers, it renders the frame so far first. A *partial*
-`write_attribute` after a same-frame draw still waits, about a tenth of a
-millisecond.)
+Rewriting the whole table every frame is cheap, even after the Vbo was already drawn in
+the same frame: Kiln writes the new rows into a fresh copy of the buffer while the earlier
+draw keeps reading its own, so you can draw the swarm, change it and draw it again.
 
 ## Try this
 
@@ -210,12 +205,12 @@ class Galaxy(kiln.App):
         with self.shader:
             self.swarm.draw()
 
-show_video(Galaxy(), size=(W, H))
+clip(Galaxy(), size=(W, H))
 ```
 
 ## What it costs
 
-On an M3 Pro, the swarm above takes about half a millisecond a frame, rewrite included:
-the GPU draws 4,096 fish of 36 triangles each in one call, and Python only does numpy
-sums over the 4,096 rows. Drawing them as 4,096 separate `Vbo.draw` calls gives the same
-picture (Kiln's tests check it pixel for pixel), but costs 4,096 draw calls.
+The swarm above is cheap, rewrite included: the GPU draws 4,096 fish of 36 triangles each
+in one call, and Python only does numpy sums over the 4,096 rows. Drawing them as 4,096
+separate `Vbo.draw` calls gives the same picture, but costs 4,096 draw calls.
+[Performance](performance.qmd) has the numbers.

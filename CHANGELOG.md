@@ -48,7 +48,7 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   `"juno"`, `"prophet"` or `"obx"`; `panel.model = "moog"` rebuilds it in place.
   `panel.map(kiln.MidiInput("SFC-60"))` maps a controller onto the knobs (built in for the
   SFC-60), or learns: touch a knob, then move a controller. Use `panel.map`, not `Synth.map`,
-  so the knobs follow the controller. The Classic synths tutorial has a section, and example 37
+  so the knobs follow the controller. The Classic synths tutorial has a section, and example 39
   plays with it.
 - Classic synths: `Synth` can now build the sounds of the Minimoog, Juno-60, Prophet-5 and OB-X
   families, in their style. A third oscillator (`osc3_wave`, `osc3_level`, `osc3_detune`,

@@ -20,54 +20,46 @@ header("multimodal-agents")
 A creature that breathes on screen should breathe in the speakers, in phase, and a call
 it makes should be heard where it stands and received by its neighbours. In Kiln an
 agent is one body that two renderers read: `draw()` draws it and the audio thread sounds
-it, and neither drives the other. This page builds that up in four steps, each a short
-sketch:
-
-1. one agent whose shape and sound breathe by one rule (`agents.Rhythm`);
-2. a few voices for the agents nearest a listener, passed on without flapping or clicks
-   (`agents.Voices`);
-3. thousands of agents heard as voices, partials and a crowd, inside the audio budget;
-4. agents that call to each other with sounds that are also messages (`agents.Messages`
-   and `voices.play_calls`).
-
-Every video on this page is a real offline render: the frames and the sound come from the
-same run. Press play to hear it. You need the sound extra:
-`pip install "kiln-gl[sound]"`, and the [agents](agents.qmd) tutorial helps.
+it, and neither drives the other. This page builds that up in four sketches: one agent
+whose shape and sound breathe by one rule (`agents.Rhythm`); a few voices for the agents
+nearest a listener (`agents.Voices`); thousands heard as voices, partials and a crowd; and
+agents that call to each other with sounds that are also messages (`agents.Messages` and
+`voices.play_calls`). The names are under [Rhythm and voices](../reference/rhythm-and-voices.qmd)
+and [Messages and minds](../reference/messages-and-minds.qmd). Every video is a real offline
+render, frames and sound from one run, so press play. You need the sound extra,
+`pip install "kiln-gl[sound]"`, and the [Agents](agents.qmd) tutorial first.
 
 ## Share the rule, not the stream
 
-The obvious way to make a shape and a sound breathe together is to work out the breath
-in `draw()` and send it to the synth every frame. That works for a slow breath, but a
-frame is 16 ms, so the sound moves in steps you can hear above about 10 Hz, and the
-value reaches the speakers a few buffers late, so it never stays in phase.
-
-Kiln shares the **rule** instead. A breath is a rate, a depth, a phase and a wave shape
-in the agent's row. `draw()` evaluates it at the frame's time; the audio thread
-evaluates it per sample, at the time each sample is heard. Both read the same clock,
-`kiln.master.time` (the heard clock: seconds of sound that have reached the speakers),
-so they agree without talking. And because the rule is a function of time, an agent that
-is promoted from a quiet partial to a full voice is already in phase: there is no phase
-to hand over.
+Sending the breath to the synth from `draw()` every frame works for a slow breath, but a
+frame is 16 ms, so the sound moves in steps you can hear above about 10 Hz, and the value
+reaches the speakers a few buffers late, never in phase. Kiln shares the **rule** instead:
+a breath is a rate, a depth, a phase and a wave shape in the agent's row. `draw()` evaluates
+it at the frame's time; the audio thread evaluates it per sample, at the time each sample is
+heard. Both read the same clock, `kiln.master.time` (seconds of sound that have reached the
+speakers), so they agree without talking.
 
 ## One agent that breathes
 
-`agents.Rhythm(pop, rate=..., depth=...)` gives every agent of a population a phase that
-advances at its rate, in cycles per second. `rhythm.value()` is `depth * wave(phase)`,
-from `-depth` to `depth`, so `radius * (1 + value)` breathes a shape. `agents.Voices`
-gives an agent a voice, and `bind(amp=rhythm, cutoff=(rhythm, low, high))` makes the
-voice's loudness and brightness follow the same rhythm.
-
-Here the agent breathes calmly, and two seconds in, a fixed step doubles its rate. The
-rate is a field (`breath_rate`), so it can change at any time; the phase stays
-continuous, in the picture and in the sound:
+`agents.Rhythm(pop, rate=..., depth=...)` gives every agent of a population a phase that advances
+at its rate, in cycles per second. `rhythm.value()` is `depth * wave(phase)`, from `-depth` to
+`depth`, so `radius * (1 + value)` breathes a shape. `agents.Voices` gives an agent a voice, and
+`bind(amp=rhythm, cutoff=(rhythm, low, high))` makes the voice's loudness and brightness follow the
+same rhythm. These first two sketches have no step to write, so they make a bare
+`agents.Population` with the fields the rhythm and the voices read; from the drifters on, the
+agents are a class. The agent breathes calmly; two seconds in, a fixed step doubles its rate (a
+field, `breath_rate`) and the phase stays continuous:
 
 ```{python}
+import math
+
+import numpy as np
+
 import kiln
 from kiln import agents
 
 
-def voice():
-    """A dark, soft Synth for a breathing body."""
+def voice():  # a dark, soft Synth for a breathing body
     synth = kiln.Synth()
     synth.osc2_wave = "triangle"
     synth.detune = 5.0
@@ -104,40 +96,22 @@ class Breath(kiln.App):
 record_visual(Breath(), frames=300)
 ```
 
-What each piece does:
-
-- **`Rhythm`** adds a few fields to the population (the anchor of each agent's current
-  segment and a short ring of past ones). A rule is piecewise linear in phase: when a rate
-  changes, the rhythm starts a new segment there, so the phase never jumps.
-- **`Voices.update()`**, once a frame after the steps, anchors the rhythm at the *render
-  horizon* (the sample the audio is about to render) and sends the new segments to the
-  audio thread as timed controls, exact to the sample. A rate written in a fixed step
-  takes effect at the next update's horizon, within a frame of when it was written.
-- While sound is in use (the device plays, or an offline render is in progress, as on
-  this page) the rhythm runs on `kiln.master.time`; without sound it runs on
-  `kiln.clock.time`, and the drawing breathes just the same.
-
-The screen shows a frame a little after it is drawn, a delay the sound card doesn't
-report. If the shape looks behind the sound, set `kiln.master.display_latency` (seconds,
-in `setup`) to that delay: the drawing then evaluates the rule that far ahead, and the
-sound doesn't move. 0.02 to 0.04 is typical for a 60 Hz display.
+`Rhythm` keeps each agent's rule as segments, piecewise linear in phase: when a rate
+changes, a new segment starts there, so the phase never jumps. `Voices.update()`, once a
+frame after the steps, anchors the rhythm at the *render horizon* (the sample the audio is
+about to render) and sends the new segments to the audio thread as timed controls, exact to
+the sample. Without sound the rhythm runs on `kiln.clock.time`; the drawing breathes the same.
 
 ## Voices for the nearest
 
-A sketch rarely wants every agent to have a full voice: the kernel has 24 sounding voices
-in all, shared with any music. `Voices(pop, voice, foreground=n)` makes `n` slots, each an
-instrument of its own (so each sounding agent has its own controls and its own pan), and
+A sketch rarely wants every agent to have a full voice: the voices are a
+[budget](sound.qmd#how-many-notes) shared with any music. `Voices(pop, voice, foreground=n)`
+makes `n` slots, each an instrument of its own (its own controls and pan), and
 `update(salience=...)` gives them to the agents of highest salience, one number per agent.
-Here salience is closeness to a listener that wanders across sixteen agents, and three of
-them sound. `pitch="pitch"` and `pan="pan"` bind fields, so each voice plays its agent's
-note from where it stands:
+Here salience is closeness to a listener that wanders across sixteen agents, and three of them
+sound. `pitch="pitch"` and `pan="pan"` bind fields, so each voice plays its agent's note:
 
 ```{python}
-import numpy as np
-
-import kiln
-from kiln import agents
-
 W, H = 480, 270
 N = 16
 SCALE = 110.0 * 2.0 ** (np.array([0, 3, 5, 7, 10, 12, 15, 17]) / 12)
@@ -187,20 +161,14 @@ record_visual(Nearest(), frames=360)
 ```
 
 Two kinds of hysteresis keep the voices from flapping between agents at about the same
-distance:
-
-- **`hold`** (0.25 s, on by default): an agent keeps a slot it has just taken for at least
-  that long, however the salience jitters. It runs on Kiln's clock, so the same salience
-  gives the same swaps at any frame rate.
-- **`margin`** (off by default, in salience's units, here points): after the hold, an agent
-  keeps its slot until another is more salient by more than `margin`. Set it above the
-  jitter of your salience.
-
-A slot that changes hands releases the old agent's note and starts the new one's on the
-same sample, so a swap is as smooth as the voice's envelope: with a Synth attack of 5 ms
-or more it never clicks. The old note's release tail plays on with the rule and pan it
-had (its own copy, in the kernel), so **a released tail keeps its old segment and pan**:
-it doesn't follow its agent any more. An agent that dies frees its slot at once.
+distance: `hold` (0.25 s, on by default) keeps a slot with the agent that has just taken it
+for at least that long, however the salience jitters; `margin` (off by default, in
+salience's units) then keeps it until another agent is more salient by more than that, so
+set it above the peak-to-peak jitter of your salience and near-equal agents never trade a
+slot. A slot that changes hands releases the old agent's note and starts the new one's on
+the same sample, so with a Synth attack of 5 ms or more a swap never clicks, and a
+`kiln.Pluck` plucks once per swap. Ties, deaths, newborns, the release tails and why the
+swaps are the same at any frame rate are under [`Voices`](../reference/rhythm-and-voices.qmd#kiln.agents.Voices).
 
 ## Thousands: voices, partials and a crowd
 
@@ -208,28 +176,17 @@ A population of thousands is heard in three tiers, by the same salience:
 
 | Tier | Option | Each costs | Sounds as |
 |---|---|---|---|
-| foreground | `foreground=8` | one voice of the 24 | a full voice per agent, its own instrument and pan |
+| foreground | `foreground=8` | one voice | a full voice per agent, its own instrument and pan |
 | bank | `bank=256` | 1/80 of a voice | one wavetable partial per agent, at its pitch and pan, breathing by its rule |
 | crowd | `crowd=True` | 0.04 of a voice, in all | everyone else, as statistics: two bands of noise at their mean pitch, as loud as that many agents |
 
-So the default `Voices` (8 voices, 256 partials, the crowd) costs about 11.2 of the 24
-voices, and the bank's partials breathe in phase with the drawing, per sample, like the
-voices. Here 2,000 agents drift; four near the listener sound with voices, the next 64 hum
-as partials, and the rest are the crowd's murmur. A drifter is an agent class (see
-[agents](agents.qmd#an-agent-is-a-class)): its fields are what the rhythm and the voices
-read, and its `step` meanders it by random numbers of its own, in a world that wraps. The
-voices are given out once a frame, after the steps, outside the run: a step moves one
-agent, and `Voices` hears them all.
+So the default `Voices` (8 voices, 256 partials, the crowd) costs about 11.2 voices, and the
+bank's partials breathe in phase with the drawing, per sample, like the voices. Here 2,000
+agents drift; four near the listener sound with voices, the next 64 hum as partials, and the
+rest are the crowd's murmur. A drifter is an agent class, as in [Agents](agents.qmd#an-agent-is-a-class),
+whose `step` meanders it in a wrapping world; the voices are given out once a frame, after the steps, one batched pass.
 
 ```{python}
-import math
-
-import numpy as np
-
-import kiln
-from kiln import agents
-
-W, H = 480, 270
 N = 2000
 
 
@@ -299,80 +256,48 @@ record_visual(Crowd(), frames=240)
 
 What to know about the bank and the crowd:
 
-- **Click-free, for a partial**, means it never steps: it fades in and out over about
-  20 ms. A row its agent leaves (a death, a move to the foreground, another agent ranked
-  above it) passes to another agent only once it has faded out, so it never slides from
-  one agent's pitch to another's.
-- So **a fading bank row keeps a dead agent's rule** for those 20 ms, and
-  `voices.bank_ids` shows -1 for it meanwhile.
-- **An agent may wait up to 0.25 s in the crowd for a row**, while the rows are held
-  (`hold`) or fading out. It is heard in the crowd meanwhile, so no one goes unheard.
-- **The bank and crowd levels are fixed relative to the voices**: a partial is about
-  -52 dBFS and a crowd agent about -58 dBFS, whatever the voice instrument's volume.
-  Turn the voices down to bring the tiers closer. `crowd=False` silences the crowd.
-- The tiers of every live `Voices`, and the instruments of `play_calls` below, share the
-  24 voices: a `Voices` that would go over raises `ValueError` when it is made.
+- **A partial never steps**: it fades in and out over about 20 ms, and a row its agent
+  leaves passes to another only once it has faded out, so it never slides between pitches.
+  Rows go by salience with the slots' `hold` and `margin`; an agent may wait up to `hold` in
+  the crowd for a row, and is heard there meanwhile.
+- **The bank and crowd levels are fixed relative to the voices** (a partial about -52 dBFS,
+  a crowd agent about -58 dBFS, whatever the voice instrument's volume): turn the voices
+  down to bring the tiers closer. `crowd=False` silences the crowd.
 
 ## Messages: discrete events between agents
 
 A breath is continuous; a call is an event. `agents.Messages(pop, topics, payload)` carries
-discrete, addressed events with a sender, in topics, with payload columns. `send` queues a
-message from each of some agents to everyone within a radius (or to ids), `deliver`, once
-per step, turns the queued sends into inboxes, and `inbox(topic)` reads them as arrays, one
-row per message received. Messages are one step late: what is sent in this step arrives at
-the next step's `deliver`. Sense at the message radius first, and `deliver` reuses the
-neighbour search:
-
-```{python}
-import numpy as np
-
-from kiln import agents
-
-pop = agents.Population(4, pos=[[0.0, 0.0], [30.0, 0.0], [60.0, 0.0], [300.0, 0.0]])
-msgs = agents.Messages(pop, topics=("call",), payload={"pitch": float})
-
-msgs.send([0], "call", radius=50.0, pitch=440.0)  # agent 0 calls, as far as 50 points
-pop.sense(50.0)
-msgs.deliver()  # the next step: the call arrives
-inbox = msgs.inbox("call")
-print("recipient", inbox.recipient, "sender", inbox.sender_id)
-print("distance ", inbox.distance, "pitch", inbox.pitch)
-print("count    ", msgs.count("call"))
-```
-
-Only agent 1 heard it, 30 points away: agents 2 and 3 are out of reach. A sender is
-named by its id, which is never given to another agent, so a call from an agent that has
-died since still arrives (a death cry). The payload may hold any numpy dtype, or `object`
-for text.
+discrete, addressed events with a sender, in topics, with payload columns of any numpy
+dtype (`object` for text). `send(who, topic, radius=..., **payload)` queues a message from
+each of some agents to everyone within the radius (or to ids); `deliver()`, once per step,
+turns the queued sends into inboxes, one step late, reusing the last `sense` (so sense at
+the message radius first); and `inbox(topic)` reads them as arrays, one row per message
+received: `recipient` (an index), `sender_id`, `distance` and the payload columns. A sender's
+id is never given to another agent, so a call from an agent that has died since still arrives (a death cry).
 
 ## Calls that are heard
 
 `voices.play_calls(msgs, "call", instrument=...)` makes every message sent on a topic one
-short note from its sender: at the `pitch` payload when there is one, panned at the sender's
-bound pan, both read at `send`. `update` plays the calls sent since the last one at the
-render horizon, so a call is heard once by the speakers and received once by each
-recipient, one step later. `voices.call_ids` says whose calls this frame played and
-`voices.call_time` when they are heard on `kiln.clock.time`: draw a call as starting then,
-and it is seen with its sound.
+short note from its sender, at the `pitch` payload when there is one, panned at the sender's
+bound pan. `update` plays the calls sent since the last one at the render horizon, so a call
+is heard once by the speakers and received once by each recipient, one step later.
+`voices.call_ids` says whose calls this frame played and `voices.call_time` when they are
+heard on `kiln.clock.time`: draw a call as starting then, and it is seen with its sound.
 
 Here twenty-four singers sit in a ring. A singer that hears a call answers it a moment
 later, a step up the scale, unless it called recently; so one call ripples around the ring,
-climbing, as rings that spread from each caller:
+climbing, as rings that spread from each caller. A singer is an agent class whose `step`
+counts down to its answer. The inboxes are arrays a step can't read, so before each run the
+sketch writes what each singer heard into a field, and after it sends the calls due: `deliver` and `send` are passes over the population.
 
 ```{python}
-import numpy as np
-
-import kiln
-from kiln import agents
-
-W, H = 480, 270
 N = 24
 REACH = 70.0  # how far a call carries, points
 NOTES = 220.0 * 2.0 ** (np.array([0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24]) / 12)
+TOP = len(NOTES) - 1
 
 
-def chirp():
-    """A call's voice: soft and bright, ringing on after its short note."""
+def chirp():  # a call's voice: soft and bright, ringing on after its short note
     synth = kiln.Synth()
     synth.osc1_wave = "triangle"
     synth.osc2_level = 0.0
@@ -383,52 +308,58 @@ def chirp():
     return synth
 
 
+class Singer(agents.Agent):
+    pan: float = 0.0
+    heard: int = -1  # the degree of the first call it heard this step, or -1: none
+    answer_in: float = math.inf  # seconds until it answers; inf: it won't
+    note: int = 0  # the degree it will call
+    quiet: float = 10.0  # seconds since it last called
+    due: bool = False  # it calls this step: the sketch sends after the run
+
+    def step(self, dt):
+        self.quiet += dt
+        self.due = False
+        if self.heard >= 0 and self.quiet > 1.5 and math.isinf(self.answer_in):
+            self.answer_in = 0.25  # answer in a moment, a step up the scale
+            self.note = min(self.heard + 1, TOP)
+        self.answer_in -= dt
+        if self.answer_in <= 0.0:
+            self.due = True
+            self.quiet = 0.0
+            self.answer_in = math.inf
+
+
 class Ripple(kiln.App):
     def setup(self):
         a = np.linspace(0, 2 * np.pi, N, endpoint=False)
-        self.pop = agents.Population(
+        self.pop = Singer.population(
             N,
             pos=np.column_stack([W / 2 + 190 * np.cos(a), H / 2 + 105 * np.sin(a)]),
             pan=np.cos(a) * 0.8,
-            answer_in=np.full(N, np.inf),  # seconds until it answers; inf: it won't
-            answer_note=np.zeros(N, int),
-            quiet=np.full(N, 10.0),  # seconds since it last called
         )
+        self.pop.answer_in[0] = 0.0  # singer 0 starts it, on the first step
         self.msgs = agents.Messages(self.pop, topics=("call",), payload={"pitch": float})
         self.voices = agents.Voices(self.pop, foreground=0, bank=0, crowd=False)
         self.voices.bind(pan="pan")
         self.voices.play_calls(self.msgs, "call", instrument=chirp, duration=0.1)
         self.rings = []  # (x, y, when it is heard)
-        self.started = False
-
-    def step(self, dt):
-        pop = self.pop
-        pop.sense(REACH)
-        self.msgs.deliver()
-        inbox = self.msgs.inbox("call")
-        r = inbox.recipient
-        ready = (pop.quiet[r] > 1.5) & np.isinf(pop.answer_in[r])
-        heard, first = np.unique(r[ready], return_index=True)  # the first call each heard
-        degree = np.searchsorted(NOTES, inbox.pitch[ready][first] * 0.999)
-        pop.answer_in[heard] = 0.25
-        pop.answer_note[heard] = np.minimum(degree + 1, len(NOTES) - 1)
-        pop.quiet += dt
-        pop.answer_in -= dt
-        due = pop.answer_in <= 0.0
-        if not self.started:  # the first step: singer 0 starts it
-            due[0], pop.answer_note[0], self.started = True, 0, True
-        callers = np.flatnonzero(due)
-        if len(callers):
-            self.msgs.send(callers, "call", radius=REACH, pitch=NOTES[pop.answer_note[callers]])
-            pop.quiet[callers] = 0.0
-            pop.answer_in[callers] = np.inf
 
     def update(self):
+        pop, msgs = self.pop, self.msgs
         for dt in kiln.clock.fixed_steps(60):
-            self.step(dt)
+            pop.sense(REACH)
+            msgs.deliver()
+            inbox = msgs.inbox("call")
+            pop.heard[:] = -1
+            who, first = np.unique(inbox.recipient, return_index=True)  # the first call each heard
+            pop.heard[who] = np.searchsorted(NOTES, inbox.pitch[first] * 0.999)
+            Singer.run(pop, dt)  # every singer's step, compiled
+            callers = np.flatnonzero(pop.due)
+            if len(callers):
+                msgs.send(callers, "call", radius=REACH, pitch=NOTES[pop.note[callers]])
         self.voices.update()  # plays this frame's calls, at the render horizon
-        for who in self.pop.index_of(self.voices.call_ids):
-            self.rings.append((*self.pop.pos[who], self.voices.call_time))
+        for who in pop.index_of(self.voices.call_ids):
+            self.rings.append((*pop.pos[who], self.voices.call_time))
 
     def draw(self):
         kiln.background(18, 16, 24)
@@ -448,51 +379,32 @@ record_visual(Ripple(), frames=210)
 ```
 
 The calls play on instruments of their own (`polyphony`, 4 by default, each counted as a
-voice of the 24): a call takes one whose note is over, or else steals the note that started
-first. What to know about calls:
-
-- **One `Voices` plays one topic.** `play_calls` again replaces it, and `play_calls(None)`
-  stops it; a sketch with a "call" and an "alarm" heard makes two `Voices`.
-- **Sends from several fixed steps of one frame sound as one chord**: `update` plays them
-  all on one sample, the frame's horizon. At 30 fps with 120 Hz steps, up to four steps'
-  calls start together.
-- **A reused call instrument's tail pan follows the next caller.** Pan is per instrument
-  and glides over about 5 ms, so a ringing tail moves to where the new caller is (about
-  22 dB under it). With long releases and many calls, raise `polyphony` or shorten the
-  release.
-- **`call_time` is None on a quiet frame** (one whose `update` played no call), so read it
-  inside the loop over `call_ids`, as the sketch does.
-- **`calls_dropped` is a running total**: the calls a frame sent beyond `polyphony` are
-  not played, and counted. A frame's count is the difference from the last frame's.
-- While no sound is in use, calls play no note, but `call_ids` and `call_time` still say
-  which would, so the drawing works the same.
+voice): a call takes one whose note is over, or else steals the note that started first.
+One `Voices` plays one topic, and sends from several fixed steps of one frame sound as one
+chord, on the frame's horizon; `call_time` is None on a quiet frame, so read it inside the
+loop over `call_ids`, as the sketch does. While no sound is in use, calls play no note, but
+`call_ids` and `call_time` still say which would, so the drawing works the same;
+`calls_dropped` counts the calls sent beyond `polyphony`.
 
 ## The whole loop
 
 A multimodal agent, then, is rows in a `Population` that every layer reads and writes:
 
-1. in each fixed step: `pop.sense(radius)`, `msgs.deliver()`, read the inboxes and
-   `msgs.send(...)` over the arrays; then the agents' class runs (`Agent.run(pop, dt,
-   rng=rng)`, for your class), whose step, or tree and step, decides, writes rates and
-   steers and moves each agent;
+1. in each fixed step: `pop.sense(radius)`, `msgs.deliver()`, the inboxes read into fields;
+   the class runs, whose step decides and moves each agent; `msgs.send(...)` for those due;
 2. once a frame, after the steps: `voices.update(salience=...)`, which anchors the
    rhythms, gives out the slots and rows, and plays the calls, all at the render horizon;
 3. in `draw()`: shapes from `rhythm.value()`, the tiers from `voices.ids` and
    `voices.bank_ids`, calls from `voices.call_ids` and `voices.call_time`.
 
-Two examples put it all together, at full size:
-
-- `uv run python examples/21_breathing.py`: sixty-four embers of one class, `Ember`,
-  that live and die, eight heard with a voice each, the next 24 humming, the rest a murmur;
-  move the mouse to listen.
-- `uv run python examples/26_chorus.py`: forty-eight singers whose calls ripple through
-  the flock, climbing; click near one to make it call.
+Two examples put it all together: `uv run python examples/21_breathing.py`, sixty-four embers that
+live and die, eight heard with a voice each, the next 24 humming, the rest a murmur; and `uv run
+python examples/26_chorus.py`, forty-eight singers whose calls ripple through the flock. [Fired
+bodies](fired-bodies.qmd) wears the rhythm and the voices on a flock of museum pieces.
 
 ## Try this
 
 - Give the breath a `wave=agents.Wave.TRIANGLE` or `SQUARE`, and hear the voice follow it.
-- Make an agent breathe faster as the listener comes close: write its `breath_rate` from
-  the distance in the fixed step.
+- Make an agent breathe faster as the listener comes close: write its `breath_rate` from the distance.
 - Bind `amp` to one rhythm and draw with another (a wingbeat on top of the breath).
-- In the ripple, let a singer answer with a lower note when it is far from the caller
-  (`inbox.distance`).
+- In the ripple, let a singer answer lower when the caller is far: put `inbox.distance` in a field beside `heard`.

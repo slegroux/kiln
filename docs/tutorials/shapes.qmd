@@ -6,7 +6,7 @@ title: "Shapes"
 #| echo: false
 import sys
 sys.path.insert(0, "..")
-from _render import show
+from _render import still
 ```
 
 ```{python}
@@ -16,8 +16,9 @@ from _showcase import header
 header("shapes")
 ```
 
-Everything Kiln draws is a shape: you say where, you say how big, and it appears.
-Each shape is smooth at any size and any zoom, so there is no "resolution" to tune.
+Everything Kiln draws is a shape: you say where, you say how big, and it appears. Each
+shape is smooth at any size and any zoom, so there is no "resolution" to tune. The shapes on
+this page are listed, with their arguments, in the [Shapes reference](../reference/drawing.qmd).
 
 ## Circles and ellipses
 
@@ -34,37 +35,15 @@ def draw():
     kiln.fill(80, 180, 255)
     kiln.ellipse(280, 150, 80, 35)
 
-show(draw)
-```
-
-## Fill and outline
-
-`fill(None)` and a `stroke(color)` switch every shape to an outline, and `fill(color)`
-switches back. `stroke(width=w)` sets how thick the outline is. The width stays the same
-all the way around, even on an ellipse.
-
-```{python}
-import kiln
-
-def draw():
-    kiln.background(20)
-    kiln.fill(None)
-    kiln.stroke(255, 220, 120, width=1)
-    kiln.ellipse(200, 150, 170, 100)
-    kiln.stroke(width=6)
-    kiln.ellipse(200, 150, 120, 60)
-    kiln.stroke(width=16)
-    kiln.ellipse(200, 150, 60, 20)
-
-show(draw)
+still(draw)
 ```
 
 ## Fill and stroke together
 
-`stroke(c)` gives every shape an outline in `c`, drawn on top of its fill: `fill` is the
-inside, `stroke` the edge, and its `width=` how thick the edge is. Lines take the stroke
-colour too (the fill colour when there is no stroke). `fill(None)` draws only the outline,
-and `stroke(None)` goes back to fill only.
+`fill` is the inside of a shape and `stroke` its edge, drawn on top of the fill in its own
+colour; `stroke(width=w)` sets how thick the edge is, the same all the way around, even on
+an ellipse. Lines take the stroke colour too (the fill colour when there is no stroke).
+`fill(None)` draws only the outline, and `stroke(None)` goes back to fill only.
 
 ```{python}
 import kiln
@@ -83,15 +62,14 @@ def draw():
     kiln.ellipse(200, 240, 150, 30)
     kiln.stroke(None)                     # back to fill only
 
-show(draw, pixel_ratio=2)
+still(draw, pixel_ratio=2)
 ```
 
 ## Rectangles and rect modes
 
-`rect(x, y, w, h)` reads (x, y) as the top-left corner. After
-`rect_mode(kiln.RectMode.CENTER)` it reads it as the centre instead, which is
-handy for things that grow from the middle. Circles and ellipses are always
-centred, whatever the mode.
+`rect(x, y, w, h)` reads (x, y) as the top-left corner. After `rect_mode(kiln.RectMode.CENTER)`
+it reads it as the centre instead, which is handy for things that grow from the middle.
+Circles and ellipses are always centred, whatever the mode.
 
 ```{python}
 import kiln
@@ -113,14 +91,13 @@ def draw():
     kiln.stroke(255, 220, 120, width=5)
     kiln.rect(290, 150, 140, 90)
 
-show(draw)
+still(draw)
 ```
 
 ## Rounded corners
 
-`rect(x, y, w, h, radius=r)` rounds all four corners. When the corners should
-differ, `radius=` takes a tuple of one radius each: top-left, top-right,
-bottom-right, bottom-left.
+`rect(x, y, w, h, radius=r)` rounds all four corners. When the corners should differ,
+`radius=` takes a tuple of one radius each: top-left, top-right, bottom-right, bottom-left.
 
 ```{python}
 import kiln
@@ -132,7 +109,7 @@ def draw():
     kiln.fill(80, 180, 255)
     kiln.rect(220, 60, 150, 180, radius=(0, 60, 0, 20))
 
-show(draw)
+still(draw)
 ```
 
 ## Lines and triangles
@@ -155,136 +132,12 @@ def draw():
     kiln.stroke(255, 255, 255, width=4)
     kiln.triangle(120, 230, 200, 100, 280, 230)
 
-show(draw)
-```
-
-## Every shape, filled and outlined
-
-Here is every kind of shape Kiln draws in one sheet, each with the name of the call that
-makes it under it. The top row of each pair is filled and the bottom row is outlined, with
-`fill(None)` and a `stroke`; only text is always filled. The first six are the plain shapes
-above. The second six are paths: `vertices` and `next_contour` build a polygon with a hole
-inside a [`shape()`](custom-shapes.qmd), `bezier_vertex` and `curve_vertex` add curved
-edges, and `bezier` draws a single curve (`curve` draws the same smooth Catmull-Rom curve between the middle two of four points).
-A filled curve closes itself with a straight edge. A line has no area, so its "filled"
-cell is drawn in the stroke colour, the fill colour here, and looks the same as its
-outlined one.
-
-```{python}
-#| code-fold: true
-#| code-summary: "The code for this sheet"
-import math
-import kiln
-
-CELL, LEFT, GAP = 112, 72, 78  # a column's width, the row names' width, the gap between rows
-INK = (255, 140, 60)
-
-
-def star():
-    for i in range(10):  # five points, outer and inner corners alternating
-        r = 30 if i % 2 == 0 else 13
-        a = math.pi * i / 5 - math.pi / 2
-        kiln.vertex(r * math.cos(a), r * math.sin(a))
-
-
-# Each shape is drawn about (0, 0), inside a 70-point square.
-def circle():
-    kiln.circle(0, 0, 28)
-
-
-def ellipse():
-    kiln.ellipse(0, 0, 33, 20)
-
-
-def rect():
-    kiln.rect(-30, -26, 60, 52)
-
-
-def rounded():
-    kiln.rect(-30, -26, 60, 52, radius=(0, 8, 20, 8))
-
-
-def triangle():
-    kiln.triangle(-30, 26, 0, -28, 30, 26)
-
-
-def line():
-    kiln.line(-30, 26, 30, -26)
-
-
-def star_shape():
-    with kiln.shape(close=True):
-        star()
-
-
-def hole():
-    with kiln.shape(close=True):
-        kiln.vertices([(-30, -26), (30, -26), (30, 26), (-30, 26)])
-        kiln.next_contour(True)
-        kiln.vertices([(-14, -10), (-14, 10), (14, 10), (14, -10)])
-
-
-def bezier_vertices():
-    with kiln.shape(close=True):
-        kiln.vertex(-30, 24)
-        kiln.bezier_vertex(-30, -40, 30, -40, 30, 24)
-
-
-def curve_vertices():
-    with kiln.shape(close=False):
-        for x, y in ((-40, 0), (-40, 0), (-14, -26), (14, 26), (40, 0), (40, 0)):
-            kiln.curve_vertex(x, y)
-
-
-def bezier():
-    kiln.bezier(-30, 24, -30, -34, 30, -34, 30, 24)
-
-
-def text():
-    kiln.text("Kiln", -16, 4)
-
-
-SHEET = [
-    [("circle", circle), ("ellipse", ellipse), ("rect", rect), ("rect radius=", rounded),
-     ("triangle", triangle), ("line", line)],
-    [("vertices", star_shape), ("next_contour", hole), ("bezier_vertex", bezier_vertices),
-     ("curve_vertex", curve_vertices), ("bezier", bezier), ("text", text)],
-]
-
-
-def draw():
-    kiln.background(20)
-    kiln.stroke(width=3)
-    for g, shapes in enumerate(SHEET):
-        top = 12 + g * (2 * GAP + 38)
-        for r, row in enumerate(("filled", "outlined")):
-            y = top + 44 + r * GAP
-            with kiln.style(fill=255):
-                kiln.text(row, 8, y + 4)
-            for c, (name, fn) in enumerate(shapes):
-                if r == 1 and name == "text":
-                    continue  # text is only ever filled
-                with kiln.style(), kiln.transform():
-                    kiln.translate(LEFT + c * CELL + CELL // 2, y)
-                    if r == 0:
-                        kiln.fill(*INK)
-                        kiln.stroke(None)
-                    else:
-                        kiln.fill(None)
-                        kiln.stroke(*INK)
-                    fn()
-        for c, (name, _) in enumerate(shapes):
-            with kiln.style(fill=(170, 170, 180)):
-                kiln.text(name, LEFT + c * CELL + CELL // 2 - 4 * len(name), top + 2 * GAP + 20)
-
-
-show(draw, size=(744, 400), pixel_ratio=2)
+still(draw)
 ```
 
 ## Try this: a Bauhaus poster
 
-Every primitive, a limited palette, and a grid. Change the numbers and see what
-happens.
+Every primitive, a limited palette, and a grid. Change the numbers and see what happens.
 
 ```{python}
 import kiln
@@ -317,5 +170,81 @@ def draw():
     kiln.circle(320, 210, 8)
     kiln.rect_mode(kiln.RectMode.CORNER)
 
-show(draw, size=(400, 300))
+still(draw, size=(400, 300))
+```
+
+## Appendix: every shape, filled and outlined
+
+Every kind of shape Kiln draws in one sheet, each named by the call that makes it. The top
+row of each pair is filled, the bottom row outlined with `fill(None)` and a `stroke`; only
+text is always filled. The first six are the shapes above. The second six are paths, taught
+in [Custom shapes](custom-shapes.qmd): `vertices` and `next_contour` build a polygon with a
+hole, `bezier_vertex` and `curve_vertex` add curved edges, and `bezier` draws one curve. A
+filled curve closes with a straight edge; a line has no area, so both its cells look the same.
+
+```{python}
+#| code-fold: true
+#| code-summary: "The code for this sheet"
+import math
+import kiln
+
+CELL, LEFT, GAP = 112, 72, 78  # a column's width, the row names' width, the gap between rows
+INK = (255, 140, 60)
+
+# The paths. Each is drawn about (0, 0), inside a 70-point square, like the plain shapes.
+def star():
+    for i in range(10):  # five points, outer and inner corners alternating
+        r, a = (30, 13)[i % 2], math.pi * i / 5 - math.pi / 2
+        kiln.vertex(r * math.cos(a), r * math.sin(a))
+
+def hole():
+    kiln.vertices([(-30, -26), (30, -26), (30, 26), (-30, 26)])
+    kiln.next_contour(True)
+    kiln.vertices([(-14, -10), (-14, 10), (14, 10), (14, -10)])
+
+def bezier_edge():
+    kiln.vertex(-30, 24)
+    kiln.bezier_vertex(-30, -40, 30, -40, 30, 24)
+
+def curve_edges():
+    for x, y in ((-40, 0), (-40, 0), (-14, -26), (14, 26), (40, 0), (40, 0)):
+        kiln.curve_vertex(x, y)
+
+def path(body, close=True):  # the path wrapped in its shape() block
+    def fn():
+        with kiln.shape(close=close):
+            body()
+    return fn
+
+SHEET = [  # (the call's name, how to draw it)
+    [("circle", lambda: kiln.circle(0, 0, 28)), ("ellipse", lambda: kiln.ellipse(0, 0, 33, 20)),
+     ("rect", lambda: kiln.rect(-30, -26, 60, 52)),
+     ("rect radius=", lambda: kiln.rect(-30, -26, 60, 52, radius=(0, 8, 20, 8))),
+     ("triangle", lambda: kiln.triangle(-30, 26, 0, -28, 30, 26)), ("line", lambda: kiln.line(-30, 26, 30, -26))],
+    [("vertices", path(star)), ("next_contour", path(hole)), ("bezier_vertex", path(bezier_edge)),
+     ("curve_vertex", path(curve_edges, close=False)),
+     ("bezier", lambda: kiln.bezier(-30, 24, -30, -34, 30, -34, 30, 24)),
+     ("text", lambda: kiln.text("Kiln", -16, 4))],
+]
+
+def draw():
+    kiln.background(20)
+    for g, shapes in enumerate(SHEET):
+        top = 12 + g * (2 * GAP + 38)
+        for r, row in enumerate(("filled", "outlined")):
+            y = top + 44 + r * GAP
+            kiln.fill(255)
+            kiln.text(row, 8, y + 4)
+            for c, (name, fn) in enumerate(shapes):
+                if r == 1 and name == "text":
+                    continue  # text is only ever filled
+                ink = (INK, None) if r == 0 else (None, INK)
+                with kiln.style(fill=ink[0], stroke=ink[1], stroke_width=3), kiln.transform():
+                    kiln.translate(LEFT + c * CELL + CELL // 2, y)
+                    fn()
+        kiln.fill(170, 170, 180)
+        for c, (name, _) in enumerate(shapes):
+            kiln.text(name, LEFT + c * CELL + CELL // 2 - 4 * len(name), top + 2 * GAP + 20)
+
+still(draw, size=(744, 400), pixel_ratio=2)
 ```

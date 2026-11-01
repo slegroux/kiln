@@ -99,6 +99,8 @@ class Wave(Mode):
         TRIANGLE: A triangle, from -1 to 1, rising and falling at the same speed.
         SAW: A sawtooth, rising from -1 to 1 and then jumping back.
         SQUARE: 1 for the first half of the cycle and -1 for the second.
+
+    See also: ``Rhythm``, ``Voices``.
     """
 
     SINE = "sine"
@@ -323,12 +325,10 @@ class Rhythm:
     anchored raises ``RuntimeError``, so a change is never lost, nor timed by when it
     happens to be read.
 
-    While sound is in use (the audio device plays, or ``kiln.sound.offline.rendering``)
-    the rhythm runs on the heard clock, ``kiln.master.time``, so what is drawn by it
-    lines up with what is heard, and a change takes effect at the render horizon, a
-    little ahead of the heard time (the module docstring has the details). With an
-    ``agents.Voices`` playing the rhythm, the changes the sketch writes take effect at
-    the horizon of its next ``update``, where the sound can follow them exactly.
+    While sound is in use the rhythm runs on the heard clock, ``Master.time``, so what it
+    draws lines up with what is heard; with an ``agents.Voices`` playing it, a change takes
+    effect at the horizon of the voices' next ``update``, where the sound can follow it
+    exactly.
 
     The rhythm adds five fields to the population, named after ``name``: ``<name>_time``,
     ``<name>_phase`` and ``<name>_rate``, the anchor of the agent's current segment;
@@ -364,6 +364,8 @@ class Rhythm:
             ``(n,)`` field of the population or is not a finite number, a rate is
             negative, or one of the rhythm's fields already exists. The population is
             left as it was.
+
+    See also: ``Wave``, ``Voices``, ``Master.time``.
     """
 
     def __init__(

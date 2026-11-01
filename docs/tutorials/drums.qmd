@@ -36,7 +36,9 @@ as on the real machines.
 
 You need the sound extra: `pip install "kiln-gl[sound]"`. As on the
 [Sound](sound.qmd) page, the examples here are recorded with `with record():` and
-`wait(seconds)`, and each recording is raised to a comfortable listening level.
+`wait(seconds)`, and each recording is raised to a comfortable listening level. Every
+drum's knobs are on the [Drums, plucks and sound effects](../reference/drums.qmd)
+reference page.
 
 ## Hit it
 
@@ -198,11 +200,8 @@ Each drum plays one hit at a time by default (`polyphony=1`): a new hit chokes t
 last one, as on the 808, where each drum is one circuit. Give a cymbal
 `kiln.Cymbal(polyphony=3)` to let crashes overlap.
 
-Drums are cheap. Kiln keeps the sound within a budget of 24 synth voices' worth
-(see `kiln.Instrument`), and a drum hit counts as a small fraction of a synth voice:
-a kick or a snare about a twentieth, a hi-hat or a cymbal up to about a half (they
-make twenty-four square waves a sample). A whole kit on one step costs less than two
-synth notes.
+Drums are cheap: a whole kit on one step costs less than two synth notes of the
+[voice budget](sound.qmd#how-many-notes).
 
 ## Try this
 
