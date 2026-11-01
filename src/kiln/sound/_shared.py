@@ -105,7 +105,8 @@ Event records (``EVENT_W`` = 5 slots), a single-producer, single-consumer ring:
   ``t`` sits in row ``t % EVENT_CAP``. Python writes the record, fences, then
   bumps ``H_EV_WRITE`` (``_events.push_event``); the kernel reads
   ``H_EV_WRITE``, fences, reads the records, fences, then bumps ``H_EV_READ``.
-  A full queue makes Python wait for the audio thread, never drop.
+  A push that finds the queue full does not wait: with a stream running it drops the
+  event and counts it in ``H_QUEUE_DROPPED``, with none it raises (``Instrument._push``).
 - Rows between ``H_EV_READ`` and ``H_EV_WRITE`` belong to the kernel, which may
   mark them: type 0 when handled, a negated type once seen due (with ``at``
   then set to the sample it was first due on). ``H_EV_READ`` only passes rows
@@ -302,9 +303,9 @@ H_SCHED_N = 26  # rows in use in the schedule (audio thread)
 H_NEXT_ROW = 27  # where the next voice-row search starts, with tolerance on (audio thread)
 H_BUDGET_FADES = 40  # voices the sounding-voice budget faded out (_kernel._budget, _admit)
 H_ADMIT_WAITS = 41  # new notes that waited a buffer for the budget's admission limit
-H_QUEUE_DROPPED = 44  # events dropped because the queue was full while a stream ran (Python)
 H_POOL = 42  # the sample pool's address, published last (0: no pool yet)
 H_POOL_LEN = 43  # its length, float32 samples
+H_QUEUE_DROPPED = 44  # events dropped because the queue was full while a stream ran (Python)
 HEADER_LEN = 64
 
 # Voice table.
