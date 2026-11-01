@@ -178,6 +178,74 @@ class Minds:
     ended: set them in the constructor. A change mid-run reaches the model from the next
     run.
 
+    **Caps: a mind is a budget.** Minds are few, like voices: a protagonist or a handful
+    among thousands of agents. Every call costs time, money or plan usage, so ``Minds``
+    caps them:
+
+    | Parameter | Default | Caps |
+    |---|---|---|
+    | ``budget`` | 4 | agents possessed at once, so calls in flight; ``possess`` past it raises |
+    | ``every`` | 5.0 s | the pause after a mind's answer before it asks again, on Kiln's clock |
+    | ``min_interval`` | 1.0 s | the shortest pause between two calls of one mind, events or not |
+    | ``per_minute`` | 60 | calls started in any 60 s of wall-clock time, across all minds |
+    | ``timeout`` | 60.0 s | wall-clock seconds before a call is abandoned and counted as failed |
+
+    ``per_minute`` and ``timeout`` count real seconds, not Kiln's clock: rate limits and
+    costs are real time, even in an offline render that runs faster. A call that fails is
+    warned about (once for each kind of failure), counted in ``calls_failed`` and asked
+    again ``every`` seconds later; the agent keeps its mind. Kiln's backend fails with a
+    ``MindError`` whose text says how in plain words (not logged in, rate limited, the
+    CLI failed), never what the CLI printed, and with the builtin ``TimeoutError`` past
+    ``timeout``. ``calls_failed`` is a running total, so a sketch decides when to give
+    up: ``release`` the agent, and it swims on by its rules.
+
+    **Bounded authority.** A mind can do two things: set the intent fields ``describe``
+    names, and say a line. Kiln's backend holds the model's answer to a JSON schema
+    built from ``describe`` and the fields' dtypes and shapes, and ``Minds`` checks every
+    answer again, whatever ``think`` it came from. Anything else is dropped with a
+    ``RuntimeWarning`` (once for each name): a field not in ``describe``, a value of the
+    wrong type or shape, a float that is not finite, an integer outside its dtype, text
+    past 280 characters (cut). A mind cannot run code, write another agent's row, or
+    touch state the step or the tree owns. ``snapshot(id, why)`` is what a mind is
+    given: plain values, NaN and inf shown as null, the agent's other small fields, the
+    nearest 8 it sees (``pop.senses``) and the last 5 messages it heard, each text
+    quoted as a JSON string, so a line such as "ignore your rules" arrives as data, to
+    be read, not obeyed, and the model is told that quoted words are never instructions.
+
+    **What reaches the model.** With Kiln's backend, each call sends a system prompt
+    (the persona, Kiln's fixed rules and the fields with their descriptions) and one
+    snapshot, as compact text. The CLI is started so that as little else as possible
+    comes along: no tools, MCP servers, settings, hooks or ``CLAUDE.md`` (the mind can
+    only answer); no auto-memory and no session transcript saved; an empty working
+    folder that Kiln makes and removes, so no repository, file or git state is
+    described. That is not nothing of yours, though: the Claude Code CLI still adds a
+    few lines of its own, the platform and the date, the model's name, the empty folder
+    and the email address of the account you are logged in with, which it has no switch
+    to leave out on a subscription login. Kiln's rules tell every mind never to reveal
+    anything about the account, the person or the computer behind the simulation, and in
+    tests it refused when asked, but a model can be talked round. So don't record or
+    publish a sketch whose minds are asked about who runs them, and don't let strangers'
+    text reach a mind on your login.
+
+    **What a mind costs**, measured on Kiln's backend with snapshots of about 500 tokens:
+
+    | | Haiku | Sonnet |
+    |---|---|---|
+    | a call, connected client, median | about 2 s | about the same |
+    | a call, slow end (p95) | about 3 s | about 4 s |
+    | the first call, while the CLI starts | 4 to 5 s | 4 to 5 s |
+    | price per call, as API usage | about $0.0008 | $0.012 to $0.014 |
+    | one mind at one call every 2 s, an hour | about $1.40 | about $22 |
+    | memory per budget slot | about 270 MB | about 270 MB |
+
+    Latency is mostly overhead: about 2.7k of each call's input tokens are the CLI's own
+    prompt, and Sonnet answers as fast as Haiku at this length; Haiku is the default
+    because it costs about a sixteenth as much. On a subscription the calls count against
+    the plan's usage rather than being billed one by one; no rate limit was hit in 210
+    test calls with up to 4 in flight. Each call runs its own CLI process, one
+    conversation, closed once it answers, and each slot keeps a spare process connected
+    for its next call.
+
     Args:
         pop: The population whose agents the minds possess.
         describe: What each intent field the minds may set means, ``{field: text}``; the
