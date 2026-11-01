@@ -212,6 +212,11 @@ THEMES = {
             "`kiln.agents`: one agent written as a class with a `step`, run for every agent; senses, steering forces and a behaviour tree of its own leaves; a flock that runs from the mouse, then hunters and prey.",
         ),
         Tutorial(
+            "flows-and-currents",
+            "Flows and currents",
+            "Steer agents by the world: along a path and round obstacles, down a noise `FlowField`, through a current they stir and that carries their paint, and through a real `Fluid` whose eddies outlast the swimmer.",
+        ),
+        Tutorial(
             "ecosystems",
             "Ecosystems",
             "Food `Field`s that agents eat and that grow back; genes, `metabolize`, `reproduce` and `die`, so traits evolve under selection; `rays`, batched `Brains` and `next_generation`, so foragers' brains evolve to find food.",

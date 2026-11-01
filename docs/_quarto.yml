@@ -113,6 +113,8 @@ website:
           - text: "Agents"
           - text: "Agents"
             href: tutorials/agents.qmd
+          - text: "Flows and currents"
+            href: tutorials/flows-and-currents.qmd
           - text: "Ecosystems"
             href: tutorials/ecosystems.qmd
           - text: "Multimodal agents"

@@ -272,7 +272,7 @@ after Craig Reynolds' path following and obstacle avoidance (1999).
 clip(example("27_paths.py").Paths(), frames=120, start=181, size=(1000, 640), fps=30, width=640, crf=28, poster="last")
 ```
 
-The techniques: [`follow_path`, `avoid` and `contain`](tutorials/agents.qmd#paths-and-obstacles)
+The techniques: [`follow_path`, `avoid` and `contain`](tutorials/flows-and-currents.qmd#paths-and-obstacles)
 for one runner, with `avoid` picked over the other forces by an `if` while a rock is ahead.
 
 Run it with `uv run python examples/27_paths.py`. Source:
@@ -293,7 +293,7 @@ Craig Reynolds' flow field following (1999).
 clip(example("28_flow_field.py").FlowFieldExample(), frames=90, start=211, size=(1000, 640), fps=30, width=560, crf=34, poster="last")
 ```
 
-The techniques: a [`FlowField`](tutorials/agents.qmd#flow-fields) filled with `fill_noise`,
+The techniques: a [`FlowField`](tutorials/flows-and-currents.qmd#flow-fields) filled with `fill_noise`,
 `follow` to steer one rider along it, the field passed to `Rider.run`, and a faded `Fbo`
 for the trails.
 
@@ -350,9 +350,9 @@ original piece.
 clip(example("31_currents.py").Currents(), frames=60, start=240, size=(1280, 800), fps=30, width=480, crf=32, poster="last")
 ```
 
-The techniques: a [`FlowField`](tutorials/agents.qmd#flow-fields) with `current` and
+The techniques: a [`FlowField`](tutorials/flows-and-currents.qmd#flow-fields) with `current` and
 `drag`, `drift` in a step, and a colour `Field` stepped with `flow=`
-([currents and trails](tutorials/agents.qmd#currents-and-trails)).
+([currents and trails](tutorials/flows-and-currents.qmd#currents-and-trails)).
 
 **Controls.** `space` pauses, `h` hides the caption, `esc` quits.
 
@@ -377,7 +377,7 @@ piece, and it needs the sound extra.
 record_visual(example("34_fluid.py").FluidTank(), frames=180, size=(1280, 800), width=480, crf=34, loudness=-18)
 ```
 
-The techniques: a [`Fluid`](tutorials/agents.qmd#a-real-fluid) with `drag` and `curl`, an
+The techniques: a [`Fluid`](tutorials/flows-and-currents.qmd#a-real-fluid) with `drag` and `curl`, an
 `agents.Rhythm` on the `beat_rate` field, read by the drawing and by `agents.Voices`
 ([multimodal agents](tutorials/multimodal-agents.qmd)).
 
