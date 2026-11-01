@@ -216,7 +216,7 @@ size) both ways. The objects get their best case: `__slots__`, plain floats, and
 grid of cells to find neighbours. The flock's forces agree across all versions to 3e-13.
 Milliseconds per step (median) on a 12-core Apple Silicon Mac, Python 3.13, numpy 2.5, load
 average 3.4 (other jobs running, so timings run high). "Class" is the class as Kiln runs it:
-one core below 5,000 agents, all cores from there.
+one core until a step costs about 0.25 ms a run, all cores from there.
 
 | agents | flock, objects | flock, arrays | flock, class | forage, objects | forage, class |
 |---:|---:|---:|---:|---:|---:|

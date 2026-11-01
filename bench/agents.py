@@ -611,7 +611,7 @@ def main():
     )
     timings, ratios = bench_class(args.ticks)
     class_ok = True
-    print(f"class against arrays, in turns (all cores from {agent_module._CORES_FROM} agents):")
+    print("class against arrays, in turns (all cores once a step costs about 0.25 ms a run):")
     for model, n, version in timings:
         median, fastest = timings[model, n, version]
         line = f"  {model}, {n} agents, {version}: median {median:.3f} ms, fastest {fastest:.3f} ms"

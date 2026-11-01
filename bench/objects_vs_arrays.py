@@ -417,7 +417,7 @@ def main():
             shown = f"{vectors:14.2f}" if vectors is not None else f"{'-':>14}"
             print(
                 f"{n:>7} {objects:9.2f} {shown} {arrays:8.2f} {one:13.2f} {many:10.2f} "
-                f"{objects / (one if n < agent_module._CORES_FROM else many):14.0f}x"
+                f"{objects / min(one, many):14.0f}x"
             )
 
 

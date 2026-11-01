@@ -12,7 +12,9 @@ from __future__ import annotations
 import ast
 import contextlib
 import inspect
+import math
 import textwrap
+import time
 from typing import ClassVar, NoReturn, cast
 
 import numpy as np
@@ -27,13 +29,17 @@ from kiln.agents.tree import _Node, written_in_class_body
 _BUILT_IN = ("pos", "vel")  # what population() sets after making the population
 _DTYPES = {"float": np.float64, "int": np.int64, "bool": np.bool_}
 
-# From this many agents, run() spreads them over all cores. Starting the threads costs about
-# 0.06 ms a run, so a small population is faster on one. Measured on a 12-core M3 Pro, all
-# cores against one: a flock (10 neighbours each) breaks even at about 5,000 agents and is
-# 1.2x faster at 10,000; a forager (no neighbours) breaks even at about 10,000, and is
-# 1.4x slower at 5,000, by 0.02 ms. 5,000 favours the steps that cost the most. One
-# threshold serves every step: one per kind of step waits for quieter timings.
-_CORES_FROM = 5_000
+# Starting the threads costs about 0.08 ms a run, so run() keeps a step on one core until a
+# run there would take this long (about three launches): then all cores win, by 1.3x for a
+# flock at 5,000 agents and 3x for a step of 200 sines at 2,000, while a three-line step
+# stays on one core up to 50,000. Measured on a 12-core M3 Pro. The time is the step's own,
+# taken from its warm one-core runs of 2,000 agents or more.
+_CORES_AT_S = 250e-6
+_MEASURED_FROM = 2_000
+
+# None: a step moves to all cores by its measured cost. A number: from that many agents it
+# is on all cores, measured or not. The tests set it to pick a side.
+_CORES_FROM: int | None = None
 
 # How many times ``rearm`` was called. A step's kernels bake the globals it read at the run
 # that built them; a run that finds this count ahead of the step's arms it again.
@@ -162,16 +168,17 @@ class Agent:
     cores depend on how the agents fall to the threads: ``self.random()`` is the way to
     random numbers that come out the same.
 
-    From about 5,000 agents, ``run`` spreads the agents over all cores, and each agent
-    writes only its own fields; an array passed to ``run`` is read-only to them. A step
-    that calls an ``@numba.njit(parallel=True)`` function, or is passed one, stays on one
-    core, since that function already uses them, and Kiln runs one all-cores step at a
-    time; so does one passed a tuple of tuples, such as the corners ``((0, 0), (w, h))``,
-    or that writes one, which numba's all-cores loop can't take (a numpy array or a
-    module constant can be). On all cores numba reads what is the same for every agent,
-    such as ``arr[20]`` of an array passed to ``run``, once before the agents, even inside
-    an ``if`` that guards it; a run in which that read is out of range runs on one core,
-    with the same result.
+    Once a run would take about a quarter of a millisecond on one core (a few thousand
+    agents for a flock, 50,000 for a three-line step), ``run`` spreads the agents over all
+    cores, and each agent writes only its own fields; an array passed to ``run`` is
+    read-only to them. A step that calls an ``@numba.njit(parallel=True)`` function, or is
+    passed one, stays on one core, since that function already uses them, and Kiln runs
+    one all-cores step at a time; so does one passed a tuple of tuples, such as the
+    corners ``((0, 0), (w, h))``, or that writes one, which numba's all-cores loop can't
+    take (a numpy array or a module constant can be). On all cores numba reads what is
+    the same for every agent, such as ``arr[20]`` of an array passed to ``run``, once
+    before the agents, even inside an ``if`` that guards it; a run in which that read is
+    out of range runs on one core, with the same result.
     A step that writes into an array passed to ``run``, such as ants laying scent in a grid,
     always runs on one core instead, at any number of agents: the agents take their turns
     in order, each one seeing what the ones before it wrote, the same from run to run.
@@ -454,9 +461,10 @@ class Agent:
         A class with both ticks each agent's tree and then runs its step, whatever the tree
         returned, in the same pass.
 
-        The first run compiles the step, or loads it from numba's cache on disk; from
-        about 5,000 agents it runs on all cores, compiled again the first time, unless the
-        step writes into an array passed to ``run``.
+        The first run compiles the step, or loads it from numba's cache on disk; once
+        a run would take about a quarter of a millisecond on one core, it runs on all
+        cores, compiled again the first time, unless the step writes into an array passed
+        to ``run``.
 
         Args:
             pop: The agents, a population with the class's fields (``population``).
@@ -584,6 +592,7 @@ class Agent:
             first = True
         step.armed = _armed
         if first:
+            step.warm = False  # the kernels are built again: the next run compiles
             for part in parts:
                 _checks.calls(part)  # the module's globals are all defined by now
                 _checks.unset(part)
@@ -616,7 +625,11 @@ class Agent:
             args = tuple(_flow(a) for a in args)
         parallel = step.parallel or _compile.passes_parallel(args)  # a helper passed in
         nested = step.nests or any(_holds_tuple(a) for a in args)  # numba's prange can't
-        cores = len(pop) >= _CORES_FROM and not (step.writes or parallel or step.debug or nested)
+        pinned_to_one = step.writes or parallel or step.debug or nested
+        if _CORES_FROM is None:
+            cores = step.on_cores and not pinned_to_one
+        else:
+            cores = len(pop) >= _CORES_FROM and not pinned_to_one
         threads = _ALL_CORES if cores or parallel else contextlib.nullcontext()
         columns = [getattr(pop, f) for f in step.fields]
         olds = [_read_only(getattr(pop, f).copy()) for f in step.olds]
@@ -648,7 +661,9 @@ class Agent:
         try:
             with threads, _compile.quiet(step, kernel):
                 try:
+                    began = time.perf_counter()
                     kernel(n, *marks, *arrays, *shared)
+                    took = time.perf_counter() - began
                 except SystemError as error:  # omp, tbb: the agent's error, found below
                     all_done = done is not None and (done == _compile.FINISHED).all()
                     if not cores or all_done or not _checks.dropped(error):
@@ -671,6 +686,8 @@ class Agent:
             step.writes, step.kernel_cores = True, None  # all cores never runs it
             _compile.record_writes(step)
             return out
+        if not cores:
+            _timed(step, n, took)
         if cores and n and done is not None and not done.any():
             # No agent started: what numba hoisted out of the loop failed, such as a read
             # guarded by an if that is out of range. Every agent is as the run found it, so
@@ -964,6 +981,17 @@ def _has_array(value) -> bool:
     if isinstance(value, tuple):
         return any(_has_array(v) for v in value)
     return isinstance(value, np.ndarray)
+
+
+def _timed(step: _rewrite.Step, n: int, took: float) -> None:
+    """Takes a one-core run's time, and moves the step to all cores if a run costs enough."""
+    if not step.warm:  # this run compiled, or loaded the kernel from numba's cache
+        step.warm = True
+        return
+    if n < _MEASURED_FROM or step.on_cores:
+        return
+    step.cost = min(took / n, step.cost or math.inf)
+    step.on_cores = step.cost * n >= _CORES_AT_S
 
 
 def _unshared(value, columns: list):  # list[X] would make beartype draw from random

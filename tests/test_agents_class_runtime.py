@@ -64,7 +64,7 @@ def test_one_agent_out_of_range_on_all_cores_is_not_lost(monkeypatch):
 
 
 TABLE = np.arange(10.0)  # a module's array
-MANY = agent_module._CORES_FROM + 1_000  # all cores, at the threshold run() uses
+MANY = 6_000  # all cores, where a test sets the threshold to 5,000
 
 
 def guarded(read: str, debug: bool = False) -> type:
@@ -831,12 +831,13 @@ def divider():
     return Divides
 
 
-@pytest.mark.parametrize("n", [agent_module._CORES_FROM - 1, agent_module._CORES_FROM + 1])
-def test_dividing_by_zero_gives_numpys_values_on_either_side_of_all_cores(n):
+@pytest.mark.parametrize("n", [4_999, 5_001])
+def test_dividing_by_zero_gives_numpys_values_on_either_side_of_all_cores(monkeypatch, n):
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 5_000)
     kind = divider()
     pop = kind.population(n)
     kind.run(pop, 7)  # no ZeroDivisionError
-    assert (kind._step.kernel_cores is not None) == (n >= agent_module._CORES_FROM)
+    assert (kind._step.kernel_cores is not None) == (n >= 5_000)
     got = [getattr(pop, f)[7].item() for f in "abcmq"]
     assert got[0] == math.inf and math.isnan(got[1]) and got[2:] == [math.inf, 0, 0]
     assert [getattr(pop, f)[8].item() for f in "abcmq"] == [0.5, 0.0, 3.0, 2, 1]
@@ -852,8 +853,9 @@ def test_a_large_first_run_pins_the_globals_once(monkeypatch):
         return pin(step)
 
     monkeypatch.setattr(_compile, "pin", counted)
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 5_000)
     kind = divider()  # fresh: its first run builds the one-core kernel, then all cores
-    kind.run(kind.population(agent_module._CORES_FROM), 7)
+    kind.run(kind.population(5_000), 7)
     assert kind._step.kernel is not None and kind._step.kernel_cores is not None
     assert len(calls) == 1
 
@@ -1653,3 +1655,32 @@ def test_an_argument_alias_of_a_written_field_reads_it_as_the_run_found_it(cls, 
     # Today one row reads a written value on one core, and about a dozen rows differ on
     # all cores, at the edges of the threads' chunks.
     assert (int((one != found).sum()), int((many != one).sum())) == (0, 0)
+
+
+class LightStep(agents.Agent):
+    def step(self, dt):
+        self.pos[0] += self.vel[0] * dt
+
+
+class HeavyStep(agents.Agent):
+    acc: float = 0.0
+
+    def step(self, dt):
+        total = 0.0
+        for k in range(200):
+            total += math.sin(self.pos[0] * 0.001 * k + self.acc)
+        self.acc += total * 1e-6 * dt
+
+
+@pytest.mark.parametrize("cls, n, on_cores", [(LightStep, 20_000, False), (HeavyStep, 2_000, True)])
+def test_a_step_moves_to_all_cores_by_what_a_run_costs_not_by_how_many_agents(
+    monkeypatch, cls, n, on_cores
+):
+    monkeypatch.setattr(agent_module, "_CORES_FROM", None)
+    pop = cls.population(n)
+    for _ in range(4):  # the first run compiles; the next ones are timed
+        cls.run(pop, 0.01)
+    step = cls._step
+    assert (step.on_cores, step.kernel_cores is not None) == (on_cores, on_cores)
+    cls.run(pop, 0.01)
+    assert step.on_cores == on_cores  # it never moves back

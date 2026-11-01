@@ -990,7 +990,7 @@ def freeze(step: Step) -> None:
     """Gives the step its module's globals as they are at its first run, and keeps them.
 
     numba reads a global's value when it compiles, and each kernel compiles when it is
-    first needed: the one-core kernel and the all-cores one (at 5,000 agents or more),
+    first needed: the one-core kernel and the all-cores one (once a run costs enough),
     and again for arguments of a new type, then saved under the key ``pin`` took at the
     first run. So every value the step reads is copied here: its globals, the arrays among
     them, and a module it reads an attribute of (``cfg.K``, ``TABLE``, ``cfg.world.SIZE``),
