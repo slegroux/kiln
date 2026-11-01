@@ -2,6 +2,8 @@ website:
   sidebar:
   - contents:
     - reference/index.qmd
+    - href: naming.qmd
+      text: Conventions
     - href: reference/app.qmd
       text: App and window
     - href: reference/events.qmd

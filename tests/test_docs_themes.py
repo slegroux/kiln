@@ -87,6 +87,7 @@ def test_index_keeps_every_blurb():
 
 
 def test_whats_next_lists_every_theme_with_its_first_page():
+    assert set(themes.THEME_BLURBS) == set(themes.THEMES), "a blurb for a theme that is not there"
     out = _printed(themes.whats_next)
     for theme, ts in themes.THEMES.items():
         assert f"[{theme}](tutorials/index.qmd#" in out

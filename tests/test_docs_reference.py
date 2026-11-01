@@ -80,11 +80,15 @@ def _sidebar_hrefs(entries):
             yield entry["href"]
 
 
+CONVENTIONS = {"text": "Conventions", "href": "naming.qmd"}
+
+
 def test_generated_sidebar_is_flat(builder):
-    """One {text, href} entry per section page, not a section holding one link."""
+    """Conventions, then one {text, href} entry per section page, not a section holding one link."""
     side = builder._generate_sidebar(_blueprint(builder))
     (sidebar,) = [s for s in side["website"]["sidebar"] if s.get("id") == builder.dir]
-    entries = [e for e in sidebar["contents"] if not isinstance(e, str)]
+    assert sidebar["contents"][:2] == ["reference/index.qmd", CONVENTIONS]
+    entries = [e for e in sidebar["contents"][2:] if not isinstance(e, str)]
     titles = {s["title"]: s["contents"][0]["path"] for s in CONFIG["sections"]}
     assert [e for e in entries if set(e) != {"text", "href"}] == [], "nested entries"
     assert {e["text"]: e["href"] for e in entries} == {
@@ -101,8 +105,10 @@ def test_generated_index_has_one_title(builder, tmp_path):
 
 def test_committed_sidebar_matches_the_sections():
     sidebar = yaml.safe_load((DOCS / "_sidebar.yml").read_text())
-    hrefs = set(_sidebar_hrefs(sidebar["website"]["sidebar"][0]["contents"]))
-    assert hrefs == {"reference/index.qmd"} | {f"reference/{p}.qmd" for p, _ in _pages()}
+    contents = sidebar["website"]["sidebar"][0]["contents"]
+    assert contents[:2] == ["reference/index.qmd", CONVENTIONS], "run: quartodoc build"
+    hrefs = set(_sidebar_hrefs(contents[2:]))
+    assert hrefs == {f"reference/{p}.qmd" for p, _ in _pages()}
 
 
 def test_objects_inventory_points_at_section_pages():

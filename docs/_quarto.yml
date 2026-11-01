@@ -47,22 +47,24 @@ website:
             href: tutorials/transforms.qmd
           - text: "Custom shapes"
             href: tutorials/custom-shapes.qmd
+          - text: "Noise and randomness"
+            href: tutorials/noise-and-randomness.qmd
           - text: "Blending and trails"
             href: tutorials/blending.qmd
           - text: "Text"
             href: tutorials/text.qmd
           - text: "---"
-          - text: "Images and GPU"
+          - text: "Pictures and video"
           - text: "Images"
             href: tutorials/images.qmd
           - text: "Pixels and screen"
             href: tutorials/pixels.qmd
-          - text: "Video and webcam"
-            href: tutorials/video.qmd
-          - text: "Ripples from the camera"
-            href: tutorials/ripple-pool.qmd
           - text: "Offscreen drawing"
             href: tutorials/offscreen.qmd
+          - text: "Video and webcam"
+            href: tutorials/video.qmd
+          - text: "---"
+          - text: "GPU"
           - text: "Shaders"
             href: tutorials/shaders.qmd
           - text: "Meshes"
@@ -71,34 +73,18 @@ website:
             href: tutorials/instancing.qmd
           - text: "GPGPU particles"
             href: tutorials/gpgpu.qmd
+          - text: "Ripples from the camera"
+            href: tutorials/ripple-pool.qmd
           - text: "---"
-          - text: "Motion and interaction"
+          - text: "Interaction"
           - text: "Interaction"
             href: tutorials/interaction.qmd
-          - text: "Noise and randomness"
-            href: tutorials/noise-and-randomness.qmd
-          - text: "GUI: controls and panels"
+          - text: "GUI"
             href: tutorials/gui.qmd
-          - text: "---"
-          - text: "Agents"
-          - text: "Agents: a flock that decides"
-            href: tutorials/agents.qmd
-          - text: "Ecosystems: fields, life and evolved brains"
-            href: tutorials/ecosystems.qmd
-          - text: "Multimodal agents: one body, seen and heard"
-            href: tutorials/multimodal-agents.qmd
-          - text: "Fired bodies: clay and glass that swim"
-            href: tutorials/fired-bodies.qmd
-          - text: "Agent minds: a model that sets goals"
-            href: tutorials/agent-minds.qmd
           - text: "---"
           - text: "Sound"
           - text: "Sound"
             href: tutorials/sound.qmd
-          - text: "Classic synths"
-            href: tutorials/classic-synths.qmd
-          - text: "Plucks and sound effects"
-            href: tutorials/sfx.qmd
           - text: "Drums"
             href: tutorials/drums.qmd
           - text: "Sequencer"
@@ -107,29 +93,41 @@ website:
             href: tutorials/effects.qmd
           - text: "Audio-reactive visuals"
             href: tutorials/audio-reactive.qmd
-          - text: "MIDI"
-            href: tutorials/midi.qmd
           - text: "Making a track"
             href: tutorials/melodic-techno.qmd
+          - text: "Classic synths"
+            href: tutorials/classic-synths.qmd
+          - text: "Plucks and sound effects"
+            href: tutorials/sfx.qmd
+          - text: "MIDI"
+            href: tutorials/midi.qmd
           - text: "---"
-          - text: "Performance"
+          - text: "Agents"
+          - text: "Agents"
+            href: tutorials/agents.qmd
+          - text: "Ecosystems"
+            href: tutorials/ecosystems.qmd
+          - text: "Multimodal agents"
+            href: tutorials/multimodal-agents.qmd
+          - text: "Agent minds"
+            href: tutorials/agent-minds.qmd
+          - text: "Fired bodies"
+            href: tutorials/fired-bodies.qmd
+          - text: "---"
+          - text: "Workflow"
           - text: "Performance"
             href: tutorials/performance.qmd
-          - text: "---"
-          - text: "Notebooks"
-          - text: "Design in Dandelion"
+          - text: "Dandelion"
             href: tutorials/dandelion.qmd
           # END tutorials menu
       - text: Gallery
         href: gallery.qmd
-      - text: Coming from
-        menu:
-          - { text: openFrameworks, href: of-to-kiln.qmd }
-          - { text: p5.js, href: p5js-to-kiln.qmd }
-      - text: Naming
-        href: naming.qmd
       - text: Reference
         href: reference/index.qmd
+      - text: Coming from
+        menu:
+          - { text: p5.js, href: p5js-to-kiln.qmd }
+          - { text: openFrameworks, href: of-to-kiln.qmd }
     right:
       - text: Sisyphe
         href: https://slegroux.github.io/sisyphe/

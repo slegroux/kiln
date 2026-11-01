@@ -10,7 +10,8 @@ renderer this one
   line of the page's ``summary.desc``, which quartodoc's config schema leaves no other room for);
 - writes an index grouped under the ``GROUPS`` headings, one entry per section page with a link to
   every name on it;
-- shows each section page as one sidebar entry, not a section holding one link;
+- shows each section page as one sidebar entry, not a section holding one link, with the
+  hand-written Conventions page (``CONVENTIONS``) first, right after the index;
 - shows, for a class made only by a call (``MADE_BY``), that call instead of its constructor;
 - keeps a Google-style return description that wraps onto a second line as one Returns row.
 """
@@ -42,6 +43,9 @@ GROUPS = {
     "Sound": ["sound", "drums", "effects", "midi"],
     "Tools": ["gui", "notebook", "testing"],
 }
+
+# The one hand-written reference page: first in the sidebar, after the index.
+CONVENTIONS = {"text": "Conventions", "href": "naming.qmd"}
 
 # Classes made only by a call, whose constructor takes Kiln's internals: the page shows the
 # call that makes one instead of the constructor's signature.
@@ -209,10 +213,10 @@ _generate_sidebar = Builder._generate_sidebar
 
 
 def _flat_sidebar(self, blueprint, options=None):
-    """Turn each section that holds one page link into a plain link entry."""
+    """Turn each section that holds one page link into a plain link entry; Conventions first."""
     side = _generate_sidebar(self, blueprint, options)
     for sidebar in side["website"]["sidebar"]:
-        sidebar["contents"] = [
+        contents = [
             {"text": c["section"], "href": c["contents"][0]}
             if isinstance(c, dict)
             and len(c.get("contents", [])) == 1
@@ -220,6 +224,9 @@ def _flat_sidebar(self, blueprint, options=None):
             else c
             for c in sidebar.get("contents", [])
         ]
+        if sidebar.get("id") == self.dir:
+            contents.insert(1, dict(CONVENTIONS))  # after the index link
+        sidebar["contents"] = contents
     return side
 
 

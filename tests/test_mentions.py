@@ -14,7 +14,6 @@ identifier such as ``ofDrawCircle`` or ``ofxGui``, ``of::``, an ``OF_`` constant
 - ``CHANGELOG.md``, which is history: it records the names Kiln inherited and replaced;
 - its migration page, ``docs/of-to-kiln.qmd``, its checker ``scripts/check_api_map.py`` and
   that checker's test;
-- one origin sentence, in ``docs/naming.qmd``;
 - pointer lines in ``README.md``, ``docs/index.qmd``, ``docs/getting-started.qmd`` and the
   navbar menu of ``docs/_quarto.yml``, each of which must link to the page.
 
@@ -104,8 +103,6 @@ CREDIT_LINE = re.compile(
     r"Remix of \[\*\w+Example\*\]\(https://github\.com/openframeworks/[^\s)]+\) by openFrameworks"
 )
 CREDIT_LINE_FILE = "docs/gallery.qmd"
-# The one origin sentence.
-ORIGIN = ("docs/naming.qmd", "started from openFrameworks' and was redesigned for Python")
 
 
 def _tracked() -> list[str]:
@@ -172,8 +169,7 @@ def _violations(files: dict[str, str]) -> list[str]:
                         rest = CREDIT.sub("", rest)
                     if path == CREDIT_LINE_FILE and CREDIT_LINE.fullmatch(line.strip()):
                         continue
-                    origin = path == ORIGIN[0] and ORIGIN[1] in line
-                    if n <= header or origin or not OF.search(rest):
+                    if n <= header or not OF.search(rest):
                         continue
                 found.append(f"{path}:{n}: {line.strip()}")
                 break
@@ -253,12 +249,11 @@ def test_an_of_mention_in_a_docstring_fails():
     assert len(_violations({"docs/gallery.qmd": "a port of an openFrameworks example\n"})) == 1
 
 
-def test_of_attribution_page_origin_and_pointers_are_allowed():
+def test_of_attribution_page_and_pointers_are_allowed():
     assert _violations({"NOTICE": "examples/: ported from the openFrameworks examples\n"}) == []
     assert _violations({"docs/of-to-kiln.qmd": "| `ofDrawCircle` | `kiln.circle` |\n"}) == []
     origin = "Its vocabulary started from openFrameworks' and was redesigned for Python.\n"
-    assert _violations({"docs/naming.qmd": origin}) == []
-    assert len(_violations({"docs/naming.qmd": origin + "As in oF.\n"})) == 1
+    assert len(_violations({"docs/naming.qmd": origin})) == 1
     ported = '"""Port of ofGraphicsExample (openFrameworks, MIT)."""\nkiln.circle()  # as in oF\n'
     assert _violations({"examples/01_graphics.py": ported}) == [
         "examples/01_graphics.py:2: kiln.circle()  # as in oF"
@@ -315,5 +310,5 @@ def test_the_changelog_and_the_credit_rules():
     )
     assert len(_violations({"docs/gallery.qmd": smuggled})) == 1
     assert len(_violations({"docs/index.qmd": line})) == 1
-    assert len(_violations({"docs/remixes.qmd": line})) == 1
+    assert len(_violations({"docs/getting-started.qmd": line})) == 1
     assert len(_violations({"src/kiln/gui.py": "# after openFrameworks' guiExample\n"})) == 1

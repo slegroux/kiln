@@ -225,7 +225,7 @@ behaviour tree, and builds a flock that runs from the mouse.
 
 ## What's next
 
-[Naming](naming.qmd) explains how Kiln's names are chosen, so you can guess the ones you
+[Conventions](naming.qmd) explains how Kiln's names are chosen, so you can guess the ones you
 haven't met, and every function is listed in the [Reference](reference/index.qmd). The
 [Tutorials](tutorials/index.qmd) go on from here, one idea per page:
 
