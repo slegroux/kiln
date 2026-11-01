@@ -325,6 +325,31 @@ os.environ["KILN_CAMERA"] = "none"
 # ...and no MIDI port of this machine: pages that use MIDI talk to the fake backend.
 os.environ.setdefault("KILN_MIDI_BACKEND", "fake")
 
+
+def _bring_up_the_window_system_quietly():
+    """Initialise GLFW once with file descriptor 2 parked on /dev/null.
+
+    The first window system call on macOS starts AppKit, which may print a one-line notice
+    about saved application state (``ApplePersistenceIgnoreState: ...``) straight to the
+    process's stderr. Jupyter captures that descriptor, so the line would land in the
+    first cell of every page that opens a window, and in its freeze. GLFW's init is
+    idempotent, so Kiln's own later call finds it done.
+    """
+    import glfw
+
+    saved = os.dup(2)
+    devnull = os.open(os.devnull, os.O_WRONLY)
+    try:
+        os.dup2(devnull, 2)
+        glfw.init()
+    finally:
+        os.dup2(saved, 2)
+        os.close(saved)
+        os.close(devnull)
+
+
+_bring_up_the_window_system_quietly()
+
 _SOUND_MEDIA = Path("media")  # relative to the page: Quarto runs cells in its folder
 _sound = {"page": "sound", "count": 0, "clip": None}
 
