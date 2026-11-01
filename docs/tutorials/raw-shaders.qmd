@@ -11,6 +11,13 @@ sys.path.insert(0, "..")
 from _render import still
 ```
 
+```{python}
+#| echo: false
+#| output: asis
+from _showcase import header
+header("raw-shaders")
+```
+
 A [material](shaders.qmd) colours what Kiln draws: one `shade()` function that Kiln
 builds into its own shaders. Sometimes you want the whole program: to place the vertices
 yourself, to light a surface from its normals, or to draw a quarter of a million points

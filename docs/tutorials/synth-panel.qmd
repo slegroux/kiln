@@ -9,6 +9,13 @@ sys.path.insert(0, "..")
 from _render import still
 ```
 
+```{python}
+#| echo: false
+#| output: asis
+from _showcase import header
+header("synth-panel")
+```
+
 You can turn the knobs on screen instead of typing the settings. `kiln.SynthPanel` draws a
 whole `Synth` as panels of knobs, choices and toggles, with a button per preset, a keyboard
 and a scope. Make it in `setup`; every control is bound to the sound, so a turn changes

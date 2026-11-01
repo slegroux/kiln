@@ -10,6 +10,13 @@ from _render import record, sound_page, wait
 sound_page("synth")
 ```
 
+```{python}
+#| echo: false
+#| output: asis
+from _showcase import header
+header("synth")
+```
+
 A `Synth` is built like the analog synthesisers of the 1970s and 80s. Two
 **oscillators** make a raw tone, a **filter** carves it, and an **amplifier** shapes
 each note's loudness. **Envelopes** and an **LFO** move those settings while a note

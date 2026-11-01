@@ -24,6 +24,13 @@ compact_video("flows-and-currents", frames=60, fps=30)
 sound_page("flows-and-currents-fluid")
 ```
 
+```{python}
+#| echo: false
+#| output: asis
+from _showcase import header
+header("flows-and-currents")
+```
+
 On the [Agents](agents.qmd) page every force came from the agent's neighbours. This page
 steers agents by the world instead: along a path and round obstacles, then down a
 `FlowField`, a grid of directions; then through water that moves on its own, that the

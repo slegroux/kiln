@@ -13,6 +13,13 @@ compact_video("sound-controls", fps=30)  # videos as light files next to the pag
 sound_page("sound-controls")
 ```
 
+```{python}
+#| echo: false
+#| output: asis
+from _showcase import header
+header("sound-controls")
+```
+
 A panel can hold a rhythm, show what you hear and play notes. These controls are made
 like any other on a [`kiln.Gui`](gui.qmd): the ones that hold a value hand you back a
 `Parameter`, the displays read a function of yours each frame, and the keyboard and pads
