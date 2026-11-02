@@ -2,6 +2,7 @@
 
 import os
 import sys
+from dataclasses import dataclass
 
 from kiln.sound import _shared
 
@@ -10,6 +11,30 @@ from kiln.sound import _shared
 OFFLINE_ENV = "KILN_AUDIO"
 
 _device: int | str | None = None  # what the last open asked for
+
+
+@dataclass(frozen=True)
+class StreamStats:
+    """What the audio thread has counted, as of ``SoundStream.stats``.
+
+    ``underruns`` and ``buffers`` start again at 0 whenever the stream opens (a device
+    reopened after a loss too) or starts; the other three count since Kiln was imported.
+
+    Attributes:
+        underruns: Buffers PortAudio reported late. macOS reports none: compare
+            ``buffers`` with the time that passed instead.
+        steals: Held notes released, or voices reused, to make room for a new note.
+        budget_fades: Voices faded out to keep the sounding voices within the budget.
+        queue_dropped: Notes dropped because the queue was full while the audio thread
+            was behind, such as a device being reopened.
+        buffers: Buffers rendered.
+    """
+
+    underruns: int
+    steals: int
+    budget_fades: int
+    queue_dropped: int
+    buffers: int
 
 
 def _offline() -> bool:
@@ -90,6 +115,8 @@ class SoundStream:
             and any further channels are silent. On a mono device, 1: the mix's (L + R) / 2.
         input_channels: Input channels (the first one is recorded for analysis).
         device: The device asked for: None (the default), an index, or part of a name.
+        stats: The audio thread's counters (``StreamStats``): underruns, steals, budget
+            fades, dropped notes and buffers rendered.
 
     See also: ``Instrument``, ``Master``, ``kiln.mic``.
     """
@@ -119,6 +146,17 @@ class SoundStream:
     def device(self) -> int | str | None:
         """The device asked for: None (the default), an index, or part of a name."""
         return _device
+
+    @property
+    def stats(self) -> StreamStats:
+        block = _shared.block
+        return StreamStats(
+            underruns=int(block[_shared.H_UNDERFLOWS]),
+            steals=int(block[_shared.H_STEALS]),
+            budget_fades=int(block[_shared.H_BUDGET_FADES]),
+            queue_dropped=int(block[_shared.H_QUEUE_DROPPED]),
+            buffers=int(block[_shared.H_CALLS]),
+        )
 
     def open(
         self,

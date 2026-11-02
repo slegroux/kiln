@@ -2,8 +2,8 @@
 
 import itertools
 import math
+import sys
 import threading
-import time
 import warnings
 import weakref
 from collections.abc import Sequence
@@ -117,7 +117,8 @@ from kiln.sound._shared import (
 from kiln.sound.stream import _ensure_output, _preload_output
 
 _generations = itertools.count(1)  # P_GEN values: never reused, so stale events are recognised
-_QUEUE_WAIT_S = 1.0  # how long a push waits for the audio thread to drain a full queue
+_DROPPED = -1.0  # the id of an event the full queue dropped: no note, and 0 would mean "any"
+_dropping = False  # a live push found the queue full; the next one that fits ends the outage
 MAX_AHEAD_S = 10.0  # how far ahead of the stream clock an event may be scheduled
 _STARTED_CAP = 256  # the started notes a Synth remembers for a freq-only release
 
@@ -317,6 +318,25 @@ def _release_all() -> None:
 _release_all._reset_order = 0  # type: ignore[attr-defined]  (before the sequencers stop)
 
 
+def _warn_dropping() -> None:
+    """Warns that notes are being dropped, at the first frame outside Kiln.
+
+    Not through the warnings registry of that line: the default filter would show only the
+    first outage of the run, and the caller keeps one warning to an outage itself.
+    """
+    frame = sys._getframe(1)
+    while frame.f_back is not None and frame.f_code.co_filename.startswith(_state._INSIDE):
+        frame = frame.f_back
+    warnings.warn_explicit(
+        f"the audio thread is {_shared.EVENT_CAP} notes behind, so notes are dropped until"
+        " it catches up",
+        RuntimeWarning,
+        frame.f_code.co_filename,
+        frame.f_lineno or 0,
+        registry=None,
+    )
+
+
 class Instrument(Bindable):
     """Something you play with notes and shape with named controls.
 
@@ -482,7 +502,8 @@ class Instrument(Bindable):
     def _note_on_at(self, at: float, freq: float, velocity: float) -> float:
         """``note_on`` on sample ``at`` of the stream clock (``_events.sample_time``); 0 is now.
 
-        Returns the note, for ``_note_off_at`` to release it alone.
+        Returns the note, for ``_note_off_at`` to release it alone; ``_DROPPED`` for a note
+        the full queue dropped, which never sounded and which no release takes for another.
         """
         freq = float(freq)
         if not (math.isfinite(freq) and freq > 0.0):
@@ -510,8 +531,10 @@ class Instrument(Bindable):
         """``note_off`` on sample ``at`` of the stream clock; 0 is now.
 
         A ``note`` from ``_note_on_at`` releases that note only, not a later one at
-        ``freq`` that took over the instrument; 0 releases any.
+        ``freq`` that took over the instrument; 0 releases any; ``_DROPPED`` releases nothing.
         """
+        if note == _DROPPED:
+            return
         if freq is None:
             freq = 0.0  # the queue's "every held note"
         else:
@@ -522,30 +545,37 @@ class Instrument(Bindable):
         self._push(EV_NOTE_OFF, freq, float(note), float(at))
 
     def _push(self, kind: int, a: float, b: float, at: float) -> float:
-        """Queues an event for the audio thread, waiting while the queue is full.
+        """Queues an event for the audio thread; returns the event's id (its queue index + 1).
 
         ``at`` is a sample of the stream clock (``_events.sample_time``), 0 for "now", at
         most ``MAX_AHEAD_S`` ahead: the schedule holds ``SCHED_CAP`` future events.
-        Returns the event's id (its queue index + 1).
+        Never waits: the callback drains 16 buffers' worth of a full queue in 85 ms, so a
+        push that finds it full faces an audio thread that is behind, such as a device
+        being reopened. With a stream running it drops the event, counts it
+        (``H_QUEUE_DROPPED``) and warns once for the outage, returning ``_DROPPED``: a burst of more
+        than ``EVENT_CAP`` waiting events loses its tail. With no stream it raises, since
+        nothing will drain it.
         """
+        global _dropping
         block = _shared.block
         if not math.isfinite(at):
             raise ValueError(f"at must be a finite sample time, got {at}")
         if at - block[_shared.H_FRAMES] > MAX_AHEAD_S * block[_shared.H_SR]:
             raise ValueError(f"at is more than {MAX_AHEAD_S:g} s ahead of the stream clock")
         instrument = float(self._slot + MAX_INSTR * self._gen)
-        deadline = None
-        while not (event_id := self._push_event(block, instrument, float(kind), a, b, at)):
+        event_id = self._push_event(block, instrument, float(kind), a, b, at)
+        if not event_id:
             if not _shared.engine_running():
                 raise RuntimeError(
                     f"{_shared.EVENT_CAP} notes are waiting and no audio stream is playing"
                     " them: start the stream, or render offline (kiln.sound.offline.render)"
                 )
-            if deadline is None:
-                deadline = time.monotonic() + _QUEUE_WAIT_S
-            elif time.monotonic() > deadline:
-                raise RuntimeError("the audio thread stopped draining the note queue")
-            time.sleep(0.001)
+            block[_shared.H_QUEUE_DROPPED] += 1.0
+            if not _dropping:
+                _dropping = True
+                _warn_dropping()
+            return _DROPPED
+        _dropping = False
         _shared.publish()
         return event_id
 
@@ -1008,6 +1038,8 @@ class Synth(Instrument):
         if self._velocity_sensitivity != 1.0:  # at 1, the velocity as given, bit for bit
             velocity = 1.0 + self._velocity_sensitivity * (float(velocity) - 1.0)
         note = super()._note_on_at(at, freq, velocity)
+        if note == _DROPPED:
+            return note
         with self._started_lock:  # a freq-only release finds it whatever the transpose is then
             started = self._started
             started.pop(note, None)
@@ -1017,6 +1049,8 @@ class Synth(Instrument):
         return note
 
     def _note_off_at(self, at: float, freq: float | None, note: float = 0.0) -> None:
+        if note == _DROPPED:
+            return
         if note:  # that note alone, whatever the transpose was when it started
             with self._started_lock:
                 self._started.pop(note, None)

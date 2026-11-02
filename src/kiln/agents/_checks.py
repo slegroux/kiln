@@ -955,6 +955,46 @@ def stopped(
     return f"{step.where}, line {line}: `{code}`: {what}"
 
 
+# The words of numba's messages that Kiln matches to say an error on the user's line, each
+# with numba's own wording that holds it. numba rewords messages between releases (0.59,
+# 0.62), so the numba range in pyproject.toml is closed, and tests/test_agents_class_errors.py
+# checks that every wording is still in the installed numba's source, that each one holds
+# its key, and that _REASONS and _NOT_REASONS keep to these keys; a second test raises real
+# numba errors and checks the shapes below are still what Kiln parses. A bump that loses one
+# fails there, not in thirty behaviour tests. Last checked against numba 0.68.
+NUMBA_WORDS = {
+    # _REASONS: the line that says what went wrong
+    "NameError": ("NameError: name '%s' is not defined",),
+    "Untyped global": ("Untyped global name '%s':",),
+    "No implementation": ("No implementation of function",),  # _reason adds the `>>> ` call
+    "Cannot": (
+        "Cannot infer the type of variable",
+        "Cannot determine Numba type of",
+        "Cannot modify readonly array of type",
+    ),
+    "Unknown attribute": ("Unknown attribute '{attr}' of type {type}",),
+    "Invalid use": ("Invalid use of {0} with parameters ({1})",),
+    "Unsupported": ("Unsupported use of cell variable encountered",),
+    "Use of unsupported": ("Use of unsupported opcode (%s) found",),
+    "The use of": ("The use of VAR_KEYWORD (e.g. **kwargs) is",),
+    # _NOT_REASONS: lines that say where
+    "Failed in": ("Failed in %s mode pipeline (step: %s)",),
+    "During:": ("During: {1}",),
+    "File ": ('File "%s", line %d:',),  # also what _lines reads
+    "Resolution failure": ("- Resolution failure for {} arguments:",),
+    "- Resolution": ("- Resolution failure for {} arguments:",),
+    # _lines
+    "Raised from": ("Raised from {loc}",),
+    # _reason and _WRITE: the signature line of a failed call, with a read-only array in it
+    ">>> ": (">>> {fname}({signature})",),
+    "readonly ": ("readonly %s",),
+    # _STAR_CALL, _refused_call
+    "Calling a closure with *args": ("Calling a closure with *args is unsupported",),
+    "CALL_FUNCTION_EX": ("CALL_FUNCTION_EX with **kwargs not supported",),
+    # _compile._locatable
+    "no locator available": ("no locator available",),
+}
+
 # The lines of numba's message that say what went wrong, as opposed to where.
 _REASONS = (
     "NameError",

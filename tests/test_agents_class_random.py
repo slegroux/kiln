@@ -219,6 +219,9 @@ THREADS = """
 import hashlib, sys
 import numba, numpy as np
 from kiln import agents
+from kiln.agents import agent as agent_module
+
+agent_module._CORES_FROM = 1  # all cores from the first run, whatever the step costs
 
 class Draws(agents.Agent):
     u: float = 0.0
@@ -231,7 +234,7 @@ class Draws(agents.Agent):
         wx, wy = agents.wander(self, 2.0)
         self.vel[0] += wx
 
-n = 30_000  # above the all-cores threshold
+n = 30_000
 pop = Draws.population(n, vel=np.ones((n, 2)))
 rng = np.random.default_rng(12)
 for _ in range(4):

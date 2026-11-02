@@ -105,8 +105,9 @@ the neighbour loop and the steering functions, not other objects. The error name
 Module globals of those kinds are read when the class first runs and fixed from then on,
 and a module array can be read, not written: pass it to `run` to write into it.
 
-**All cores.** From about 5,000 agents `run` spreads the agents over all cores, each
-writing only its own fields. A step that writes into an array passed to `run` (ants laying
+**All cores.** Once a run would take about a quarter of a millisecond on one core (a
+flock reaches that at a few thousand agents), `run` spreads the agents over all cores,
+each writing only its own fields. A step that writes into an array passed to `run` (ants laying
 scent in a grid) runs on one core at any count, the agents taking their turns in order, the
 same from run to run; so does a step numba's all-cores loop can't take, which Kiln finds
 out when the step first compiles ([`Agent`](../reference/agents.qmd#kiln.agents.Agent)

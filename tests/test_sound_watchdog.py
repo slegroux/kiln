@@ -13,6 +13,7 @@ import time
 import types
 import warnings
 
+import numpy as np
 import pytest
 
 from kiln.sound import _engine, _shared
@@ -650,6 +651,129 @@ def test_an_instrument_made_during_a_reopen_keeps_the_users_stream(fake, monkeyp
         pa.release.set()
         _engine.close()
         _shared.apply_settings(48000, 256, 2, 0)
+
+
+def drained():
+    """Closes the stream and renders offline until the queue is empty, a few tries at most."""
+    _engine.close()
+    block = _shared.block
+    for _ in range(40):
+        if block[_shared.H_EV_READ] == block[_shared.H_EV_WRITE]:
+            return True
+        render(0.1)  # EVENT_BUDGET events a buffer
+    return False
+
+
+def fill(synth):
+    """Queues notes until the queue is full; the next ``note_on`` finds it so."""
+    block = _shared.block
+    for _ in range(_shared.EVENT_CAP - int(block[_shared.H_EV_WRITE] - block[_shared.H_EV_READ])):
+        synth.note_on(220.0)
+
+
+def test_a_full_queue_while_the_stream_reopens_drops_the_note_instead_of_blocking(lost):
+    import kiln
+
+    synth = kiln.Synth()
+    block = _shared.block
+    fill(synth)  # nothing drains: the device is gone
+    dropped = block[_shared.H_QUEUE_DROPPED]
+    with pytest.warns(RuntimeWarning, match="audio thread is .* behind") as caught:
+        begun = time.perf_counter()
+        synth.note_on(220.0)  # the 4097th
+        took = time.perf_counter() - begun
+        synth.note_on(220.0)
+        synth.note_on(220.0)
+    assert took < 0.1  # it waited up to a second, then raised, before
+    assert len(caught) == 1  # one warning for the outage, not one per note
+    assert block[_shared.H_QUEUE_DROPPED] - dropped == 3
+    assert drained()
+
+
+def fill_with_settings(synth):
+    """Fills the queue with control changes, which cost the renderer nothing to drain."""
+    block = _shared.block
+    control, _ = synth._checked_control("volume", 0.5)
+    for _ in range(_shared.EVENT_CAP - int(block[_shared.H_EV_WRITE] - block[_shared.H_EV_READ])):
+        synth._push(_shared.EV_CONTROL, float(control.index), 0.5, 0.0)
+
+
+def test_each_outage_warns_once_at_the_callers_line_under_the_default_filter(lost):
+    import kiln
+
+    synth = kiln.Synth()
+    shown = []
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("default")  # once per source location, as a user's run has it
+        for outage in range(2):
+            if outage:  # the stream is back, then lost again
+                _engine.open_stream(*SETTINGS, None)
+            fill_with_settings(synth)
+            synth.note_on(220.0)
+            synth.note_on(220.0)  # the same outage: no second warning
+            shown.append(len(caught))
+            assert drained()
+    assert shown == [1, 2]
+    assert {w.filename for w in caught} == {__file__}  # this line, not a Kiln module's
+
+
+def test_releasing_a_dropped_note_by_its_id_leaves_the_other_held_notes_sounding(lost):
+    import numpy as np
+
+    import kiln
+
+    synth = kiln.Synth()
+    block = _shared.block
+    held = synth._note_on_at(0.0, 330.0, 1.0)
+    assert held > 0.0
+    control, _ = synth._checked_control("volume", 0.5)
+    room = _shared.EVENT_CAP - int(block[_shared.H_EV_WRITE] - block[_shared.H_EV_READ])
+    for _ in range(room):  # filled with settings, so that only the 330 Hz note sounds
+        synth._push(_shared.EV_CONTROL, float(control.index), 0.5, 0.0)
+    with pytest.warns(RuntimeWarning, match="behind"):
+        dropped = synth._note_on_at(0.0, 220.0, 1.0)
+    assert dropped not in (0.0, held)
+    assert drained()  # the device is back: the 330 Hz note sounds
+    voices = block[_shared.VOICE_OFF : _shared.PARAM_OFF].reshape(_shared.MAX_VOICES, -1)
+
+    def gated():
+        mine = (voices[:, _shared.V_ACTIVE] == 1.0) & (voices[:, _shared.V_GEN] == synth._gen)
+        return np.flatnonzero(mine & (voices[:, _shared.V_GATE] > 0.0)).size
+
+    assert gated() == 1
+    before = block[_shared.H_EV_WRITE]
+    synth._note_off_at(0.0, None, dropped)  # what a MIDI input's close does with its held ids
+    assert block[_shared.H_EV_WRITE] == before  # it queued nothing: the note never sounded
+    render(0.05)
+    assert gated() == 1
+    synth.note_off()
+    render(0.05)
+
+
+def test_the_streams_stats_count_an_underflow_the_callback_was_told_of(fake):
+    import ctypes
+
+    _engine.open_stream(*SETTINGS, None)
+    stats = SoundStream().stats
+    assert stats.underruns == 0  # a stream's own count: zero when it opens
+    samples = np.zeros(1, dtype=np.float32)
+    times = np.zeros(3, dtype=np.float64)
+    floats, doubles = ctypes.POINTER(ctypes.c_float), ctypes.POINTER(ctypes.c_double)
+    for flags in (_engine._PA_OUTPUT_UNDERFLOW, 0):  # PortAudio's flag, then a clean buffer
+        _engine._callback.ctypes(
+            samples.ctypes.data_as(floats),
+            samples.ctypes.data_as(floats),
+            0,
+            times.ctypes.data_as(doubles),
+            flags,
+            _shared.block.ctypes.data_as(doubles),
+        )
+    after = SoundStream().stats
+    assert after.underruns == 1
+    assert after.buffers == stats.buffers + 2
+    assert (after.steals, after.queue_dropped) == (stats.steals, stats.queue_dropped)
+    with pytest.raises(AttributeError):
+        after.underruns = 0  # a frozen snapshot, not the live counter
 
 
 def test_a_stuck_stream_never_frees_the_shared_block_at_exit():

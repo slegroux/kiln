@@ -26,7 +26,8 @@ they differ by more than 1e-9. The forage versions wander differently (a sideway
 projected normal), so only their seeking is alike and they are not compared. The Agents
 tutorial ("Why arrays, not objects") quotes these numbers. The first call of a class compiles
 it, so each class is called once before it is timed; the compile is cached on disk after
-that. "as run" is the class where Kiln puts it: one core below 5,000 agents, all from there.
+that. "as run" is the faster of the class on one core and on all cores, which is where Kiln puts
+it once it has timed a few runs (all cores when a run costs about 0.25 ms on one).
 """
 
 import contextlib
@@ -284,7 +285,7 @@ class Forager(agents.Agent):
 
 @contextlib.contextmanager
 def cores_from(n):
-    """Runs the class on all cores from ``n`` agents, instead of from about 5,000."""
+    """Runs the class on all cores from ``n`` agents, instead of where its measured cost puts it."""
     was, agent_module._CORES_FROM = agent_module._CORES_FROM, n
     try:
         yield
@@ -417,7 +418,7 @@ def main():
             shown = f"{vectors:14.2f}" if vectors is not None else f"{'-':>14}"
             print(
                 f"{n:>7} {objects:9.2f} {shown} {arrays:8.2f} {one:13.2f} {many:10.2f} "
-                f"{objects / (one if n < agent_module._CORES_FROM else many):14.0f}x"
+                f"{objects / min(one, many):14.0f}x"
             )
 
 

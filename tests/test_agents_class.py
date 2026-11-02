@@ -992,8 +992,9 @@ def plain_ants(pos, ids, cells):
     return grid, vel
 
 
-@pytest.mark.parametrize("n", [agent_module._CORES_FROM - 1, agent_module._CORES_FROM + 1, 50_000])
+@pytest.mark.parametrize("n", [4_999, 5_001, 50_000])
 def test_a_deposit_goes_in_agent_order_on_either_side_of_all_cores(monkeypatch, n):
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 5_000)
     monkeypatch.setattr(_compile, "CACHE", False)  # found by compiling, not from a flag
     ant = ant_class()  # from 5,001 its first run tries all cores, then goes to one
     rng = np.random.default_rng(5)
@@ -1034,9 +1035,9 @@ class ReadsAGrid(agents.Agent):
         self.x = grid[1]
 
 
-def test_a_step_that_writes_no_shared_array_still_uses_all_cores():
+def test_a_step_that_writes_no_shared_array_still_uses_all_cores(all_cores):
     grid = np.arange(4.0)
-    pop = ReadsAGrid.population(agent_module._CORES_FROM)
+    pop = ReadsAGrid.population(5_000)
     ReadsAGrid.run(pop, grid)
     step = ReadsAGrid._step
     assert step.kernel_cores is not None and not step.writes

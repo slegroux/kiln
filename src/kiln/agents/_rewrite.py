@@ -176,6 +176,13 @@ class Step:
             keeps it on one core too.
         nests: Whether it writes a tuple of tuples, such as ``((0, 0), (w, h))``, which
             numba's all-cores loop can't build, so it keeps the step on one core too.
+        cost: The least seconds per agent of the warm one-core runs of 2,000 agents or more
+            timed so far; once three have been, ``run`` moves the step to all cores if a run
+            would cost more than a few launches of the threads.
+        timed: How many such runs were timed.
+        on_cores: Whether ``run`` has moved the step to all cores; it never moves back, so
+            a run stays the same run.
+        warm: Whether the one-core kernel has finished a run since it was last built.
         steers: The steering functions it calls with ``self`` first, whose versions for
             one agent fill its closure at the first run.
         reach: Whether it takes the radius of the last ``pop.sense`` (``separate``,
@@ -243,6 +250,10 @@ class Step:
     writes: bool | None = None
     parallel: bool = False
     nests: bool = False
+    cost: float | None = None
+    timed: int = 0
+    on_cores: bool = False
+    warm: bool = False
     steers: tuple[str, ...] = ()
     reach: bool = False
     draws: tuple[str, ...] = ()
