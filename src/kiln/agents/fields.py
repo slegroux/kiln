@@ -54,6 +54,8 @@ class FieldEdge(Mode):
         CLOSED: The edges are walls: nothing diffuses out through them (each edge cell's
             missing neighbour is the cell itself), and positions outside the world are
             moved to the nearest point inside it.
+
+    See also: ``Field``, ``FlowField``, ``Fluid``.
     """
 
     WRAP = "wrap"
@@ -276,6 +278,8 @@ class Field(_Grid):
             rate is negative or not finite, ``cap`` is not a number above 0 or an
             (nx, ny) array of finite numbers 0 or more, ``regrowth`` has no ``cap``,
             ``edge`` is not a ``FieldEdge``, or ``channels`` is less than 1.
+
+    See also: ``FlowField``, ``Fluid``, ``FieldEdge``.
     """
 
     def __init__(
@@ -650,7 +654,7 @@ class Field(_Grid):
         Raises:
             ValueError: If the field has channels other than one or three, or a colour
                 ``scale`` is not finite and above 0.
-            RuntimeError: If no App is running.
+            RuntimeError: If no sketch is running.
         """
         from kiln.graphics.image import Image
 
@@ -739,6 +743,8 @@ class FlowField(_Grid):
     Raises:
         ValueError: If the shape or extent is not a 2D grid over a world of some size,
             ``edge`` is not a ``FieldEdge``, or a wake rate is negative or not finite.
+
+    See also: ``Field``, ``Fluid``, ``follow``.
     """
 
     def __init__(

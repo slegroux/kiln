@@ -23,6 +23,8 @@ class Blend(Mode):
     - ``SUBTRACT``: ``dst - src * a``.
     - ``MULTIPLY``: ``dst * (1 - a + a * src)``, which is ``src * dst`` at full alpha.
     - ``SCREEN``: ``dst + src * a * (1 - dst)``.
+
+    See also: ``blend``, ``Style``, ``tint``.
     """
 
     __module__ = "kiln"  # documented and pickled as kiln.Blend
@@ -42,6 +44,8 @@ class RectMode(Mode):
 
     - ``CORNER``: (x, y) is the top-left corner, the default.
     - ``CENTER``: (x, y) is the centre.
+
+    See also: ``rect_mode``, ``rect``, ``Style``.
     """
 
     __module__ = "kiln"  # documented and pickled as kiln.RectMode
@@ -68,6 +72,8 @@ class Winding(Mode):
       contours overlap.
 
     All five are exact, for overlapping and self-crossing contours too.
+
+    See also: ``winding``, ``shape``, ``next_contour``.
     """
 
     __module__ = "kiln"  # documented and pickled as kiln.Winding
@@ -106,22 +112,24 @@ class Style:
             whatever the current transform.
         tint: The colour that multiplies images, textures, Fbos, meshes,
             Vbos and fields as they are drawn, 0-255; white by default.
-        blend: How shapes blend with the target. Change it only through
-            Renderer2D.set_blend_mode or Renderer2D.restore_style, which keep
-            draw segments in order.
+        blend: How shapes blend with the target.
         rect_mode: Whether rectangle coordinates are the corner or the centre.
         winding: The winding rule that fills custom shapes.
         curve_resolution: Points per curve_vertex stretch and per bezier (>= 1).
+
+    See also: ``style``, ``current_style``, ``Blend``.
     """
 
     __module__ = "kiln"  # documented and pickled as kiln.Style
 
     # A Style made by hand takes every form style() does; style() stores the colours as
     # four numbers and the modes as their enums.
-    fill: _RGBA | ColorLike | None = (255, 255, 255, 255)
-    stroke: _RGBA | ColorLike | None = None
+    fill: ColorLike | None = (255, 255, 255, 255)
+    stroke: ColorLike | None = None
     stroke_width: float = 1.0
-    tint: _RGBA | ColorLike = (255, 255, 255, 255)
+    tint: ColorLike = (255, 255, 255, 255)
+    # Change blend only through Renderer2D.set_blend_mode or Renderer2D.restore_style, which
+    # keep draw segments in order.
     blend: Blend | BlendValue = Blend.ALPHA
     rect_mode: RectMode | RectModeValue = RectMode.CORNER
     winding: Winding | WindingValue = Winding.ODD
@@ -137,13 +145,12 @@ class Style:
     def copy(self) -> "Style":
         """Returns an independent copy with every field.
 
-        Built field by field because style() calls it on the hot path (dataclasses.replace is
-        ~5x slower). A new field must be added here; tests/test_transform_render.py checks that
-        every field is copied.
-
         Returns:
             A new Style equal to this one.
         """
+        # Built field by field because style() calls it on the hot path (dataclasses.replace is
+        # ~5x slower). A new field must be added here; tests/test_transform_render.py checks that
+        # every field is copied.
         style = object.__new__(Style)  # not __init__: a copy takes the fields as they are
         style.fill = self.fill
         style.stroke = self.stroke

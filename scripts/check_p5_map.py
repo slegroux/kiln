@@ -14,8 +14,8 @@ checks the code spans outside fenced code:
    arguments included (the ``kiln.Key.LEFT`` of ``kiln.text(kiln.Key.LEFT, 0, 0)``).
 
 It prints ``0 unknown names`` and exits 0 on success, or lists the unknown names and exits 1.
-The reverse check, that every public name is mapped, is ``scripts/check_api_map.py``'s; this
-page maps only the names a p5.js user reaches for.
+This page maps only the names a p5.js user reaches for; that every public name is on a
+reference page is ``tests/test_docs_reference.py``'s check.
 """
 
 from __future__ import annotations

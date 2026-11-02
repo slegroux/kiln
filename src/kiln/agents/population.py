@@ -82,6 +82,8 @@ class Population:
     Raises:
         ValueError: If a field has the wrong length or a reserved name, ``kinds`` is
             empty or repeats a name, or ``n`` or ``dim`` is out of range.
+
+    See also: ``Agent``, ``Field``, ``Messages``.
     """
 
     # The built-in fields, and the per-agent shapes of every field. A sketch's own fields

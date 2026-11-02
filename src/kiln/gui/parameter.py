@@ -324,22 +324,29 @@ class Parameter:
     holds a value its control can't show, whoever set it (the panel, the sketch or a preset
     ``Gui.load`` reads). numpy numbers and another Parameter are fine values.
 
-    A number Parameter reads like the number it holds, so
-    ``kiln.circle(x, y, radius)`` works without ``.value``. Arithmetic with
-    numbers (on either side), unary ``-``/``+``/``abs``, ``round``, comparisons,
-    ``float()``, ``int()`` and ``bool()`` all use the current value and give a
-    plain number (or bool), never a Parameter. An int Parameter also works as an
-    index, so ``range(count)`` works; a float one raises TypeError there. numpy
-    reads the value too (``np.sin(p)``, ``arr * p``, ``np.linspace(0, p, 5)``).
-    It is not a ``float`` subclass, so ``json.dumps(p)`` fails: dump ``p.value``.
-    Builtins that return one of their arguments (``max``, ``min``, ``sorted``,
-    ``kiln.clamp``) can hand back the Parameter itself, which stays live: store
-    ``float(p)`` or ``p.value`` to keep a number. To set it, assign ``.value``: ``p += 1``
-    only rebinds the name ``p`` to a plain number.
+    A number Parameter reads like the number it holds, so ``kiln.circle(x, y, radius)``
+    works without ``.value``; the result of reading it is a plain number, never a
+    Parameter. To set it, assign ``.value``: ``p += 1`` only rebinds the name ``p`` to a
+    plain number. Every kind formats and prints as its value and compares equal to it. A
+    bool Parameter reads with ``bool(p)`` or ``if p:`` and a str one with ``str(p)``;
+    neither does arithmetic. It is not a ``float`` subclass.
 
-    Every kind formats and prints as its value (``f"{p:.2f}"``, ``str(p)``) and
-    compares equal to it. A bool Parameter reads with ``bool(p)`` or ``if p:``
-    and a str one with ``str(p)``; neither does arithmetic.
+    | Name | What it does |
+    |---|---|
+    | ``value`` | The current value. Set it to change it; it is clamped to ``[min, max]``. |
+    | arithmetic, comparisons, ``float()``, ``int()``, ``round()``, ``abs()`` | A plain number. |
+    | f-strings, ``str()`` | Show the value: ``f"r = {radius:.1f}"`` gives ``r = 80.0``. |
+    | numpy | Reads the value: ``np.sin(angle)``, ``points * scale`` give plain float arrays. |
+    | ``range(count)`` | Works for an int Parameter (an index). A float one raises TypeError. |
+    | ``max(p, 0.2)``, ``min``, ``sorted``, ``kiln.clamp`` | Can hand back the Parameter, live. |
+    | ``json.dumps(p)`` | Fails: it is not a float. Dump ``p.value`` (or keep ``float(p)``). |
+    | ``default`` | The value it started with. |
+    | ``min``, ``max`` | The ends of the range. |
+    | ``reset()`` | Goes back to ``default``, as a double-click on the control does. |
+    | ``on_change(fn)`` | Calls ``fn(value)`` on every change, whoever made it; a no-op set, no. |
+    | ``on_change`` returns | A function that removes the listener: ``off = p.on_change(fn)``. |
+    | ``path`` | The name with its folders, such as ``"Look/size"``. |
+    | ``kind`` | The kind's name: ``"float"``, ``"int"``, ``"bool"``, ``"str"`` and so on. |
 
     ``==`` compares values (``p == 3.0``), so a Parameter is unhashable: it can't be a
     dict key or set member (``hash(p)`` raises TypeError). To look something up by a
@@ -359,6 +366,8 @@ class Parameter:
             is also fine, with no bounds).
         ValueError: ``value``, ``min`` or ``max`` is NaN or infinite, ``min`` is greater
             than ``max``, or ``value`` is outside them.
+
+    See also: ``Gui``, ``Instrument.bind``, ``Effect.bind``.
     """
 
     def __init__(

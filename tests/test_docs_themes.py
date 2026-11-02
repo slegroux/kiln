@@ -84,3 +84,13 @@ def test_index_keeps_every_blurb():
     for ts in themes.THEMES.values():
         for t in ts:
             assert t.blurb in out
+
+
+def test_whats_next_lists_every_theme_with_its_first_page():
+    assert set(themes.THEME_BLURBS) == set(themes.THEMES), "a blurb for a theme that is not there"
+    out = _printed(themes.whats_next)
+    for theme, ts in themes.THEMES.items():
+        assert f"[{theme}](tutorials/index.qmd#" in out
+        assert themes.THEME_BLURBS[theme] in out
+        assert f"[{ts[0].label}](tutorials/{ts[0].page}.qmd)" in out
+    assert "whats_next()" in (DOCS / "getting-started.qmd").read_text()

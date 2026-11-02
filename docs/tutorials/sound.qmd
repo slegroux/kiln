@@ -19,7 +19,10 @@ header("sound")
 
 Kiln sketches can make sound. You play an **instrument** from Python, with notes
 and knobs, and Kiln turns that into sound in compiled code on its own thread. Your
-`draw()` can be as busy as it likes: the sound never stutters.
+`draw()` can be as busy as it likes: the sound never stutters. This page plays the
+first notes; [Synth](synth.qmd) then shapes the sound, [Drums](drums.qmd) adds a
+kit and [Sequencer](sequencer.qmd) keeps time. Every control named here is listed
+on the [Instruments](../reference/sound.qmd) reference page.
 
 Sound is an optional part of Kiln. Install it once:
 
@@ -122,8 +125,7 @@ straight from the mouse, never clicks. `volume` is a control too, from 0 to 1.
 
 `note_on` opens a gate and `note_off` closes it. The sound fades in over 5 ms and,
 when the gate closes, fades out in 0.15 seconds, so notes start and stop cleanly
-(both are settings; see Envelopes below).
-Short gates make a rhythm:
+(both are settings; see [Synth](synth.qmd#envelopes)). Short gates make a rhythm:
 
 ```{python}
 import kiln
@@ -162,236 +164,6 @@ class SynthExample(kiln.App):
 When the window closes, Kiln releases every note still held, each with its own
 release, so a note you forgot to turn off doesn't keep sounding in the REPL or a
 notebook after the sketch ends.
-
-## Shaping the sound
-
-```{python}
-#| echo: false
-import _render
-
-_before_shaping = dict(_render._sound)  # this part's sounds get their own file names
-sound_page("sound-shaping")
-```
-
-A `Synth` is built like the analog synthesizers of the 1970s and 80s. Two
-**oscillators** make a raw tone, a **filter** carves it, and an **amplifier** shapes
-each note's loudness. **Envelopes** and an **LFO** move those settings while a note
-plays. Every part is a control, set the same way as `cutoff`.
-
-### Waveforms
-
-Each oscillator has a waveform. A sine is pure; a triangle is soft and flute-like; a
-saw is bright and buzzy; a pulse is hollow and reedy. Here they are one after another,
-with the second oscillator off and the filter wide open:
-
-```{python}
-import kiln
-
-with record(view="spectrogram"):
-    synth = kiln.Synth()
-    synth.osc2_level = 0        # just oscillator 1
-    synth.cutoff = 20000        # the filter wide open
-    for wave in ["sine", "triangle", "saw", "pulse"]:
-        synth.osc1_wave = wave
-        synth.note_on(220)
-        wait(0.45)
-        synth.note_off()
-        wait(0.1)
-```
-
-In the spectrogram each waveform is a stack of harmonics: one strong line for the sine
-(the faint ones above it are the filter's analog warmth), a few fading odd ones for
-the triangle, every harmonic for the saw, the odd ones for the square pulse. Kiln
-draws these waveforms band-limited, so even high notes stay clean instead of growing
-the whistling "aliases" of cheap digital oscillators.
-
-`pulse_width` changes the pulse from square (0.5) to thin and nasal (0.1).
-`sub_level` adds a square sub-oscillator an octave below, and `noise_level` adds hiss
-(`noise_color = "pink"` for a softer rumble).
-
-### Two oscillators
-
-Two oscillators a few cents apart drift in and out of phase, and that slow beating
-is the classic thick analog sound. `detune` sets how far oscillator 2 sits above
-oscillator 1, in cents (hundredths of a semitone); 700 cents is a fifth. Here is one
-oscillator, then two 12 cents apart:
-
-```{python}
-import kiln
-
-with record():
-    synth = kiln.Synth()
-    synth.cutoff = 1500
-    for detune, level, seconds in [(0, 0.0, 0.5), (12, 0.8, 1.4)]:
-        synth.detune = detune
-        synth.osc2_level = level
-        synth.note_on(110)
-        wait(seconds)
-        synth.note_off()
-        wait(0.1)
-```
-
-You can see the beating in the second note: its loudness swells and dips. Real analog
-oscillators never hold perfectly still either, and neither do Kiln's: each one
-wanders slowly by up to `drift` cents (3 by default), so no two notes are exactly
-alike.
-
-### Filter and resonance
-
-`resonance` boosts the frequencies right at the cutoff. Sweep the cutoff with the
-resonance up and you hear the classic "wow" as the peak rides through the harmonics:
-
-```{python}
-import kiln
-
-with record(view="spectrogram"):
-    synth = kiln.Synth()
-    synth.resonance = 0.85
-    synth.note_on(55)
-    for step in range(80):
-        synth.cutoff = 80 * 1.06 ** step     # 80 Hz up to about 8 kHz
-        wait(0.025)
-    synth.note_off()
-    wait(0.1)
-```
-
-The bright curve climbing through the picture is the resonant peak. At a
-`resonance` near 1 the filter starts to sing on its own, a pure whistle at the
-cutoff, even with no oscillators at all.
-
-`filter_type` chooses the filter. The default `"ladder"` is modelled on the Moog
-ladder filter: a steep 24 dB per octave low-pass with a round, fat resonance. `"lp"`,
-`"bp"` and `"hp"` are a gentler 12 dB state-variable filter, which keeps the lows
-(low-pass), only a band around the cutoff (band-pass), or only the highs
-(high-pass):
-
-```{python}
-import kiln
-
-with record(view="spectrogram"):
-    synth = kiln.Synth()
-    synth.cutoff = 1000
-    synth.resonance = 0.5
-    for filter_type in ["ladder", "lp", "bp", "hp"]:
-        synth.filter_type = filter_type
-        synth.note_on(110)
-        wait(0.4)
-        synth.note_off()
-        wait(0.1)
-```
-
-`keytrack` makes the cutoff follow the note, so high notes are as bright as low ones.
-
-### Envelopes
-
-An envelope is a shape that plays once per note: **attack** (how fast it rises),
-**decay** (how fast it falls to the sustain level), **sustain** (the level while you
-hold the note) and **release** (how fast it fades after `note_off`). The times are in
-seconds. The amp envelope shapes loudness. A pluck has a fast attack and no sustain; a
-pad swells in slowly and lingers:
-
-```{python}
-import kiln
-
-with record():
-    synth = kiln.Synth()
-    synth.attack, synth.decay, synth.sustain, synth.release = 0.002, 0.3, 0.0, 0.1
-    synth.note_on(220)
-    wait(0.5)
-    synth.note_off()
-    synth.attack, synth.decay, synth.sustain, synth.release = 0.4, 0.3, 0.7, 0.5
-    synth.note_on(220)
-    wait(0.9)
-    synth.note_off()
-    wait(0.6)
-```
-
-The curves are exponential, like the charging capacitor of an analog envelope:
-quick at first, then easing in.
-
-The filter has its own envelope: `filter_attack`, `filter_decay`, `filter_sustain`
-and `filter_release`.
-`filter_env_amount` says how many octaves it opens the cutoff at its peak. A low
-cutoff, some resonance and a short filter decay make the squelchy bass of acid house:
-
-```{python}
-import kiln
-
-with record(view="spectrogram"):
-    synth = kiln.Synth()
-    synth.cutoff = 150
-    synth.resonance = 0.75
-    synth.filter_env_amount = 5          # opens 5 octaves at the peak
-    synth.filter_decay, synth.filter_sustain = 0.18, 0.0
-    synth.release = 0.05
-    for step in range(12):
-        synth.note_on([55, 55, 110, 82.4][step % 4])
-        wait(0.11)
-        synth.note_off()
-        wait(0.04)
-```
-
-Each note's harmonics flare up and close again. `pitch_env_amount` lets the same
-envelope bend the pitch, in semitones, for zaps and drum-like blips.
-
-### LFO
-
-An LFO (low-frequency oscillator) is a slow wave that wobbles something else.
-`lfo_rate` is its speed in Hz and `lfo_shape` its wave (`"sine"`, `"triangle"`,
-`"saw"`, `"square"` or `"sample_hold"`, random steps). Point it at the pitch for
-vibrato, at the cutoff for a wah, or at the pulse width for a shimmering chorus:
-
-```{python}
-import kiln
-
-with record(view="spectrogram"):
-    synth = kiln.Synth()
-    synth.osc2_level = 0
-    synth.note_on(330)
-    synth.lfo_rate, synth.lfo_to_pitch = 6, 0.3          # vibrato: 0.3 semitones
-    wait(0.8)
-    synth.lfo_to_pitch = 0
-    synth.lfo_rate, synth.lfo_to_cutoff = 4, 2           # wah: 2 octaves
-    synth.resonance = 0.6
-    wait(0.8)
-    synth.lfo_to_cutoff, synth.resonance = 0, 0
-    synth.osc1_wave, synth.cutoff = "pulse", 6000
-    synth.lfo_rate, synth.lfo_to_pwm = 1.5, 0.4          # pulse-width modulation
-    wait(1.0)
-    synth.note_off()
-    wait(0.1)
-```
-
-### Drive
-
-`drive` pushes the sound harder into the filter, from warm (0) to fuzzy (1). Like an
-overdriven analog circuit, it rounds the peaks off and adds new harmonics. The
-filter's resonance gets tamed a little along the way, as on a real ladder:
-
-```{python}
-import kiln
-
-with record(view="spectrogram"):
-    synth = kiln.Synth()
-    synth.osc1_wave = "sine"
-    synth.osc2_level = 0
-    synth.cutoff = 8000
-    synth.note_on(110)
-    for step in range(64):
-        synth.drive = step / 63             # 0 to 1 over 1.6 seconds
-        wait(0.025)
-    synth.note_off()
-    wait(0.1)
-```
-
-The sine starts almost pure, and harmonic after harmonic lights up above it as the
-drive rises. `glide` is the last knob: on a `Synth(polyphony=1)`, a note played while
-another is held slides from it over that many seconds, like a Minimoog's portamento.
-
-```{python}
-#| echo: false
-_render._sound.update(page=_before_shaping["page"], count=_before_shaping["count"])
-```
 
 ## Try this: a wandering tune
 
@@ -467,18 +239,14 @@ with record():
     wait(0.4)
 ```
 
+## How many notes
+
 A `Synth` holds up to 8 notes; that number is its `polyphony`. When you play one
 more, the oldest held note lets go to make room, so a fast run of notes never piles
 up. Set it when you create the synth: `kiln.Synth(polyphony=2)` keeps only the last
 two notes, and `kiln.Synth(polyphony=1)` is the one-note, sliding synth from the
 Pitch section. Notes are never lost: ten `note_on` calls in one frame play ten
 notes, and a note that starts and stops in the same frame still sounds.
-
-Kiln also keeps the whole sound within a budget, so it never stutters: at most 16
-notes sound per instrument (held ones and fading tails together, so `polyphony` goes
-up to 16) and 24 across all of them. Beyond that, the quietest fading tail, or else
-the oldest held note, fades out within 5 ms, and a pile of new notes in one frame waits
-a few milliseconds for room. In practice you only meet it with very long releases.
 
 ```{python}
 import kiln
@@ -494,85 +262,38 @@ with record():
     wait(0.4)
 ```
 
-## Controls from a GUI
+Kiln keeps the whole sound within a voice budget, so it never stutters: at most 16
+notes sound per instrument (held ones and fading tails together, so `polyphony` goes
+up to 16) and 24 in all, across every instrument. Beyond that, the quietest fading
+tail, or else the oldest held note, fades out within 5 ms, and a pile of new notes
+in one frame waits a few milliseconds for room. A drum costs a fraction of a voice,
+and a heavy patch costs more than one: a unison of 4 uses 4 voices for every note,
+and sync, the modulation routes and the 24 dB filter make a voice dearer, so Kiln
+works out how many notes fit and holds at most that many, whatever `polyphony` reads
+back. In practice you only meet the budget with very long releases or a thick chord
+on a heavy patch; for the chord, use a lower `unison`.
 
-A `kiln.Gui` panel makes sliders and choices, and each one is a `Parameter`. Bind one to a
-control and the sound follows it: `synth.bind("cutoff", cutoff)` reads the slider now, then
-every move of it (and every preset load) reaches the synth the way `synth.cutoff = ...` does,
-gliding over the same few milliseconds. There is nothing to write in `update` or `draw`.
+## How the engine runs
 
-```{python}
-import kiln
-from _render import show
+Instruments run as compiled code on a thread of their own, and Python only sets their
+notes and controls: a Python audio callback would have to take the interpreter lock, and
+a busy `draw()` holds it for longer than one 5 ms audio buffer. The first instrument opens
+the default output device; `kiln.SoundStream` is for another device or other settings, and
+if the device goes away during a sketch Kiln reopens the stream within about a second, on
+the default device if the chosen one is gone. A control that picks an option, such as
+`synth.filter_type` or `synth.osc1_wave`, takes and returns a name (`"ladder"`, `"saw"`),
+never a number. Tests and these pages set `KILN_AUDIO=offline`, which keeps the audio device
+closed; `kiln.sound.offline.render` then renders the sound to an array.
 
-class Panel(kiln.App):
-    def setup(self):
-        self.synth = kiln.Synth()
-        self.gui = kiln.Gui("Synth", width=240)
-        cutoff = self.gui.slider("cutoff", 1400.0, 120.0, 9000.0, format="{:.0f} Hz")
-        resonance = self.gui.slider("resonance", 0.35, 0.0, 0.95)
-        wave = self.gui.choice("wave", ["sine", "triangle", "saw", "pulse"], "saw")
-        self.synth.bind("cutoff", cutoff)            # a number drives a number
-        self.synth.bind("resonance", resonance)
-        self.synth.bind("osc1_wave", wave)           # a choice drives a choice
+## Where next
 
-    def draw(self):
-        kiln.background(18, 16, 24)
-        kiln.fill(255, 107, 82)
-        kiln.circle(380, 150, self.synth.cutoff / 50)   # it reads back what the slider set
-
-show(Panel(), size=(520, 300), pixel_ratio=2, with_gui=True)
-```
-
-A `choice` Parameter drives a control that picks an option (`osc1_wave`, `filter_type`) and
-a number Parameter drives a numeric one, clamped to its range; any other pairing raises a
-`TypeError` when you bind. Binding a control again replaces the first binding, and
-`synth.unbind("cutoff")` ends one. Effects bind the same way (`delay.bind("feedback", p)`).
-A binding lasts as long as the synth does: delete the synth and the slider lets go. Hiding
-a panel changes nothing, because its Parameters keep working.
-
-To play notes from keys or the mouse, `kiln.note_to_freq` turns a MIDI number or a
-name into the Hz that `note_on` takes: `synth.note_on(note_to_freq("C#3"))`. The full
-example, `examples/20_gui_synth.py`, adds a keyboard and draws the spectrum and waveform
-of what you play.
-
-## Playing sound files
-
-A `Sample` plays a sound file: a WAV or FLAC you recorded, downloaded or made.
-`kiln.Sample.load` reads it into memory once, and `play()` starts it from the beginning.
-Plays overlap, so playing a sample again lets the plays before it ring on. This pluck
-was made with Kiln itself, a `Pluck` through a `Reverb` saved to a file:
-
-```{python}
-import kiln
-
-with record():
-    pluck = kiln.Sample.load("../assets/sounds/pluck.flac")
-    for _ in range(4):
-        pluck.play()              # from the start; the plays before ring on
-        wait(0.25)
-    pluck.speed = 1.5             # a fifth higher, and faster
-    pluck.play()
-    wait(1.2)
-```
-
-`volume`, `speed` and `pan` glide like an instrument's controls, and they move every
-play of the sample that is sounding: listen to the last notes slide up together.
-`speed = 2` plays an octave up in half the time. For a sound that keeps going, load it
-with `loop=True` and `stop()` it when you are done:
-
-```python
-pad = kiln.Sample.load("pad.flac", loop=True)
-pad.volume = 0.5
-pad.pan = -0.3                    # a little to the left
-pad.play()
-...
-pad.stop()                        # every play of it fades out within 5 ms
-```
-
-`pad.playing` says whether a play of it is sounding, and `pad.duration` is the file's
-length in seconds. At volume 1, speed 1 and the centre, what you hear is the file,
-sample for sample (for a file at the stream's sample rate, below the limiter's
-ceiling). Every file you load shares 32 MB of memory, about a minute and a half of
-stereo, which Kiln sets aside on the first load. Samples and instruments share 64
-slots, and a stereo Sample takes two, so a soundboard of stereo files tops out at 32.
+- [Synth](synth.qmd): the waveforms, the second oscillator, the filter's types and
+  resonance, envelopes, the LFO, drive and the presets.
+- [Drums](drums.qmd) and [Sequencer](sequencer.qmd): a kit, then patterns that keep
+  time to the sample.
+- [Sound controls](sound-controls.qmd): sliders and keys on screen, bound to a synth
+  with `synth.bind`, and `kiln.note_to_freq` for playing from names.
+- [Effects](effects.qmd): echoes, reverb, chorus and drive, and playing sound files
+  with `Sample` at the end.
+- [Classic synths](classic-synths.qmd): the Minimoog, Juno-60, Prophet-5 and OB-X,
+  built one setting at a time.

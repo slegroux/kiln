@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 
 
 class _NotRunning:
-    """Placeholder renderer that explains why drawing outside an App fails."""
+    """Placeholder renderer that explains why drawing outside a sketch fails."""
 
     def __getattr__(self, name: str) -> NoReturn:
         raise RuntimeError(
@@ -64,7 +64,7 @@ next_deadline = 0.0
 # Calls queued by kiln.call_soon, as (fn, args), drained by the frame loop. A deque's
 # append and popleft are atomic, so any thread can append without a lock.
 inbox: deque = deque()
-# kiln.clock.fixed_steps accumulators, one per rate; emptied when an App starts running.
+# kiln.clock.fixed_steps accumulators, one per rate; emptied when a sketch starts running.
 fixed_clocks: dict = {}
 # Whether ESC closes the window; kept here so it can be set before the window exists.
 escape_quits = True
@@ -174,8 +174,8 @@ def drain_inbox() -> None:
 
 
 def start_frame_loop() -> None:
-    """Forgets the ``kiln.clock.fixed_steps`` accumulators when a window starts running an
-    App, and counts the run in ``run_id``."""
+    """Forgets the ``kiln.clock.fixed_steps`` accumulators when a window starts running a
+    sketch, and counts the run in ``run_id``."""
     global run_id
     run_id += 1
     fixed_clocks.clear()
@@ -192,7 +192,7 @@ def end_setup() -> None:
 
 
 def end_frame_loop() -> None:
-    """Drops the calls still queued when an App ends, so they don't run in the next one."""
+    """Drops the calls still queued when a sketch ends, so they don't run in the next one."""
     inbox.clear()
 
 

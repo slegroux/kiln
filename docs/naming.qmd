@@ -1,11 +1,10 @@
 ---
-title: "Naming"
+title: "Conventions"
 description: "How Kiln's names are chosen, so you can guess the ones you haven't met."
 ---
 
 Kiln's names follow a few rules. Learn them once and you can guess most of the API: the test
 for every name is what a Python programmer, or a model writing Kiln code, would type first.
-Its vocabulary started from openFrameworks' and was redesigned for Python.
 
 ## 1. Name what it is, not how to fetch it
 

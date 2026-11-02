@@ -15,6 +15,8 @@ class Key(enum.IntEnum):
 
     Printable keys have no member: their code is the character they
     type, so ``key == ord("a")`` and shift gives ``ord("A")``.
+
+    See also: ``kiln.keys``, ``KeyEvent``, ``App.key_pressed``.
     """
 
     RETURN = 13
@@ -62,7 +64,10 @@ class Key(enum.IntEnum):
 
 
 class MouseButton(enum.IntEnum):
-    """Mouse buttons: ``LEFT`` 0, ``MIDDLE`` 1 and ``RIGHT`` 2."""
+    """Mouse buttons: ``LEFT`` 0, ``MIDDLE`` 1 and ``RIGHT`` 2.
+
+    See also: ``kiln.mouse``, ``MouseEvent``, ``App.mouse_pressed``.
+    """
 
     LEFT = 0
     MIDDLE = 1
@@ -81,6 +86,8 @@ class KeyEvent:
             ``Key.CONTROL``, ``Key.ALT`` and ``Key.SUPER`` (``Key.COMMAND``),
             so ``event.modifiers & kiln.Key.COMMAND`` tests for Command. Lock
             keys (Caps Lock, Num Lock) are not included.
+
+    See also: ``Key``, ``kiln.keys``, ``App.key_pressed_event``.
     """
 
     key: int
@@ -100,6 +107,8 @@ class MouseEvent:
         scroll_x: Horizontal scroll amount, 0 for other events.
         scroll_y: Vertical scroll amount, 0 for other events.
         modifiers: The modifier keys held, as bits (see ``KeyEvent.modifiers``).
+
+    See also: ``MouseButton``, ``kiln.mouse``, ``App.mouse_pressed``.
     """
 
     x: float
@@ -117,6 +126,8 @@ class DropInfo:
     Attributes:
         files: Paths of the dropped files.
         position: Where the files were dropped, in window points.
+
+    See also: ``kiln.testing.Drop``, ``Image``.
     """
 
     files: list[str] = field(default_factory=list)
@@ -240,7 +251,7 @@ def glfw_to_key(key: int, scancode: int, mods: int) -> int | None:
 def _held_buttons() -> frozenset[int]:
     window = _state.window
     if window is None or window.gui_layer.holds_pointer:
-        return frozenset()  # no App, or a panel has the gesture: the sketch does not
+        return frozenset()  # no sketch, or a panel has the gesture: the sketch does not
     return frozenset(window.buttons_down)
 
 
@@ -289,6 +300,8 @@ class Mouse:
 
     Every read is the state now, so ``from kiln import mouse`` stays current.
     Before ``kiln.run`` the position reads 0 and no button is held.
+
+    See also: ``MouseEvent``, ``MouseButton``, ``kiln.keys``.
     """
 
     @property
@@ -341,6 +354,8 @@ class Keys(Set):
     keys a Gui text field or an open popup took. Empty before ``kiln.run``. It is a view,
     not a value: it is not hashable, ``set(kiln.keys)`` takes a snapshot, and the set
     operators (``&``, ``|``, ``-``) give a frozenset.
+
+    See also: ``Key``, ``KeyEvent``, ``kiln.mouse``.
     """
 
     @classmethod
@@ -370,4 +385,6 @@ class Keys(Set):
 
 _BUTTONS = MouseButtons()
 mouse: Final[Mouse] = Mouse()
+"""The mouse, a ``Mouse``: ``kiln.mouse.x``, ``kiln.mouse.pressed``."""
 keys: Final[Keys] = Keys()
+"""The keys held now, a ``Keys`` view: ``Key.LEFT in kiln.keys``."""

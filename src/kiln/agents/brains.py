@@ -39,6 +39,8 @@ class Activation(Mode):
         SIGMOID: ``1 / (1 + exp(-x))``, in (0, 1), worked out as ``(1 + tanh(x / 2)) / 2``
             so large sums don't overflow.
         LINEAR: The sums as they are.
+
+    See also: ``Brains``, ``drive``.
     """
 
     TANH = "tanh"
@@ -73,6 +75,25 @@ class Brains:
     (input by input, so the weights from input ``i`` are genes ``i * b`` to
     ``i * b + b - 1``) and then the ``b`` biases.
 
+    What a brain and its world cost, for 5,000 agents on an Apple M3 Pro with numpy only,
+    at a load average of 2 to 3.5 (``uv run python bench/agents.py`` times the ecosystem
+    step and the brains; the rays were timed apart):
+
+    | Step | 5,000 agents | Gate |
+    |---|---|---|
+    | one ecosystem step (sense, steer up a field, move, eat, die, breed) | about 1.4 ms | 4 ms |
+    | one brain pass, 16 -> 16 -> 4, float64 | about 0.75 ms | 1 ms |
+    | the same in float32 (``dtype=np.float32``, the genes cast once) | about 0.45 ms | 0.6 ms |
+    | ``rays``: 4,000 seers, 8 rays x 2 kinds, a 1024 x 1024 world, reach 60 | about 9 ms | |
+    | the same at reach 140 | about 32 ms | |
+
+    The ecosystem step steers up a 256 x 256 field, then ``take``, ``metabolize``, ``die``,
+    ``reproduce`` and the field's ``step``; the rays see 800 food and 200 hunters, radii 9
+    and 16. The step and the brain pass fit in a 16.7 ms frame many times over. The rays are the
+    expensive part, and their cost grows with the reach, since a longer ray has more of the
+    world to search: for 4,000 seers they fit in a frame at reach 60 and take about two at
+    reach 140. For thousands of seers, keep the reach short or the rays few.
+
     Args:
         layers: The number of values in each layer, inputs first and outputs last, such
             as ``(16, 12, 2)``: 16 inputs, a hidden layer of 12, 2 outputs. At least two.
@@ -88,6 +109,8 @@ class Brains:
     Raises:
         ValueError: If there are fewer than two layers, a size is below 1, or an
             activation is not an ``Activation``.
+
+    See also: ``Activation``, ``rays``, ``drive``.
     """
 
     def __init__(

@@ -6,7 +6,7 @@ title: "Shaders"
 #| echo: false
 import sys
 sys.path.insert(0, "..")
-from _render import compact_video, show, show_video
+from _render import clip, compact_video, still
 compact_video("shaders")
 ```
 
@@ -19,8 +19,7 @@ header("shaders")
 
 Everything Kiln draws gets its colour from a tiny program on the GPU. A `kiln.Shader` lets
 you write that program yourself, in GLSL, so a circle can glow, a rectangle can fill with
-a flowing pattern and a photograph can turn into a two-tone print. It is Kiln's take on
-the classic GLSL shader object.
+a flowing pattern and a photograph can turn into a two-tone print.
 
 In Kiln you don't write a whole shader. You write one function, a **material**:
 
@@ -70,7 +69,7 @@ class FirstMaterial(kiln.App):
             kiln.triangle(300, 210, 360, 90, 390, 210)
         kiln.circle(200, 260, 12)  # outside the with block: plain white
 
-show(FirstMaterial(), size=(420, 300), pixel_ratio=2)
+still(FirstMaterial(), size=(420, 300), pixel_ratio=2)
 ```
 
 Each shape gets its own gradient, because `uv` runs from 0 to 1 across each shape's own
@@ -78,8 +77,8 @@ box. Returning `m.color.a` as the alpha keeps the fill colour's transparency wor
 at the edges: they are as smooth as the plain white circle's.
 
 Drawing a thousand shapes with one material is still a single draw call, so materials are
-as fast as plain shapes. Create your shaders once, in `setup`: compiling one takes a few
-milliseconds, so a new `Shader` every frame would slow your sketch down.
+as fast as plain shapes. Create your shaders once, in `setup`: compiling one takes a
+moment, so a new `Shader` every frame would slow your sketch down.
 
 ## Uniforms and time
 
@@ -117,31 +116,13 @@ class Pulse(kiln.App):
                 for j in range(6):
                     kiln.circle(25 + i * 34, 45 + j * 42, 15)
 
-show_video(Pulse(), size=(420, 290))
+clip(Pulse(), size=(420, 290))
 ```
 
-Changing a uniform between two draws gives each draw its own value: draws
-before the change keep the old value. Here every column gets its own colour:
-
-```{python}
-class Columns(kiln.App):
-    def setup(self):
-        self.pulse = kiln.Shader(PULSE)
-        self.pulse["speed"] = 0.0
-
-    def draw(self):
-        kiln.background(8, 10, 24)
-        with self.pulse:
-            for i in range(12):
-                self.pulse["glow"] = kiln.Color.from_hsb(i * 20, 200, 255)
-                for j in range(6):
-                    kiln.circle(25 + i * 34, 45 + j * 42, 15)
-
-show(Columns(), size=(420, 290), pixel_ratio=2)
-```
-
-Each change costs one more draw call (12 here), which is cheap; changing a uniform for
-every single shape of thousands would not be.
+Changing a uniform between two draws gives each draw its own value: draws before the
+change keep the old value, so setting `glow` before each column gives every column its own
+colour. Each change costs one more draw call, which is cheap for a dozen columns; changing
+a uniform for every single shape of thousands would not be.
 
 ## Patterns on the whole window
 
@@ -177,25 +158,11 @@ class Ripples(kiln.App):
         with self.ripples:
             kiln.rect(0, 0, kiln.window.width, kiln.window.height)
 
-show_video(Ripples(), size=(400, 260), width=320)
+clip(Ripples(), size=(400, 260), width=320)
 ```
 
 The material doesn't have to fill a rectangle. Draw the same pattern into circles and
-each one becomes a window onto it, with smooth edges:
-
-```{python}
-class Portholes(kiln.App):
-    def setup(self):
-        self.ripples = kiln.Shader(RIPPLES)
-
-    def draw(self):
-        kiln.background(14, 12, 20)
-        with self.ripples:
-            for i in range(5):
-                kiln.circle(50 + i * 75, 130 + 40 * (i % 2 * 2 - 1), 34 + 6 * (i % 3))
-
-show_video(Portholes(), size=(400, 260))
-```
+each one becomes a window onto it, with smooth edges.
 
 ## Materials on images and text
 
@@ -235,7 +202,7 @@ class Duotone(kiln.App):
                 self.duotone["paper"] = paper
                 self.jar.draw(x, 10, 195, 280)
 
-show(Duotone(), size=(625, 300), pixel_ratio=2)
+still(Duotone(), size=(625, 300), pixel_ratio=2)
 ```
 
 A material can also read any texture you give it. Declare a `uniform sampler2D`, hand it
@@ -277,45 +244,16 @@ class EdgeGlow(kiln.App):
         with self.glow:
             self.jar.draw(0, 0, 390, 560)
 
-show(EdgeGlow(), size=(390, 560))
+still(EdgeGlow(), size=(390, 560))
 ```
 
-Kiln may keep a small texture inside a larger image on the GPU, so it rewrites the
-lookups that name your sampler to see only that texture's pixels: `texture(jar, uv)`,
-`textureLod(jar, uv, lod)`, `texelFetch(jar, ivec2(x, y), 0)` (texel (0, 0) is the
-top-left, and pixels outside the image read its edge) and `textureSize(jar, 0)`. Any
-other lookup, such as `textureOffset` or `textureGrad`, a `sampler2D` passed to one of
-your functions, or a lookup hidden in a `#define`, would read the wrong pixels, so Kiln
-raises a `ShaderError` on that line instead. Sample by the uniform's name and pass the uv,
-or the colour, to your helper functions. A sampler you haven't given a texture reads
-transparent black.
+Sample by the uniform's name, as `light` does above, and pass the uv or the colour to your
+helper functions, not the sampler: Kiln rewrites the lookups that name your sampler so they
+see only that texture's pixels, and raises a `ShaderError` on your line for a lookup it
+can't rewrite. The [Shader reference](../reference/shader.qmd) lists which lookups work.
 
 Text is drawn with shapes, so materials colour it too. Each letter is its own little
-shape, so for one gradient across a whole line, use `m.position` rather than `m.uv`:
-
-```{python}
-NEON = """
-vec4 shade(Material m) {
-    float t = m.position.x / m.resolution.x;
-    vec3 c = 0.5 + 0.5 * cos(6.28318 * (t * 0.8 + vec3(0.55, 0.75, 0.95)));
-    return vec4(c, m.color.a);
-}
-"""
-
-class Neon(kiln.App):
-    def setup(self):
-        self.neon = kiln.Shader(NEON)
-
-    def draw(self):
-        kiln.background(12, 10, 24)
-        with self.neon:
-            with kiln.transform():
-                kiln.scale(5)
-                kiln.text("Material", 8, 20)
-            kiln.rect(40, 112, 320, 12, radius=6)
-
-show(Neon(), size=(400, 140), pixel_ratio=2)
-```
+shape, so for one gradient across a whole line, use `m.position` rather than `m.uv`.
 
 ## When it doesn't compile
 
@@ -346,73 +284,26 @@ render_frames(Typo());
 
 Line 4 is `vec3 c = m.color.rgb * speeed;` (line 1 is the empty line right after the
 opening `"""`). A missing semicolon is reported on the line *after* it, as GLSL compilers
-do, so Kiln shows you the line before as well:
-
-```{python}
-class Semicolon(kiln.App):
-    def setup(self):
-        try:
-            kiln.Shader("""
-vec4 shade(Material m) {
-    vec3 c = m.color.rgb * 0.5
-    return vec4(c, m.color.a);
-}
-""")
-        except kiln.ShaderError as error:
-            print(str(error).split("Driver log")[0])
-
-render_frames(Semicolon());
-```
+do, so Kiln shows you the line before as well.
 
 A material compiles as soon as you create it inside a running app (in `setup`, say), so
-errors show up there, not in the middle of drawing. (Only the copy that draws `Vbo`s waits
-for the first `Vbo` draw with the shader. It runs the same fragment shader as the copy for
-textured meshes, which compiles at once, so an error in it still shows up when you create
-the shader.) You can keep a material in its own file and load it with
-`shader.load_material("glow.glsl")`; errors then name the file. Loading a new
-material into a shader that works keeps the working one if the new one doesn't compile, so
-a live-coding reload with a typo doesn't blank your sketch. (Load it outside
-`with shader:`; loading while the shader is active raises.)
+errors show up there, not in the middle of drawing. A material in its own file loads with
+`shader.load_material("glow.glsl")`, and errors then name the file; loading one that
+doesn't compile into a shader that works keeps the working one, so a live-coding reload
+with a typo doesn't blank your sketch (load it outside `with shader:`).
 
 Your material is compiled *after* Kiln's own code, so your `#define`s only change your
-code: `#define a 1.0` or `#define S smoothstep` is fine. A few names belong to the shaders
-your material joins, though, so don't declare these yourself (Kiln says so if you do). All
-of Kiln's uniforms start with `kiln_`, and a material can't declare a uniform starting with
-`kiln_` or `gl_`; the other names are Kiln's functions, inputs and outputs:
+code. A few names belong to the shaders your material joins: a uniform starting with
+`kiln_` or `gl_`, or a function or variable with one of Kiln's own names, raises a
+`ShaderError` that names it. A `u_time`, a `vec3 u_color` or a `sampler2D u_tex` of your
+own is fine, and so is a function with one of Kiln's names but different parameters.
 
-```{python}
-#| echo: false
-#| output: asis
-from kiln.graphics.shader import _reserved_names
+## When you want the whole program
 
-names = _reserved_names()
-print(", ".join(f"`{n}`" for n in names if not n.startswith("kiln_"))
-      + ", and anything starting with `kiln_`.")
-```
-
-Your own uniforms are yours on everything you draw, `Vbo`s included: a `u_time`, a
-`vec3 u_color` or a `sampler2D u_tex` of yours is fine. So is a function of your own with the
-same name as one of Kiln's but different parameters.
-
-## Raw shaders: when you want the whole program
-
-A material colours what Kiln draws. Sometimes you want more: to move the vertices
-yourself, or to draw 200,000 points whose positions live on the GPU. For that, a Shader
-can hold a **raw program** instead, a whole vertex and fragment shader with their own
-`main()`, as in plain OpenGL:
-
-```python
-shader = kiln.Shader(vertex=VERTEX_SOURCE, fragment=FRAGMENT_SOURCE)
-shader.load("wave.vert", "wave.frag")      # or from files
-with shader:
-    vbo.draw()                              # raw programs draw Vbos and Meshes
-```
-
-Kiln passes the Vbo's data in as `position`, `color` and `texcoord`, and sets
-`modelViewProjectionMatrix`, `globalColor`, `resolution`, `time` and a few more if you
-declare them: the usual names of ported GL code. A shader is one kind or the other: draw shapes, text
-and images with a material. The [GPGPU particles](gpgpu.qmd) tutorial starts with a raw
-shader and builds up to a quarter of a million particles simulated on the GPU.
+A material colours what Kiln draws. To place the vertices yourself, light a surface from
+its normals or draw a quarter of a million points from a texture, a Shader can hold a
+**raw program** instead: a whole vertex and fragment shader with their own `main()`, for
+drawing `Vbo`s and `Mesh`es. The [Raw shaders](raw-shaders.qmd) tutorial starts there.
 
 ## Try this: a glowing reef
 
@@ -464,7 +355,7 @@ class Reef(kiln.App):
                 kiln.circle(x, y, 4 + i % 4 * 3)
         kiln.blend(kiln.Blend.ALPHA)
 
-show_video(Reef(), size=(450, 300),
+clip(Reef(), size=(450, 300),
          events=[(f, MouseMove(60 + f * 12, 150)) for f in range(0, 30, 2)])
 ```
 

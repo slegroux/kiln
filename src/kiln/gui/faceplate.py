@@ -1,7 +1,7 @@
 """Faceplate: a hardware panel drawn by Kiln, with faders and buttons bound to Parameters.
 
-A ``Faceplate`` is a black panel of hardware-replica controls, drawn on top of the
-sketch and fed input before the App, exactly like a ``kiln.Gui`` panel: it registers
+A ``Faceplate`` is a black panel of hardware-replica controls, drawn over the sketch
+and fed input before it, exactly like a ``kiln.Gui`` panel: it registers
 with the window's ``GuiLayer``, so the layer's rules (capture, topmost first, Tab,
 tooltips, cursors) are the same for both.
 
@@ -550,7 +550,7 @@ class Faceplate:
             self.cutoff = kiln.Parameter("cutoff", 0.5, 0.0, 1.0)
             self.plate.add(Fader(self.cutoff, "FREQ"), 60, 140)
 
-    It is drawn after ``App.draw`` and takes input before the App, as a ``kiln.Gui``
+    It is drawn after ``App.draw`` and takes input before the sketch, as a ``kiln.Gui``
     panel does, with the same layer rules: a press anywhere on the plate is the plate's,
     with its drag and release; Tab shows or hides it with the Gui panels.
 
@@ -562,7 +562,7 @@ class Faceplate:
         height: The plate's height, in panel units.
 
     Raises:
-        RuntimeError: No App is running.
+        RuntimeError: No sketch is running.
     """
 
     def __init__(

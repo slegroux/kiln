@@ -41,12 +41,12 @@ def test_the_docs_pinned_clock_is_kilns(render_module):
 
 
 @pytest.mark.gpu
-def test_show_video_writes_the_same_h264_file_every_time(render_module, tmp_path, monkeypatch):
+def test_clip_writes_the_same_h264_file_every_time(render_module, tmp_path, monkeypatch):
     monkeypatch.setenv("QUARTO_DOCUMENT_PATH", str(tmp_path))
 
     def render() -> tuple[str, str]:
         render_module.compact_video("page", frames=12, fps=10)
-        render_module.show_video(Clocked(), size=(80, 60))
+        render_module.clip(Clocked(), size=(80, 60))
         video, poster = tmp_path / "media/page-1.mp4", tmp_path / "media/page-1.jpg"
         return (
             hashlib.md5(video.read_bytes()).hexdigest(),
@@ -73,7 +73,7 @@ class Counter(kiln.App):
 
 
 @pytest.mark.gpu
-def test_show_video_starts_late_keeps_every_nth_frame_and_passes_crf(
+def test_clip_starts_late_keeps_every_nth_frame_and_passes_crf(
     render_module, tmp_path, monkeypatch
 ):
     monkeypatch.setenv("QUARTO_DOCUMENT_PATH", str(tmp_path))
@@ -85,20 +85,20 @@ def test_show_video_starts_late_keeps_every_nth_frame_and_passes_crf(
 
     monkeypatch.setattr(render_module, "_encode_mp4", encode)
     render_module.compact_video("page", fps=10)
-    render_module.show_video(Counter(), frames=4, size=(40, 30), start=2, every=3, crf=30)
+    render_module.clip(Counter(), frames=4, size=(40, 30), start=2, every=3, crf=30)
     assert encoded == {"levels": [20, 50, 80, 110], "fps": 10, "crf": 30}
 
 
 @pytest.mark.gpu
-def test_show_video_poster_is_the_middle_or_the_last_frame(render_module, tmp_path, monkeypatch):
+def test_clip_poster_is_the_middle_or_the_last_frame(render_module, tmp_path, monkeypatch):
     monkeypatch.setenv("QUARTO_DOCUMENT_PATH", str(tmp_path))
     monkeypatch.setattr(render_module, "_encode_mp4", lambda images, fps, path, **kw: None)
     render_module.compact_video("page", fps=10)
     levels = []
     for n, poster in enumerate(("middle", "last"), start=1):
-        render_module.show_video(Counter(), frames=5, size=(40, 30), poster=poster)
+        render_module.clip(Counter(), frames=5, size=(40, 30), poster=poster)
         jpeg = render_module.PILImage.open(tmp_path / f"media/page-{n}.jpg")
         levels.append(jpeg.convert("L").getpixel((20, 15)))
     assert levels[0] == pytest.approx(20, abs=2) and levels[1] == pytest.approx(40, abs=2)
     with pytest.raises(ValueError):
-        render_module.show_video(Counter(), frames=2, size=(40, 30), poster="first")
+        render_module.clip(Counter(), frames=2, size=(40, 30), poster="first")

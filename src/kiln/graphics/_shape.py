@@ -8,6 +8,7 @@ set. Both get a one-pixel anti-aliased fringe, so their edges match the SDF shap
 """
 
 from collections.abc import Iterable
+from contextlib import AbstractContextManager
 
 import numpy as np
 
@@ -167,7 +168,7 @@ class _ShapeScope:
             _draw(contours)
 
 
-def shape(close: bool = False) -> _ShapeScope:
+def shape(close: bool = False) -> AbstractContextManager:
     """Builds a custom shape in a ``with`` block and draws it at the block's end.
 
     Add points inside the block with ``vertex`` and friends; anything collected before the block

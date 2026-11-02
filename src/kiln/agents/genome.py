@@ -32,6 +32,8 @@ class Crossover(Mode):
     Attributes:
         UNIFORM: Each gene comes from one parent or the other, at even odds (Syswerda's
             uniform crossover, 1989).
+
+    See also: ``Genome``, ``next_generation``, ``Selection``.
     """
 
     UNIFORM = "uniform"
@@ -66,6 +68,8 @@ class Genome:
             ``weight_count`` is negative, the population has a ``genome`` field of
             another shape or a non-float dtype, or ``pop.genome`` is an attribute that is
             not a field. The population is left as it was.
+
+    See also: ``Crossover``, ``reproduce``, ``Brains``.
     """
 
     def __init__(

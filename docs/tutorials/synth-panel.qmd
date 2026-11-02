@@ -1,0 +1,131 @@
+---
+title: "Synth panel"
+---
+
+```{python}
+#| echo: false
+import sys
+sys.path.insert(0, "..")
+from _render import still
+```
+
+```{python}
+#| echo: false
+#| output: asis
+from _showcase import header
+header("synth-panel")
+```
+
+You can turn the knobs on screen instead of typing the settings. `kiln.SynthPanel` draws a
+whole `Synth` as panels of knobs, choices and toggles, with a button per preset, a keyboard
+and a scope. Make it in `setup`; every control is bound to the sound, so a turn changes
+what you hear and the knob shows what is heard:
+
+```{python}
+import kiln
+
+class Panel(kiln.App):
+    def setup(self):
+        self.synth = kiln.Synth(preset="chorus_pad")
+        self.panel = kiln.SynthPanel(self.synth, model="juno")
+
+    def draw(self):
+        kiln.background(11, 11, 16)
+
+still(Panel(), size=(1100, 520), with_gui=True)
+```
+
+`model` picks the layout, and there are six: `"all"` (every control), the four
+classics, `"moog"`, `"juno"`, `"prophet"` and `"obx"`, each laid out after its front panel,
+and `"sfc60"`, the replica of a controller, described below.
+Switch while it runs and the panels rebuild around the same sound:
+
+```python
+panel.model = "moog"
+```
+
+::: {layout-ncol=2}
+![`model="moog"`](media/synth-panel-moog.png)
+
+![`model="juno"`](media/synth-panel-juno.png)
+
+![`model="prophet"`](media/synth-panel-prophet.png)
+
+![`model="obx"`](media/synth-panel-obx.png)
+:::
+
+`panel["cutoff"]` is the `Parameter` behind a knob, by its `Synth` name, so your sketch
+can read or set it as it would any [GUI](gui.qmd) control.
+
+## A controller on the knobs
+
+A MIDI controller moves the knobs through `panel.map`. This is shown, not run, since it
+needs the hardware:
+
+```python
+panel.map(kiln.MidiInput("SFC-60"))     # the SFC-60's built-in map
+panel.map(kiln.MidiInput("My Knobs"))   # any other: learn
+```
+
+With a controller that has no built-in map, `map` learns. Touch a knob on screen, then move
+a slider or knob on the controller, and that pair is kept; call `map` again to learn another.
+On SoundForce controllers, set the pickup mode to Jump, so a slider takes over at once
+instead of waiting to cross the knob's value.
+
+Use `panel.map`, not `synth.map`, with a panel. `synth.map` turns the sound, but the panel
+knobs would stay where they were, showing a setting that is no longer heard. `panel.map`
+moves the knob and the sound together. Keys play the same way as on the [MIDI](midi.qmd)
+page: `synth.play(kiln.MidiInput("Keyboard"))`. Example 39 puts it together, with the
+number keys switching the model. What `map` remembers between runs, and how a latching
+controller's buttons are read, is in the reference for
+[`SynthPanel.map`](../reference/gui.qmd#kiln.SynthPanel.map) and
+[`MidiInput`](../reference/midi.qmd#kiln.MidiInput).
+
+## The SFC-60 faceplate
+
+The sixth model is a replica rather than a layout. `model="sfc60"` draws the SoundForce
+SFC-60, a controller shaped like a Juno-60, as its front plate: 53 faders, buttons and lamps
+in the hardware's places. `scale` multiplies the size of the whole plate, so it fits any
+window:
+
+```python
+panel = kiln.SynthPanel(synth, model="sfc60", scale=0.9)
+```
+
+![`model="sfc60"`](media/synth-panel-sfc60.png)
+
+What follows the hardware: a fader moves relative to the pointer (Shift for fine, double-click
+to reset, the wheel to nudge), a button toggles, cycles or holds as on the SFC-60, and
+`panel.map(kiln.MidiInput("SFC-60"))` uses the controller's own map, so each real fader
+moves its twin on screen. Keys play without velocity, as on the Juno-60, and pressing both
+chorus buttons gives I+II.
+
+The Juno's parts all work: the DCO LFO, PWM and its mode, SUB, NOISE, the HPF in four
+steps (off, 225, 339 and 720 Hz), the VCF with its env polarity and the LFO's INV, the
+VCA's ENV or GATE, the LFO's mode and delay, portamento, OCT, TUNE, the bender depths and
+the arpeggiator (`panel["arp_hold"]` is HOLD, which has no button on the plate). They run
+on `Synth` settings you can also set
+yourself (below). A button for something Kiln lacks is greyed out, with a tip that says so.
+
+The faceplate needs no hardware to run. Example 38 shows it at the largest size the display
+allows.
+
+## Settings for a Juno
+
+Six `Synth` settings came with the faceplate. They are ordinary attributes, so they work
+with or without a panel:
+
+```python
+synth.transpose = 12            # semitones: every note, held or new, plays an octave up
+synth.tune = -0.3               # -1 to +1 semitone: fine tuning, held notes move with it
+synth.bend_range = 7            # the pitch wheel's reach, 0 to 48 semitones; the default is 2
+synth.velocity_sensitivity = 0  # 0 to 1: at 0 every key plays at full velocity, 1 is as played
+synth.lfo_mode = "free"         # "key": each note restarts the LFO; "free": one LFO under all notes
+synth.lfo_delay = 0.8           # seconds, up to 5: the LFO fades in after each note-on
+```
+
+`transpose` and `tune` differ in kind. `transpose` shifts which note is played, so a
+`note_off` finds the note it began with even if `transpose` changed in between; `tune` bends
+the pitch, and notes already sounding move with it. `bend_range` is how far `Synth.play`
+turns the pitch wheel's full travel. The sfc60 faceplate sets `velocity_sensitivity` to 0
+while it is on screen and puts it back when it goes.

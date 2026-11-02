@@ -117,26 +117,34 @@ class SoundStream:
         device: The device asked for: None (the default), an index, or part of a name.
         stats: The audio thread's counters (``StreamStats``): underruns, steals, budget
             fades, dropped notes and buffers rendered.
+
+    See also: ``Instrument``, ``Master``, ``kiln.mic``.
     """
 
     @property
     def sample_rate(self) -> int:
+        """Samples per second, per channel."""
         return int(_shared.block[_shared.H_SR])
 
     @property
     def buffer_size(self) -> int:
+        """Frames per buffer; smaller is lower latency and more work."""
         return int(_shared.block[_shared.H_BUFFER])
 
     @property
     def output_channels(self) -> int:
+        """Output channels; the mix's left and right go to channels 0 and 1, and any further
+        channels are silent. On a mono device, 1: the mix's (L + R) / 2."""
         return int(_shared.block[_shared.H_OUT_CH])
 
     @property
     def input_channels(self) -> int:
+        """Input channels (the first one is recorded for analysis)."""
         return int(_shared.block[_shared.H_IN_CH])
 
     @property
     def device(self) -> int | str | None:
+        """The device asked for: None (the default), an index, or part of a name."""
         return _device
 
     @property

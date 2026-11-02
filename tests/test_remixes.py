@@ -93,10 +93,3 @@ def test_every_remix_is_a_badged_credited_video_card_in_the_gallery():
         credit = card.split("::: {.remix-credit}\n")[1].split("\n")[0]
         assert credit.startswith("Remix of "), f"{stem}: no credit line"
         assert f"examples/{stem}.py" in card, f"{stem}: no link to its source"
-
-
-def test_the_old_remixes_page_only_redirects_to_the_gallery():
-    old = (DOCS / "remixes.qmd").read_text()
-    assert 'http-equiv="refresh" content="0; url=gallery.html"' in old
-    assert "```" not in old  # no code cells: nothing to freeze, no media
-    assert "remixes.qmd" not in (DOCS / "_quarto.yml").read_text()

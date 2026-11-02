@@ -261,6 +261,7 @@ PRESETS: dict[str, str] = {
     "wide_pad": "A huge detuned pad in the style of the OB-Xa: saw and pulse, unison 4 "
     "spread wide with voice-card tolerance; 4 notes at most.",
 }
+"""The presets ``Synth(preset=...)`` takes, each name with a one-line description."""
 
 
 def settings(name: str) -> dict:

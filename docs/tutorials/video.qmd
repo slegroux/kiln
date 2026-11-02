@@ -6,7 +6,7 @@ title: "Video and webcam"
 #| echo: false
 import sys
 sys.path.insert(0, "..")
-from _render import compact_video, show, show_video
+from _render import clip, compact_video
 compact_video("video", frames=90, fps=30)
 ```
 
@@ -17,70 +17,24 @@ from _showcase import header
 header("video")
 ```
 
-A movie and a camera feed are drawn the way a picture is. `kiln.Video` plays a file and
-`kiln.Webcam` shows the live camera; both have `.draw()`, `.texture` and `.pixels` (a numpy
-array), so a frame can go through a [shader](shaders.qmd), into an [Fbo](offscreen.qmd), or
-out to numpy, OpenCV, PyTorch or MLX. A busy `draw` never makes the video stutter: Kiln
-decodes on a worker thread and shows the frame the clock asks for.
+A movie and a camera feed are drawn the way a picture is.
+[`kiln.Video`](../reference/video.qmd#kiln.Video) plays a file and
+[`kiln.Webcam`](../reference/video.qmd#kiln.Webcam) shows the live camera; both have
+`.draw()`, `.texture` and `.pixels` (a numpy array), so a frame can go through a
+[shader](shaders.qmd), into an [Fbo](offscreen.qmd), or out to numpy. A busy `draw` never
+makes the video stutter: Kiln decodes on a worker thread and shows the frame the clock
+asks for.
 
-Video is an optional extra, built on [PyAV](https://pyav.basswood-io.com/) (FFmpeg). Install
-it once:
-
-```bash
-pip install "kiln-gl[video]"     # or: uv add "kiln-gl[video]"
-```
-
-The extra's PyAV wheels need **macOS 14 or later** on Apple Silicon. Without the extra,
+Video is the `kiln-gl[video]` extra, built on [PyAV](https://pyav.basswood-io.com/) (FFmpeg);
+[Getting started](../getting-started.qmd#install) has the install table. Without the extra,
 `import kiln` still works; making a `Video` or a `Webcam` raises an `ImportError` that
-names this line.
-
-## A clip to play
-
-The sketches below play a clip the page makes for itself, so the page runs anywhere the
-extra is installed. With your own file, skip this cell and pass its path to `kiln.Video`.
-Anything FFmpeg reads works: MP4, MOV, MKV and WebM; H.264, HEVC, ProRes, VP9 and AV1.
-
-```{python}
-import tempfile
-from pathlib import Path
-
-import av
-import numpy as np
-from PIL import Image, ImageDraw
-
-folder = Path(tempfile.mkdtemp())
-
-
-def make_clip(path, seconds=3, fps=30, size=(320, 180), rotation=None):
-    """A turning colour wheel, a bouncing disc and a clock, written as H.264."""
-    w, h = size
-    y, x = np.mgrid[0:h, 0:w]
-    with av.open(str(path), "w") as out:
-        stream = out.add_stream("libx264", rate=fps, options={"crf": "28"})
-        stream.width, stream.height, stream.pix_fmt = w, h, "yuv420p"
-        if rotation is not None:
-            stream.set_display_rotation(rotation)  # what a phone writes when it is held upright
-        for n in range(int(seconds * fps)):
-            t = n / fps
-            turn = np.arctan2(y - h / 2, x - w / 2) + t * 2
-            rgb = np.stack([np.sin(turn + k * 2.094) * 0.5 + 0.5 for k in range(3)], axis=-1)
-            picture = Image.fromarray((rgb * 220).astype(np.uint8))
-            draw = ImageDraw.Draw(picture)
-            bx = w / 2 + np.sin(t * 3) * (w / 2 - 30)
-            draw.ellipse((bx - 22, h / 2 - 22, bx + 22, h / 2 + 22), fill=(255, 255, 255))
-            draw.text((10, 8), f"{t:.2f} s", fill=(0, 0, 0), font_size=24)
-            frame = av.VideoFrame.from_ndarray(np.asarray(picture), format="rgb24")
-            for packet in stream.encode(frame):
-                out.mux(packet)
-        for packet in stream.encode():
-            out.mux(packet)
-    return path
-
-
-clip = make_clip(folder / "clip.mp4")
-```
+names the extra.
 
 ## Play a file
+
+The sketches below play a three-second clip that ships with these docs: a turning colour
+wheel, a bouncing disc and a clock. Anything FFmpeg reads works in its place: MP4, MOV,
+MKV and WebM; H.264, HEVC, ProRes, VP9 and AV1.
 
 Make the `Video` in `setup`, call `play()`, and draw it in `draw` like an image:
 `video.draw(x, y, w, h)`, tinted by `kiln.tint`. There is no `update` call: the frame
@@ -89,9 +43,11 @@ shown is the one the clock asks for, uploaded to the GPU on first use in each fr
 ```{python}
 import kiln
 
+movie_file = "../assets/clip.mp4"
+
 class Player(kiln.App):
     def setup(self):
-        self.video = kiln.Video(clip)
+        self.video = kiln.Video(movie_file)
         self.video.loop = True
         self.video.play()
 
@@ -99,33 +55,22 @@ class Player(kiln.App):
         kiln.background(24, 22, 36)
         self.video.draw(0, 0, 320, 180)
 
-show_video(Player(), size=(320, 180))
+clip(Player(), size=(320, 180))
 ```
 
 The video's `time` follows Kiln's clock: while it plays, each frame moves it on by the last
 frame's duration, times `speed`. A `draw` that takes too long therefore *skips* video
 frames; it does not slow the video down. The sound track is not played.
 
-A raw stream such as `.h264` loops, seeks and replays after `stop()` by decoding from the start,
-which is slow on a long file. A pipe or a URL that can't seek plays once; looping, seeking or
-replaying it raises.
-
 ## Playback
 
-| | |
-|---|---|
-| `play()`, `pause()`, `stop()` | `stop` pauses and goes back to the start. |
-| `time` | Seconds from the start. Set it to seek: `video.time = 1.5`. |
-| `speed` | 1.0 is real time; 2.0 doubles it, 0.5 halves it. |
-| `loop` | `True` starts again at the end; `False` stops on the last frame. |
-| `duration`, `width`, `height` | The file's length in seconds and its size in pixels. |
-| `playing`, `ended` | Whether it is moving, and whether it reached the end (not looping). |
-| `new_frame` | `True` in the frame where a new picture appears, `False` while the same one shows again. |
-
-A file has a size and a length before it plays, and a window isn't needed to ask:
+`play()`, `pause()` and `stop()` drive it; `time` is where it is, in seconds, and setting
+it seeks; `speed` and `loop` do what they say. The
+[`Video`](../reference/video.qmd#kiln.Video) reference lists the rest. A file has a size
+and a length before it plays, and a window isn't needed to ask:
 
 ```{python}
-movie = kiln.Video(clip)
+movie = kiln.Video(movie_file)
 print(f"{movie.width} x {movie.height}, {movie.duration:.1f} s, speed {movie.speed}")
 movie.release()
 ```
@@ -147,9 +92,10 @@ Setting `time` to where the video already is does nothing, so a slider that writ
 
 ## Through a shader and an Fbo
 
-A `Video` draws wherever an `Image` does. Inside `with shader:` every pixel of the frame
-goes through your `shade` function, and `m.color` is the frame's pixel times the tint.
-This one turns the movie into a two-tone print:
+A `Video` draws wherever an `Image` does: inside `with shader:` the frame goes through
+your [material](shaders.qmd), and inside `with fbo:` it lands in the Fbo. This one turns
+the movie into a two-tone print and lets it trail, the way
+[Offscreen drawing](offscreen.qmd) does with shapes:
 
 ```{python}
 PRINT = """
@@ -163,7 +109,7 @@ vec4 shade(Material m) {
 
 class Print(kiln.App):
     def setup(self):
-        self.video = kiln.Video(clip)
+        self.video = kiln.Video(movie_file)
         self.video.loop = True
         self.video.play()
         self.look = kiln.Shader(PRINT)
@@ -178,7 +124,7 @@ class Print(kiln.App):
         kiln.tint(255)
         self.trails.draw(0, 0)
 
-show_video(Print(), size=(320, 180))
+clip(Print(), size=(320, 180))
 ```
 
 The Fbo is drawn into with the video at low opacity and never cleared, so the bouncing
@@ -193,7 +139,7 @@ is the array `draw` shows, so it is **read-only**; take a `.copy()` to edit it. 
 picture is a new array, so you can keep it, and reading it needs no window.
 
 ```{python}
-frame = kiln.Video(clip)
+frame = kiln.Video(movie_file)
 pixels = frame.pixels
 print(pixels.shape, pixels.dtype, "writeable:", pixels.flags.writeable)
 mine = pixels.copy()      # a copy can be changed
@@ -211,31 +157,12 @@ def update(self):
         self.dots = analyse(self.video.pixels)   # runs 30 times a second, not 60
 ```
 
-The array goes to other libraries without a conversion step. Each of these is one line
-(the libraries are yours to install):
-
-```python
-import cv2, torch, mlx.core as mx
-
-bgr   = cv2.cvtColor(video.pixels, cv2.COLOR_RGBA2BGR)   # OpenCV wants BGR
-t     = torch.from_numpy(video.pixels.copy())            # PyTorch; the copy because it is read-only
-x     = mx.array(video.pixels)                           # MLX
-```
-
-To put an edited array back on screen, make a `kiln.Image.from_pixels(mine)`, as in
-[Pixels and screen](pixels.qmd).
-
-## A phone's video
+The array goes straight to OpenCV, PyTorch or MLX; the `Video` reference shows the one
+line each takes. To put an edited array back on screen, make a
+`kiln.Image.from_pixels(mine)`, as in [Pixels and screen](pixels.qmd).
 
 Phones film in landscape and write a rotation flag into the file. Kiln honours it: the
 video shows upright, and `width` and `height` are the upright size.
-
-```{python}
-portrait = make_clip(folder / "portrait.mp4", size=(180, 320), rotation=90)
-upright = kiln.Video(portrait)
-print(f"stored 180 x 320, rotated by the file: {upright.width} x {upright.height}")
-upright.release()
-```
 
 ## The webcam
 
@@ -261,7 +188,7 @@ class Mirror(kiln.App):
 ```
 
 `Webcam(device, size=(1280, 720), fps=30)` asks the camera for that size and rate, and the
-camera must offer it. The page above can't run these cells: it needs a camera and the
+camera must offer it. This page can't run these cells: it needs a camera and the
 operating system's permission. `examples/32_webcam.py` is a full sketch that draws the
 camera through two shaders.
 
@@ -275,12 +202,3 @@ permission black frames, not an error. A closed privacy shutter or a covered len
 same. When a camera's first 60 frames are all black, Kiln warns and says where to look:
 **System Settings → Privacy & Security → Camera**, and switch on the app that runs your
 Python (Terminal, iTerm or your editor, not Python itself).
-
-## Where next
-
-- [Images](images.qmd) and [Pixels and screen](pixels.qmd): the picture and pixel tools a
-  frame goes through.
-- [Shaders](shaders.qmd) and [Offscreen drawing](offscreen.qmd): the two ways to change a
-  frame on the GPU.
-- `examples/29_video.py` plays a movie beside a numpy halftone of the same frame, with
-  controls and a timeline; `examples/32_webcam.py` draws the camera through a shader.

@@ -2294,7 +2294,7 @@ class Renderer2D:
 
     @staticmethod
     def _warn_at_draw(message: str) -> None:
-        """Warns with the running App's ``draw`` as the location, not Kiln's frame loop."""
+        """Warns with the running sketch's ``draw`` as the location, not Kiln's frame loop."""
         code = getattr(getattr(type(_state.app), "draw", None), "__code__", None)
         if code is None:
             warnings.warn(message, RuntimeWarning, stacklevel=3)

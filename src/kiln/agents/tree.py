@@ -164,6 +164,8 @@ class Status(enum.IntEnum):
     ``Agent.run`` returns one per agent for a class with a tree, as int8 values, which
     compare with the members directly: ``Drone.run(pop, dt) == agents.RUNNING``.
     ``agents.SUCCESS``, ``agents.FAILURE`` and ``agents.RUNNING`` are its members.
+
+    See also: ``Sequence``, ``Selector``, ``leaf``.
     """
 
     FAILURE = 0
@@ -183,6 +185,9 @@ class _Node:
     """A node of a tree. Nodes describe behaviour only; each agent's state is its population's."""
 
     name: str
+
+
+Node = _Node  # the name the composites' signatures show for a child: a composite or a leaf
 
 
 class _Leaf(_Node):
@@ -217,7 +222,7 @@ class _Leaf(_Node):
 class _Composite(_Node):
     _kind = _SEQUENCE
 
-    def __init__(self, *children: _Node, memory: bool = False, name: str | None = None):
+    def __init__(self, *children: Node, memory: bool = False, name: str | None = None):
         for child in children:
             if not isinstance(child, _Node):
                 raise TypeError(
@@ -244,7 +249,8 @@ class Sequence(_Composite):
     ``tree = agents.Sequence(low, fly_home)``.
 
     Args:
-        *children: The child nodes, in order.
+        *children: The child nodes, in order: a ``Sequence``, a ``Selector`` or a leaf
+            (a method decorated with ``@agents.leaf`` or ``@agents.condition``).
         memory: When True, an agent the sequence was RUNNING for resumes at its running
             child on the next tick, skipping the children before it: use it for a chain
             of steps (fly home, land, charge). When False, every tick starts again at
@@ -257,6 +263,8 @@ class Sequence(_Composite):
     Raises:
         TypeError: If a child is not a tree node, or ``name`` is not a str.
         ValueError: If there are more than 127 children, or ``name`` is empty.
+
+    See also: ``Selector``, ``leaf``, ``TreeView``.
     """
 
 
@@ -269,7 +277,8 @@ class Selector(_Composite):
     its children the class's leaves and composites.
 
     Args:
-        *children: The child nodes, highest priority first.
+        *children: The child nodes, highest priority first: a ``Sequence``, a ``Selector``
+            or a leaf (a method decorated with ``@agents.leaf`` or ``@agents.condition``).
         memory: When True, an agent the selector was RUNNING for resumes at its running
             child, without re-checking the higher priorities. When False, the higher
             priorities are re-checked every tick, and one that succeeds or runs halts
@@ -281,6 +290,8 @@ class Selector(_Composite):
     Raises:
         TypeError: If a child is not a tree node, or ``name`` is not a str.
         ValueError: If there are more than 127 children, or ``name`` is empty.
+
+    See also: ``Sequence``, ``condition``, ``TreeView``.
     """
 
     _kind = _SELECTOR

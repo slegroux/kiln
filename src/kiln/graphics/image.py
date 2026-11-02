@@ -93,7 +93,7 @@ def save_screen(path: str | PathLike) -> bool:
         True if it was written; False, with a warning, if it couldn't be.
 
     Raises:
-        RuntimeError: No App is running.
+        RuntimeError: No sketch is running.
     """
     r = _state.renderer
     fbo = r.current_target
@@ -133,6 +133,8 @@ class Image:
         width: Width in pixels, 0 before loading and after ``release``
             (read-only).
         height: Height in pixels, like ``width``.
+
+    See also: ``Texture``, ``images``, ``cutout``.
     """
 
     def __init__(self, path: str | PathLike | None = None) -> None:
@@ -279,7 +281,7 @@ class Image:
 
         Raises:
             ValueError: The rectangle is empty or outside the window (or Fbo).
-            RuntimeError: No App is running.
+            RuntimeError: No sketch is running.
         """
         self.pixels = _state.renderer.read_region(x, y, w, h)
 

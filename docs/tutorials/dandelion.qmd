@@ -2,11 +2,10 @@
 title: "Design in Dandelion"
 ---
 
-Dandelion is a dialog: you write a cell of Python, run it, and the dialog keeps the cell and
-what it showed. Designing a piece in it leaves a record of how the piece got there: every
-still, every sweep of a number, every parameter you settled on is a cell you can read again.
-
-Kiln has four helpers for this:
+[Dandelion](https://github.com/slegroux/dandelion) is a dialog: you write a cell of Python,
+run it, and the dialog keeps the cell and what it showed. Designing a piece in it leaves a
+record of how the piece got there: every still, every sweep of a number, every parameter
+you settled on is a cell you can read again. Kiln has four helpers for this:
 
 | Call | What it gives the dialog |
 |---|---|
@@ -15,36 +14,25 @@ Kiln has four helpers for this:
 | `kiln.listen(Sketch, seconds=4)` | the sketch's sound, played in the dialog |
 | `kiln.launch(Sketch)` | the sketch in a real window, which you steer from the dialog |
 
-Each returns something the dialog shows when it is the last line of a cell. Each result
-also carries what made it: the parameters, the seed, the time and a hash of the code.
-
-The dialog adds two more steps around them. With a Claude model chosen, the AI in the dialog
-sees the pictures these cells returned, so you can
-[ask it about what you rendered](#ask-the-ai-about-what-you-render); and when the piece is
-done, you can [export the dialog](#export-the-dialog) as a folder.
+Each returns something the dialog shows when it is the last line of a cell, and each result
+carries what made it: the parameters, the seed, the time and a hash of the code (the
+[reference](../reference/notebook.qmd) lists every argument). The pictures on this page are
+screenshots of a dialog, not executed cells, because the helpers need Dandelion's kernel.
 
 ## Set up
 
-Dandelion runs your cells in a kernel, and the kernel needs Kiln. Install it into the
-kernel's environment with the extras this page uses:
+Dandelion runs your cells in a kernel, and the kernel needs Kiln with the extras this page
+uses: `notebook` sends a class from a cell to another process, `sound` is for the audio
+cells. It must be a **local kernel on a Mac**: the helpers draw in a hidden or a real
+window, and Kiln needs a screen and runs on macOS only. How to start the kernel is in
+Dandelion's guide under [the bundled kernel
+server](https://github.com/slegroux/dandelion/blob/main/docs/GUIDE.md#the-bundled-kernel-server);
+for a Kiln checkout instead of the released package, add
+`--with-editable "<kiln checkout>[sound,notebook]"` to that command.
 
 ```bash
 pip install "kiln-gl[sound,notebook]"     # or: uv add "kiln-gl[sound,notebook]"
 ```
-
-`notebook` brings the one extra package the helpers need to send a class from a cell to
-another process; `sound` is for the audio cells.
-
-To start Dandelion's kernel with a Kiln checkout in it, run this in the Dandelion folder:
-
-```bash
-uv run --extra kernel --extra paper --with-editable "<kiln checkout>[sound,notebook]" \
-    python -m server.kernel_server --port 5055
-```
-
-This is a **local kernel on a Mac**. `show`, `sweep` and `listen` draw in a hidden window and
-`launch` opens a real one, and Kiln needs a screen and runs on macOS only. A kernel on a
-remote machine with no display cannot run these helpers.
 
 ## Stills: `kiln.show`
 
@@ -53,9 +41,7 @@ two sliders:
 
 ```python
 import math
-
 import kiln
-
 
 class Dot(kiln.App):
     def setup(self):
@@ -79,27 +65,16 @@ Running the cell only defines `Dot`; nothing is drawn yet. Show it at three mome
 kiln.show(Dot, at=[0, 0.5, 1.0], size=(320, 200))
 ```
 
-![`kiln.show` returns the frames in a strip. The line under it is the trace: the times, the seed,
-a hash of the code and the parameter values.](media/dandelion-1.png)
+![The frames in a strip, and under them the trace: times, seed, code hash, parameters.](media/dandelion-1.png)
 
-Kiln draws the frames in a hidden window on a pinned clock: the time of frame `n` is
-`n / fps`, whatever the machine is doing, so the same call gives the same pixels. `at` takes
-seconds; `frames=3` gives the first three frames instead. The frames are stills: for motion,
-use `launch`, below.
-
-A colour in Kiln runs 0 to 255 (`kiln.fill(51, 153, 255)`), not 0 to 1.
-
-To render it with other values, set the sketch's parameters by name:
+Kiln draws the frames in a hidden window on a pinned clock, so the same call gives the same
+pixels. `at` takes seconds; `frames=3` gives the first three frames instead. A sketch can
+also be a file, `kiln.show("sketches/dot.py:Dot")`, read again on every call. To render
+with other values, set the parameters by name; the sketch reads them live, as sliders do:
 
 ```python
 kiln.show(Dot, at=[1], params={"radius": 80, "speed": 2})
 ```
-
-The sketch has to read its parameters live, in `draw` or `update`, as the sliders do: a
-value is set right after `setup`.
-
-A sketch can also be a file: `kiln.show("sketches/dot.py:Dot")` runs the class `Dot` from
-that file. The file is read again on every call, so an edit shows on the next run.
 
 ## Sweeps: `kiln.sweep`
 
@@ -109,18 +84,11 @@ Which radius looks right? Ask for a row for each:
 kiln.sweep(Dot, radius=[20, 40, 80], at=[0, 1])
 ```
 
-The result is a contact sheet, one row per value and one column per time, each cell labelled.
-`radius` is the name of a slider. When two panels have a `radius`, name it with its panel,
-`"Dot/radius"`, which is not a Python name, so pass it as a dictionary:
+The result is a contact sheet, one row per value and one column per time, each cell
+labelled. `radius` is the name of a slider; when two panels have one, name it with its
+panel as `**{"Dot/radius": [20, 40, 80]}`. Each row starts from the sketch's own `setup`.
 
-```python
-kiln.sweep(Dot, at=[0, 1], **{"Dot/radius": [20, 40, 80]})
-```
-
-Each row starts from the sketch's own `setup`, so rows don't leak into
-each other.
-
-A sketch that draws its own sound is swept the same way. This one plays an arpeggio through a
+A sketch that makes its own sound is swept the same way. This one plays an arpeggio through a
 synth whose filter follows a slider, and draws the spectrum of what it plays:
 
 ```python
@@ -131,18 +99,13 @@ class Arp(kiln.App):
     NOTES = (57, 60, 64, 67, 64, 60, 62, 65)   # an A minor arpeggio, as MIDI notes
 
     def setup(self):
-        kiln.clock.target_fps = 60
         self.synth = kiln.Synth(polyphony=4)
-        self.synth.release = 0.25
-        self.gui = kiln.Gui("Arp", x=16, y=16, width=300)
-        cutoff = self.gui.slider("cutoff", 1400.0, 120.0, 9000.0, format="{:.0f} Hz")
-        self.rate = self.gui.slider("notes per second", 4.0, 1.0, 12.0)
-        self.synth.bind("cutoff", cutoff)        # the synth follows the slider, live
-        self.last = -1
-        self.note = self.NOTES[0]
+        self.gui = kiln.Gui("Arp")
+        self.synth.bind("cutoff", self.gui.slider("cutoff", 1400.0, 120.0, 9000.0))
+        self.last, self.note = -1, self.NOTES[0]
 
     def update(self):
-        step = int(kiln.clock.time * self.rate.value)
+        step = int(kiln.clock.time * 4)          # four notes a second
         if step != self.last:                    # a new step: play the next note
             self.last = step
             self.note = self.NOTES[step % len(self.NOTES)]
@@ -151,8 +114,7 @@ class Arp(kiln.App):
     def draw(self):
         kiln.background(14, 12, 22)
         w, h = kiln.window.size
-        bands = kiln.master.spectrum(48)         # what you hear, as 48 pitch bands
-        for i, level in enumerate(bands):
+        for i, level in enumerate(kiln.master.spectrum(48)):   # what you hear, as 48 bands
             kiln.fill(255, 120 + int(100 * level), 70)
             kiln.rect(i * w / 48, h, w / 48 - 2, -float(level) * h * 0.8)
         kiln.fill(120, 180, 255)
@@ -165,54 +127,17 @@ kiln.sweep(Arp, cutoff=[300, 1400, 6000], at=[1.5])
 
 ![Three rows of the same arpeggio, one per cutoff. The bars are the spectrum of the sound.](media/dandelion-2.png)
 
-`show` and `sweep` render the sound a sketch makes alongside its frames, with no audio device,
-whenever the sketch has an instrument. A sketch that only draws pays nothing for it.
+`show` and `sweep` render the sound a sketch makes alongside its frames, with no audio device.
 
 ## Ask the AI about what you render
 
-Pick a **Claude** model in the dialog's model picker, and the AI sees the pictures that cells
-above its prompt returned: a `show` strip, a `sweep` sheet, a snapshot. Dandelion starts on a
-Codex model, which does not see pictures (see the table below), so change it first.
-
-The AI gets the pictures with the code that made them. After the radius sweep above, you can
-ask it about the rows:
-
-> Which of these rows looks best, and why?
-
-It reads the sheet as an image and the cell as code, so it can answer in terms of the radii
-you swept.
-
-An example, from Dandelion's own check of this feature, which used two plain grey images in
-place of Kiln renders. The question was which of them was darker, and the reply:
-
-> render_b is darker. It's a near-black gray (about #1a1a1a), while render_a is a light gray
-> (about #e8e8e8).
-
-Which models see pictures:
-
-| Model in the picker | Sees the pictures? |
-|---|---|
-| Claude · Fable, Sonnet and Opus (every effort level) | Yes |
-| Codex · GPT-5.5 and GPT-5.6 Luna (the default is Codex · GPT-5.5 high) | No: it sees the code and text around a picture, and its reply starts with a line saying how many pictures were not sent |
-| Claude API and GLM | No, and they do not say so |
-
-What is sent is limited, so that a dialog full of renders does not fill the AI's context:
-
-- At most **5 pictures** go with a prompt: pinned cells' pictures first, then the newest. If
-  some are left out, the AI is told how many in the prompt; the dialog does not show it.
-- A picture is PNG or JPEG, at most **3.5 MB** and **8000 px** on a side. A larger one is
-  left out, and the AI is told. `show`, `sweep` and snapshots are PNG. A `show` strip is one
-  picture as wide as its frames side by side, so at 320 px a strip of more than 25 frames
-  is over 8000 px and is not sent.
-- SVG is not sent.
-
-**Mute** and **Pin** on a cell work for its pictures as they do for its text. Mute a cell,
-and the AI no longer sees its picture; Pin it, and the picture stays among the 5. The
-**Above** menu's **Start fresh here** mutes every cell above (pinned cells stay), which is
-the quick way to ask about one sweep alone.
-
-The AI sees pictures, not windows or sound: for a sketch you launched, ask about
-`h.snapshot()`, below, and `listen` returns sound the AI does not hear.
+With a model that sees pictures chosen in the dialog's model picker, the AI sees the
+pictures that cells above your prompt returned, a `show` strip, a `sweep` sheet or a
+snapshot, with the code that made them. After the radius sweep above you can ask "Which of
+these rows looks best, and why?" and it answers in terms of the radii you swept. It sees
+pictures, not windows or sound: for a sketch you launched, ask about `h.snapshot()`, below.
+Which models see pictures, and how many go with a prompt, is in Dandelion's guide under
+[which models see images](https://github.com/slegroux/dandelion/blob/main/docs/GUIDE.md#which-models-see-images).
 
 ## Sound: `kiln.listen`
 
@@ -222,10 +147,8 @@ To hear the same sketch:
 kiln.listen(Arp, seconds=4)
 ```
 
-The dialog plays the sound under the cell. Kiln renders it offline from the sketch's own
-clock, so the notes the sketch plays by time are the notes you hear. A sketch that waits for
-the mouse or a key plays nothing here, because nobody presses them: `listen` is for sketches
-that play themselves.
+The dialog plays the sound under the cell, rendered offline from the sketch's own clock;
+a sketch that waits for the mouse or a key plays nothing here.
 
 ## A real window: `kiln.launch`
 
@@ -233,28 +156,15 @@ When a still is not enough, open the sketch for real:
 
 ```python
 h = kiln.launch(Dot)
+h.params.radius = 90   # the running sketch changes within a frame
 ```
 
 A window opens, in its own process, and the call returns once the sketch has been set up.
-`h` is a handle to the window, and `h.params` holds its parameters. Set one from a cell and the
-running sketch changes within a frame:
-
-```python
-h.params.radius = 90
-```
-
-Move the slider in the window's panel and `h.params.radius` follows. There is one value, the
-`Parameter` that the panel and the sketch both use; the handle only reports it.
-
-```python
-h.params.radius      # 90.0 after the line above, or what the panel says now
-h.alive              # False once you close the window
-h.stop()             # closes it
-```
-
-A name that doesn't exist raises an error that lists the names that do. Launching a different
-sketch opens another window; launching the same one again replaces it, as
-[below](#change-the-code-keep-the-settings) explains.
+`h.params` holds its parameters: move the slider in the window's panel and `h.params.radius`
+follows, since there is one `Parameter` that the panel and the sketch both use. A name that
+doesn't exist raises an error that lists the names that do. Launching a different sketch
+opens another window; launching the same one again replaces it, as explained below.
+`h.stop()` closes it; `h.alive` says whether it is still open.
 
 ## The trace: `h.snapshot()`
 
@@ -284,89 +194,41 @@ kiln.show(Dot, at=snap.t, size=snap.size, params=snap.params,
           seed=snap.seed, pixel_ratio=snap.pixel_ratio, fps=240)
 ```
 
-For a sketch that draws from its parameters alone, this gives the same frame as the snapshot.
-A sketch that draws from the time, as `Dot` does, gets the frame nearest to `snap.t`:
-`show` rounds a time to a whole frame, so it is off by up to `1 / (2 * fps)` seconds, and a
-higher `fps` brings it closer. A sketch that never seeds `kiln.random` has seed
-`None`, and its random numbers differ from run to run; give `seed=` to `show` or `launch`
-to fix them.
+For a sketch that draws from its parameters alone, this gives the same frame; one that
+draws from the time, as `Dot` does, gets the frame nearest to `snap.t` (a higher `fps`
+brings it closer). A sketch that never seeds `kiln.random` has seed `None`; give `seed=`.
 
 ## Change the code, keep the settings
 
 Edit the cell that defines `Dot`, run it, and run `kiln.launch(Dot)` again. Kiln sees that
 `Dot` is the sketch of a window that is still open, opens the new window with the old one's
 parameter values, and closes the old one. The old handle follows the new one
-(`h.restarted_as`), so `h.params` keeps working.
-
-If the new code no longer has a parameter, or its range or kind changed so that the value
-no longer fits, that value is dropped and listed in the new handle's `dropped`, with a
-warning.
-
-The helpers that render, `show`, `sweep` and `listen`, always run the code as it is now.
+(`h.restarted_as`), so `h.params` keeps working. A parameter the new code no longer has, or
+whose value no longer fits its range or kind, is dropped and listed in the new handle's
+`dropped`, with a warning. `show`, `sweep` and `listen` always run the code as it is now.
 
 ## Export the dialog
 
-The download menu in the dialog's top bar has **Export folder…**. It opens the macOS folder
-picker and writes the dialog into the folder you choose. This works only when you use
-Dandelion on the Mac it runs on; from another machine it says so and writes nothing. For a
-dialog called `Dot study` the folder holds:
-
-```text
-dot_study.md
-dot_study.ipynb
-dot_study_files/
-    cell-2-1.png
-    cell-3-1.png
-```
-
-- `dot_study.md` has every cell's code and text output, in order, the notes, and each prompt
-  with the AI's answer. Each picture is a link to a file in `dot_study_files/`, such as
-  `![output](dot_study_files/cell-2-1.png)`.
-- `cell-2-1.png` is the first picture of the dialog's second cell; notes and prompts count
-  as cells, as they do in the dialog. Pictures are `.png`, `.jpg` or `.svg`, as the cell
-  made them.
-- `dot_study.ipynb` is the same dialog as a notebook, with its PNG and JPEG outputs inside.
-
-The folder above is what Dandelion's export wrote for a small dialog of a note, two cells
-that returned pictures and one question to the AI. Sound from `listen` is in neither file.
-
-The pictures are files, linked by relative paths, so an editor's Markdown preview shows
-them, and so does GitHub, which a `data:` image inside the Markdown would not. The plain
-**Markdown (.md)** download embeds its images in that way, so it is not the one to put in a
-repository.
-
-The first line of the `.md` is a marker, `<!-- exported by Dandelion -->`. Export a dialog
-with the same name into the same folder again and the files of the earlier export are
-replaced, old picture files included. A same-named file that Dandelion did not write is
-refused, not overwritten.
-
-The dialog is the record of how the piece got there, and exported it is a folder you can
-commit beside the sketch: the stills, the sweeps, the questions and the answers. The
-pictures from `show`, `sweep` and `snapshot` keep the caption drawn under them with the
-parameters and the seed, shortened when it does not fit the picture's width.
+When the piece is done, **Export folder…** in the dialog's download menu writes the dialog
+as a Markdown file, a notebook and a folder of its pictures, linked by relative paths, so
+GitHub and an editor's preview show them. The pictures keep the caption with the
+parameters and the seed, so the folder is the record of how the piece got there, ready to
+commit beside the sketch; sound from `listen` is not exported. The layout is in the guide under
+[export a dialog as a folder](https://github.com/slegroux/dandelion/blob/main/docs/GUIDE.md#export-a-dialog-as-a-folder).
 
 ## What to know
 
 - `show`, `sweep` and `listen` draw in a **separate worker process** that Kiln starts the
-  first time and keeps warm. The first call takes a second or two, the next ones a fraction
-  of that. Stop in the dialog cancels the render and leaves the worker ready.
-- The worker is started by Python's `spawn`, which imports the script that started the
-  kernel again. That script must be guarded by `if __name__ == "__main__"`; Dandelion's
-  kernel is.
-- `launch` returns after the sketch's `setup` has run, not at once; a sketch that takes a
-  long time to set up needs `launch(..., ready_timeout=120)`.
-- The window is a daemon of the kernel. A sketch that starts processes of its own with
-  `multiprocessing` fails in it (`subprocess` works). When the kernel exits, its windows close.
-- A relaunch opens the new window before it closes the old one, for a moment. A sketch that
-  holds a camera, an audio device or a MIDI port has two owners of it in that moment.
-- A minimised or hidden window may stop drawing. `h.params` still takes sets, but
-  `h.snapshot()` waits for a frame, and gives up after ten seconds.
+  first time and keeps warm, so the first call takes a second or two. It has no camera.
+  The script that started the kernel is imported again in the worker, so it needs a
+  `__main__` guard; Dandelion's has one.
+- `launch` returns after the sketch's `setup` has run; a slow one needs
+  `launch(..., ready_timeout=120)`. A minimised or hidden window may stop drawing, so
+  `h.snapshot()` waits for a frame and gives up after ten seconds.
+- The window is a daemon of the kernel: a sketch that starts its own `multiprocessing`
+  processes fails in it (`subprocess` works), and when the kernel exits, its windows close.
+  A relaunch opens the new window before it closes the old one, so a sketch that holds a
+  camera, an audio device or a MIDI port has two owners of it for a moment.
 - A sketch's parameters are found on the app: keep the `kiln.Gui`, or a `Parameter`, as an
   attribute (`self.gui = kiln.Gui(...)`). Parameters made later than `setup` are not seen.
-- A sketch that imports its own modules from its folder sees edits to them: the folder's
-  modules are loaded again when one of their files changed. Modules anywhere else are not.
-  A sketch from a cell has no folder.
-- `.code` names the sketch's own code. It leaves out the modules it imports and the globals
-  a class from a cell reads.
-- The worker has no camera. The launched window does, as any Kiln window does.
 - `kiln.notebook.shutdown()` ends the worker and closes every launched window.

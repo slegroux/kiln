@@ -6,7 +6,7 @@ title: "Custom shapes"
 #| echo: false
 import sys
 sys.path.insert(0, "..")
-from _render import compact_video, show, show_video
+from _render import clip, compact_video, still
 compact_video("custom-shapes", frames=60, fps=30)  # videos as light files next to the page
 ```
 
@@ -17,17 +17,16 @@ from _showcase import header
 header("custom-shapes")
 ```
 
-Circles and rectangles only go so far. With a `with kiln.shape():` block and a few
-`vertex(x, y)` calls inside it, you can draw any outline you can describe: polygons,
-stars, letters with holes, smooth curves and living blobs. Like every other
-shape, they follow `fill()` and `stroke()` and the transform, and their edges are just
-as smooth.
+Circles and rectangles only go so far. With a [`with kiln.shape():`](../reference/custom-shapes.qmd#kiln.shape)
+block and a few `vertex(x, y)` calls inside it, you can draw any outline you can describe:
+polygons, stars, letters with holes, smooth curves and living blobs. Like every other shape,
+they follow `fill()` and `stroke()` and the transform, and their edges are just as smooth.
 
 ## Polygons
 
-List the corners in order, and Kiln fills the inside. Concave shapes work too.
-With `fill(None)` and a `stroke()` you get the outline instead: `shape(close=True)` closes
-it back to the first point, and `shape()` leaves it open.
+List the corners in order, and Kiln fills the inside. Concave shapes work too. With
+`fill(None)` and a `stroke()` you get the outline instead: `shape(close=True)` closes it
+back to the first point, and `shape()` leaves it open.
 
 ```{python}
 import math
@@ -52,20 +51,19 @@ def draw():
     with kiln.shape():
         kiln.vertices([(30, 270), (90, 240), (150, 270), (210, 240), (270, 270), (330, 240)])
 
-show(draw)
+still(draw)
 ```
 
-`vertices(points)` adds a whole list (or a NumPy array of shape `(n, 2)`) at once.
-Outline corners are mitred: sharp and pointy, until a corner is so sharp that
-the point would shoot off, and then it is cut flat (bevelled).
+`vertices(points)` adds a whole list (or a NumPy array of shape `(n, 2)`) at once. Outline
+corners are mitred: sharp and pointy, until a corner is so sharp that the point would shoot
+off, and then it is cut flat (bevelled).
 
 ## Stars and winding rules
 
-A star alternates between an outer and an inner radius. A *pentagram*, drawn by
-jumping to every second point, crosses itself. Which parts of a self-crossing
-shape are "inside" is decided by the **winding rule**: with the default
-`Winding.ODD` the middle, which the outline goes around twice, stays
-empty; with `NONZERO` it is filled.
+A star alternates between an outer and an inner radius. A *pentagram*, drawn by jumping to
+every second point, crosses itself. Which parts of a self-crossing shape are "inside" is
+decided by the **winding rule**: with the default `Winding.ODD` the middle, which the
+outline goes around twice, stays empty; with `NONZERO` it is filled.
 
 ```{python}
 import math
@@ -95,47 +93,17 @@ def draw():
     kiln.fill(80, 180, 255)
     pentagram(330, 155, 62)
 
-show(draw)
+still(draw)
 ```
 
-The rule shapes outlines too. Under `fill(None)` with a rule other than `ODD`,
-Kiln outlines the boundary of what that rule would fill: `NONZERO`
-traces the union of overlapping contours and `ABS_GEQ_TWO` only the part where
-they overlap. With `ODD` every contour is outlined as drawn.
-
-```{python}
-import math
-import kiln
-
-def petals(cx, cy):
-    with kiln.shape(close=True):
-        for k in range(3):
-            a0 = k * math.tau / 3
-            if k:
-                kiln.next_contour(True)
-            for i in range(40):
-                a = i * math.tau / 40
-                kiln.vertex(cx + 26 * math.cos(a0) + 34 * math.cos(a), cy + 26 * math.sin(a0) + 34 * math.sin(a))
-
-def draw():
-    kiln.background(20)
-    kiln.fill(None)
-    kiln.stroke(width=3)
-    modes = [kiln.Winding.ODD, kiln.Winding.NONZERO, kiln.Winding.ABS_GEQ_TWO]
-    colours = [(255, 220, 120), (80, 180, 255), (255, 107, 82)]
-    for i, (mode, colour) in enumerate(zip(modes, colours)):
-        kiln.winding(mode)
-        kiln.stroke(*colour)
-        petals(70 + i * 130, 150)
-
-show(draw)
-```
+The rule shapes outlines too. Under `fill(None)`, `NONZERO` outlines the union of
+overlapping contours and `ABS_GEQ_TWO` only the part where they overlap; with `ODD` every
+contour is outlined as drawn.
 
 ## Holes
 
-`next_contour()` starts a new outline inside the same shape. Under the default
-rule, an outline inside another one cuts a hole, whichever way round you draw
-it.
+`next_contour()` starts a new outline inside the same shape. Under the default rule, an
+outline inside another one cuts a hole, whichever way round you draw it.
 
 ```{python}
 import math
@@ -164,22 +132,18 @@ def draw():
         kiln.next_contour()
         kiln.vertices(ring(290, 150, 50))
 
-show(draw)
+still(draw)
 ```
 
 ## Curves and beziers
 
-There are two kinds of smooth path, and the small circles below show the points
-you give each one.
+There are two kinds of smooth path, and the small circles below show the points you give
+each one. `curve_resolution(n)` sets how many points make each stretch (20 by default).
 
-- `curve_vertex(x, y)` draws a Catmull-Rom curve that passes **through** your
-  points. The first and the last point only steer the ends, so they are not on
-  the curve (hollow circles).
-- `bezier_vertex(cx1, cy1, cx2, cy2, x, y)` runs from the previous point to
-  `(x, y)`, pulled towards two control points (hollow) that it does not touch.
-
-`curve_resolution(n)` sets how many points make each stretch (20 by default).
-The faint copy at the bottom uses 4.
+- `curve_vertex(x, y)` draws a Catmull-Rom curve that passes **through** your points. The
+  first and the last point only steer the ends, so they are not on the curve (hollow circles).
+- `bezier_vertex(cx1, cy1, cx2, cy2, x, y)` runs from the previous point to `(x, y)`, pulled
+  towards two control points (hollow) that it does not touch.
 
 ```{python}
 import kiln
@@ -194,7 +158,6 @@ def draw():
     kiln.background(20)
     kiln.fill(None)
     kiln.stroke(width=3)
-    kiln.curve_resolution(20)
 
     pts = [(20, 40), (40, 120), (110, 50), (160, 140), (190, 60)]
     kiln.stroke(255, 220, 120)
@@ -216,67 +179,49 @@ def draw():
     for p, on_curve in [(start, True), (c1, False), (c2, False), (end, True)]:
         dot(*p, on_curve)
 
-    kiln.stroke(width=2)
-    kiln.curve_resolution(4)
-    kiln.stroke(255, 220, 120, 110)
-    kiln.translate(0, 140)
-    with kiln.shape():
-        for x, y in pts:
-            kiln.curve_vertex(x, y)
-    kiln.stroke(80, 180, 255, 110)
-    kiln.bezier(*start, *c1, *c2, *end)
-
-show(draw)
+still(draw, size=(400, 170))
 ```
 
-`curve` and `bezier` draw one stretch in a single call. Like the other shapes they
-follow the fill and the stroke, so use `fill(None)` and a `stroke()` when you want a line.
+`curve` and `bezier` draw one stretch in a single call. Like the other shapes they follow
+the fill and the stroke, so use `fill(None)` and a `stroke()` when you want a line.
 
 ## A living blob
 
 Put a vertex every few degrees around a circle and push each one in or out with
-noise. Moving through the noise over time makes the outline breathe.
+[noise](noise-and-randomness.qmd). Moving through the noise over time makes the outline breathe.
 
 ```{python}
 import math
 import kiln
 
 class Blob(kiln.App):
-    def setup(self):
-        self.t = 0.0
-
-    def update(self):
-        self.t += 0.02
-
     def draw(self):
+        t = kiln.clock.frame * 0.02
         kiln.background(14, 16, 28)
         kiln.fill(255, 107, 82)
         with kiln.shape():
             for i in range(120):
                 a = i * math.tau / 120
-                r = 70 + 60 * kiln.noise(math.cos(a) + 1, math.sin(a) + 1, self.t)
+                r = 70 + 60 * kiln.noise(math.cos(a) + 1, math.sin(a) + 1, t)
                 kiln.vertex(200 + r * math.cos(a), 150 + r * math.sin(a))
 
-show_video(Blob(), frames=90, fps=30)
+clip(Blob(), frames=90, fps=30)
 ```
 
-## Tips
+## Fast and slow
 
-- **Self-crossing fills cost more.** A simple shape, even with a couple of
-  hundred points, takes about a millisecond or less. Where contours cross or touch, Kiln
-  splits the edges at every contact to apply the winding rule exactly, and
-  that costs O(edges²) or more: a scribble of 20 points that crosses itself
-  everywhere fills in about 5 ms, 80 points in 60 to 100 ms. Random-walk
-  polygons and noise blobs that fold over themselves are fine a few at a
-  time; for hundreds per frame, keep them small or make them not cross.
-- **Outlines under `ODD` are cheap**, whatever the shape: they are stroked as
-  drawn. Outlines under the other rules pay a tenth or so of the fill cost.
+Self-crossing fills are the slow ones. Where contours cross or touch, Kiln splits the edges
+at every contact to apply the winding rule exactly, and that cost grows with the square of
+the edge count: a simple shape with a few hundred points is fast, a scribble that crosses
+itself everywhere is slow. Random-walk polygons and noise blobs that fold over themselves
+are fine a few at a time; for hundreds per frame, keep them small or make them not cross.
+Outlines under `ODD` are cheap whatever the shape. [Performance](performance.qmd) has the
+numbers.
 
 ## Try this: a tide pool
 
-Layered translucent blobs, each with its own slice of noise, outlined and
-scattered with curling fronds. Change the seed, the colours or the number of
-layers.
+Layered translucent blobs, each with its own slice of noise, outlined and scattered with
+curling fronds. Change the seed, the colours or the number of layers.
 
 ```{python}
 import math
@@ -316,5 +261,5 @@ def draw():
     for k in range(9):
         frond(30 + k * 42, 300, kiln.random(60, 140), kiln.random(-30, 30), k * 1.7)
 
-show(draw)
+still(draw)
 ```

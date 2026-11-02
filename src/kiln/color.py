@@ -22,6 +22,13 @@ class Color:
     ``Color("tomato")`` and ``Color("#ff6246")`` read a colour string (see ``fill``),
     with an optional alpha as the second argument.
 
+    The named colours are ``WHITE``, ``BLACK``, ``GRAY``, ``SILVER``, ``RED``, ``GREEN``,
+    ``BLUE``, ``CYAN``, ``MAGENTA``, ``YELLOW``, ``ORANGE``, ``PINK``, ``PURPLE``,
+    ``GOLD``, ``BROWN``, ``IVORY``, ``NAVY``, ``MAROON``, ``OLIVE``, ``TEAL``, ``LIME``,
+    ``CORAL``, ``SALMON``, ``CRIMSON``, ``INDIGO``, ``TURQUOISE``, ``SKY_BLUE``,
+    ``TOMATO``, ``CHOCOLATE`` and ``FOREST_GREEN``, each a class attribute
+    (``Color.TEAL``) and, in lower case, a colour string (``fill("teal")``).
+
     Args:
         r: Red, or the gray level when ``g`` and ``b`` are omitted, or a colour string.
         g: Green, or the alpha when only ``r`` and ``g`` are given.
@@ -33,6 +40,13 @@ class Color:
         g: Green, 0-255.
         b: Blue, 0-255.
         a: Alpha, 0-255.
+        hue: The hue, 0-255 (0 and 255 are red, 85 green, 170 blue); setting it keeps
+            saturation and brightness.
+        saturation: The HSB saturation, 0-255; setting it keeps hue and brightness.
+        brightness: The HSB brightness, 0-255 (the largest of r, g and b); setting it
+            keeps hue and saturation.
+
+    See also: ``fill``, ``stroke``, ``background``.
     """
 
     __slots__ = ("a", "b", "g", "r")

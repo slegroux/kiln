@@ -10,6 +10,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from kiln import _state
+from kiln.midi import MidiInput
 from kiln.sound import _shared, effects
 from kiln.sound._bind import Bindable
 from kiln.sound._shared import (
@@ -378,7 +379,7 @@ class Instrument(Bindable):
     together: it starts, is stolen and fades as one note, never in part.
 
     Args:
-        polyphony: How many notes it holds at once, 1 to 16 (more is clamped to
+        polyphony: How many notes it holds at once, 1 to 16, 8 by default (more is clamped to
             16). 1 is mono legato.
 
     Attributes:
@@ -395,6 +396,8 @@ class Instrument(Bindable):
             default). Assign a new list to change them: effects that leave fade out
             and new ones fade in, over 20 ms, so it never clicks.
             ``kiln.master.fx`` processes every instrument.
+
+    See also: ``Synth``, ``Effect``, ``Master``.
     """
 
     _KIND: int | None = None
@@ -406,9 +409,16 @@ class Instrument(Bindable):
     _slot: int
 
     volume = _Control(P_VOLUME, 0.5, 0.0, 1.0, "Output level, 0 to 1.")
+    # pan alone has its own reference entry, so it alone carries an attribute docstring:
+    # griffe cannot read the text a _Control stores in its __doc__.
     pan = _Control(P_PAN, 0.0, -1.0, 1.0, "Stereo position, -1 (left) to 1 (right).")
+    """Stereo position, -1 (left) to 1 (right); 0 is the centre.
 
-    def __init__(self, polyphony: int = _shared.DEFAULT_POLYPHONY) -> None:
+    Equal power: a sound panned to one side is as loud as in the centre. A write glides
+    over about 5 ms, so panning every frame never clicks.
+    """
+
+    def __init__(self, polyphony: int = 8) -> None:  # 8 is _shared.DEFAULT_POLYPHONY
         if self._KIND is None:
             raise TypeError("Instrument is a base class; create a Synth (or another subclass)")
         self._slot = None  # pyright: ignore[reportAttributeAccessIssue]  (see _slot)
@@ -656,20 +666,12 @@ class Synth(Instrument):
 
         osc1, osc2, osc3, sub, noise -> mixer -> drive -> filter -> amp
 
-    Band-limited oscillators (``osc1_wave``, ``osc2_wave``, ``osc3_wave``: ``"sine"``,
-    ``"triangle"``, ``"saw"``, ``"pulse"``, ``"tri_saw"``, ``"reverse_saw"``, or a mix
-    such as ``"saw+pulse"``), osc2 ``detune`` cents above osc1, osc3 (off until
-    ``osc3_level`` is above 0), each shifted by whole octaves (``osc1_octave``...), a
-    square sub-oscillator an octave below osc1 and noise are mixed and driven into a
-    filter: a resonant 24 dB ``"ladder"`` or ``"lp24"`` low-pass, or a 12 dB
-    state-variable ``"lp"``, ``"bp"``, ``"hp"`` or ``"notch"``, after an optional
-    ``highpass``. An amp envelope (or, with ``amp_source``, the filter envelope or the
-    gate) shapes the loudness of each note; a filter envelope moves the cutoff (and,
-    with ``pitch_env_amount``, the pitch); an LFO wobbles pitch, cutoff or pulse width.
-    Each oscillator drifts slightly, as analog ones do. Osc1 can be hard-synced to osc2
-    (``sync``), and osc2, osc3 and the filter envelope can modulate pitch, pulse width
-    and cutoff at audio rate (``osc2_to_osc1``... ``osc3_to_cutoff``: a Prophet-5's
-    Poly-Mod, a Minimoog's modulation mix).
+    Three band-limited oscillators, a square sub-oscillator an octave below osc1 and noise
+    are mixed and driven into a resonant filter, 24 dB low-pass or 12 dB state-variable,
+    after an optional ``highpass``. An amp envelope shapes each note's loudness, a filter
+    envelope moves the cutoff (and, with ``pitch_env_amount``, the pitch), and an LFO
+    wobbles pitch, cutoff or pulse width. Osc1 can be hard-synced to osc2, and osc2, osc3
+    and the filter envelope can modulate pitch, pulse width and cutoff at audio rate.
 
         synth = kiln.Synth()
         synth.filter_type = "ladder"
@@ -828,6 +830,9 @@ class Synth(Instrument):
             cents, cutoff within +-1/4 octave and envelope times x0.8 to x1.25, scaled
             by ``tolerance``. Drawn when a note starts: changes apply from the next note.
         volume: Output level, 0 to 1 (default 0.5).
+
+    See also: ``Instrument``, ``sound.PRESETS``, ``MidiInput``.
+    See the Synth tutorial.
     """
 
     _KIND = KIND_ANALOG
@@ -1073,7 +1078,9 @@ class Synth(Instrument):
                     super()._note_off_at(at, sounds)
         super()._note_off_at(at, freq, note)
 
-    def play(self, midi_input, channel: int | None = 1, bend_range: float | None = None) -> None:
+    def play(
+        self, midi_input: MidiInput, channel: int | None = 1, bend_range: float | None = None
+    ) -> None:
         """Plays this synth from a MIDI keyboard or controller: its notes and its pitch bend.
 
         The notes go into the sound engine straight from the input's own thread, as they
@@ -1087,7 +1094,7 @@ class Synth(Instrument):
             synth = kiln.Synth(polyphony=6)
             synth.play(keys)                 # channel 1; channel=None plays every channel
 
-        It plays for as long as the input is open (an input closes when the App ends);
+        It plays for as long as the input is open (an input closes when the sketch ends);
         closing the input releases the notes it holds and puts the bend back to 0. Calling
         ``play`` again with the same input replaces the channel and the range: held notes
         carry over (their keys still release them) and the bend held now is rescaled to the
@@ -1168,7 +1175,7 @@ class Synth(Instrument):
         midi_input._listen((id(self), "play"), on_message, thread=True, on_close=on_close)
         midi_input._listen((id(self), "bend"), on_bend, thread=False)
 
-    def map(self, midi_input, mapping: "dict[int, str] | str | None" = None) -> None:
+    def map(self, midi_input: MidiInput, mapping: "dict[int, str] | str | None" = None) -> None:
         """Lets a MIDI controller's knobs and faders turn this synth's settings.
 
         A controller's value, 0 to 1, is spread over the setting's range: evenly, or evenly
@@ -1361,6 +1368,8 @@ class Pluck(Instrument):
         brightness: Tone, 0 (a dull, rounded blip) to 1 (a bright, biting zap);
             default 0.5. It sets how high the filter starts and how far it opens.
         volume: Output level, 0 to 1 (default 0.8).
+
+    See also: ``Synth``, ``Sequencer``, ``Instrument``.
     """
 
     _KIND = KIND_ANALOG
@@ -1497,6 +1506,8 @@ class Sfx(Instrument):
         hp_cutoff: High-pass cutoff, Hz, 0 to 6000 (default 0: only DC is removed).
         hp_sweep: Its sweep, octaves per second, -20 to 20 (default 0).
         volume: Output level, 0 to 1 (default 0.5).
+
+    See also: ``Pluck``, ``Sample``, ``Instrument``.
     """
 
     _KIND = KIND_SFX
@@ -1526,11 +1537,11 @@ class Sfx(Instrument):
     hp_cutoff = _sfx(SFX_HP_CUTOFF, 0.0, 0.0, 6000.0, "High-pass cutoff, Hz.")
     hp_sweep = _sfx(SFX_HP_SWEEP, 0.0, -20.0, 20.0, "High-pass sweep, octaves/s.")
 
-    def __init__(self, polyphony: int = _shared.DEFAULT_POLYPHONY) -> None:
+    def __init__(self, polyphony: int = 8) -> None:  # 8 is _shared.DEFAULT_POLYPHONY
         self._values = {c.index: c.default for c in self._controls().values()}
         super().__init__(polyphony)
 
-    def control_change(self, name: str, value) -> None:
+    def control_change(self, name: str, value: float | str | None) -> None:
         """Sets a named control, in order with the notes: the next hit plays with it.
 
         Args:

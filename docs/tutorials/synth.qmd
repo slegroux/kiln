@@ -1,0 +1,286 @@
+---
+title: "Synth"
+---
+
+```{python}
+#| echo: false
+import sys
+sys.path.insert(0, "..")
+from _render import record, sound_page, wait
+sound_page("synth")
+```
+
+```{python}
+#| echo: false
+#| output: asis
+from _showcase import header
+header("synth")
+```
+
+A `Synth` is built like the analog synthesisers of the 1970s and 80s. Two
+**oscillators** make a raw tone, a **filter** carves it, and an **amplifier** shapes
+each note's loudness. **Envelopes** and an **LFO** move those settings while a note
+plays. Every part is a control, set the same way as the `cutoff` you turned on the
+[Sound](sound.qmd) page, and every one of them is listed under `Synth` on the
+[Instruments](../reference/sound.qmd) reference page. As there, each example is
+recorded: press play under it.
+
+In full, the signal runs `osc1, osc2, osc3, sub, noise -> mixer -> drive -> filter ->
+amp`, built from virtual-analog models the way a Minimoog or a Prophet is. The
+band-limited oscillators (`osc1_wave`, `osc2_wave`, `osc3_wave`: `"sine"`, `"triangle"`,
+`"saw"`, `"pulse"`, `"tri_saw"`, `"reverse_saw"`, or a mix such as `"saw+pulse"`) can
+each be shifted by whole octaves (`osc1_octave` and friends); osc2 sits `detune` cents
+above osc1, and osc3 is off until `osc3_level` rises above 0. A square sub-oscillator an
+octave below osc1 and a noise source join them in the mixer, and the mix is driven into
+a filter: a resonant 24 dB `"ladder"` or `"lp24"` low-pass, or a 12 dB state-variable
+`"lp"`, `"bp"`, `"hp"` or `"notch"`, after an optional `highpass`. The amp envelope (or,
+with `amp_source`, the filter envelope or the gate) shapes each note's loudness; the
+filter envelope moves the cutoff and, with `pitch_env_amount`, the pitch; the LFO
+wobbles pitch, cutoff or pulse width. Each oscillator drifts slightly, as analog ones
+do. Osc1 can be hard-synced to osc2 (`sync`), and osc2, osc3 and the filter envelope can
+modulate pitch, pulse width and cutoff at audio rate (`osc2_to_osc1` through
+`osc3_to_cutoff`: a Prophet-5's Poly-Mod, a Minimoog's modulation mix). The sections
+below take these one at a time.
+
+## Waveforms
+
+Each oscillator has a waveform. A sine is pure; a triangle is soft and flute-like; a
+saw is bright and buzzy; a pulse is hollow and reedy. Here they are one after another,
+with the second oscillator off and the filter wide open:
+
+```{python}
+import kiln
+
+with record(view="spectrogram"):
+    synth = kiln.Synth()
+    synth.osc2_level = 0        # just oscillator 1
+    synth.cutoff = 20000        # the filter wide open
+    for wave in ["sine", "triangle", "saw", "pulse"]:
+        synth.osc1_wave = wave
+        synth.note_on(220)
+        wait(0.45)
+        synth.note_off()
+        wait(0.1)
+```
+
+In the spectrogram each waveform is a stack of harmonics: one strong line for the sine
+(the faint ones above it are the filter's analog warmth), a few fading odd ones for
+the triangle, every harmonic for the saw, the odd ones for the square pulse. Kiln
+draws these waveforms band-limited, so even high notes stay clean instead of growing
+the whistling "aliases" of cheap digital oscillators.
+
+`pulse_width` changes the pulse from square (0.5) to thin and nasal (0.1).
+`sub_level` adds a square sub-oscillator an octave below, and `noise_level` adds hiss
+(`noise_color = "pink"` for a softer rumble).
+
+## Two oscillators
+
+Two oscillators a few cents apart drift in and out of phase, and that slow beating
+is the classic thick analog sound. `detune` sets how far oscillator 2 sits above
+oscillator 1, in cents (hundredths of a semitone); 700 cents is a fifth. Here is one
+oscillator, then two 12 cents apart:
+
+```{python}
+import kiln
+
+with record():
+    synth = kiln.Synth()
+    synth.cutoff = 1500
+    for detune, level, seconds in [(0, 0.0, 0.5), (12, 0.8, 1.4)]:
+        synth.detune = detune
+        synth.osc2_level = level
+        synth.note_on(110)
+        wait(seconds)
+        synth.note_off()
+        wait(0.1)
+```
+
+You can see the beating in the second note: its loudness swells and dips. Real analog
+oscillators never hold perfectly still either, and neither do Kiln's: each one
+wanders slowly by up to `drift` cents (3 by default), so no two notes are exactly
+alike.
+
+## Filter and resonance
+
+`resonance` boosts the frequencies right at the cutoff. Sweep the cutoff with the
+resonance up and you hear the classic "wow" as the peak rides through the harmonics:
+
+```{python}
+import kiln
+
+with record(view="spectrogram"):
+    synth = kiln.Synth()
+    synth.resonance = 0.85
+    synth.note_on(55)
+    for step in range(80):
+        synth.cutoff = 80 * 1.06 ** step     # 80 Hz up to about 8 kHz
+        wait(0.025)
+    synth.note_off()
+    wait(0.1)
+```
+
+The bright curve climbing through the picture is the resonant peak. At a
+`resonance` near 1 the filter starts to sing on its own, a pure whistle at the
+cutoff, even with no oscillators at all.
+
+`filter_type` chooses the filter. The default `"ladder"` is modelled on the Moog
+ladder filter: a steep 24 dB per octave low-pass with a round, fat resonance. `"lp"`,
+`"bp"` and `"hp"` are a gentler 12 dB state-variable filter, which keeps the lows
+(low-pass), only a band around the cutoff (band-pass), or only the highs
+(high-pass):
+
+```{python}
+import kiln
+
+with record(view="spectrogram"):
+    synth = kiln.Synth()
+    synth.cutoff = 1000
+    synth.resonance = 0.5
+    for filter_type in ["ladder", "lp", "bp", "hp"]:
+        synth.filter_type = filter_type
+        synth.note_on(110)
+        wait(0.4)
+        synth.note_off()
+        wait(0.1)
+```
+
+`keytrack` makes the cutoff follow the note, so high notes are as bright as low ones.
+
+## Envelopes
+
+An envelope is a shape that plays once per note: **attack** (how fast it rises),
+**decay** (how fast it falls to the sustain level), **sustain** (the level while you
+hold the note) and **release** (how fast it fades after `note_off`). The times are in
+seconds. The amp envelope shapes loudness. A pluck has a fast attack and no sustain; a
+pad swells in slowly and lingers:
+
+```{python}
+import kiln
+
+with record():
+    synth = kiln.Synth()
+    synth.attack, synth.decay, synth.sustain, synth.release = 0.002, 0.3, 0.0, 0.1
+    synth.note_on(220)
+    wait(0.5)
+    synth.note_off()
+    synth.attack, synth.decay, synth.sustain, synth.release = 0.4, 0.3, 0.7, 0.5
+    synth.note_on(220)
+    wait(0.9)
+    synth.note_off()
+    wait(0.6)
+```
+
+The curves are exponential, like the charging capacitor of an analog envelope:
+quick at first, then easing in.
+
+The filter has its own envelope: `filter_attack`, `filter_decay`, `filter_sustain`
+and `filter_release`.
+`filter_env_amount` says how many octaves it opens the cutoff at its peak. A low
+cutoff, some resonance and a short filter decay make the squelchy bass of acid house:
+
+```{python}
+import kiln
+
+with record(view="spectrogram"):
+    synth = kiln.Synth()
+    synth.cutoff = 150
+    synth.resonance = 0.75
+    synth.filter_env_amount = 5          # opens 5 octaves at the peak
+    synth.filter_decay, synth.filter_sustain = 0.18, 0.0
+    synth.release = 0.05
+    for step in range(12):
+        synth.note_on([55, 55, 110, 82.4][step % 4])
+        wait(0.11)
+        synth.note_off()
+        wait(0.04)
+```
+
+Each note's harmonics flare up and close again. `pitch_env_amount` lets the same
+envelope bend the pitch, in semitones, for zaps and drum-like blips.
+
+## LFO
+
+An LFO (low-frequency oscillator) is a slow wave that wobbles something else.
+`lfo_rate` is its speed in Hz and `lfo_shape` its wave (`"sine"`, `"triangle"`,
+`"saw"`, `"square"` or `"sample_hold"`, random steps). Point it at the pitch for
+vibrato, at the cutoff for a wah, or at the pulse width for a shimmering chorus:
+
+```{python}
+import kiln
+
+with record(view="spectrogram"):
+    synth = kiln.Synth()
+    synth.osc2_level = 0
+    synth.note_on(330)
+    synth.lfo_rate, synth.lfo_to_pitch = 6, 0.3          # vibrato: 0.3 semitones
+    wait(0.8)
+    synth.lfo_to_pitch = 0
+    synth.lfo_rate, synth.lfo_to_cutoff = 4, 2           # wah: 2 octaves
+    synth.resonance = 0.6
+    wait(0.8)
+    synth.lfo_to_cutoff, synth.resonance = 0, 0
+    synth.osc1_wave, synth.cutoff = "pulse", 6000
+    synth.lfo_rate, synth.lfo_to_pwm = 1.5, 0.4          # pulse-width modulation
+    wait(1.0)
+    synth.note_off()
+    wait(0.1)
+```
+
+## Drive
+
+`drive` pushes the sound harder into the filter, from warm (0) to fuzzy (1). Like an
+overdriven analog circuit, it rounds the peaks off and adds new harmonics. The
+filter's resonance gets tamed a little along the way, as on a real ladder:
+
+```{python}
+import kiln
+
+with record(view="spectrogram"):
+    synth = kiln.Synth()
+    synth.osc1_wave = "sine"
+    synth.osc2_level = 0
+    synth.cutoff = 8000
+    synth.note_on(110)
+    for step in range(64):
+        synth.drive = step / 63             # 0 to 1 over 1.6 seconds
+        wait(0.025)
+    synth.note_off()
+    wait(0.1)
+```
+
+The sine starts almost pure, and harmonic after harmonic lights up above it as the
+drive rises. `glide` is the last knob: on a `Synth(polyphony=1)`, a note played while
+another is held slides from it over that many seconds, like a Minimoog's portamento.
+
+## Presets
+
+You don't have to type any of this. `kiln.Synth(preset="...")` builds the patch for
+you, and `kiln.sound.PRESETS` lists every name with a one-line description:
+
+```{python}
+import kiln
+
+for name, description in kiln.sound.PRESETS.items():
+    print(f"{name:13s} {description}")
+```
+
+The settings are ordinary controls, so a preset is a starting point. Change one
+afterwards as you would on any synth:
+
+```{python}
+import kiln
+
+with record(stereo=True):
+    pad = kiln.Synth(preset="chorus_pad")
+    pad.cutoff = 900          # darker than the preset
+    for freq in (196, 247, 294):
+        pad.note_on(freq)
+    wait(2.0)
+    pad.note_off()
+    wait(0.5)
+```
+
+Each preset is "in the style of" an instrument. [Classic synths](classic-synths.qmd)
+builds four of them, the Minimoog bass, the Juno-60 pad, the Prophet-5 lead and the
+OB-X brass, one setting at a time, and [Synth panel](synth-panel.qmd) puts every
+control on screen as knobs.

@@ -4,26 +4,20 @@ title: "Performance"
 
 ```{python}
 #| echo: false
-import importlib.util
-import math
-import sys
+import importlib.util, math, sys
 from pathlib import Path
 
 sys.path.insert(0, "..")
-sys.path.insert(0, "../../examples")
-from _render import compact_video, show, show_video
+from _render import clip, compact_video, still
 
 import kiln
 from kiln.testing import KeyPress, MouseMove
 
-
-def example(filename):
-    """Imports a file from ../../examples (a window-free import: nothing runs)."""
+def example(filename):  # imports a file from ../../examples (a window-free import: nothing runs)
     spec = importlib.util.spec_from_file_location("perf_" + filename[:2], Path("../../examples") / filename)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
-
 
 compact_video("performance", fps=30)  # videos as light files next to the page
 ```
@@ -35,84 +29,29 @@ from _showcase import header
 header("performance")
 ```
 
-Kiln can draw hundreds of thousands of shapes in a frame. This page explains why,
-then shows how to ask for that speed.
+Kiln can draw hundreds of thousands of shapes in a frame. This page explains why, shows
+how to ask for that speed, and holds the timing numbers the other tutorials link to.
 
 ## Why Kiln is fast
 
 Three ideas do all the work:
 
-1. **Batched records.** `circle` does not touch the GPU. It appends one small
-   record (20 numbers: a transform, the shape, a colour) to a list and returns.
-2. **One upload per frame.** At the end of the frame every record goes to the GPU
-   in a single transfer, and the shapes are drawn in a handful of GPU calls, not
-   one per shape.
-3. **SDF shapes on the GPU.** Each record is a *signed distance function*: the
-   GPU shades a small quad per shape and works out, for each pixel, how far it is
-   from the outline. That is why edges are crisp and anti-aliased at any size and
-   why a circle costs a record, not a polygon of triangles.
+1. **Batched records.** `circle` does not touch the GPU. It appends one small record
+   (20 numbers: a transform, the shape, a colour) to a list and returns.
+2. **One upload per frame.** At the end of the frame every record goes to the GPU in a
+   single transfer, and the shapes are drawn in a handful of GPU calls, not one per shape.
+3. **SDF shapes on the GPU.** Each record is a *signed distance function* the GPU shades
+   on a small quad, so edges are crisp at any size and a circle costs a record, not triangles.
 
-So the cost of a frame is mostly the time Python spends *writing records*. Each
-`circle` call is cheap, but it is still a Python call. That is the part
-the bulk functions remove.
-
-## Why these choices
-
-Each idea above was picked over an alternative, the backend on a benchmark and the rest on
-the cost of a Python call. Knowing why tells
-you where Kiln is quick and where it isn't.
-
-- **OpenGL 4.1 through zengl, not Metal or WebGPU.** From Python, what limits a frame is
-  the cost of each GPU call, not the GPU. On the M3 Pro development machine, 5,000 draw
-  calls a frame cost 3.4–5.1 ms with zengl, 7.4–10.7 ms with moderngl, 4.7–9.9 ms with
-  Metal driven directly from Python and 11.1–16.4 ms with wgpu-py; streaming a million
-  vertices was a tie. Metal would have cost a second shader language and bought no per-call speed from Python.
-  OpenGL 4.1 is the newest version macOS offers, so GLSL is what you write. The GL code
-  stays in a few modules under `kiln.graphics`, so the backend can be swapped later without
-  touching your sketches.
-- **Records, not GPU calls.** One draw call per shape would put the per-call cost above
-  on every circle. Applying the transform and appending a record costs about 0.65 µs in
-  plain Python, so 10,000 calls fit in under 7 ms. The records are uploaded
-  once, at the end of the frame (plus an extra flush if, say, you load or release a texture
-  mid-frame), and never rewritten while an earlier draw still reads them, which would stall
-  the GPU.
-- **Signed distance fields, not triangles.** Cutting each shape into triangles on the CPU
-  costs far more Python: in the README's benchmark a five-vertex polygon costs about 13 µs,
-  a circle about 0.7 µs. A distance field costs one record
-  whatever the size, and the GPU anti-aliases the edge for free. The cost moves to the
-  pixels: a shape costs what it covers, which is why large ellipses are the dearest shape.
-- **The transform rides in the record.** `with transform()`, `translate` and `rotate` change no
-  GPU state, so they never split the batch.
-- **Runs, in your order.** Records are drawn in the order you made them. A run of the same
-  kind of draw is one GPU call, and a new run starts when the blend mode, the texture, the
-  shader (or one of its uniforms) or the target Fbo changes, or when the kind changes (an
-  SDF shape against a custom shape or a picture, say). A typical frame is a handful of GPU
-  calls.
-- **Nothing is compiled per frame.** Each shader program is compiled once. The pipeline for
-  a combination of kind, blend, target, texture and shader is built the first time it is
-  drawn and reused after that.
-- **Custom shapes are the exception.** Anything `with shape()` makes (curves, beziers, holes)
-  has no distance field, so it is cut into triangles on the CPU: earcut for fills, a
-  mitred strip for outlines. That is Kiln's slow path. In the README's benchmark,
-  1,000 five-vertex polygons take 12.7 ms where 10,000 circles take 6.8 ms, and a
-  self-crossing fill grows roughly with the square of its vertex count (about 11 ms at
-  300 vertices, 30–40 ms at 600).
-- **numpy for bulk, the GPU for more.** The bulk calls build every record with a few numpy
-  operations, at 10 to 15 ns a shape. Past that, the work leaves Python altogether:
-  [instancing](instancing.qmd) sends per-copy data once, and [GPGPU](gpgpu.qmd)
-  simulations never come back to the CPU. Kiln needs only zengl, glfw, numpy, earcut and
-  Pillow to run, with no compiler step.
-
-What this costs: a loop of single calls is bound by Python, so a framework compiled to
-native code will run it faster, and self-crossing filled shapes are slow today. Kiln is
-built to be quickest on many simple shapes, numpy arrays and work the GPU does by itself.
+So the cost of a frame is mostly the time Python spends *writing records*: each `circle`
+call is cheap, but it is a Python call, and that is what the bulk functions remove. Why
+each idea was picked over its alternative is in [CONTRIBUTING.md](https://github.com/slegroux/kiln/blob/main/CONTRIBUTING.md#why-these-choices).
 
 ## Immediate versus bulk
 
-`circles`, `ellipses`, `rects` and `lines` take numpy
-arrays and write all the records at once. They draw exactly what a loop of
-single calls would, in the same order, with the same fill, line width, blend
-mode, rect mode and transform.
+[`circles`](../reference/drawing.qmd#kiln.circles), `ellipses`, `rects` and `lines` take
+numpy arrays and write all the records at once. They draw exactly what a loop of single
+calls would, in the same order, with the same fill, line width, rect mode, blend mode and transform.
 
 ```{python}
 import numpy as np
@@ -127,28 +66,15 @@ def draw():
     kiln.background(14, 16, 28)
     kiln.circles(xy, radius, colors)
 
-show(draw)
+still(draw)
 ```
 
-The arguments are plain arrays:
-
-- `xy` is `(n, 2)`. `lines(p1, p2)` takes two `(n, 2)` arrays instead.
-- `radius` (or `size`) is one number for every shape, or an array of `(n,)`.
-  `size` also accepts `(n, 2)` for a width and height per shape, and
-  `[[w, h]]` for one width and height for all of them (a bare `(w, h)` is
-  refused, since with two shapes it could mean one size each).
-- `color` is `None` (the current colour), one colour, or an `(n, 3)` or `(n, 4)`
-  array of 0 to 255 values. Fill, line width and the transform come from the
-  current style, as with the single calls.
-
-A wrongly shaped array raises a `ValueError` that says what was expected.
+A wrong array shape raises a `ValueError` that says what was expected.
 
 ## How much faster?
 
-The cell below measures it on this machine: the time Python spends inside the
-drawing calls ("record build"), and the whole frame including the GPU and the
-read-back ("full frame"), as the median of several frames. These numbers are
-indicative: they move with what else the computer is doing.
+The cell below measures it on this machine: the time Python spends inside the drawing
+calls ("record build") and the whole frame with the GPU and read-back ("full frame").
 
 ```{python}
 import datetime, os, statistics, time
@@ -160,116 +86,148 @@ from kiln.testing import render_frames
 class Timed(kiln.App):
     def __init__(self, fn):
         self.fn, self.cpu = fn, []
-
     def draw(self):
         kiln.background(10, 10, 20)
         t = time.perf_counter()
         self.fn()
         self.cpu.append(time.perf_counter() - t)
 
-def measure(fn, frames=7):
-    """Median (record build ms, full frame ms), ignoring the warm-up frame."""
+def measure(fn, frames=7):  # median (record build ms, full frame ms), warm-up frame dropped
     app, stamps = Timed(fn), []
-    render_frames(app, frames=frames, size=(800, 600),
-                  on_frame=lambda _: stamps.append(time.perf_counter()))
-    return (statistics.median(app.cpu[1:]) * 1e3,
-            statistics.median(np.diff(stamps)[1:]) * 1e3)
+    render_frames(app, frames=frames, size=(800, 600), on_frame=lambda _: stamps.append(time.perf_counter()))
+    return statistics.median(app.cpu[1:]) * 1e3, statistics.median(np.diff(stamps)[1:]) * 1e3
 
 rng = np.random.default_rng(0)
 rows = []
 for n in (10_000, 100_000, 1_000_000):
-    xy = rng.uniform(0, (800, 600), (n, 2))
-    r = rng.uniform(1, 4, n)
+    xy, r = rng.uniform(0, (800, 600), (n, 2)), rng.uniform(1, 4, n)
     if n == 10_000:
         pts, rs = xy.tolist(), r.tolist()
         def immediate():
             kiln.fill(255, 160, 60)
             for (x, y), rr in zip(pts, rs):
                 kiln.circle(x, y, rr)
-        build, full = measure(immediate)
-        rows.append(f"| `circle` x {n:,} | {build:.1f} | {full:.1f} |")
-    build, full = measure(lambda: kiln.circles(xy, r, (255, 160, 60)))
-    rows.append(f"| `circles`, {n:,} | {build:.1f} | {full:.1f} |")
+        rows.append("| `circle` x {:,} | {:.1f} | {:.1f} |".format(n, *measure(immediate)))
+    rows.append("| `circles`, {:,} | {:.1f} | {:.1f} |".format(n, *measure(lambda: kiln.circles(xy, r, (255, 160, 60)))))
 
-load = os.getloadavg()[0]
 Markdown("| 800x600 frame | record build (ms) | full frame (ms) |\n|---|---:|---:|\n" + "\n".join(rows)
-         + f"\n\n*Measured {datetime.date.today()} at a load average of {load:.1f}"
+         + f"\n\n*Measured {datetime.date.today()} at a load average of {os.getloadavg()[0]:.1f}"
          f" on {os.cpu_count()} cores: a busy machine makes these times longer.*")
 ```
 
-Two things stand out. Per shape, the bulk call writes a record in tens of nanoseconds
-(10 to 15 ns on a quiet machine, per the benchmark in the README), where a `circle`
-call costs a good fraction of a microsecond (about 0.65 µs when quiet), so building
-10,000 records is dozens of times faster whatever the load. And the full frame then
-becomes GPU and upload work, which grows roughly linearly with the shape count, not with
-Python call overhead. Every figure above is higher than on a quiet machine, because the
-render shared the computer with other jobs.
+Per shape, the bulk call writes a record in tens of nanoseconds where a `circle` call
+costs a good fraction of a microsecond, so building 10,000 records is dozens of times
+faster whatever the load, and the full frame then becomes GPU and upload work, which grows
+with the shape count rather than with Python calls. So compute positions, sizes and
+colours with numpy (`kiln.noise` takes arrays too), keep the arrays between frames, update
+them in place (`p += v`) and hand them to a bulk call; below a few hundred shapes the
+single calls read better and cost the same. When the work outgrows numpy, send it to the
+GPU once: [instancing](instancing.qmd) draws one mesh thousands of times from one table,
+[GPGPU](gpgpu.qmd) steps particles in a float Fbo with no Python in the loop, and a
+[`Vbo`](meshes.qmd) is uploaded once and drawn again for free.
 
-## Tips
+## What things cost
 
-- **Avoid per-frame Python loops** over shapes. Compute positions, sizes and
-  colours with numpy (`kiln.noise` takes arrays too) and hand the arrays over.
-- **Prefer bulk calls beyond about 10,000 shapes.** Below a few hundred shapes
-  the single calls are just as good and read better.
-- **Keep the arrays between frames** and update them in place (`p += v`) instead
-  of rebuilding lists.
-- **Draw one shape thousands of times with instancing.** When every copy is the same
-  mesh with different data (position, colour, angle), a `Vbo` and
-  [`draw(instances=)`](instancing.qmd) send the data once and draw all of them in one call:
-  4,096 fish rewritten every frame take about half a millisecond.
-- **Move the simulation to the GPU** when the particles outnumber what numpy can update
-  in a frame: [GPGPU particles](gpgpu.qmd) steps a quarter of a million of them in a
-  float Fbo, with no Python in the loop.
-- **Keep static geometry on the GPU.** A [`Vbo`](meshes.qmd) is uploaded once and drawn
-  again for free, where a `Mesh` is sent again at every draw.
-- **Large ellipses are the costly shape**: their distance function is the most
-  expensive, and big shapes shade more pixels. Circles, rectangles and lines
-  are the cheapest.
+These figures come from the Apple M3 Pro development machine with other jobs running, so
+a quiet machine does better and yours will differ; what holds is the order of each cost.
+The first six rows are `bench/bench_2d.py` (800 by 600, the median of 120 frames); the
+rest were measured by the page that teaches the feature.
+
+| What | Cost | Taught in |
+|---|---|---|
+| 10,000 `circle` calls, or 10,000 `rect` calls | 6.8 ms, 7.3 ms: about 0.65 µs a call | this page |
+| `circles` (bulk), 10,000 / 100,000 / 200,000 | 0.41 / 1.8 / 3.9 ms: 10 to 15 ns a shape | this page |
+| 2,000 bitmap glyphs | 1.8 ms | [Text](text.qmd) |
+| 10,000 sprites of one texture; 1,000 alternating two textures | 8.2 ms; 3.3 ms | [Images](images.qmd) |
+| One Fbo pass (10,000 circles in, one draw out) | 0.45 ms | [Offscreen](offscreen.qmd) |
+| A full-screen material (a three-octave noise loop) | 0.35 ms | [Shaders](shaders.qmd) |
+| 1,000 five-vertex `shape` polygons | 12.7 ms: about 13 µs each, twenty times a circle | [Custom shapes](custom-shapes.qmd) |
+| A self-crossing fill (the stress scene's rose), 300 / 600 vertices | about 11 ms / 30 to 40 ms | [Custom shapes](custom-shapes.qmd) |
+| A scribble whose edges all cross, 20 / 80 points | about 5 ms / 60 to 100 ms | [Custom shapes](custom-shapes.qmd) |
+| Compiling a shader program, once | a few milliseconds | [Shaders](shaders.qmd) |
+| The mandala's 800,000 vertices a frame as a `Mesh` (sent to the GPU at every draw); as one 100,000-vertex `Vbo` drawn eight times | about 50 ms a frame (three frames at 60 fps); under 2 ms | [Meshes](meshes.qmd) |
+| A partial `write_attribute` after a draw in the same frame | a stall of about 0.1 ms | this page |
+| Rewriting 4,096 instance rows of 12 floats (196 KB) every frame | a few tens of microseconds; the whole swarm about 0.5 ms a frame | [Instancing](instancing.qmd) |
+| Stepping and drawing 250,000 particles in a float Fbo | about 1 ms a frame together | [GPGPU](gpgpu.qmd) |
+| 10,000 agents' `sense` over a 1280 by 800 window, radius 40 / 20 | about 7 ms / 2 ms | [Agents](agents.qmd) |
+| One CPU step of the ripple pool | under 1 ms | [Ripple pool](ripple-pool.qmd) |
+
+The custom-shape rows are the slow path: anything `with shape()` makes has no distance
+field, so it is cut into triangles on the CPU. A simple fill of a couple of hundred points
+takes a millisecond or less, but where contours cross or touch, Kiln splits the edges at
+every contact to apply the winding rule exactly, which costs the square of the edge count or
+more; the two self-crossing rows differ by how many crossings each has. Outlines under `ODD` are stroked as drawn; under the other rules they pay a tenth or so of the fill.
+
+The mesh rows are about buffer copies. Replacing a whole attribute (`upload_*`, or a
+`write_*` of all of it) never waits, even after the Vbo was drawn in the same frame, in
+`update` or `draw`: it goes into a fresh copy of the buffer while the earlier draw keeps
+reading its own, up to 16 copies of an attribute a frame; past that, or when new data
+outgrows the Vbo's buffers, Kiln renders the frame so far first. Only a partial `write_*`
+of a Vbo already drawn in the frame stalls: it renders the frame so far, then writes into a
+buffer the GPU may still be reading, which on macOS holds the CPU for about 0.1 ms per
+update. Do those in `update`, or rewrite the whole attribute; uploading the few kilobytes
+of vertices that changed beats uploading the whole array. Among SDF shapes, large ellipses
+are the dear ones (the costliest distance function, over the most pixels); circles, rectangles
+and lines are the cheapest. A GUI panel adds two draw calls and a fraction of a millisecond that grows with the window's pixels; its table is in the [`Gui` reference](../reference/gui.qmd).
+
+## Why arrays, not objects
+
+Kiln keeps agents as a structure of arrays, one array per field, and you write a class
+for one agent: Kiln runs your `step` over every row, the SPMD style (single program,
+multiple data) of GPU kernels. The class is an object-style view over that storage, so
+`self.energy` reads one agent's row; in ECS terms (Unity DOTS, Bevy) the arrays are the
+components and `run` is the system. Most agent code does the opposite, one object per
+agent as in Mesa and a loop stepping them one at a time, and most of the gap below is
+Python running each agent in turn, where arrays let Kiln compile one step for all.
+
+`bench/objects_vs_arrays.py` times a forager (hungry agents seek the food, the others
+wander) and a flock (separation, alignment and cohesion, about 10 neighbours each) both
+ways. The objects get their best case, `__slots__`, plain floats and their own grid of
+cells to find neighbours, and the forces agree across versions to 3e-13. Milliseconds per
+step (median) on a 12-core Apple Silicon Mac, Python 3.13, numpy 2.5, load average 3.4. "Class"
+is the class as Kiln ran it then, one core below 5,000 agents and all cores from there (Kiln now moves a step to all cores by what a run costs, so the rows from 10,000 up are not re-measured); "arrays" is the same flock written by hand.
+
+| agents | flock, objects | flock, arrays | flock, class | forage, objects | forage, class |
+|---:|---:|---:|---:|---:|---:|
+| 100 | 0.63 | 0.10 | 0.07 | 0.07 | 0.01 |
+| 1,000 | 7.41 | 0.36 | 0.25 | 0.72 | 0.03 |
+| 10,000 | 74.9 | 2.83 | 1.77 | 7.17 | 0.14 |
+| 30,000 | 250 | 8.67 | 5.10 | 21.5 | 0.27 |
+
+A frame at sixty per second has 16.7 ms for everything, and a flock of objects fills it
+at about 2,000 agents, before anything is drawn. The class steps 10,000 in under 2 ms,
+about 30 to 50 times faster than the objects from a thousand agents up and faster than the
+hand-written arrays; objects that each hold a small numpy vector, as ported particle code
+often does, are about five times slower again. The three rules this asks of your code are on the [Agents](agents.qmd#an-agent-is-a-class) page.
 
 ## A stress scene
 
 [`examples/stress.py`](https://github.com/slegroux/kiln/blob/main/examples/stress.py)
-("Supernova") is the benchmark you can watch. It runs five layers at once, each aimed at a
-different cost in the pipeline:
-
-1. **galaxy**: up to millions of particles, numpy physics and one `circles` call;
-2. **plexus**: about 900 noise-driven nodes, every pair closer than 80 points linked, thousands
-   of segments in one `lines` call;
-3. **rain**: thousands of bitmap glyphs, one `text` call per column;
-4. **fractal**: a Pythagoras tree of thousands of immediate-mode `with transform()`, `rotate`,
-   `scale` and rounded `rect` calls;
-5. **rose**: a self-crossing rose curve, re-tessellated every frame under a `NONZERO`
-   winding rule, the costliest fill there is.
+("Supernova") is the benchmark you can watch: five layers at once, each aimed at a cost in
+the pipeline. A galaxy of up to millions of particles in one `circles` call, a plexus of
+thousands of segments in one `lines` call, rain of thousands of bitmap glyphs, a fractal
+tree of thousands of immediate-mode `rect` calls, and a self-crossing rose re-tessellated
+every frame, the costliest fill there is (`[` and `]` grow it; at its 3,000-vertex maximum
+a frame takes a fraction of a second).
 
 The panel at the top left times each layer's Python record-building and plots the frame
-time. The video below is the scene with the galaxy doubled twice, to 400,000
-particles (press `+` twice). The ms column is real, measured while this page was
-rendered, on a computer that was busy with other jobs (a quiet one is several times faster). The big "fps" and "frame" figures are not: the docs render this video on a pinned
-clock of 30 fps, so those two always read 30.0 and 33.3 ms. Run the example to see yours.
+time. Below, the galaxy is doubled twice, to 400,000 particles. The ms column is real,
+measured while this page was rendered on a busy computer; the big "fps" and "frame" figures
+are not, since the docs render on a pinned clock of 30 fps. Run it with
+`uv run python examples/stress.py` to see yours; its keys are listed at the top of the file.
 
 ```{python}
 #| echo: false
 events = [(0, MouseMove(500, 450)), (2, KeyPress(ord("+"))), (3, KeyPress(ord("+")))]
 events += [(i, MouseMove(500 + 250 * math.sin(i / 30), 450 + 120 * math.cos(i / 30))) for i in range(1, 120)]
 kiln.random_seed(0)
-show_video(example("stress.py").Supernova(), frames=120, size=(1440, 900), events=events, width=640, crf=28)
+clip(example("stress.py").Supernova(), frames=120, size=(1440, 900), events=events, width=640, crf=28)
 ```
-
-**Keys.** `1` to `5` toggle a layer, `+` and `-` double or halve the particles, `a`
-auto-ramps the galaxy until the frame rate gives way (and hovers near the largest count that
-keeps roughly 51 to 57 fps), `[` and `]` change the rose's vertices, `,` and `.` the fractal
-depth, `t` toggles the trails, `h` the panel, `space` pauses, `esc` quits. The mouse: the left
-button pulls the galaxy in, the right button blows it apart, and the scroll wheel changes the
-rose's petal count. The rose fill costs about n squared in its vertex count: at the 3,000
-maximum, expect a fraction of a second per frame.
-
-Run it with `uv run python examples/stress.py`.
 
 ## Try this: 100,000 particles in a noise flow field
 
-Every particle follows the direction of a 3D noise field, and all 100,000 are
-moved, coloured and drawn with a few array operations per frame. No loops over
-particles.
+Every particle follows a 3D noise field, and all 100,000 are moved, coloured and drawn
+with a few array operations per frame, with no loop over particles.
 
 ```{python}
 import math
@@ -284,23 +242,19 @@ class FlowField(kiln.App):
         self.p = rng.uniform(0, (400, 300), (N, 2))
         self.t = 0.0
 
-    def update(self):
+    def draw(self):
         self.t += 0.004
         a = kiln.noise(self.p[:, 0] * 0.005, self.p[:, 1] * 0.005, self.t) * math.tau * 2
-        self.a = a
         self.p += np.column_stack([np.cos(a), np.sin(a)]) * 1.2
         self.p %= (400, 300)
-
-    def draw(self):
         kiln.background(8, 10, 22)
         kiln.blend(kiln.Blend.ADD)
-        hue = self.a / (math.tau * 2)
+        hue = a / (math.tau * 2)
         colors = np.column_stack([60 + 195 * hue, 90 + 80 * (1 - hue), 255 - 150 * hue, np.full(N, 70)])
         kiln.circles(self.p, 0.9, colors)
         kiln.blend(kiln.Blend.ALPHA)
 
-show_video(FlowField(), frames=45, fps=30, width=300)
+clip(FlowField(), frames=45, fps=30, width=300)
 ```
 
-Change `0.005` for tighter or broader currents, the `1.2` for speed, and the
-alpha `70` for how quickly the glow builds up where the particles bunch together.
+Change `0.005` for broader currents, `1.2` for speed, and the alpha `70` for the glow.
