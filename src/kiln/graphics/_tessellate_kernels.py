@@ -1,10 +1,16 @@
-"""The compiled loops behind the small-polygon fill of ``tessellate``.
+"""The compiled loops behind the small-polygon fill and the self-crossing fills of ``tessellate``.
 
-Kept apart from ``tessellate.py`` so that importing Kiln does not import Numba:
-``tessellate`` imports this module at the first short fill. The first call compiles the loops
-(a second or two); later runs load them from Numba's cache. Each kernel gives the numbers the
-plain-Python ``_clean_list`` / ``_is_simple_small`` / ``_fill_small`` path gives, operation for
-operation, so the blocks are identical.
+Kept apart from ``tessellate.py`` so that importing Kiln does not import Numba: ``tessellate``
+imports this module on a background thread once a sketch has made enough fills to gain from it
+(its gate counts every ``_compiled()`` call). ``warm_up`` loads or compiles every loop (a few
+seconds on a cold cache); later runs load them from Numba's cache. Each kernel gives the numbers
+the plain-Python path gives, operation for operation.
+
+Each loop has exactly one signature: the public functions below convert their inputs to float64
+(int64 for ids, uint32 for earcut's indices) before the compiled ``_name`` runs, so nothing
+compiles in the middle of a sketch. The tolerances of ``tessellate`` are passed in as arguments,
+not read as globals, because Numba's cache freezes a global at the first compile and keys on this
+file alone.
 """
 
 import math
@@ -13,13 +19,13 @@ import numpy as np
 from numba import njit, types
 from numba.typed import Dict
 
-from kiln.graphics.tessellate import _REL_TOL, _S2_LIMIT, SMALL
+from kiln.graphics import tessellate
 
 _CELL = types.UniTuple(types.int64, 2)  # a grid cell of ``snap``
 
 
 @njit(cache=True)
-def _simple(xs, ys, n):
+def _simple(xs, ys, n, rel_tol):
     """``_is_simple_small`` on the ring (xs, ys) of n points."""
     ex = np.empty(n)
     ey = np.empty(n)
@@ -32,7 +38,7 @@ def _simple(xs, ys, n):
         el[i] = np.sqrt((xs[j] - xs[i]) ** 2 + (ys[j] - ys[i]) ** 2)
         if el[i] > longest:
             longest = el[i]
-    tol = _REL_TOL * longest
+    tol = rel_tol * longest
     for i in range(n):
         h = i - 1
         if (
@@ -77,13 +83,14 @@ def _simple(xs, ys, n):
 
 
 @njit(cache=True)
-def inset(flat, m00, m01, m10, m11, tx, ty, fringe):
+def _inset(flat, m00, m01, m10, m11, tx, ty, fringe, rel_tol, s2_limit, small):
     """The inner and outer rings of a short simple polygon's fill, or an empty array.
 
     Args:
         flat: x0, y0, x1, y1, ... of one contour in local coordinates.
         m00, m01, m10, m11, tx, ty: The transform (``x * m00 + y * m01 + tx`` is the world x).
         fringe: Half the anti-aliasing fringe, in points.
+        rel_tol, s2_limit, small: ``tessellate``'s ``_REL_TOL``, ``_S2_LIMIT`` and ``SMALL``.
 
     Returns:
         A (2n, 2) array: the n inset points (coverage 1), then the n outer ones (coverage 0),
@@ -106,7 +113,7 @@ def inset(flat, m00, m01, m10, m11, tx, ty, fringe):
                 n += 1
     while n > 1 and xs[n - 1] == xs[0] and ys[n - 1] == ys[0]:
         n -= 1
-    if n < 3 or n > SMALL or not _simple(xs, ys, n):
+    if n < 3 or n > small or not _simple(xs, ys, n, rel_tol):
         return np.empty((0, 2))
     a2 = 0.0
     for i in range(n):
@@ -134,7 +141,7 @@ def inset(flat, m00, m01, m10, m11, tx, ty, fringe):
         sx = nx[i - 1] + nx[i]
         sy = ny[i - 1] + ny[i]
         s2 = sx * sx + sy * sy
-        k = 2.0 / (s2 if s2 > _S2_LIMIT else _S2_LIMIT) * fringe
+        k = 2.0 / (s2 if s2 > s2_limit else s2_limit) * fringe
         sx *= k
         sy *= k
         ring[i, 0] = xs[i] + sx
@@ -145,11 +152,11 @@ def inset(flat, m00, m01, m10, m11, tx, ty, fringe):
 
 
 @njit(cache=True)
-def block(ring, tri, check, r, g, b, a):
-    """The (m, 8) float32 fill block of ``inset``'s rings and earcut's triangles, or empty.
+def _block(ring, tri, check, r, g, b, a):
+    """The (m, 8) float32 fill block of ``_inset``'s rings and earcut's triangles, or empty.
 
     Args:
-        ring: ``inset``'s (2n, 2) array.
+        ring: ``_inset``'s (2n, 2) array.
         tri: earcut's indices into the inner ring.
         check: True to give up (empty block) when the inset ring crosses itself, which
             shows as earcut's triangles outweighing it.
@@ -217,7 +224,7 @@ def _edge_dist(px, py, ax, ay, abx, aby, ab2):
 
 
 @njit(cache=True)
-def is_thin(tri, a, ends, fringe):
+def _is_thin(tri, a, ends, fringe):
     """``tessellate._is_thin``: True when no point of the group lies ``fringe`` from its outline.
 
     Args:
@@ -330,7 +337,7 @@ def is_thin(tri, a, ends, fringe):
 
 
 @njit(cache=True)
-def winding(q, a, b):
+def _winding(q, a, b):
     """``tessellate._winding``: winding numbers of the points q around the edges a[i] -> b[i]."""
     out = np.zeros(len(q), np.int64)
     for k in range(len(q)):
@@ -352,7 +359,7 @@ def winding(q, a, b):
 
 
 @njit(cache=True)
-def snap(points, tol):
+def _snap(points, tol):
     """``tessellate._snap``: merges points within tol of each other on both axes."""
     inv = 1.0 / tol
     count = len(points)
@@ -396,7 +403,7 @@ def snap(points, tol):
 
 
 @njit(cache=True)
-def trace(s0, s1, xy):
+def _trace(s0, s1, xy):
     """``tessellate._trace``: links directed pieces s0[k] -> s1[k] into closed loops.
 
     Returns:
@@ -465,3 +472,79 @@ def trace(s0, s1, xy):
             while len(ids) > mark:
                 ids.pop()
     return np.array(ids, np.int64), np.array(lengths, np.int64)
+
+
+def inset(flat, m00, m01, m10, m11, tx, ty, fringe):
+    """``_inset`` with the transform and tolerances of ``tessellate``, on float64 input."""
+    return _inset(
+        np.array(flat, np.float64),
+        float(m00),
+        float(m01),
+        float(m10),
+        float(m11),
+        float(tx),
+        float(ty),
+        float(fringe),
+        tessellate._REL_TOL,
+        tessellate._S2_LIMIT,
+        tessellate.SMALL,
+    )
+
+
+def block(ring, tri, check, r, g, b, a):
+    """``_block`` on a float64 ring, earcut's uint32 indices and a float colour."""
+    return _block(
+        np.ascontiguousarray(ring, np.float64),
+        np.ascontiguousarray(tri, np.uint32),
+        bool(check),
+        float(r),
+        float(g),
+        float(b),
+        float(a),
+    )
+
+
+def is_thin(tri, a, ends, fringe):
+    """``_is_thin`` on float64 vertices and int64 ring ends."""
+    return _is_thin(
+        np.ascontiguousarray(tri, np.float64),
+        np.ascontiguousarray(a, np.float64),
+        np.ascontiguousarray(ends, np.int64),
+        float(fringe),
+    )
+
+
+def winding(q, a, b):
+    """``_winding`` on float64 points and edges."""
+    return _winding(
+        np.ascontiguousarray(q, np.float64),
+        np.ascontiguousarray(a, np.float64),
+        np.ascontiguousarray(b, np.float64),
+    )
+
+
+def snap(points, tol):
+    """``_snap`` on float64 points."""
+    return _snap(np.ascontiguousarray(points, np.float64), float(tol))
+
+
+def trace(s0, s1, xy):
+    """``_trace`` on int64 point ids and float64 coordinates."""
+    return _trace(
+        np.ascontiguousarray(s0, np.int64),
+        np.ascontiguousarray(s1, np.int64),
+        np.ascontiguousarray(xy, np.float64),
+    )
+
+
+def warm_up():
+    """Loads or compiles every loop once, through the public calls: each has one signature."""
+    ring = inset([0.0, 0.0, 10.0, 0.0, 10.0, 10.0, 0.0, 10.0], 1, 0, 0, 1, 0, 0, 0.5)
+    block(ring, np.array((0, 1, 2, 0, 2, 3), np.uint32), True, 1, 1, 1, 1)
+    square = np.array(((0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)))
+    after = np.roll(square, -1, axis=0)
+    tri = square[[0, 1, 2, 0, 2, 3]]
+    is_thin(tri, square, [4], 0.5)
+    winding(np.array(((5.0, 5.0),)), square, after)
+    snap(square, 1e-9)
+    trace([0, 1, 2, 3], [1, 2, 3, 0], square)

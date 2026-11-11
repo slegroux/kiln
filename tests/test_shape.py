@@ -4,10 +4,12 @@ import math
 import statistics
 import subprocess
 import sys
+import threading
 import time
 import warnings
 from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -15,7 +17,7 @@ from _sketch import DrawSketch, render, rgb
 
 import kiln
 from kiln import _state
-from kiln.graphics import tessellate
+from kiln.graphics import _shape, tessellate
 from kiln.graphics._style import Blend, Winding
 from kiln.graphics.renderer import MESH, SDF
 from kiln.graphics.tessellate import MITER_LIMIT
@@ -980,8 +982,20 @@ def _world_points(flat, m):
     return world
 
 
+def _compiled_loops(monkeypatch, on):
+    """Switches the compiled loops on (loaded here, before the test goes on) or off."""
+    if on:
+        from kiln.graphics import _tessellate_kernels
+
+        _tessellate_kernels.warm_up()
+        monkeypatch.setattr(tessellate, "_kernels", _tessellate_kernels)
+    else:
+        monkeypatch.setattr(tessellate, "_kernels", None)
+        monkeypatch.setattr(tessellate, "_COLD_FILLS", 10**9)
+
+
 def test_compiled_small_fill_is_identical_to_the_python_one(monkeypatch):
-    monkeypatch.setattr(tessellate, "_COLD_FILLS", 0)  # load the compiled loops at the first call
+    _compiled_loops(monkeypatch, True)
     rng = np.random.default_rng(8)
     color = (1.0, 0.5, 0.25, 0.8)
     matrices = [(1.0, 0.0, 0.0, 1.0, 0.0, 0.0), (1.3, 0.4, -0.3, 0.9, 17.5, -3.25),
@@ -1014,10 +1028,9 @@ def test_compiled_thin_check_agrees_with_the_python_one(monkeypatch):
         exact = np.concatenate(rings)
         tri = tessellate._triangulate(exact, ends, sum(tessellate._area(r) for r in rings))
         fringe = float(rng.choice([0.5, 0.25]))
-        monkeypatch.setattr(tessellate, "_COLD_FILLS", 10**9)
-        monkeypatch.setattr(tessellate, "_kernels", None)
+        _compiled_loops(monkeypatch, False)
         plain = tessellate._is_thin(tri, rings, fringe)
-        monkeypatch.setattr(tessellate, "_COLD_FILLS", 0)
+        _compiled_loops(monkeypatch, True)
         assert tessellate._is_thin(tri, rings, fringe) is plain
         verdicts.add(plain)
     assert verdicts == {True, False}  # the cases cover both answers
@@ -1025,10 +1038,9 @@ def test_compiled_thin_check_agrees_with_the_python_one(monkeypatch):
 
 def _both(monkeypatch, call, *args):
     """``call(*args)`` with the plain Python loops, then with the compiled ones."""
-    monkeypatch.setattr(tessellate, "_COLD_FILLS", 10**9)
-    monkeypatch.setattr(tessellate, "_kernels", None)
+    _compiled_loops(monkeypatch, False)
     plain = call(*args)
-    monkeypatch.setattr(tessellate, "_COLD_FILLS", 0)
+    _compiled_loops(monkeypatch, True)
     return plain, call(*args)
 
 
@@ -1056,7 +1068,7 @@ def test_compiled_edge_splitting_matches_the_python_loops(monkeypatch):
 
 
 def test_compiled_small_fill_leaves_the_rare_polygons_to_the_python_one(monkeypatch):
-    monkeypatch.setattr(tessellate, "_COLD_FILLS", 0)
+    _compiled_loops(monkeypatch, True)
     m = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
     color = (1.0, 0.5, 0.25, 0.8)
     sliver = [10.0, 10.0, 90.0, 10.0, 90.0, 10.4, 10.0, 10.4]
@@ -1065,6 +1077,145 @@ def test_compiled_small_fill_leaves_the_rare_polygons_to_the_python_one(monkeypa
     flat_line = [10.0, 10.0, 50.0, 10.0, 90.0, 10.0]
     for flat in (sliver, pentagram, long_ring, flat_line, [10.0, 10.0, 20.0, 20.0], []):
         assert tessellate.fill_flat(flat, m, 0.5, color) is None
+
+
+def test_compiled_small_fill_gives_up_when_the_inset_ring_of_a_simple_polygon_crosses(monkeypatch):
+    _compiled_loops(monkeypatch, True)
+    color = (1.0, 0.5, 0.25, 0.8)
+    m = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+    # Simple and over a pixel thick, but the spike at its right inset into a crossing ring.
+    spike = [68.6, 64.8, 59.3, 69.5, 58.2, 60.9, 61.3, 58.0, 61.6, 58.4, 61.7, 59.3, 61.6, 59.9]
+    world = _world_points(spike, m)
+    assert tessellate._is_simple_small(world)
+    assert tessellate._fill_small(world, 0.5, color) is None  # the Python path gives up too
+    assert tessellate.fill_flat(spike, m, 0.5, color) is None  # so the compiled one leaves it
+    block = tessellate.fill_points(world, "odd", 0.5, color)  # to the general path
+    assert block is not None and len(block)
+    _compiled_loops(monkeypatch, False)
+    assert np.array_equal(tessellate.fill_points(world, "odd", 0.5, color), block)
+
+
+def test_compiled_simple_ring_test_agrees_with_the_python_one_on_collinear_edges():
+    from kiln.graphics import _tessellate_kernels
+
+    comb = [(0, 0), (4, 0), (4, 5), (6, 5), (6, 0), (10, 0), (10, 10), (0, 10)]
+    gap = 1e-10  # inside the contact tolerance of this 10-point wide ring
+    touching = [(0, 0), (4, 0), (4, 5), (4 + gap, 5), (4 + gap, 0), (8, 0), (8, 10), (0, 10)]
+    overlapping = [(0, 0), (10, 0), (10, 10), (6, 0), (2, 0)]
+    vertex_on_edge = [(0, 0), (10, 0), (10, 10), (5, 0), (0, 10)]
+    for ring, simple in ((comb, True), (touching, False), (overlapping, False),
+                         (vertex_on_edge, False)):  # fmt: skip
+        pts = [[float(x), float(y)] for x, y in ring]
+        xs = np.array([p[0] for p in pts])
+        ys = np.array([p[1] for p in pts])
+        assert tessellate._is_simple_small(pts) is simple
+        assert _tessellate_kernels._simple(xs, ys, len(pts), tessellate._REL_TOL) is simple
+
+
+def _mesh_sketch(monkeypatch):
+    """A stand-in renderer for ``_shape._draw``: its pushed blocks, and a spy on the plain fill."""
+    pushed = []
+    style = SimpleNamespace(
+        _fill_rgba=(1.0, 0.5, 0.25, 0.8), _stroke_rgba=None, winding=Winding.ODD, stroke_width=1.0
+    )
+    renderer = SimpleNamespace(
+        style=style,
+        matrix=(1.0, 0.0, 0.0, 1.0, 0.0, 0.0),
+        fringe=lambda: 0.5,
+        open_batch=MESH,
+        open_segment=lambda kind: None,
+        push_mesh=pushed.append,
+    )
+    monkeypatch.setattr(_state, "renderer", renderer)
+    plain = []
+    fill_points = tessellate.fill_points
+    monkeypatch.setattr(
+        tessellate, "fill_points", lambda *args: plain.append(1) or fill_points(*args)
+    )
+    return pushed, plain
+
+
+@pytest.fixture
+def gated_warm_up(monkeypatch):
+    """A fresh gate of 3 fills whose warm-up waits for the test to let it go."""
+    from kiln.graphics import _tessellate_kernels
+
+    real = _tessellate_kernels.warm_up
+    gate = SimpleNamespace(entered=threading.Event(), release=threading.Event(), calls=0)
+
+    def warm_up():
+        gate.calls += 1
+        gate.entered.set()
+        assert gate.release.wait(60)
+        real()
+
+    monkeypatch.setattr(_tessellate_kernels, "warm_up", warm_up)
+    monkeypatch.setattr(tessellate, "_kernels", None)
+    monkeypatch.setattr(tessellate, "_warm_thread", None)
+    monkeypatch.setattr(tessellate, "_cold_fills", 0)
+    monkeypatch.setattr(tessellate, "_COLD_FILLS", 3)
+    yield gate
+    gate.release.set()
+    if tessellate._warm_thread is not None:
+        tessellate._warm_thread.join(60)
+
+
+_PENTAGON = star_points(60, 60, 40, step=1)
+
+
+def _draw_pentagon():
+    _shape._draw([([v for p in _PENTAGON for v in p], True)])
+
+
+def test_the_gate_counts_draws_and_starts_one_warm_up_after_it(monkeypatch, gated_warm_up):
+    pushed, plain = _mesh_sketch(monkeypatch)
+    for _ in range(3):
+        _draw_pentagon()
+    assert tessellate._warm_thread is None and gated_warm_up.calls == 0
+    _draw_pentagon()  # the fourth draw passes the gate
+    assert tessellate._warm_thread is not None
+    assert gated_warm_up.entered.wait(60)
+    for _ in range(3):
+        _draw_pentagon()
+    assert gated_warm_up.calls == 1  # started once, however many draws follow
+    assert len(plain) == len(pushed) == 7  # every one of them drew on the plain path
+
+
+def test_the_plain_path_draws_until_the_warm_up_ends_and_the_compiled_one_after(
+    monkeypatch, gated_warm_up
+):
+    pushed, plain = _mesh_sketch(monkeypatch)
+    for _ in range(5):
+        _draw_pentagon()
+    assert gated_warm_up.entered.wait(60)
+    assert tessellate._kernels is None and len(plain) == 5  # warm-up running: plain path
+    gated_warm_up.release.set()
+    tessellate._warm_thread.join(60)
+    assert tessellate._kernels is not None
+    _draw_pentagon()
+    assert len(plain) == 5 and len(pushed) == 6  # the compiled path drew the sixth
+    assert all(np.array_equal(pushed[0], block) for block in pushed)  # the same block throughout
+
+
+def test_a_failed_warm_up_leaves_the_plain_path_for_good_with_one_warning(monkeypatch):
+    from kiln.graphics import _tessellate_kernels
+
+    calls = []
+
+    def warm_up():
+        calls.append(1)
+        raise RuntimeError("compile failed")
+
+    monkeypatch.setattr(_tessellate_kernels, "warm_up", warm_up)
+    monkeypatch.setattr(tessellate, "_kernels", None)
+    monkeypatch.setattr(tessellate, "_warm_thread", None)
+    monkeypatch.setattr(tessellate, "_COLD_FILLS", 0)
+    with pytest.warns(RuntimeWarning, match="compile failed") as caught:
+        assert tessellate._compiled() is None  # starts the warm-up
+        tessellate._warm_thread.join(60)
+        for _ in range(5):
+            assert tessellate._compiled() is None  # and no later call tries again
+    assert len(caught) == 1 and calls == [1]
 
 
 def test_a_few_short_polygons_do_not_load_the_compiled_loops():
@@ -1076,6 +1227,8 @@ def test_a_few_short_polygons_do_not_load_the_compiled_loops():
         "for _ in range(tessellate._COLD_FILLS):\n"
         "    assert tessellate.fill_flat(*args) is None\n"
         "assert 'numba' not in sys.modules, 'a few short fills imported numba'\n"
+        "assert tessellate.fill_flat(*args) is None\n"  # the call past the gate starts the warm-up
+        "tessellate._warm_thread.join()\n"
         "assert tessellate.fill_flat(*args) is not None\n"
         "assert 'numba' in sys.modules\n"
     )

@@ -60,6 +60,8 @@ way it is drawn.
 """
 
 import math
+import threading
+import warnings
 from array import array
 
 import mapbox_earcut
@@ -93,11 +95,14 @@ _RULES = {
 FILLS_SIMPLE = frozenset(mode for mode, rule in _RULES.items() if rule(1))
 
 # The compiled loops. A sketch that makes only a few such fills never loads them: the first
-# _COLD_FILLS calls take the plain path, so Numba (and a first compile of a second or two) is paid
-# only by a sketch that draws enough to gain from it.
+# _COLD_FILLS calls take the plain path, so Numba is imported only by a sketch that draws enough
+# to gain from it. Then one background thread imports and compiles them (a few seconds on a cold
+# cache) while the plain path keeps drawing, and ``_kernels`` is set once all are ready.
 _kernels = None
 _COLD_FILLS = 200
 _cold_fills = 0
+_warm_thread: threading.Thread | None = None  # the warm-up, once started; it never restarts
+_warm_lock = threading.Lock()
 
 # The stroke_px value of fill vertices.
 _FILL_PX = -1.0
@@ -874,16 +879,44 @@ def fill_points(points: list[list[float]], mode: str, fringe: float, color) -> n
 
 
 def _compiled():
-    """The compiled loops, or None until a sketch has made enough fills to gain from them."""
-    global _kernels, _cold_fills
-    if _kernels is None:
+    """The compiled loops, or None until a sketch has made enough fills to gain from them.
+
+    The call that passes the gate starts their warm-up on a daemon thread and, like every call
+    until it ends, returns None: the plain Python path draws meanwhile. A warm-up that fails
+    leaves Kiln on that path for good.
+    """
+    global _cold_fills
+    if _kernels is None and _warm_thread is None:
         _cold_fills += 1
-        if _cold_fills <= _COLD_FILLS:
-            return None
+        if _cold_fills > _COLD_FILLS:
+            _start_warm_up()
+    return _kernels
+
+
+def _start_warm_up() -> None:
+    global _warm_thread
+    with _warm_lock:
+        if _warm_thread is None:
+            _warm_thread = threading.Thread(target=_warm_up, name="kiln-tessellate", daemon=True)
+            _warm_thread.start()
+
+
+def _warm_up() -> None:
+    """Imports the compiled loops and calls each once, then publishes them."""
+    global _kernels
+    try:
         from kiln.graphics import _tessellate_kernels
 
-        _kernels = _tessellate_kernels
-    return _kernels
+        _tessellate_kernels.warm_up()
+    except Exception as error:
+        warnings.warn(
+            f"Kiln could not load its compiled tessellation ({error!r}); "
+            "it keeps drawing shapes on the slower Python path.",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+        return
+    _kernels = _tessellate_kernels  # last, in one assignment: the loops are all ready
 
 
 def fill_flat(
@@ -904,7 +937,7 @@ def fill_flat(
     kernels = _compiled()
     if kernels is None:
         return None
-    ring = kernels.inset(np.array(flat), *matrix, fringe)
+    ring = kernels.inset(flat, *matrix, fringe)
     n = len(ring) // 2
     if not n:
         return None
