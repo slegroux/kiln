@@ -507,9 +507,9 @@ def block(ring, tri, check, r, g, b, a):
 def is_thin(tri, a, ends, fringe):
     """``_is_thin`` on float64 vertices and int64 ring ends."""
     return _is_thin(
-        np.ascontiguousarray(tri, np.float64),
-        np.ascontiguousarray(a, np.float64),
-        np.ascontiguousarray(ends, np.int64),
+        np.require(tri, np.float64, "CW"),
+        np.require(a, np.float64, "CW"),
+        np.require(ends, np.int64, "CW"),
         float(fringe),
     )
 
@@ -517,23 +517,23 @@ def is_thin(tri, a, ends, fringe):
 def winding(q, a, b):
     """``_winding`` on float64 points and edges."""
     return _winding(
-        np.ascontiguousarray(q, np.float64),
-        np.ascontiguousarray(a, np.float64),
-        np.ascontiguousarray(b, np.float64),
+        np.require(q, np.float64, "CW"),
+        np.require(a, np.float64, "CW"),
+        np.require(b, np.float64, "CW"),
     )
 
 
 def snap(points, tol):
     """``_snap`` on float64 points."""
-    return _snap(np.ascontiguousarray(points, np.float64), float(tol))
+    return _snap(np.require(points, np.float64, "CW"), float(tol))
 
 
 def trace(s0, s1, xy):
     """``_trace`` on int64 point ids and float64 coordinates."""
     return _trace(
-        np.ascontiguousarray(s0, np.int64),
-        np.ascontiguousarray(s1, np.int64),
-        np.ascontiguousarray(xy, np.float64),
+        np.require(s0, np.int64, "CW"),
+        np.require(s1, np.int64, "CW"),
+        np.require(xy, np.float64, "CW"),
     )
 
 

@@ -30,6 +30,19 @@ BLUE = (0, 0, 255)
 render = partial(render, sketch=DrawSketch, size=(128, 128))
 
 
+@pytest.fixture(autouse=True)
+def plain_path_by_default(monkeypatch):
+    """Every test starts on the plain path with the gate shut, whatever earlier tests left.
+
+    A real warm-up that ran in an earlier test would otherwise publish the compiled loops at an
+    arbitrary moment. The tests that need the compiled path or the gate open it themselves.
+    """
+    monkeypatch.setattr(tessellate, "_kernels", None)
+    monkeypatch.setattr(tessellate, "_warm_thread", None)
+    monkeypatch.setattr(tessellate, "_cold_fills", 0)
+    monkeypatch.setattr(tessellate, "_COLD_FILLS", 10**9)
+
+
 def shape(points, close=True):
     with kiln.shape(close=close):
         for x, y in points:
@@ -1040,8 +1053,11 @@ def _both(monkeypatch, call, *args):
     """``call(*args)`` with the plain Python loops, then with the compiled ones."""
     _compiled_loops(monkeypatch, False)
     plain = call(*args)
+    assert tessellate._kernels is None  # the first half really ran without the compiled loops
     _compiled_loops(monkeypatch, True)
-    return plain, call(*args)
+    compiled = call(*args)
+    assert tessellate._kernels is not None  # and the second with them
+    return plain, compiled
 
 
 def test_compiled_edge_splitting_matches_the_python_loops(monkeypatch):
@@ -1209,6 +1225,7 @@ def test_a_failed_warm_up_leaves_the_plain_path_for_good_with_one_warning(monkey
     monkeypatch.setattr(_tessellate_kernels, "warm_up", warm_up)
     monkeypatch.setattr(tessellate, "_kernels", None)
     monkeypatch.setattr(tessellate, "_warm_thread", None)
+    monkeypatch.setattr(tessellate, "_cold_fills", 0)
     monkeypatch.setattr(tessellate, "_COLD_FILLS", 0)
     with pytest.warns(RuntimeWarning, match="compile failed") as caught:
         assert tessellate._compiled() is None  # starts the warm-up
@@ -1216,6 +1233,27 @@ def test_a_failed_warm_up_leaves_the_plain_path_for_good_with_one_warning(monkey
         for _ in range(5):
             assert tessellate._compiled() is None  # and no later call tries again
     assert len(caught) == 1 and calls == [1]
+    assert caught[0].filename == tessellate.__file__  # attributed to Kiln, not to threading.py
+
+
+def test_a_read_only_input_leaves_each_kernel_with_one_signature():
+    from kiln.graphics import _tessellate_kernels as k
+
+    k.warm_up()
+    square = np.array(((0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)))
+    after = np.roll(square, -1, axis=0)
+    tri = square[[0, 1, 2, 0, 2, 3]]
+    q = np.array(((5.0, 5.0),))
+    ids = np.array([0, 1, 2, 3])
+    ids_after = np.array([1, 2, 3, 0])
+    for array in (square, after, tri, q, ids, ids_after):
+        array.flags.writeable = False
+    k.is_thin(tri, square, np.array([4]), 0.5)
+    k.winding(q, square, after)
+    k.snap(square, 1e-9)
+    k.trace(ids, ids_after, square)
+    for kernel in (k._is_thin, k._winding, k._snap, k._trace):
+        assert len(kernel.signatures) == 1, kernel.__name__
 
 
 def test_a_few_short_polygons_do_not_load_the_compiled_loops():

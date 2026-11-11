@@ -913,7 +913,7 @@ def _warm_up() -> None:
             f"Kiln could not load its compiled tessellation ({error!r}); "
             "it keeps drawing shapes on the slower Python path.",
             RuntimeWarning,
-            stacklevel=2,
+            stacklevel=1,
         )
         return
     _kernels = _tessellate_kernels  # last, in one assignment: the loops are all ready
