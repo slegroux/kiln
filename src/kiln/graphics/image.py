@@ -86,6 +86,13 @@ def save_screen(path: str | PathLike) -> bool:
     (its pixels, float values clipped to 0-1). The format comes from the
     extension.
 
+    Over a transparent background (``clear(0)``) the file has straight
+    alpha: an anti-aliased white circle is white at its edge, not darker.
+    This holds when everything was drawn with ``Blend.ALPHA`` after the
+    last clear; a frame with ``Blend.REPLACE`` pixels, or other blend
+    modes over a coloured transparent background, is saved as stored. To
+    be sure of a transparent capture, draw into an Fbo and save that.
+
     Args:
         path: The file to write, e.g. ``"frame.png"``.
 
@@ -267,7 +274,9 @@ class Image:
         units as drawing, with the origin at the window's top-left, while the
         image has the rectangle's pixels: ``w * pixel_ratio`` wide. Drawing it
         back at ``(x, y, w, h)`` therefore covers what was grabbed, at any pixel
-        ratio. The rectangle is clipped to the window.
+        ratio. The rectangle is clipped to the window. Over a transparent
+        background the pixels are straight alpha, as ``save_screen``
+        saves them.
 
         Inside ``with fbo:`` it grabs from the Fbo instead, in the
         Fbo's units (one per pixel), so the image is exactly ``w`` x ``h``;

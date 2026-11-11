@@ -253,6 +253,13 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 
 ### Fixed
 
+- A capture of a window with a transparent background no longer has dark edges: `read_pixels`,
+  `save_screen` and `Image.grab_screen` returned the anti-aliased edge of a white circle as grey
+  (the window stores blended colour times its coverage, as an Fbo does, but only the Fbo's
+  reads turned it back into straight alpha). They now do the same for the window, as long as
+  every draw since the last clear was alpha blended. Opaque backgrounds, `Blend.REPLACE` pixels
+  and `clear(gray)` followed by `clear_alpha()` read back exactly as before; to capture a
+  transparent frame that uses `Blend.REPLACE`, draw it into an Fbo.
 - A draw that fails while the frame renders no longer leaves the frame half flushed: the draws not
   yet rendered are dropped, so the next frame starts clean. A material's `Vbo` variant is compiled
   at the `Vbo.draw` call, so a `ShaderError` there is raised from your `draw`, not from the frame's

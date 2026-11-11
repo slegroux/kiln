@@ -336,6 +336,22 @@ sketch with no panel never makes it and never pays the copy. Reads
 (``read_pixels``, ``read_region``, so ``save_screen`` and ``grab_screen``)
 see the sketch's canvas, without panels; ``read_pixels(overlay=True)`` reads
 what was shown.
+
+Reading the window
+------------------
+
+An alpha-blended draw stores colour times coverage on top of what was there, in the window
+as in an Fbo; ``Blend.REPLACE`` and the clear store colour as it is. Over a clear ``c`` a
+pixel therefore holds ``P + c * (1 - a)``, ``P`` the premultiplied composite of the draws
+and ``a`` its alpha, and ``(stored - c * (1 - a)) / a`` is its straight colour whatever the
+number of overlapping draws. ``_composited_over`` holds ``c`` while that is true of every
+pixel of the window, and ``read_pixels`` and ``read_region`` (so ``save_screen`` and
+``grab_screen``) apply it, as ``Fbo.read`` does for an Fbo. It is None, and the stored
+bytes are returned, when the clear is opaque (every alpha stays 255 over it), after a
+``Blend.REPLACE`` draw (straight pixels, indistinguishable from blended ones), after
+``clear_alpha``, and after a draw in another blend mode unless ``c`` is (0, 0, 0, 0),
+where every mode stores a premultiplied value as an Fbo does. A pixel with alpha 0 is
+never changed.
 """
 
 import re
@@ -551,6 +567,25 @@ def unpremultiply_rgba8(pixels: np.ndarray) -> np.ndarray:
     rgb = (pixels[..., :3].astype(np.uint32) * 255 + a // 2) // np.maximum(a, 1)
     out = pixels.copy()
     out[..., :3] = np.where(a > 0, np.minimum(rgb, 255), 0)
+    return out
+
+
+def composited_to_straight_rgba8(
+    pixels: np.ndarray, clear: tuple[int, int, int, int]
+) -> np.ndarray:
+    """Returns (h, w, 4) uint8 window pixels, alpha-composited over ``clear``, as straight alpha.
+
+    Blending stores colour times coverage on top of the clear colour, so
+    a pixel holds ``P + clear * (1 - a)``, where ``P`` is the premultiplied
+    composite of the draws and ``a`` is the pixel's alpha. This returns
+    ``(stored - clear * (1 - a)) / a``, rounded; a pixel with alpha 0 comes back as stored.
+    Over a clear of (0, 0, 0, 0) it is ``unpremultiply_rgba8``.
+    """
+    a = pixels[..., 3:].astype(np.int32)
+    rgb = pixels[..., :3].astype(np.int32) * 255 - np.array(clear[:3], np.int32) * (255 - a)
+    rgb = (rgb + a // 2) // np.maximum(a, 1)
+    out = pixels.copy()
+    out[..., :3] = np.where(a > 0, np.clip(rgb, 0, 255), pixels[..., :3])
     return out
 
 
@@ -1191,6 +1226,10 @@ class Renderer2D:
         # bg_color as it is at end_frame, so with the automatic background off a
         # window.background in setup still colours the first frame.
         self._clear_color = None
+        # While every draw into the window since its last clear was alpha blended (see
+        # "Reading the window"), that clear as 8-bit RGBA; None when the window holds
+        # opaque colour or any straight-written pixel, which read back as stored.
+        self._composited_over = None
         # Each batch's current length in its own units, for segment first/count.
         self._batch_len = {
             SDF: self._sdf_len,
@@ -1989,6 +2028,8 @@ class Renderer2D:
         """
         self.flush()
         target = self.current_target
+        if target is None:
+            self._composited_over = None  # every alpha is 255 now: nothing to undo
         self.pipelines.get(_OPAQUE, None, None if target is None else target._slot)[0].render()
         self.draw_calls += 1
 
@@ -2225,9 +2266,10 @@ class Renderer2D:
     def _render_segments(self) -> None:
         """The frame's pending clear, then each segment in order (see ``end_frame``)."""
         if self._clear_pending:
-            color = self._clear_color
-            self.target.clear_value = self.bg_color if color is None else color
+            color = self.bg_color if self._clear_color is None else self._clear_color
+            self.target.clear_value = color
             self.target.clear()
+            self._note_window_clear(color)
             self._clear_pending = False
             self._clear_color = None
         if not self.segments:
@@ -2238,6 +2280,11 @@ class Renderer2D:
             # What was uploaded stays, the draws not rendered go: the next frame starts clean.
             self._discard_pending()
             raise
+
+    def _note_window_clear(self, color: tuple[float, float, float, float]) -> None:
+        """Records the window's clear for ``read_pixels`` (see "Reading the window")."""
+        r, g, b, a = (round(min(max(c, 0.0), 1.0) * 255) for c in color)
+        self._composited_over = None if a == 255 else (r, g, b, a)
 
     def _draw_segments(self) -> None:
         self._close_segment()
@@ -2250,9 +2297,15 @@ class Renderer2D:
                 image = self.target if target is None else target.image
                 image.clear_value = blend
                 image.clear()
+                if target is None:
+                    self._note_window_clear(blend)
                 continue
             if count == 0:
                 continue
+            if target is None and self._composited_over is not None:
+                # REPLACE writes straight colour; the other modes undo only over (0, 0, 0, 0).
+                if blend != Blend.ALPHA and (blend == Blend.REPLACE or any(self._composited_over)):
+                    self._composited_over = None
             pipeline, base = get(batch, blend, target, texture, shader)
             if shader is not None:
                 shader.apply(pipeline)  # the segment's uniform values
@@ -2533,7 +2586,10 @@ class Renderer2D:
             An (h, w, 4) RGBA array in pixels, top row first: uint8, or float32
             from a float Fbo. From an 8-bit Fbo the colour is straight alpha,
             as ``Fbo.read`` returns it; from a float Fbo it is the
-            stored, premultiplied value.
+            stored, premultiplied value. From the window it is the stored
+            value, except over a background that is not opaque, where
+            anti-aliased edges are returned as straight alpha too (see
+            ``read_pixels``).
 
         Raises:
             ValueError: The rectangle is empty or outside the target.
@@ -2556,6 +2612,8 @@ class Renderer2D:
         pixels = np.frombuffer(data, dtype=dtype).reshape(y1 - y0, x1 - x0, 4)[::-1]
         if fbo is not None and dtype is np.uint8:
             return unpremultiply_rgba8(pixels)  # as Fbo.read: straight alpha
+        if fbo is None and self._composited_over is not None:
+            return composited_to_straight_rgba8(pixels, self._composited_over)
         return pixels.copy()
 
     def read_pixels(self, overlay: bool = False) -> np.ndarray:
@@ -2564,6 +2622,20 @@ class Renderer2D:
         Args:
             overlay: Read the frame as shown, Gui panels included, when this
                 frame drew them. False reads the sketch's canvas, without them.
+
+        Over a window background that is not opaque (``clear(0)``, a transparent
+        ``background``), blending stores each edge pixel's colour times its
+        coverage, so a white anti-aliased circle is stored as dark grey at
+        its edge and would read back with a dark fringe. When every draw
+        since the window's last clear was alpha blended, the pixels come back
+        as straight alpha, as ``Fbo.read`` returns them: white at every
+        coverage. Pixels the draws did not touch, and any frame over an opaque
+        background, read back exactly as stored. A frame that wrote
+        ``Blend.REPLACE`` pixels, or drew a blend mode other than ``Blend.ALPHA``
+        over a background other than transparent black, holds straight and
+        premultiplied pixels side by side that cannot be told apart, so it
+        reads back as stored. To capture a transparent image of such a frame,
+        draw it into an Fbo.
 
         Returns:
             An (h, w, 4) uint8 RGBA array of ``pixel_size``, top row first.
@@ -2580,4 +2652,6 @@ class Renderer2D:
         image.blit(flipped, offset=(0, 0), size=(w, -h), crop=(0, 0, w, h))
         pixels = np.empty((h, w, 4), np.uint8)
         flipped.read(size=(w, h), offset=(0, 0), into=pixels)
+        if self._composited_over is not None:
+            return composited_to_straight_rgba8(pixels, self._composited_over)
         return pixels
