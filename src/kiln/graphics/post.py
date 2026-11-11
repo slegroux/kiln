@@ -39,9 +39,10 @@ Trails
 A float image (``rgba32float``: a fade rounded to 8 bits, or even to 16-bit floats near white,
 stalls at a faint ghost that never goes) holds the effect's last output, its history. Each
 frame, the history is faded towards the background colour by ``decay`` and then, per channel,
-the frame or the faded history is kept, whichever is farther from the background. The
-result is the effect's output and the next frame's history; ``Trails`` says what that means
-for the picture.
+the frame or the faded history is kept, whichever differs more from the background it was
+drawn over (the history's is the one of its own frame, so a background that changes is not
+trailed). The result is the effect's output and the next frame's history; ``Trails`` says
+what that means for the picture.
 """
 
 import math
@@ -166,14 +167,28 @@ class Trails:
     The rule, for each colour channel and the alpha, on the premultiplied pixels: let ``b``
     be the background (the colour the window was last cleared to, which is
     ``kiln.window.background`` or what ``kiln.clear`` set; transparent black in an Fbo), ``h``
-    the effect's last output and ``f`` the new frame. The faded history is ``b + (h - b) * decay``,
-    and the result is whichever of it and ``f`` is farther from ``b`` in that channel (``f`` if
-    they are as far). On a black background that is the brighter of the two, so light
-    shapes leave light trails; on a white background it is the darker, so ink leaves trails;
-    on any other it is the one that differs more from it. Two things follow. Nothing is
-    ever added: light drawn additively every frame stays at the brightness it is drawn at,
-    and does not pile up towards white. And a static picture stays as it is, since it is its
-    own history.
+    the effect's last output and ``f`` the new frame. What a frame drew is its difference from
+    its own background, ``f - b``, and the history's is ``h`` minus the background it was drawn
+    over. The history's difference is faded by ``decay``, and the result is ``b`` plus
+    whichever of that and ``f - b`` is larger in that channel (``f - b`` if they are as large).
+    So the background itself is never trailed: one that changes (``background(0)`` and then
+    ``background(200)``) is the new colour on the frame it changes, and only what the sketch
+    drew leaves a trail. A pixel the frame left as the background, with no trail on it, is
+    the background exactly, for any clear the window holds, translucent ones included.
+
+    On a black background the result is the brighter of the faded history and the frame, so
+    light shapes leave light trails; on a white one it is the darker, so ink leaves trails.
+    Two things follow. Nothing is ever added: light drawn additively every frame stays at the
+    brightness it is drawn at, and does not pile up towards white. And a static picture stays
+    as it is, since it is its own history. A trail pixel never has a colour channel above its
+    alpha, or above the background's own value in it (a translucent clear is stored as it is).
+
+    Trails read best on a black or a white background. On any other the rule is per channel
+    and has no notion of "lighter" or "darker": a light shape drawn where a dark trail still
+    is can be hidden by it until it fades (and a dark one by a light trail), because the trail
+    differs more from the background than the new shape does, and where trails of different
+    colours overlap the channels are chosen one by one, so the colour can be a mix of them
+    that neither shape had.
 
     ``decay`` is **per frame**, not per second, so a trail fades twice as slowly in real
     time at half the frame rate and renders the same under ``render_frames`` at any speed. For
@@ -182,9 +197,11 @@ class Trails:
 
     The history is a 32-bit float image, so a fade is exact to the visible 8 bits and reaches
     the background exactly (a ``decay`` as close to 1 as 0.9999 still does; an 8-bit history
-    would stall at a faint ghost, as a 16-bit float one does near white). A frame counts when
-    it is shown or read (``save_screen``, ``on_frame``): one that nothing looked at does not
-    step the fade.
+    would stall at a faint ghost, as a 16-bit float one does near white). Every frame
+    steps the fade once, however often it is read (``save_screen``, ``on_frame``) in it. A
+    read in ``update``, before the frame is drawn, is the next frame so far (the last frame's
+    pixels and what ``update`` drew, with this frame's fade); only the frame's final picture
+    becomes the history.
     The history starts as the background and is dropped, so the next frame starts clean, when
     the effect leaves ``fx`` (and so when ``fx`` is set to ``[]``) or the window's size in
     pixels changes. It costs two float images (16 bytes a pixel each) the size of the frame
@@ -272,6 +289,9 @@ class PostChain:
         # A stateful effect's images "trail<n>" (its output, and its history) outlive a run.
         self._slots: dict = {}  # effect -> n
         self._steps: dict = {}  # effect -> the step its history was last moved on at
+        # effect -> the background its output (out_bg) and its history (history_bg) were made over
+        self._out_bg: dict = {}
+        self._history_bg: dict = {}
         self._next_slot = 0
         self.runs = 0  # how many times the effects have run
 
@@ -285,6 +305,8 @@ class PostChain:
         self._images.clear()
         self._slots.clear()
         self._steps.clear()
+        self._out_bg.clear()
+        self._history_bg.clear()
 
     def forget(self, effects: list) -> None:
         """Drops the history of each stateful effect not in ``effects``.
@@ -298,6 +320,8 @@ class PostChain:
             n = self._slots.pop(effect)
             names = {f"trail{n}", f"trail{n}_prev"}
             self._steps.pop(effect, None)
+            self._out_bg.pop(effect, None)
+            self._history_bg.pop(effect, None)
             self._release_named(names)
 
     def _release_named(self, names: set[str]) -> None:
@@ -380,8 +404,11 @@ class PostChain:
             for image in (out, history):
                 image.clear_value = background
                 image.clear()
+            self._history_bg[trails] = background
         elif self._steps.get(trails) != step:
             out.blit(history)  # the last frame's output is this frame's history
+            self._history_bg[trails] = self._out_bg[trails]  # drawn over the background it had
+        self._out_bg[trails] = background
         self._steps[trails] = step
         self._pass(
             "post_trails",
@@ -394,6 +421,7 @@ class PostChain:
             },
             kiln_decay=trails.decay,
             kiln_background=tuple(float(c) for c in background),
+            kiln_history_background=tuple(float(c) for c in self._history_bg[trails]),
         )
         return name
 

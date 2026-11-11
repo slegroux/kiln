@@ -402,11 +402,20 @@ class Fbo:
             b: Blue.
             a: Alpha, as in ``kiln.clear``.
 
+        With ``fx`` set a clear is not a ``with fbo:`` block: it runs no effects and steps no
+        ``Trails``, so ``fbo.clear()`` before a block, or a bare one, is the same as one inside
+        it. The Fbo shows its last result until the next block ends.
+
         Raises:
             RuntimeError: The Fbo is not allocated, or no sketch is running.
         """
-        with self:
+        self._check_usable("with")
+        renderer = self._renderer
+        renderer.begin_target(self)
+        try:
             _clear(r, g, b, a)
+        finally:
+            renderer.end_target(self, post=False)  # a clear is not a block: no effects step
 
     def draw(self, x: float, y: float, w: float | None = None, h: float | None = None) -> None:
         """Draws the Fbo's pixels as a textured quad.
@@ -463,12 +472,18 @@ class Fbo:
         pixels as they are. The list may be set before the Fbo is allocated and stays across
         ``allocate``.
 
-        A ``Bloom`` radius is in the Fbo's pixels. A ``Trails`` steps once per block, so an
-        Fbo that is not drawn into some frames does not fade in them, and it fades towards
-        transparent black (clear the Fbo at the start of the block to see a trail). An effect
-        can be in the list of the window and of Fbos at once: each list has its own history.
-        Changing an effect's values takes effect at the next block. Drawing an Fbo with ``fx``
-        into itself still raises ``ValueError``.
+        A ``Bloom`` radius is in the Fbo's pixels. A ``Trails`` steps once per ``with fbo:``
+        block, not once per frame: an Fbo that is not drawn into some frames does not fade in
+        them, and two blocks in one frame step it twice. ``fbo.clear()`` is not a block, inside
+        one or outside, so it steps nothing. It fades towards transparent black (clear the Fbo
+        before or at the start of the block to see a trail). An effect can be in the list of
+        the window and of Fbos at once: each list has its own history. Changing an effect's
+        values takes effect at the next block. Drawing an Fbo with ``fx`` into itself still
+        raises ``ValueError``.
+
+        Inside a block, ``kiln.grab_screen`` and ``read_region`` read the Fbo as drawn so far,
+        without the effects, as from the window they read the canvas without its own; the
+        effects show once the block has ended.
 
         Raises:
             TypeError: The value is not a list of effects.

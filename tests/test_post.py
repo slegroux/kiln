@@ -852,6 +852,101 @@ def test_a_transparent_window_keeps_valid_premultiplied_pixels_and_fades_alpha()
         assert tuple(read[5, 5]) == (0, 0, 0, 0)
 
 
+def test_a_background_that_changes_is_the_new_one_at_once_and_a_shape_still_fades():
+    decay, grey = 0.9, 100
+    color = (60, 30, 10)
+
+    class Shift(kiln.App):
+        def setup(self):
+            kiln.window.fx = [kiln.Trails(decay)]
+
+        def draw(self):
+            kiln.background(0 if kiln.clock.frame < 2 else grey)
+            kiln.stroke(None)
+            if kiln.clock.frame == 0:
+                kiln.fill(*color)
+                kiln.circle(*DISC, 30)
+
+    frames, _ = frames_of(Shift(), 6)
+    for k, pixels in enumerate(frames):
+        assert (
+            pixels[5, 5] == (0 if k < 2 else grey, 0 if k < 2 else grey, 0 if k < 2 else grey, 255)
+        ).all()
+        bg = 0 if k < 2 else grey
+        expected = bg + np.array(color, np.float64) * decay**k  # its difference from black, faded
+        assert np.abs(disc_pixel(pixels)[:3] - expected).max() <= 2.0, f"frame {k + 1}"
+
+
+@pytest.mark.parametrize("clear", [(255, 0, 0, 128), (30, 60, 90), (0, 0, 0, 0)])
+def test_a_static_picture_keeps_every_pixel_the_window_stores_whatever_the_clear(clear):
+    class Static(kiln.App):
+        def setup(self):
+            kiln.window.fx = [kiln.Trails(0.8)]
+
+        def draw(self):
+            kiln.clear(*clear)
+
+    stored = []
+
+    def on_frame(_):
+        r = _state.renderer
+        w, h = r.pixel_size
+        plain = np.frombuffer(r.target.read(), np.uint8).reshape(r.target.size[1], -1, 4)
+        image = r._frame_image()
+        result = np.frombuffer(image.read(), np.float32).reshape(image.size[1], -1, 4)
+        stored.append((plain[:h, :w], np.round(result[:h, :w] * 255).astype(np.uint8)))
+
+    render_frames(Static(), frames=4, size=SIZE, on_frame=on_frame)
+    for k, (plain, result) in enumerate(stored):
+        assert np.array_equal(plain, result), f"frame {k + 1}: {plain[5, 5]} became {result[5, 5]}"
+
+
+def test_a_trail_over_a_translucent_clear_keeps_the_untouched_pixels_and_valid_colour():
+    class Over(kiln.App):
+        def setup(self):
+            kiln.window.fx = [kiln.Trails(0.8)]
+
+        def draw(self):
+            kiln.clear(255, 0, 0, 128)
+            kiln.stroke(None)
+            if kiln.clock.frame == 0:
+                kiln.fill(255)
+                kiln.circle(*DISC, 25.5)
+
+    stored = []
+
+    def on_frame(_):
+        r = _state.renderer
+        w, h = r.pixel_size
+        image = r._frame_image()
+        raw = np.frombuffer(image.read(), np.float32).reshape(image.size[1], -1, 4)
+        stored.append(raw[:h, :w].astype(np.float64))
+
+    render_frames(Over(), frames=4, size=SIZE, on_frame=on_frame)
+    clear = np.array([255, 0, 0, 128]) / 255
+    for k, raw in enumerate(stored):
+        assert np.abs(raw[5, 5] - clear).max() <= 1e-6, f"frame {k + 1}: the clear itself"
+        limit = np.maximum(raw[..., 3:], clear[:3])  # alpha, or the clear's own value
+        assert (raw[..., :3] <= limit + 1e-6).all(), f"frame {k + 1}: colour above both"
+    assert stored[1][DISC[1], DISC[0], 3] > clear[3] + 0.05, "the trail is there"
+
+
+def test_a_read_in_update_after_draws_does_not_become_the_next_frames_history():
+    decay = 0.9
+
+    def read_after_a_draw():
+        kiln.fill(255)
+        kiln.rect(0, 0, 10, 10)
+        _state.renderer.flush()
+        _state.renderer.read_pixels()
+
+    frames, _ = frames_of(Flash([kiln.Trails(decay)], changes={2: read_after_a_draw}), 6)
+    color = np.array(COLOR, np.float64)
+    for k, pixels in enumerate(frames):
+        assert np.abs(disc_pixel(pixels)[:3] - color * decay**k).max() <= 2.0, f"frame {k + 1}"
+        assert (pixels[5, 5] == (0, 0, 0, 255)).all(), f"frame {k + 1}: the update's rect"
+
+
 @pytest.mark.parametrize("decay", [-0.1, 1.0, 1.5, float("nan")])
 def test_trails_rejects_a_decay_outside_zero_to_one(decay):
     with pytest.raises(ValueError, match="Trails decay"):
@@ -1122,6 +1217,50 @@ def test_trails_on_an_fbo_step_once_per_block_not_once_per_frame():
     for k, want in enumerate(expected):
         got = reads[k][DISC[1], DISC[0], :3].astype(np.float64)
         assert np.abs(got - want).max() <= 2.0, f"frame {k}"
+
+
+class ClearThenBlock(FboScene):
+    """Each frame an ``fbo.clear()`` and a block that draws the disc once (``inside``: in it)."""
+
+    inside = False
+
+    def draw(self):
+        frame = kiln.clock.frame
+        kiln.background(0)
+        if not self.inside:
+            self.fbo.clear()
+        with self.fbo:
+            if self.inside:
+                self.fbo.clear()
+            kiln.stroke(None)
+            if frame == 0:
+                kiln.fill(*COLOR)
+                kiln.circle(*DISC, 30)
+        self.reads.append(self.fbo.read())
+
+
+@pytest.mark.parametrize("inside", [False, True], ids=["clear then block", "clear in the block"])
+def test_clearing_an_fbo_is_not_a_block_so_trails_steps_once_a_frame(inside):
+    decay = 0.5
+    app = ClearThenBlock([kiln.Trails(decay)])
+    app.inside = inside
+    _, reads = fbo_read(app, frames=5)
+    alpha = [r[DISC[1], DISC[0], 3] for r in reads]
+    assert [abs(a - 255 * decay**k) <= 2 for k, a in enumerate(alpha)] == [True] * 5, alpha
+
+
+def test_a_clear_outside_a_block_runs_no_effects():
+    class OnlyClears(FboScene):
+        def draw(self):
+            self.runs = [self.fbo._post.runs]
+            self.fbo.clear()
+            self.fbo.clear(255, 0, 0)
+            self.fbo.read()  # renders the clears
+            self.runs.append(self.fbo._post.runs)
+
+    app = OnlyClears([kiln.Bloom(), kiln.Trails()])
+    render_frames(app, frames=1, size=SIZE)
+    assert app.runs[0] == app.runs[1]
 
 
 def test_one_trails_in_the_window_and_in_an_fbo_keeps_a_history_for_each():

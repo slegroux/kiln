@@ -359,12 +359,13 @@ or replacing the target (it only grows, in steps), releases the chain; the next 
 run builds it again.
 
 A stateful effect (``Trails``) also reads what it made on earlier frames, so the result is
-stale at every ``begin_frame`` even if nothing was drawn (``_post_stateful`` makes it so, and
-counts the frame in ``_post_step``). ``PostChain.run`` moves its history on only when the
-step it is given differs from the last, so a second run in the same frame (a mid-frame read,
-a changed setting) starts from the same history. The chain fades towards the colour the
-window was last cleared to (``_window_clear``). A change of the window's pixel size, or taking
-the effect out of ``fx``, drops the history.
+stale at every frame even if nothing was drawn (``present`` makes it so when ``_post_stateful``,
+and counts the frame in ``_post_step``, so a read after the frame and before the next one
+is the next frame's, not a second run of the last). ``PostChain.run`` moves its history on
+only when the step it is given differs from the last, so a second run in the same frame (a
+mid-frame read, a changed setting) starts from the same history. The chain fades towards the
+colour the window was last cleared to (``_window_clear``). A change of the window's pixel
+size, or taking the effect out of ``fx``, drops the history.
 
 An Fbo has the same list (``fbo.fx``), with nothing made while it is empty: the Fbo draws into
 its own image as ever. With effects it has a second image of the same size and format, the
@@ -373,8 +374,9 @@ and sampled, and the feedback checks compare it). The end of every ``with fbo:``
 ``POST`` pseudo-segment ``[POST, (fbo, step), 0, 1, canvas, None, None]``, so the effects run
 in order with the draws around it: ``PostChain.run`` reads the canvas and its result is copied
 into ``_slot``. The canvas keeps the Fbo's own pixels, ``draw``, ``texture`` and ``read`` show
-the result, and a stateful effect steps once per block, not per frame. Emptying the list copies
-the canvas back into ``_slot`` and releases the canvas and the chain.
+the result, and a stateful effect steps once per block, not per frame (``Fbo.clear`` is not
+a block). Emptying the list copies the canvas back into ``_slot`` and releases the canvas and
+the chain.
 
 Reading the window
 ------------------
@@ -1276,7 +1278,7 @@ class Renderer2D:
         self._fx: list[Bloom | Trails] = []
         self._post: PostChain | None = None
         self._post_stateful = False  # whether some effect in fx is stateful (Trails)
-        self._post_step = 0  # the frame number a stateful effect steps by; see begin_frame
+        self._post_step = 0  # the frame number a stateful effect steps by; see present
         self._window_clear = DEFAULT_BACKGROUND  # the colour the window was last cleared to
         self.post_collected: list[PostChain] = []  # chains of collected Fbos, freed at begin_frame
         self._post_image = None
@@ -2156,11 +2158,13 @@ class Renderer2D:
         self.matrix = IDENTITY
         self.open_batch = None
 
-    def end_target(self, fbo) -> None:
+    def end_target(self, fbo, post: bool = True) -> None:
         """Ends ``begin_target(fbo)``: restores the previous target, matrix and style.
 
         Args:
             fbo: The Fbo being drawn into.
+            post: Whether the end of the block runs the Fbo's effects (``Fbo.clear`` ends its
+                own short block without).
 
         Raises:
             RuntimeError: ``fbo`` is not the Fbo being drawn into.
@@ -2173,7 +2177,7 @@ class Renderer2D:
                 if stack
                 else "with fbo: the Fbo is not being drawn into (the frame's end ended it?)"
             )
-        self._pop_targets(1)
+        self._pop_targets(1, post)
 
     def unwind_target(self, fbo) -> None:
         """Ends ``fbo`` and every Fbo entered in it, quietly (``with fbo:`` exiting on an error).
@@ -2189,12 +2193,15 @@ class Renderer2D:
                 self._pop_targets(len(stack) - i)
                 return
 
-    def _pop_targets(self, n: int) -> None:
-        """Ends the ``n`` Fbos entered last, restoring the target, matrix and style from before."""
+    def _pop_targets(self, n: int, post: bool = True) -> None:
+        """Ends the ``n`` Fbos entered last, restoring the target, matrix and style from before.
+
+        With ``post`` each one with effects queues them to run (see "Post effects").
+        """
         stack = self.target_stack
         entry = stack[-n]
         for i in range(len(stack) - 1, len(stack) - n - 1, -1):  # innermost first
-            if stack[i][0]._fx:
+            if post and stack[i][0]._fx:
                 self.queue_fbo_post(stack[i][0])
         del stack[-n:]
         _, self.current_target, self.matrix, style = entry
@@ -2475,9 +2482,6 @@ class Renderer2D:
                 )
             self.current_shader = None
         self._shrink_if_oversized()
-        if self._post_stateful:  # a stateful effect runs for every frame, changed or not
-            self._post_step += 1
-            self._post_valid = False
         self.draw_calls = 0
         self.matrix = IDENTITY
         # A texture binding lasts to the end of the frame, like the transform.
@@ -2529,8 +2533,9 @@ class Renderer2D:
 
     def _note_window_clear(self, color: tuple[float, float, float, float]) -> None:
         """Records the window's clear for ``read_pixels`` (see "Reading the window")."""
-        self._window_clear = color
         r, g, b, a = (round(min(max(c, 0.0), 1.0) * 255) for c in color)
+        # As the 8-bit target holds it, so the effects see the untouched pixels equal to it.
+        self._window_clear = (r * _INV255, g * _INV255, b * _INV255, a * _INV255)
         self._composited_over = None if a == 255 else (r, g, b, a)
 
     def _draw_segments(self) -> None:
@@ -2821,6 +2826,9 @@ class Renderer2D:
                 crop=(0, 0, *self.pixel_size),
                 filter=fb_size != self.pixel_size,
             )
+        if self._post_stateful:  # the frame is over: a read before the next one is the next step
+            self._post_step += 1
+            self._post_valid = False
 
     def read_region(self, x: float, y: float, w: float, h: float) -> np.ndarray:
         """Returns a rectangle of the current target drawn so far: the window, or the open Fbo.
