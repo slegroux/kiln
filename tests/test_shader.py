@@ -1122,7 +1122,7 @@ def test_load_material_compiles_every_kind_but_the_vbo_variant_until_a_vbo_is_dr
         app.vbo = kiln.Vbo(vertices=[(2, 2), (14, 2), (2, 14)])
 
     def draw(app):
-        # Draws are batched: the Vbo draw of frame 0 compiles at its flush.
+        # Draws are batched: the Vbo draw of frame 0 compiles at the draw call.
         seen["frame 0" if kiln.clock.frame == 0 else "after"] = _templates(app, app.shader)
         with app.shader:
             app.vbo.draw()
