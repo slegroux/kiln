@@ -104,6 +104,16 @@ def test_bloom_lights_pixels_around_a_square_and_matches_the_numpy_reference():
     assert (glowing[-1, 0, :3] == 0).all()
 
 
+def test_bloom_matches_the_reference_at_an_odd_size_and_a_large_radius():
+    # Odd sides repeat the last row and column when halved; radius 40 halves four times.
+    size = (201, 157)
+    bloom = kiln.Bloom(threshold=0.3, radius=40, strength=1.0)
+    plain = render_frames(Scene(), frames=2, size=size)
+    glowing = render_frames(Scene([bloom]), frames=2, size=size)
+    error = np.abs(glowing[..., :3].astype(np.float64) - reference(plain, 0.3, 40, 1.0))
+    assert error.max() <= 3.0, f"max difference from the reference {error.max():.2f}/255"
+
+
 def test_bloom_strength_threshold_and_radius_change_the_glow():
     base = render([kiln.Bloom(threshold=0.5, radius=12, strength=0.6)])[..., 0].astype(int)
     off = render([kiln.Bloom(threshold=0.5, radius=12, strength=0.0)])
