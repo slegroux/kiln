@@ -2174,9 +2174,8 @@ class Renderer2D:
         ``_flush_target_draws``).
         """
         self._flush_target_draws()
-        if self.target_stack:  # an Fbo entered in update (end_frame ends those left open)
-            self.target_stack.clear()
-            self.current_target = None
+        if self.target_stack:  # an Fbo entered in update and left open: end it as end_frame does
+            self._end_unended_targets()
         self.overlay_shown = False
         self.textures.drain()
         self.vbos.drain()
