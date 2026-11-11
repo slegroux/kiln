@@ -202,7 +202,9 @@ def kiln_uniforms(ratio, members, extra=None):
     return {k: v for k, v in values.items() if k in members}
 
 
-def draw_sdf(device, translated, records, ratio, extra_textures=None, extra_uniforms=None):
+def draw_sdf(
+    device, translated, records, ratio, extra_textures=None, extra_uniforms=None, sampler_filter="nearest"
+):
     atlas = create_texture(device, bitmap_font.ATLAS_SIZE, "r8unorm", bitmap_font.atlas_pixels())
     textures = {"kiln_records": records_texture(device, records), "kiln_atlas": atlas}
     textures.update(extra_textures or {})
@@ -214,6 +216,7 @@ def draw_sdf(device, translated, records, ratio, extra_textures=None, extra_unif
         kiln_uniforms(ratio, translated.layout.members, extra_uniforms),
         len(records),
         pixel_size,
+        sampler_filter,
     )
 
 
@@ -302,4 +305,5 @@ def main():
     sys.exit(0 if ok else 1)
 
 
-main()
+if __name__ == "__main__":
+    main()

@@ -17,6 +17,9 @@ The rewrites (each counted in lines touched):
     index        ``gl_InstanceID`` / ``gl_VertexID`` -> ``int(gl_InstanceIndex)`` / ``int(gl_VertexIndex)``
     location     ``layout(location = N)`` added to varyings (matched by name)
     fragcoord    ``gl_FragCoord`` -> a macro that restores GL's bottom-left origin
+    reorder      naga needs a function defined before its callers' arena slot: the prototype
+                 ``vec4 shade(Material m);`` goes, the material's code moves up in front of
+                 ``kiln_shade`` (the macro sandwich ``#undef`` / ``#define`` keeps it isolated)
 
 Limits: single-name ``uniform`` declarations of scalar, vector and matrix types, no arrays,
 no block comments; anything else raises.
@@ -39,8 +42,9 @@ STD140 = {
     "ivec4": (16, 16, "4i"),
 }
 
-_UNIFORM = re.compile(r"^\s*uniform\s+(?!sampler)(\w+)\s+(\w+)\s*(\[[^\]]*\])?\s*;")
-_SAMPLER_DECL = re.compile(r"^(\s*)uniform\s+sampler2D\s+(\w+)\s*;(.*)$")
+# Declarations are found anywhere in a line: Kiln puts a sampler's rect uniforms on its line.
+_UNIFORM = re.compile(r"\buniform\s+(?!sampler2D\b)(\w+)\s+(\w+)\s*(\[[^\]]*\])?\s*;")
+_SAMPLER_DECL = re.compile(r"\buniform\s+sampler2D\s+(\w+)\s*;")
 _SAMPLER_PARAM = re.compile(r"\bsampler2D\s+(\w+)\b")
 _LOOKUP = re.compile(
     r"\b(texture|textureLod|textureGrad|textureOffset|textureProj|texelFetch|textureSize)"
@@ -54,7 +58,9 @@ _LINE_DIRECTIVE = re.compile(r"^\s*#\s*line\s+(\d+)\s+(\d+)")
 _VERSION = re.compile(r"^\s*#\s*version\b")
 _FETCH_LIKE = ("texelFetch", "textureSize")  # take the texture alone, no sampler
 
-KINDS = ("version", "include", "line", "uniform", "sampler", "index", "location", "fragcoord")
+KINDS = (
+    "version", "include", "line", "uniform", "sampler", "index", "location", "fragcoord", "reorder"
+)
 
 
 @dataclass
@@ -146,6 +152,51 @@ def _expand(source: str, name: str, includes: dict, removed: list) -> list:
     return out
 
 
+_SHADE_PROTOTYPE = re.compile(r"^\s*vec4\s+shade\s*\(\s*Material\s+m\s*\)\s*;")
+_KISS_DEF = re.compile(r"^\s*vec4\s+kiln_shade\s*\(")
+
+
+def _hoist_material(stage_lines: list, includes: dict, removed: list) -> list:
+    """Moves the material's code (the ``kiln_shade`` include) above ``kiln_shade`` and ``main``.
+
+    naga's GLSL front end numbers a function when its prototype is first seen, and the
+    validator then rejects a body that calls anything declared after that prototype
+    (every helper of the user's material, and Kiln's own sampling functions). Kiln writes
+    the prototype in material.glsl and the body after ``main()`` so that nothing the user
+    defines can reach Kiln's code; here the body goes first, and the Kiln macros the user
+    may have undefined are defined again behind it.
+    """
+    proto = next((i for i, l in enumerate(stage_lines) if _SHADE_PROTOTYPE.match(l.text)), None)
+    if proto is None:
+        return stage_lines
+    material = [l for l in stage_lines if l.where == "kiln_shade"]
+    rest = [l for l in stage_lines if l.where != "kiln_shade"]
+    prototype = stage_lines[proto]
+    rest.remove(prototype)
+    start = next(i for i, l in enumerate(rest) if _KISS_DEF.match(l.text))
+    depth, end, seen = 0, start, False
+    while True:
+        code = _code(rest[end].text)
+        depth += code.count("{") - code.count("}")
+        seen = seen or "{" in code
+        if seen and depth == 0:
+            break
+        end += 1
+    wrapper = rest[start : end + 1]
+    del rest[start : end + 1]
+    prototype.touched.add("reorder")
+    removed.append(prototype)
+    for line in material + wrapper:
+        line.touched.add("reorder")
+    redefine = []
+    for name, value in re.findall(r"#define (\w+) (.+)", includes["kiln_kinds"]):
+        for text in (f"#undef {name}", f"#define {name} {value}"):
+            redefine.append(Line(text, "rewrite", "kiln_kinds", 0, {"reorder"}))
+    # After the last line of the material prelude (material.glsl + sampling.glsl).
+    last = max(i for i, l in enumerate(rest) if l.where == "kiln_material")
+    return rest[: last + 1] + material + redefine + wrapper + rest[last + 1 :]
+
+
 def _std140(uniforms: dict) -> tuple:
     members, offset = {}, 0
     for name, kind in uniforms.items():
@@ -165,19 +216,20 @@ def translate_program(vert: str, frag: str, includes: dict) -> Translated:
         "frag": _expand(frag, "frag", includes, removed),
     }
 
+    for stage in lines:
+        lines[stage] = _hoist_material(lines[stage], includes, removed)
+
     # Program-wide declarations: the uniforms (vertex first) and the sampler2D names.
     uniforms, samplers = {}, {}
     for stage in lines.values():
         for line in stage:
             code = _code(line.text)
-            m = _UNIFORM.match(code)
-            if m:
+            for m in _UNIFORM.finditer(code):
                 if m[3]:
                     raise NotImplementedError(f"uniform array {m[2]}: not in this spike")
                 uniforms.setdefault(m[2], m[1])
-            m = _SAMPLER_DECL.match(line.text)
-            if m:
-                samplers.setdefault(m[2], None)
+            for m in _SAMPLER_DECL.finditer(code):
+                samplers.setdefault(m[1], None)
     members, size = _std140(uniforms)
     textures = {name: 1 + 2 * i for i, name in enumerate(samplers)}
     sampler_bindings = {name: 2 + 2 * i for i, name in enumerate(samplers)}
@@ -205,16 +257,19 @@ def translate_program(vert: str, frag: str, includes: dict) -> Translated:
                 line.touched.add("version")
                 result.append(line)
                 continue
-            if _UNIFORM.match(_code(text)):
+            code, sep, comment = text.partition("//")
+            stripped = _UNIFORM.sub("", code)
+            if stripped != code:
                 line.touched.add("uniform")
-                removed.append(line)
-                continue
-            m = _SAMPLER_DECL.match(text)
-            if m:
+            code2 = _SAMPLER_DECL.sub("", stripped)
+            if code2 != stripped:
                 line.touched.add("sampler")
-                declared.append(m[2])
-                removed.append(line)
-                continue
+                declared.extend(m[1] for m in _SAMPLER_DECL.finditer(stripped))
+            if code2 != code:
+                line.text = code2 + sep + comment
+                if not code2.strip():  # nothing else on the line: it goes
+                    removed.append(line)
+                    continue
             result.append(line)
 
         # Words are rewritten on the code part of each line, never in a trailing comment.
