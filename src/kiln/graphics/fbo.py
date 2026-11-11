@@ -466,7 +466,9 @@ class Fbo:
 
         At the end of every ``with fbo:`` block the effects run, in list order, over what the
         Fbo holds, and ``draw``, ``texture`` and ``read`` show the result; between blocks it
-        stays as it was. The Fbo keeps its own pixels underneath: the next block draws on them,
+        stays as it was. A block per agent or per shape therefore pays the whole chain each
+        time it ends, and steps a ``Trails`` each time: draw everything into the Fbo in one
+        block. The Fbo keeps its own pixels underneath: the next block draws on them,
         not on the glow, so an Fbo that is not cleared keeps accumulating its art. Setting
         ``fx`` applies the new effects to what the Fbo holds now, and emptying it shows those
         pixels as they are. The list may be set before the Fbo is allocated and stays across
@@ -481,9 +483,10 @@ class Fbo:
         values takes effect at the next block. Drawing an Fbo with ``fx`` into itself still
         raises ``ValueError``.
 
-        Inside a block, ``kiln.grab_screen`` and ``read_region`` read the Fbo as drawn so far,
-        without the effects, as from the window they read the canvas without its own; the
-        effects show once the block has ended.
+        Inside a block, ``read``, ``kiln.grab_screen`` and ``read_region`` return the Fbo as
+        drawn so far, without the effects, as from the window they read the canvas without its
+        own; the effects show once the block has ended. A block that raises runs no effects
+        and steps no ``Trails``.
 
         Raises:
             TypeError: The value is not a list of effects.
@@ -508,7 +511,10 @@ class Fbo:
     def read(self) -> np.ndarray:
         """Returns the Fbo's pixels, top row first.
 
-        Draws into the Fbo made earlier in the frame are rendered first.
+        Draws into the Fbo made earlier in the frame are rendered first. With ``fx`` set,
+        this is the result with the effects, as ``draw`` shows it; inside the Fbo's own
+        ``with fbo:`` block it is what has been drawn so far, without the effects (they run
+        when the block ends), as without ``fx``.
 
         Returns:
             An (height, width, 4) RGBA array: uint8 (0-255) for ``RGBA8``,
@@ -532,7 +538,8 @@ class Fbo:
         self._check_usable("read")
         self._flush_if_used()
         w, h = self.width, self.height
-        data = self._slot.image.read(size=(w, h), offset=(0, 0))
+        image = self._draw.image if self._in_use_as_target() else self._slot.image
+        data = image.read(size=(w, h), offset=(0, 0))
         pixels = np.frombuffer(data, dtype=_DTYPE[self.format]).reshape(h, w, 4)[::-1]
         if pixels.dtype == np.uint8:
             return unpremultiply_rgba8(pixels)

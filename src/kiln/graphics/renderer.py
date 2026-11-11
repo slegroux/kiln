@@ -359,9 +359,11 @@ or replacing the target (it only grows, in steps), releases the chain; the next 
 run builds it again.
 
 A stateful effect (``Trails``) also reads what it made on earlier frames, so the result is
-stale at every frame even if nothing was drawn (``present`` makes it so when ``_post_stateful``,
-and counts the frame in ``_post_step``, so a read after the frame and before the next one
-is the next frame's, not a second run of the last). ``PostChain.run`` moves its history on
+stale at every frame even if nothing was drawn (``begin_frame`` makes it so when
+``_post_stateful``; ``present`` counts the frame in ``_post_step`` but leaves the result, so a
+read after the frame and before the next one is the frame as presented, not a second step. A
+read after a draw made in between, in ``update``, is the next step, and the next frame
+runs that step again from the same history). ``PostChain.run`` moves its history on
 only when the step it is given differs from the last, so a second run in the same frame (a
 mid-frame read, a changed setting) starts from the same history. The chain fades towards the
 colour the window was last cleared to (``_window_clear``). A change of the window's pixel
@@ -446,8 +448,8 @@ TMESH = 5  # Mesh triangles with uv and smooth colour, counted in vertices (MESH
 CLEAR = 6  # an ordered clear of a segment's target; its blend slot holds the colour
 VBO = 7  # Vbo draws, counted in draw records (Renderer2D.vbo_draws)
 RAW = 8  # Vbo draws under a raw program (Shader.load), also records in Renderer2D.vbo_draws
-POST = 10  # an Fbo's effects step; its blend slot holds (fbo, step), see "Post effects"
 BEND = 9  # bent images: a TEX record plus a parameter record each, in the SDF instance array
+POST = 10  # an Fbo's effects step; its blend slot holds (fbo, step), see "Post effects"
 # The batches that run materials (see "Materials"), and how ShaderError names
 # them. Each one's fragment shader includes "kiln_material" and "kiln_shade",
 # and Shader compiles a material for every kind listed here: all but VBO
@@ -2190,7 +2192,7 @@ class Renderer2D:
         stack = self.target_stack
         for i in range(len(stack) - 1, -1, -1):
             if stack[i][0] is fbo:
-                self._pop_targets(len(stack) - i)
+                self._pop_targets(len(stack) - i, post=False)  # the block did not complete
                 return
 
     def _pop_targets(self, n: int, post: bool = True) -> None:
@@ -2482,6 +2484,8 @@ class Renderer2D:
                 )
             self.current_shader = None
         self._shrink_if_oversized()
+        if self._post_stateful:  # a frame is stale for a stateful effect even if nothing is drawn
+            self._post_valid = False
         self.draw_calls = 0
         self.matrix = IDENTITY
         # A texture binding lasts to the end of the frame, like the transform.
@@ -2826,15 +2830,16 @@ class Renderer2D:
                 crop=(0, 0, *self.pixel_size),
                 filter=fb_size != self.pixel_size,
             )
-        if self._post_stateful:  # the frame is over: a read before the next one is the next step
+        if self._post_stateful:  # the frame is over; the result stays for reads until the next
             self._post_step += 1
-            self._post_valid = False
 
     def read_region(self, x: float, y: float, w: float, h: float) -> np.ndarray:
         """Returns a rectangle of the current target drawn so far: the window, or the open Fbo.
 
         From the window it reads the sketch's canvas, without the Gui panels and without
-        the effects of ``window.fx``.
+        the effects of ``window.fx`` (``read_pixels`` and ``save_screen`` have them). From an
+        open Fbo it reads what has been drawn so far, without that Fbo's ``fx``, which run
+        when its block ends.
 
         Draws made so far are rendered first. The rectangle is in drawing
         units: window points, or the Fbo's pixels inside ``with fbo:``. It is
@@ -2891,7 +2896,8 @@ class Renderer2D:
         Args:
             overlay: Read the frame as shown, Gui panels included, when this
                 frame drew them. False reads the sketch's canvas, without them
-                but with the effects of ``window.fx`` applied.
+                but with the effects of ``window.fx`` applied. Read after a frame was
+                shown and before the next begins, it is that frame as shown.
 
         Over a window background that is not opaque (``clear(0)``, a transparent
         ``background``), blending stores each edge pixel's colour times its

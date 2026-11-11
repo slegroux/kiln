@@ -1565,3 +1565,138 @@ def test_no_cost_setting_then_clearing_fbo_fx_over_200_frames_frees_every_image(
     assert len(cleared) == 1, f"an emptied fbo.fx leaves objects behind: {sorted(cleared)}"
     assert len(holding) <= 2, f"each time fx is set it makes more: {sorted(holding)}"
     assert min(holding) > min(cleared), "the count cannot tell a chain's images from none"
+
+
+# --- review fixes: reads after a frame, float range, reads in a block, a block that raises ---
+
+
+def test_render_frames_returns_the_frame_shown_last_and_reads_between_frames_repeat_it():
+    shown, between = [], []
+
+    class ReadsBetween(Flash):
+        def update(self):
+            if kiln.clock.frame in (2, 3):  # after the last present: a key handler's save_screen
+                r = _state.renderer
+                between.append((kiln.clock.frame, r.read_pixels(), r.read_pixels()))
+
+        def draw(self):
+            super().draw()
+            if kiln.clock.frame == 1:  # a read in draw, with nothing drawn after it
+                _state.renderer.flush()
+                between.append((1, _state.renderer.read_pixels(), None))
+
+    result = render_frames(
+        ReadsBetween([kiln.Trails(0.8)]), frames=5, size=SIZE, on_frame=shown.append
+    )
+    assert np.array_equal(result, shown[-1]), "the returned frame is the one last shown"
+    for frame, first, second in between:
+        before = shown[frame - 1] if frame > 1 else shown[1]
+        assert np.array_equal(first, before), f"frame {frame}: the read is the frame shown"
+        if second is not None:
+            assert np.array_equal(first, second), f"frame {frame}: two reads differ"
+    assert disc_pixel(shown[-1])[0] < disc_pixel(shown[-2])[0], "and Trails still fades each frame"
+
+
+def test_trails_on_a_float_fbo_keeps_values_above_one():
+    def additive(frame):
+        kiln.background(0)
+        kiln.stroke(None)
+        kiln.blend(kiln.Blend.ADD)
+        kiln.fill(255)
+        for _ in range(3):
+            kiln.rect(*SQUARE)
+        kiln.blend(kiln.Blend.ALPHA)
+
+    x, y = SQUARE[0] + 20, SQUARE[1] + 20
+    plain = fbo_read(FboScene(None, paint=additive, fmt=kiln.TextureFormat.RGBA16F))[1][0]
+    app = FboScene([kiln.Trails(0.5)], paint=additive, fmt=kiln.TextureFormat.RGBA16F)
+    reads = fbo_read(app, frames=2)[1]
+    assert plain[y, x, 0] == pytest.approx(3.0)
+    assert reads[0][y, x, 0] == pytest.approx(3.0), "the first frame is what was drawn"
+    assert reads[1][y, x, 0] == pytest.approx(3.0), "light drawn again each frame stays as bright"
+
+
+def test_trails_on_a_float_fbo_fade_a_value_above_one_by_the_decay():
+    def once(frame):
+        kiln.background(0)
+        kiln.stroke(None)
+        if frame == 0:
+            kiln.blend(kiln.Blend.ADD)
+            kiln.fill(255)
+            for _ in range(3):
+                kiln.rect(*SQUARE)
+            kiln.blend(kiln.Blend.ALPHA)
+
+    x, y = SQUARE[0] + 20, SQUARE[1] + 20
+    app = FboScene([kiln.Trails(0.5)], paint=once, fmt=kiln.TextureFormat.RGBA16F)
+    reads = fbo_read(app, frames=3)[1]
+    assert [reads[k][y, x, 0] for k in range(3)] == pytest.approx([3.0, 1.5, 0.75], abs=0.02)
+
+
+class ReadsInBlock(FboScene):
+    """Reads the Fbo at the end of its block, then after it (``inside`` and ``reads``)."""
+
+    def __init__(self, fx=None):
+        super().__init__(fx, paint=self.square_then_read)
+        self.inside = []
+
+    def square_then_read(self, frame):
+        squares(frame)
+        self.inside.append(self.fbo.read())
+        self.inside.append(self.fbo.texture.read())
+
+
+@pytest.mark.parametrize(
+    "fx", [None, [kiln.Trails(0.8)], [kiln.Bloom(0.5, 12, 0.6)]], ids=["none", "trails", "bloom"]
+)
+def test_an_fbo_read_in_its_own_block_is_what_was_drawn_so_far_and_after_it_has_the_effects(fx):
+    app = ReadsInBlock(fx)
+    fbo_read(app)
+    cx, cy = SQUARE[0] + 20, SQUARE[1] + 20
+    near = (cy, SQUARE[0] - 6)  # just outside the square: only a glow reaches it
+    plain = ReadsInBlock(None)
+    fbo_read(plain)
+    for pixels in app.inside:
+        assert (pixels[cy, cx] == (255, 255, 255, 255)).all(), "the square drawn so far"
+        assert np.array_equal(pixels, plain.inside[0]), "the canvas, without the effects"
+    after = app.reads[0]
+    assert (after[cy, cx] == (255, 255, 255, 255)).all()
+    if fx is not None and isinstance(fx[0], kiln.Bloom):
+        assert after[near][0] > 0 and app.inside[0][near][0] == 0, "the glow shows after"
+
+
+def test_an_exception_inside_an_fbo_block_does_not_step_trails():
+    class Raises(FboScene):
+        def draw(self):
+            try:
+                super().draw()
+            except ValueError:
+                self.reads.append(self.fbo.read())
+
+    def paint(frame):
+        FboScene.flash(None, frame)
+        if frame == 1:
+            raise ValueError("the block did not complete")
+
+    app = Raises([kiln.Trails(0.8)], paint=paint)
+    reads = fbo_read(app, frames=3)[1]
+    color = np.array(COLOR, np.float64)
+    for k, want in enumerate([color, color, color * 0.8]):  # the aborted block steps nothing
+        got = reads[k][DISC[1], DISC[0], :3].astype(np.float64)
+        assert np.abs(got - want).max() <= 2.0, f"frame {k}"
+
+
+def test_a_bloom_of_strength_zero_runs_no_pass_and_changes_nothing(monkeypatch):
+    from kiln.graphics import post
+
+    passes = []
+    original = post.PostChain._pass
+
+    def counting(self, *args, **kwargs):
+        passes.append(args[0])
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(post.PostChain, "_pass", counting)
+    plain = render()
+    assert np.array_equal(render([kiln.Bloom(strength=0)]), plain)
+    assert passes == []

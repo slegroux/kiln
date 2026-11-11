@@ -199,9 +199,12 @@ class Trails:
     the background exactly (a ``decay`` as close to 1 as 0.9999 still does; an 8-bit history
     would stall at a faint ghost, as a 16-bit float one does near white). Every frame
     steps the fade once, however often it is read (``save_screen``, ``on_frame``) in it. A
-    read in ``update``, before the frame is drawn, is the next frame so far (the last frame's
+    read after a frame was shown and before the next is drawn (a key handler's
+    ``save_screen``, the last frame of ``render_frames``) is that frame as shown. If
+    ``update`` drew something first, the read is the next frame so far (the last frame's
     pixels and what ``update`` drew, with this frame's fade); only the frame's final picture
-    becomes the history.
+    becomes the history. On a float Fbo, values above 1 (additive light) are kept and fade
+    like any other.
     The history starts as the background and is dropped, so the next frame starts clean, when
     the effect leaves ``fx`` (and so when ``fx`` is set to ``[]``) or the window's size in
     pixels changes. It costs two float images (16 bytes a pixel each) the size of the frame
@@ -365,6 +368,8 @@ class PostChain:
                 )
                 source = self._images[source_name]
                 continue
+            if effect.strength == 0.0:  # adds nothing
+                continue
             name = f"out{i % 2}"
             out = self._image(name, self.target.size, self.target.format)
             self._bloom(effect, source, source_name, out, name, pixel_size, ratio)
@@ -422,6 +427,7 @@ class PostChain:
             kiln_decay=trails.decay,
             kiln_background=tuple(float(c) for c in background),
             kiln_history_background=tuple(float(c) for c in self._history_bg[trails]),
+            kiln_float_target=float("float" in self.target.format),
         )
         return name
 
