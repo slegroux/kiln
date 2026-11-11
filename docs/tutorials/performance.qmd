@@ -141,7 +141,7 @@ rest were measured by the page that teaches the feature.
 | 10,000 sprites of one texture; 1,000 alternating two textures | 8.2 ms; 3.3 ms | [Images](images.qmd) |
 | One Fbo pass (10,000 circles in, one draw out) | 0.45 ms | [Offscreen](offscreen.qmd) |
 | A full-screen material (a three-octave noise loop) | 0.35 ms | [Shaders](shaders.qmd) |
-| 1,000 five-vertex `shape` polygons | 12.7 ms: about 13 µs each, twenty times a circle | [Custom shapes](custom-shapes.qmd) |
+| 1,000 five-vertex `shape` polygons | 5.0 ms: about 5 µs each, eight times a circle | [Custom shapes](custom-shapes.qmd) |
 | A self-crossing fill (the stress scene's rose), 300 / 600 vertices | about 11 ms / 30 to 40 ms | [Custom shapes](custom-shapes.qmd) |
 | A scribble whose edges all cross, 20 / 80 points | about 5 ms / 60 to 100 ms | [Custom shapes](custom-shapes.qmd) |
 | Compiling a shader program, once | a few milliseconds | [Shaders](shaders.qmd) |

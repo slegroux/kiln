@@ -133,8 +133,12 @@ def shell(_process_restored, docs_on_path, monkeypatch):
     monkeypatch.setitem(sys.modules, "__main__", sys.modules["__main__"])
     if not hasattr(builtins, "display"):
         monkeypatch.setattr(builtins, "display", None, raising=False)
+    from traitlets.config import Config
+
+    config = Config()  # no history: ~/.ipython's history.sqlite is shared by every concurrent run
+    config.HistoryManager.enabled = False
     InteractiveShell.clear_instance()
-    shell = InteractiveShell.instance()
+    shell = InteractiveShell.instance(config=config)
     yield shell
     import _render
 
