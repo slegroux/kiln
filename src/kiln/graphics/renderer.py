@@ -375,8 +375,15 @@ where every mode stores a premultiplied value as an Fbo does. A pixel with alpha
 never changed. The presentation image has its own note, ``_overlay_composited_over``,
 copied from the window's when the overlay begins and dropped by an overlay draw on the
 same terms, so ``read_pixels(overlay=True)`` stays right and the canvas keeps its own.
-With effects on, a window cleared to transparent black still reads back as straight alpha (an
-effect keeps premultiplied colour valid), and any other non-opaque clear reads back as stored.
+With effects on (``fx``, see "Post effects") the glow is added to the stored premultiplied
+pixel as a premultiplied layer, colour and alpha both (alpha ``min(1, a + glow)``, the glow's
+coverage taken as its brightest channel), so every stored pixel stays valid, colour not above
+alpha. A window cleared to transparent black therefore still reads back as straight alpha: a
+halo pixel comes back as the glow's colour (its hue and saturation, the brightest channel
+full) at alpha equal to that channel, not as clamped white. Over any other non-opaque clear
+the stored value is that clear plus the draws plus the glow, and no correction fits the sum,
+so the frame reads back as stored (the clear's colour included), where the same frame
+without effects reads back corrected; an opaque clear reads as stored either way.
 The correction is a numpy pass over the frame, about 70 ms at 1920 by 1080, paid per
 read over a background that is not opaque.
 """
@@ -1251,6 +1258,7 @@ class Renderer2D:
         self._post: PostChain | None = None
         self._post_image = None
         self._post_valid = False
+        self._post_key: tuple = ()  # the effects' values the result was made with
         # Window size in points and framebuffer size in pixels: set by resize, below.
         self.size: tuple[int, int] = (0, 0)
         self.pixel_size: tuple[int, int] = (0, 0)
@@ -2207,22 +2215,25 @@ class Renderer2D:
         if post is not None:
             self._post = None
             post.release()
+        self._post_image = None
         self._post_valid = False
 
     def _frame_image(self):
         """The window's finished frame so far: the target, or the effects' result over it.
 
-        The effects run when they are first needed after the target changed, and once for
-        the reads and the presentation that follow.
+        The effects run when they are first needed after the target changed or an effect's
+        values did, and once for the reads and the presentation that follow.
         """
         if not self._fx:
             return self.target
         post = self._post
         if post is None:
             post = self._post = PostChain(self.ctx, _FULLSCREEN_VERT, self.target)
-        if not self._post_valid:
+        key = tuple((e.threshold, e.radius, e.strength) for e in self._fx)
+        if not self._post_valid or key != self._post_key:
             ratio = self.pixel_size[0] / self.size[0]
             self._post_image = post.run(self._fx, self.pixel_size, ratio)
+            self._post_key = key
             self._post_valid = True
         return self._post_image
 
@@ -2230,7 +2241,8 @@ class Renderer2D:
         """The ``_composited_over`` note that holds for ``image``, the target or its result.
 
         Effects keep premultiplied colour valid, so a clear of transparent black still
-        reads back as straight alpha; any other non-opaque clear is lost in the result.
+        reads back as straight alpha; for any other clear the result is the clear, the
+        draws and the glow added, and reads back as stored.
         """
         over = self._composited_over
         if image is self.target or over == (0, 0, 0, 0):
@@ -2745,6 +2757,12 @@ class Renderer2D:
         premultiplied pixels side by side that cannot be told apart, so it
         reads back as stored. To capture a transparent image of such a frame,
         draw it into an Fbo. With ``overlay=True`` the same holds for the Gui's draws.
+
+        With ``window.fx`` set, the glow is added as premultiplied colour and alpha, so
+        over a transparent black background the halo reads back as the glow's colour (its
+        hue, brightest channel full) at partial alpha, not clamped white. Over any other
+        background that is not opaque the frame reads back as stored, glow included, with
+        no straight-alpha correction (the same frame without ``fx`` has one).
 
         Over a background that is not opaque this costs a pass over the whole
         frame on the CPU: about 70 ms at 1920 by 1080 (measured with

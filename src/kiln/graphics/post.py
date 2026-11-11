@@ -53,9 +53,16 @@ class Bloom:
     still add to it, so light that overlaps (additive blends) glows more than light that
     does not.
 
-    All three are plain attributes, to change at any time. The Gui's panels draw after the
-    effects and are not bloomed. With a window background that is not opaque the glow adds
-    to the frame's alpha too, so it shows over a transparent window.
+    The blur works on the frame's 8-bit values as they are (gamma space, not linear light)
+    and ``threshold`` is compared with each pixel's luminance, which weighs green most and
+    blue least. A saturated blue (luminance 0.07) is far under the default 0.7 and barely
+    glows; lower ``threshold``, or use lighter colours, to make it.
+
+    All three are plain attributes, to change at any time (a canvas that is not redrawn
+    shows the new glow on the next frame). The Gui's panels draw after the effects and are
+    not bloomed. With a window background that is not opaque the glow adds to the frame's
+    alpha too (by the Porter-Duff "plus": alpha grows by the glow's brightest channel, up to
+    1), so it shows over a transparent window.
 
     Args:
         threshold: The brightness (luminance, 0 to 1) where the glow starts.
@@ -154,6 +161,9 @@ class PostChain:
         self._vertex = vertex_shader
         self._images = {}  # name -> zengl image
         self._pipelines = {}  # (shader, destination name, source names) -> pipeline
+        self._used_images: set[str] = set()  # those the current run touched
+        self._used_pipelines: set[tuple] = set()
+        self.runs = 0  # how many times the effects have run
 
     def release(self) -> None:
         """Releases every image and pipeline; a later ``run`` makes them again."""
@@ -175,15 +185,30 @@ class PostChain:
         Returns:
             The image holding the result in its ``pixel_size`` corner.
         """
+        self.runs += 1
+        self._used_images.clear()
+        self._used_pipelines.clear()
         source, source_name = self.target, "target"
         for i, effect in enumerate(effects):
             name = f"out{i % 2}"
             out = self._image(name, self.target.size, "rgba8unorm")
             self._bloom(effect, source, source_name, out, name, pixel_size, ratio)
             source, source_name = out, name
+        self._release_unused()
         return source
 
+    def _release_unused(self) -> None:
+        """Releases what the last run did not use: levels of a larger radius, an extra output.
+
+        A pipeline that was not used is released with the image it was not used for, before it.
+        """
+        for key in [k for k in self._pipelines if k not in self._used_pipelines]:
+            self.ctx.release(self._pipelines.pop(key))
+        for name in [n for n in self._images if n not in self._used_images]:
+            self.ctx.release(self._images.pop(name))
+
     def _image(self, name: str, size: tuple[int, int], fmt: str):
+        self._used_images.add(name)
         image = self._images.get(name)
         if image is None:
             image = self._images[name] = self.ctx.image(size, fmt)
@@ -256,6 +281,7 @@ class PostChain:
             **uniforms: The shader's other uniforms.
         """
         key = (shader, dst_name, tuple(name for name, _, _ in samplers.values()))
+        self._used_pipelines.add(key)
         pipeline = self._pipelines.get(key)
         if pipeline is None:
             pipeline = self._pipelines[key] = self.ctx.pipeline(

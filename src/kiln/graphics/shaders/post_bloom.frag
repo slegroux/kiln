@@ -4,8 +4,13 @@
 // kiln_scale times smaller than the frame and read with bilinear filtering. The glow's
 // texel centres sit at (k + 0.5) * kiln_scale in frame pixels, and reads past its drawn
 // corner clamp to its edge texel centres.
-// The result is premultiplied like the frame: the glow adds coverage as well as colour, so
-// colour never exceeds alpha (over a transparent window the glow shows).
+// The frame is premultiplied and so is the result: the glow is added as a premultiplied layer
+// by the "plus" operator (colour and alpha both add, alpha capped at 1). The glow's own
+// coverage is not tracked, only its colour, and a premultiplied pixel's alpha is at least its
+// brightest channel, so that is the coverage taken: alpha = min(1, frame.a + max(glow)).
+// Every channel of frame.rgb is at most frame.a and of glow at most max(glow), so the sum's
+// colour never exceeds its alpha, and over a transparent window the glow shows as a halo of
+// the glow's colour. An opaque frame (alpha 1) stays opaque, its pixels as colour + glow.
 
 uniform sampler2D kiln_frame;
 uniform sampler2D kiln_glow;
@@ -21,6 +26,6 @@ void main() {
     vec3 glow = kiln_strength * texture(kiln_glow, at / vec2(textureSize(kiln_glow, 0))).rgb;
     out_color = vec4(
         frame.rgb + glow,
-        max(frame.a, max(glow.r, max(glow.g, glow.b)))
+        min(1.0, frame.a + max(glow.r, max(glow.g, glow.b)))
     );
 }
