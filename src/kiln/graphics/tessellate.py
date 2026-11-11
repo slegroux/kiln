@@ -38,7 +38,9 @@ Fills follow the five winding rules of ``Winding`` exactly, including
 self-intersecting and self-touching paths:
 
 - A single contour of at most 12 points whose edges never touch takes a
-  plain-Python path (numpy's per-call cost dominates such small shapes).
+  plain-Python path (numpy's per-call cost dominates such small shapes). A fill with no
+  stroke goes further, to compiled loops (``fill_flat``) once a sketch has drawn enough
+  of them; they give the same blocks.
 - When no two edges touch or cross, each contour is either a boundary of the
   filled area or not, decided by the winding numbers on its two sides.
 - Otherwise the edges are split wherever they cross or touch: at proper
@@ -86,6 +88,16 @@ _RULES = {
     "negative": lambda w: w < 0,
     "abs_geq_two": lambda w: np.abs(w) >= 2,
 }
+
+# The rules that fill a simple contour (winding +1), the ones ``fill_flat`` serves.
+FILLS_SIMPLE = frozenset(mode for mode, rule in _RULES.items() if rule(1))
+
+# The compiled small-fill loops. A sketch that draws only a few short polygons never loads them:
+# the first _COLD_FILLS fills take the plain-Python path, so Numba (and a first compile of a
+# second or two) is paid only by a sketch that draws enough polygons to gain from it.
+_kernels = None
+_COLD_FILLS = 200
+_cold_fills = 0
 
 # The stroke_px value of fill vertices.
 _FILL_PX = -1.0
@@ -845,6 +857,39 @@ def fill_points(points: list[list[float]], mode: str, fringe: float, color) -> n
     else:
         bounds = _boundary_loops([np.array(q)], rule)
     return _fill_groups(bounds, fringe, color) if bounds else None
+
+
+def fill_flat(flat: list[float], matrix: tuple, fringe: float, color) -> np.ndarray | None:
+    """The fill block of one short simple polygon given in local coordinates, or None.
+
+    Gives the block ``fill_points`` gives for the same polygon after the transform, in
+    compiled loops. None means the polygon is not a short simple ring at least a pixel thick,
+    or the loops are not loaded yet, and is left to ``fill_points``.
+
+    Args:
+        flat: x0, y0, x1, y1, ... of the contour in local coordinates.
+        matrix: The transform (m00, m01, m10, m11, tx, ty).
+        fringe: Half the anti-aliasing fringe, in points.
+        color: The fill colour.
+    """
+    global _kernels, _cold_fills
+    if _kernels is None:
+        _cold_fills += 1
+        if _cold_fills <= _COLD_FILLS:
+            return None
+        from kiln.graphics import _tessellate_kernels
+
+        _kernels = _tessellate_kernels
+    ring = _kernels.inset(np.array(flat), *matrix, fringe)
+    n = len(ring) // 2
+    if not n:
+        return None
+    if n == 3:
+        block = _kernels.block(ring, _TRIANGLE, False, *color)
+    else:
+        tri = mapbox_earcut.triangulate_float64(ring[:n], _ring_ends(n))
+        block = _kernels.block(ring, tri, True, *color)
+    return block if len(block) else None
 
 
 def _clean_list(points: list[list[float]], closed: bool) -> list[list[float]]:

@@ -174,6 +174,12 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   again after faders moved while Kiln was closed.
 ### Changed
 
+- Short custom shapes (`with shape():` of up to 12 points, filled, with no stroke) are filled
+  about three times faster: 1,000 five-vertex polygons take 4.4 ms to build where they took
+  12.7 ms. The polygon is cut in compiled loops, with the same triangles and the same edges
+  as before. The loops load after a sketch has drawn 200 such polygons, so a sketch with only a
+  few never imports Numba; the one that does pays the load once, 0.15 s from Numba's cache or
+  about 1.6 s the first time on a machine.
 - `agents.Agent.run` moves a step to all cores by what it costs, not at 5,000 agents. A step
   starts on one core; after three timed runs of 2,000 agents or more, it moves for good once a
   run on one core would take about 0.25 ms (about three launches of the threads). A single

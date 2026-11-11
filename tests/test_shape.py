@@ -2,6 +2,8 @@
 
 import math
 import statistics
+import subprocess
+import sys
 import time
 import warnings
 from functools import partial
@@ -964,6 +966,67 @@ def test_small_fill_fast_path_matches_the_general_path():
             )
             assert fast.shape == general.shape
             assert np.allclose(fast, general, atol=1e-4)
+
+
+def _world_points(flat, m):
+    """The finite points of a local contour after the transform m, as fill_points takes them."""
+    m00, m01, m10, m11, tx, ty = m
+    world = []
+    for k in range(0, len(flat), 2):
+        x, y = flat[k], flat[k + 1]
+        wx, wy = x * m00 + y * m01 + tx, x * m10 + y * m11 + ty
+        if wx - wx == 0.0 and wy - wy == 0.0:
+            world.append([wx, wy])
+    return world
+
+
+def test_compiled_small_fill_is_identical_to_the_python_one(monkeypatch):
+    monkeypatch.setattr(tessellate, "_COLD_FILLS", 0)  # load the compiled loops at the first call
+    rng = np.random.default_rng(8)
+    color = (1.0, 0.5, 0.25, 0.8)
+    matrices = [(1.0, 0.0, 0.0, 1.0, 0.0, 0.0), (1.3, 0.4, -0.3, 0.9, 17.5, -3.25),
+                (-1.0, 0.0, 0.0, 1.0, 120.0, 0.0)]  # fmt: skip
+    for n in range(3, tessellate.SMALL + 1):
+        for _ in range(10):
+            flat = _star_shaped(rng, n).ravel().tolist()
+            if rng.integers(3) == 0:
+                flat = flat[:2] + flat[:2] + flat[2:] + flat[:2]  # a repeated and a closing point
+            if n > 3 and rng.integers(3) == 0:
+                flat[2:4] = [float("nan"), 7.0]  # a dropped point
+            m = matrices[int(rng.integers(len(matrices)))]
+            fringe = float(rng.choice([0.5, 0.25]))
+            fast = tessellate.fill_flat(flat, m, fringe, color)
+            slow = tessellate.fill_points(_world_points(flat, m), "odd", fringe, color)
+            assert fast is not None  # the compiled loops really ran
+            assert np.array_equal(fast, slow)
+
+
+def test_compiled_small_fill_leaves_the_rare_polygons_to_the_python_one(monkeypatch):
+    monkeypatch.setattr(tessellate, "_COLD_FILLS", 0)
+    m = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+    color = (1.0, 0.5, 0.25, 0.8)
+    sliver = [10.0, 10.0, 90.0, 10.0, 90.0, 10.4, 10.0, 10.4]
+    pentagram = [x for p in star_points(60, 60, 40) for x in p]
+    long_ring = [x for p in star_points(60, 60, 40, step=1) * 3 for x in p]
+    flat_line = [10.0, 10.0, 50.0, 10.0, 90.0, 10.0]
+    for flat in (sliver, pentagram, long_ring, flat_line, [10.0, 10.0, 20.0, 20.0], []):
+        assert tessellate.fill_flat(flat, m, 0.5, color) is None
+
+
+def test_a_few_short_polygons_do_not_load_the_compiled_loops():
+    code = (
+        "import sys\n"
+        "from kiln.graphics import tessellate\n"
+        "tri = [10.0, 10.0, 60.0, 10.0, 30.0, 50.0]\n"
+        "args = (tri, (1.0, 0.0, 0.0, 1.0, 0.0, 0.0), 0.5, (1, 1, 1, 1))\n"
+        "for _ in range(tessellate._COLD_FILLS):\n"
+        "    assert tessellate.fill_flat(*args) is None\n"
+        "assert 'numba' not in sys.modules, 'a few short fills imported numba'\n"
+        "assert tessellate.fill_flat(*args) is not None\n"
+        "assert 'numba' in sys.modules\n"
+    )
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
 
 
 def test_small_stroke_fast_path_matches_the_general_path():

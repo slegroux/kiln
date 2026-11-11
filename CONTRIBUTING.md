@@ -96,13 +96,14 @@ readback). Run it with `KILN_BACKGROUND=1 uv run python bench/bench_2d.py --chec
 numbers below are median frame times on the Apple M3 Pro development machine, from one run
 on 2026-10-10, after 20 warm-up frames and over 120 timed frames, at load average 3.7 on 12
 cores (other jobs were running, so the bench flagged them as inflated; a quiet machine
-should do better).
+should do better). The five-vertex row was measured again on 2026-11-10 at load average 4.3,
+after short polygons moved to compiled loops (it was 12.7 ms).
 
 | Scenario | Frame, median |
 |---|---:|
 | 10,000 `circle` calls | 6.8 ms |
 | 10,000 `rect` calls | 7.3 ms |
-| 1,000 five-vertex `shape` polygons | 12.7 ms |
+| 1,000 five-vertex `shape` polygons | 5.0 ms |
 | 2,000 bitmap glyphs | 1.8 ms |
 | 10,000 `circles` (bulk) | 0.41 ms |
 | 100,000 `circles` (bulk) | 1.8 ms |
@@ -146,7 +147,7 @@ isn't.
   end of the frame (plus an extra flush if, say, you load or release a texture mid-frame),
   and never rewritten while an earlier draw still reads them, which would stall the GPU.
 - **Signed distance fields, not triangles.** Cutting each shape into triangles on the CPU
-  costs far more Python: in the table above a five-vertex polygon costs about 13 µs, a
+  costs far more Python: in the table above a five-vertex polygon costs about 4.4 µs, a
   circle about 0.7 µs. A distance field costs one record whatever the size, and the GPU
   anti-aliases the edge for free. The cost moves to the pixels: a shape costs what it
   covers, which is why large ellipses are the dearest shape.
@@ -163,15 +164,15 @@ isn't.
 - **Custom shapes are the exception.** Anything `with shape()` makes (curves, beziers, holes)
   has no distance field, so it is cut into triangles on the CPU: earcut for fills, a
   mitred strip for outlines. That is Kiln's slow path. In the table above, 1,000
-  five-vertex polygons take 12.7 ms where 10,000 circles take 6.8 ms, and a self-crossing
+  five-vertex polygons take 5.0 ms where 10,000 circles take 6.8 ms, and a self-crossing
   fill grows roughly with the square of its vertex count (about 11 ms at 300 vertices,
   30–40 ms at 600).
 - **numpy for bulk, the GPU for more.** The bulk calls build every record with a few numpy
   operations, at 10 to 15 ns a shape. Past that, the work leaves Python altogether:
   [instancing](docs/tutorials/instancing.qmd) sends per-copy data once, and
   [GPGPU](docs/tutorials/gpgpu.qmd) simulations never come back to the CPU. Kiln's drawing
-  needs only zengl, glfw, numpy, earcut and Pillow; numba compiles the agents' steps and
-  the sound engine. Nothing is built at install.
+  needs only zengl, glfw, numpy, earcut and Pillow; numba compiles the agents' steps, the
+  sound engine and the fill of short polygons. Nothing is built at install.
 
 What this costs: a loop of single calls is bound by Python, so a framework compiled to
 native code will run it faster, and self-crossing filled shapes are slow today. Kiln is
