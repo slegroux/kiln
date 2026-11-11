@@ -92,9 +92,9 @@ _RULES = {
 # The rules that fill a simple contour (winding +1), the ones ``fill_flat`` serves.
 FILLS_SIMPLE = frozenset(mode for mode, rule in _RULES.items() if rule(1))
 
-# The compiled small-fill loops. A sketch that draws only a few short polygons never loads them:
-# the first _COLD_FILLS fills take the plain-Python path, so Numba (and a first compile of a
-# second or two) is paid only by a sketch that draws enough polygons to gain from it.
+# The compiled loops. A sketch that makes only a few such fills never loads them: the first
+# _COLD_FILLS calls take the plain path, so Numba (and a first compile of a second or two) is paid
+# only by a sketch that draws enough to gain from it.
 _kernels = None
 _COLD_FILLS = 200
 _cold_fills = 0
@@ -543,6 +543,10 @@ def _is_thin(tri: np.ndarray, rings: list[np.ndarray], fringe: float) -> bool:
     thick.
     """
     a = np.concatenate(rings)
+    kernels = _compiled()
+    if kernels is not None:
+        ends = np.cumsum([len(r) for r in rings])
+        return kernels.is_thin(tri, a, ends, fringe)
     ab = np.concatenate([_next(r) for r in rings]) - a
     ab2 = np.maximum((ab * ab).sum(-1), 1e-300)
 
@@ -859,6 +863,19 @@ def fill_points(points: list[list[float]], mode: str, fringe: float, color) -> n
     return _fill_groups(bounds, fringe, color) if bounds else None
 
 
+def _compiled():
+    """The compiled loops, or None until a sketch has made enough fills to gain from them."""
+    global _kernels, _cold_fills
+    if _kernels is None:
+        _cold_fills += 1
+        if _cold_fills <= _COLD_FILLS:
+            return None
+        from kiln.graphics import _tessellate_kernels
+
+        _kernels = _tessellate_kernels
+    return _kernels
+
+
 def fill_flat(
     flat: list[float], matrix: tuple[float, float, float, float, float, float], fringe: float, color
 ) -> np.ndarray | None:
@@ -874,23 +891,18 @@ def fill_flat(
         fringe: Half the anti-aliasing fringe, in points.
         color: The fill colour.
     """
-    global _kernels, _cold_fills
-    if _kernels is None:
-        _cold_fills += 1
-        if _cold_fills <= _COLD_FILLS:
-            return None
-        from kiln.graphics import _tessellate_kernels
-
-        _kernels = _tessellate_kernels
-    ring = _kernels.inset(np.array(flat), *matrix, fringe)
+    kernels = _compiled()
+    if kernels is None:
+        return None
+    ring = kernels.inset(np.array(flat), *matrix, fringe)
     n = len(ring) // 2
     if not n:
         return None
     if n == 3:
-        block = _kernels.block(ring, _TRIANGLE, False, *color)
+        block = kernels.block(ring, _TRIANGLE, False, *color)
     else:
         tri = mapbox_earcut.triangulate_float64(ring[:n], _ring_ends(n))
-        block = _kernels.block(ring, tri, True, *color)
+        block = kernels.block(ring, tri, True, *color)
     return block if len(block) else None
 
 

@@ -1001,6 +1001,28 @@ def test_compiled_small_fill_is_identical_to_the_python_one(monkeypatch):
             assert np.array_equal(fast, slow)
 
 
+def test_compiled_thin_check_agrees_with_the_python_one(monkeypatch):
+    rng = np.random.default_rng(9)
+    verdicts = set()
+    for _ in range(40):
+        w = float(rng.choice([0.2, 0.6, 1.2, 2.5, 8.0]))
+        ring = np.array([[0, 0], [60, 0], [60, w], [0, w]]) + rng.uniform(-0.1, 0.1, (4, 2)) * w
+        rings = [ring]
+        if rng.integers(2):
+            rings.append(ring[::-1] * 0.5 + (10.0, 0.3 * w))  # a hole in it
+        ends = np.cumsum([len(r) for r in rings], dtype=np.uint32)
+        exact = np.concatenate(rings)
+        tri = tessellate._triangulate(exact, ends, sum(tessellate._area(r) for r in rings))
+        fringe = float(rng.choice([0.5, 0.25]))
+        monkeypatch.setattr(tessellate, "_COLD_FILLS", 10**9)
+        monkeypatch.setattr(tessellate, "_kernels", None)
+        plain = tessellate._is_thin(tri, rings, fringe)
+        monkeypatch.setattr(tessellate, "_COLD_FILLS", 0)
+        assert tessellate._is_thin(tri, rings, fringe) is plain
+        verdicts.add(plain)
+    assert verdicts == {True, False}  # the cases cover both answers
+
+
 def test_compiled_small_fill_leaves_the_rare_polygons_to_the_python_one(monkeypatch):
     monkeypatch.setattr(tessellate, "_COLD_FILLS", 0)
     m = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)

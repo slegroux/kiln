@@ -197,3 +197,128 @@ def block(ring, tri, check, r, g, b, a):
     out[:, 6] = b
     out[:, 7] = a
     return out
+
+
+@njit(cache=True)
+def _edge_dist(px, py, ax, ay, abx, aby, ab2):
+    """Distance from the point (px, py) to the edge from (ax, ay) along (abx, aby)."""
+    qx = px - ax
+    qy = py - ay
+    u = (qx * abx + qy * aby) / ab2
+    u = min(max(u, 0.0), 1.0)
+    gx = qx - u * abx
+    gy = qy - u * aby
+    return np.sqrt(gx * gx + gy * gy)
+
+
+@njit(cache=True)
+def is_thin(tri, a, ends, fringe):
+    """``tessellate._is_thin``: True when no point of the group lies ``fringe`` from its outline.
+
+    Args:
+        tri: The group's triangles as (3k, 2) vertices.
+        a: The group's rings joined, (E, 2) points.
+        ends: Where each ring ends in ``a`` (cumulative lengths).
+        fringe: Half the anti-aliasing fringe, in points.
+    """
+    edges = len(a)
+    abx = np.empty(edges)
+    aby = np.empty(edges)
+    start = 0
+    for r in range(len(ends)):
+        stop = ends[r]
+        for e in range(start, stop):
+            nxt = e + 1 if e + 1 < stop else start
+            abx[e] = a[nxt, 0] - a[e, 0]
+            aby[e] = a[nxt, 1] - a[e, 1]
+        start = stop
+    ab2 = np.empty(edges)
+    for e in range(edges):
+        ab2[e] = max(abx[e] * abx[e] + aby[e] * aby[e], 1e-300)
+    near = min(4, edges)
+    budget = 2_000_000
+    t = tri.reshape(-1, 3, 2).copy()
+    centre = np.empty(edges)
+    corner = np.empty((3, edges))
+    chosen = np.empty(near, np.int64)
+    while len(t):
+        budget -= 4 * len(t) * edges
+        if budget < 0:
+            return False
+        keep = np.empty(len(t), np.bool_)
+        for k in range(len(t)):
+            cx = (t[k, 0, 0] + t[k, 1, 0] + t[k, 2, 0]) / 3
+            cy = (t[k, 0, 1] + t[k, 1, 1] + t[k, 2, 1]) / 3
+            deepest = np.inf
+            for e in range(edges):
+                centre[e] = _edge_dist(cx, cy, a[e, 0], a[e, 1], abx[e], aby[e], ab2[e])
+                deepest = min(deepest, centre[e])
+            if deepest >= fringe:
+                return False
+            for c in range(3):
+                for e in range(edges):
+                    corner[c, e] = _edge_dist(
+                        t[k, c, 0], t[k, c, 1], a[e, 0], a[e, 1], abx[e], aby[e], ab2[e]
+                    )
+            bound = np.inf
+            for e in range(edges):
+                bound = min(bound, max(corner[0, e], corner[1, e], corner[2, e]))
+            # The `near` edges nearest the centre (the lowest index wins a tie).
+            for s in range(near):
+                best = -1
+                for e in range(edges):
+                    taken = False
+                    for u in range(s):
+                        if chosen[u] == e:
+                            taken = True
+                    if not taken and (best < 0 or centre[e] < centre[best]):
+                        best = e
+                chosen[s] = best
+            for s in range(near):
+                for u in range(s + 1, near):
+                    e = chosen[s]
+                    f = chosen[u]
+                    worst = max(
+                        corner[0, e] + corner[0, f],
+                        corner[1, e] + corner[1, f],
+                        corner[2, e] + corner[2, f],
+                    )
+                    bound = min(bound, 0.5 * worst)
+            keep[k] = bound >= fringe
+        survivors = int(keep.sum())
+        halves = np.empty((2 * survivors, 3, 2))
+        out = 0
+        for k in range(len(t)):
+            if not keep[k]:
+                continue
+            # Halve across the longest edge (the first wins a tie): p, q, r start at its tail.
+            longest = -1.0
+            first = 0
+            for c in range(3):
+                n1 = (c + 1) % 3
+                dx = t[k, n1, 0] - t[k, c, 0]
+                dy = t[k, n1, 1] - t[k, c, 1]
+                length = dx * dx + dy * dy
+                if length > longest:
+                    longest = length
+                    first = c
+            p = first
+            q = (first + 1) % 3
+            r = (first + 2) % 3
+            mx = 0.5 * (t[k, p, 0] + t[k, q, 0])
+            my = 0.5 * (t[k, p, 1] + t[k, q, 1])
+            halves[out, 0, 0] = t[k, p, 0]
+            halves[out, 0, 1] = t[k, p, 1]
+            halves[out, 1, 0] = mx
+            halves[out, 1, 1] = my
+            halves[out, 2, 0] = t[k, r, 0]
+            halves[out, 2, 1] = t[k, r, 1]
+            halves[out + 1, 0, 0] = mx
+            halves[out + 1, 0, 1] = my
+            halves[out + 1, 1, 0] = t[k, q, 0]
+            halves[out + 1, 1, 1] = t[k, q, 1]
+            halves[out + 1, 2, 0] = t[k, r, 0]
+            halves[out + 1, 2, 1] = t[k, r, 1]
+            out += 2
+        t = halves
+    return True
