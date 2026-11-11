@@ -541,8 +541,13 @@ Sleeper.run(pop, 0.1)
 @pytest.mark.parametrize("cell", [CELL_STEP, CELL_TREE], ids=["step", "tree"])
 def test_a_class_defined_in_a_notebook_cell_compiles_and_runs(cell):
     from IPython.core.interactiveshell import InteractiveShell
+    from traitlets.config import Config
 
-    shell = InteractiveShell()  # its own namespace, not the process-wide one
+    # No history: a shell opens ~/.ipython/profile_default/history.sqlite, one file every
+    # concurrent run shares, and waits for whoever holds it (3 s, and it writes a session row).
+    config = Config()
+    config.HistoryManager.enabled = False
+    shell = InteractiveShell(config=config)  # its own namespace, not the process-wide one
     result = shell.run_cell(cell)
     assert result.success, result.error_in_exec or result.error_before_exec
     assert np.allclose(shell.user_ns["pop"].energy, 0.9)
