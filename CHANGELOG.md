@@ -238,6 +238,10 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 
 ### Fixed
 
+- A draw that fails while the frame renders no longer leaves the frame half flushed: the draws not
+  yet rendered are dropped, so the next frame starts clean. A material's `Vbo` variant is compiled
+  at the `Vbo.draw` call, so a `ShaderError` there is raised from your `draw`, not from the frame's
+  end.
 - Codebase review (round 4):
   - A Kiln window opened off the main thread (`kiln.run` or `kiln.testing.render_frames` from a
     thread, as a Dandelion cell does) raises a `RuntimeError` that points to `kiln.show` and

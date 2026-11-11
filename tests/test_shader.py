@@ -1145,6 +1145,30 @@ def test_a_broken_material_still_raises_at_load_and_never_reaches_the_vbo_varian
     render(draw)
 
 
+@pytest.mark.gpu
+def test_a_vbo_variant_that_does_not_compile_raises_from_the_draw_call():
+    red = "vec4 shade(Material m) { return vec4(1.0, 0.0, 0.0, 1.0); }"
+    errors = []
+
+    def setup(app):
+        app.shader = kiln.Shader(red)
+        app.vbo = kiln.Vbo(vertices=[(2, 2), (14, 2), (2, 14)])
+        app.renderer = _state.renderer
+        # The Vbo variant is the one kind that compiles after the load.
+        app.renderer._vbo_vert = "#version 410 core\nvoid main() { nope; }\n"
+
+    def draw(app):
+        with app.shader:
+            try:
+                app.vbo.draw()
+            except kiln.ShaderError as error:
+                errors.append(error)
+        assert not app.renderer.segments  # the failed draw left nothing to render
+
+    render(draw, setup, size=(16, 16))  # the frame's end raises nothing
+    assert len(errors) == 1 and "Vbos" in str(errors[0])
+
+
 # --- A material's uniform names are its own on every kind ----------------
 
 

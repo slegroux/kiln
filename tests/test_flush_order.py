@@ -2,8 +2,10 @@
 
 import numpy as np
 import pytest
+from _sketch import render_app
 
 import kiln
+from kiln import _state
 from kiln.graphics import renderer as renderer_module
 from kiln.testing import render_frames
 
@@ -195,3 +197,45 @@ def test_a_mid_pass_flush_keeps_every_draw_and_each_clear_applies_once(
     # plus one ordered clear per Fbo pass that clears.
     ordered = {"window": 0, "fbo": 1, "nested": 2}[target] if clear != "none" else 0
     assert clears[0] == FRAMES * (1 + ordered)
+
+
+def test_a_render_error_drops_the_unrendered_draws_and_the_next_draws_are_clean(monkeypatch):
+    seen = []
+
+    def draw(app):
+        r = _state.renderer
+        if kiln.clock.frame == 1:
+            kiln.fill(255, 255, 255)
+            kiln.circle(48, 48, 8)
+            return
+        real, calls = r.pipelines.get, []
+
+        def failing(*args):  # the second segment's pipeline fails to build
+            calls.append(args)
+            if len(calls) == 2:
+                raise RuntimeError("pipeline failed")
+            return real(*args)
+
+        monkeypatch.setattr(r.pipelines, "get", failing)
+        kiln.stroke(None)
+        kiln.fill(255, 0, 0, 128)
+        kiln.circle(16, 16, 8)
+        kiln.blend(kiln.Blend.ADD)
+        kiln.fill(0, 255, 0)
+        kiln.circle(48, 16, 8)
+        with pytest.raises(RuntimeError, match="pipeline failed"):
+            r.flush()
+        seen.append((len(r.segments), len(r._used), r.open_batch))
+        kiln.blend(kiln.Blend.ALPHA)
+        kiln.fill(0, 0, 255)
+        kiln.circle(16, 48, 8)
+
+    frames = []
+    render_app(draw, size=(64, 64), frames=2, on_frame=lambda f: frames.append(f.copy()))
+    assert seen == [(0, 0, None)]  # nothing of the frame is left half-flushed
+    first, second = frames
+    assert tuple(first[16, 16, :3]) == (128, 0, 0)  # drawn once, before the failure
+    assert tuple(first[16, 48, :3]) == (0, 0, 0)  # the draw the failure cut is gone, not retried
+    assert tuple(first[48, 16, :3]) == (0, 0, 255)  # the draws after the error render
+    assert tuple(second[48, 48, :3]) == (255, 255, 255)
+    assert not second[..., :3][:32].any()  # and nothing else survives into the next frame
