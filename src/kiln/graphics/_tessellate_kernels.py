@@ -7,10 +7,15 @@ plain-Python ``_clean_list`` / ``_is_simple_small`` / ``_fill_small`` path gives
 operation, so the blocks are identical.
 """
 
+import math
+
 import numpy as np
-from numba import njit
+from numba import njit, types
+from numba.typed import Dict
 
 from kiln.graphics.tessellate import _REL_TOL, _S2_LIMIT, SMALL
+
+_CELL = types.UniTuple(types.int64, 2)  # a grid cell of ``snap``
 
 
 @njit(cache=True)
@@ -322,3 +327,141 @@ def is_thin(tri, a, ends, fringe):
             out += 2
         t = halves
     return True
+
+
+@njit(cache=True)
+def winding(q, a, b):
+    """``tessellate._winding``: winding numbers of the points q around the edges a[i] -> b[i]."""
+    out = np.zeros(len(q), np.int64)
+    for k in range(len(q)):
+        qx = q[k, 0]
+        qy = q[k, 1]
+        count = 0
+        for e in range(len(a)):
+            ax = a[e, 0]
+            ay = a[e, 1]
+            bx = b[e, 0]
+            by = b[e, 1]
+            side = (bx - ax) * (qy - ay) - (qx - ax) * (by - ay)
+            if ay <= qy and by > qy and side > 0:
+                count += 1
+            elif ay > qy and by <= qy and side < 0:
+                count -= 1
+        out[k] = count
+    return out
+
+
+@njit(cache=True)
+def snap(points, tol):
+    """``tessellate._snap``: merges points within tol of each other on both axes."""
+    inv = 1.0 / tol
+    count = len(points)
+    heads = Dict.empty(_CELL, types.int64)
+    chain = np.full(count, -1, np.int64)  # the next point of the same cell
+    xy = np.empty((count, 2))
+    ids = np.empty(count, np.int64)
+    found_count = 0
+    for i in range(count):
+        x = points[i, 0]
+        y = points[i, 1]
+        cx = int(math.floor(x * inv))
+        cy = int(math.floor(y * inv))
+        found = -1
+        for kx in (cx, cx - 1, cx + 1):
+            for ky in (cy, cy - 1, cy + 1):
+                k = heads[(kx, ky)] if (kx, ky) in heads else -1
+                while k >= 0:
+                    if abs(xy[k, 0] - x) <= tol and abs(xy[k, 1] - y) <= tol:
+                        found = k
+                        break
+                    k = chain[k]
+                if found >= 0:
+                    break
+            if found >= 0:
+                break
+        if found < 0:
+            found = found_count
+            found_count += 1
+            xy[found, 0] = x
+            xy[found, 1] = y
+            if (cx, cy) not in heads:
+                heads[(cx, cy)] = found
+            else:
+                head = heads[(cx, cy)]
+                while chain[head] >= 0:
+                    head = chain[head]
+                chain[head] = found
+        ids[i] = found
+    return ids, xy[:found_count].copy()
+
+
+@njit(cache=True)
+def trace(s0, s1, xy):
+    """``tessellate._trace``: links directed pieces s0[k] -> s1[k] into closed loops.
+
+    Returns:
+        The point ids of all loops joined, and each loop's length.
+    """
+    pieces = len(s0)
+    points = len(xy)
+    first = np.zeros(points + 1, np.int64)  # pieces leaving each point, in order, from first[p]
+    for k in range(pieces):
+        first[s0[k] + 1] += 1
+    for p in range(points):
+        first[p + 1] += first[p]
+    fill = first[:points].copy()
+    leaving = np.empty(pieces, np.int64)
+    for k in range(pieces):
+        leaving[fill[s0[k]]] = k
+        fill[s0[k]] += 1
+    used = np.zeros(pieces, np.bool_)
+    ids = []
+    lengths = []
+    for k0 in range(pieces):
+        if used[k0]:
+            continue
+        mark = len(ids)
+        k = k0
+        closed = False
+        while True:
+            used[k] = True
+            ids.append(s0[k])
+            at = s1[k]
+            best = -1
+            best_turn = 0.0
+            back = 0.0
+            options = 0
+            for o in range(first[at], first[at + 1]):
+                c = leaving[o]
+                if used[c] and c != k0:
+                    continue
+                options += 1
+                if options == 1:
+                    best = c
+                    continue
+                if options == 2:
+                    ax = xy[at, 0]
+                    ay = xy[at, 1]
+                    back = math.atan2(xy[s0[k], 1] - ay, xy[s0[k], 0] - ax)
+                    first_turn = (back - math.atan2(xy[s1[best], 1] - ay, xy[s1[best], 0] - ax)) % (
+                        2.0 * math.pi
+                    )
+                    best_turn = first_turn if first_turn > 0.0 else 2.0 * math.pi
+                turn = (back - math.atan2(xy[s1[c], 1] - ay, xy[s1[c], 0] - ax)) % (2.0 * math.pi)
+                if not turn > 0.0:
+                    turn = 2.0 * math.pi
+                if turn < best_turn:
+                    best_turn = turn
+                    best = c
+            if options == 0:
+                break
+            k = best
+            if k == k0:
+                closed = True
+                break
+        if closed and len(ids) - mark >= 3:
+            lengths.append(len(ids) - mark)
+        else:
+            while len(ids) > mark:
+                ids.pop()
+    return np.array(ids, np.int64), np.array(lengths, np.int64)

@@ -1023,6 +1023,38 @@ def test_compiled_thin_check_agrees_with_the_python_one(monkeypatch):
     assert verdicts == {True, False}  # the cases cover both answers
 
 
+def _both(monkeypatch, call, *args):
+    """``call(*args)`` with the plain Python loops, then with the compiled ones."""
+    monkeypatch.setattr(tessellate, "_COLD_FILLS", 10**9)
+    monkeypatch.setattr(tessellate, "_kernels", None)
+    plain = call(*args)
+    monkeypatch.setattr(tessellate, "_COLD_FILLS", 0)
+    return plain, call(*args)
+
+
+def test_compiled_edge_splitting_matches_the_python_loops(monkeypatch):
+    rng = np.random.default_rng(10)
+    for _ in range(30):
+        n = int(rng.integers(5, 60))
+        points = rng.integers(0, 12, (n, 2)).astype(float)  # many points within tol of others
+        points[::3] += rng.uniform(-1e-9, 1e-9, (len(points[::3]), 2))
+        (ids, xy), (ids2, xy2) = _both(monkeypatch, tessellate._snap, points, 3e-9)
+        assert np.array_equal(ids, ids2) and np.array_equal(xy, xy2)
+        a = rng.uniform(0, 10, (n, 2))
+        b = np.roll(a, -1, axis=0)
+        q = rng.uniform(0, 10, (20, 2))
+        w, w2 = _both(monkeypatch, tessellate._winding, q, a, b)
+        assert np.array_equal(w, w2)
+        # Pieces: a few cycles and chords across them, so several leave a point.
+        ring = rng.permutation(n)
+        s0 = ring.tolist() + rng.integers(0, n, n // 2).tolist()
+        s1 = np.roll(ring, -1).tolist() + rng.integers(0, n, n // 2).tolist()
+        xy = rng.uniform(0, 10, (n, 2))
+        loops, loops2 = _both(monkeypatch, tessellate._trace, s0, s1, xy)
+        assert len(loops) == len(loops2)
+        assert all(np.array_equal(u, v) for u, v in zip(loops, loops2, strict=True))
+
+
 def test_compiled_small_fill_leaves_the_rare_polygons_to_the_python_one(monkeypatch):
     monkeypatch.setattr(tessellate, "_COLD_FILLS", 0)
     m = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)

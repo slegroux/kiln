@@ -246,6 +246,9 @@ def _is_simple_small(pts: list[list[float]]) -> bool:
 
 def _winding(q: np.ndarray, a: np.ndarray, b: np.ndarray) -> np.ndarray:
     """Winding numbers of points ``q`` (P, 2) around the edges a[i] -> b[i]."""
+    kernels = _compiled()
+    if kernels is not None:
+        return kernels.winding(q, a, b)
     out = np.empty(len(q), np.int64)
     ax, ay, bx, by = a[:, 0], a[:, 1], b[:, 0], b[:, 1]
     for k in range(0, len(q), 256):
@@ -342,6 +345,9 @@ def _snap(points: np.ndarray, tol: float) -> tuple[np.ndarray, np.ndarray]:
     Returns:
         An id per point, and the coordinates of each id (its first point).
     """
+    kernels = _compiled()
+    if kernels is not None:
+        return kernels.snap(points, tol)
     inv = 1.0 / tol
     cells: dict[tuple[int, int], list[int]] = {}
     xy: list[tuple[float, float]] = []
@@ -466,6 +472,10 @@ def _trace(s0: list[int], s1: list[int], xy: np.ndarray) -> list[np.ndarray]:
     separates regions that only touch at that point. A walk that can't get
     back to its start is dropped rather than closed with a made-up edge.
     """
+    kernels = _compiled()
+    if kernels is not None:
+        ids, lengths = kernels.trace(np.array(s0, np.int64), np.array(s1, np.int64), xy)
+        return [xy[loop] for loop in np.split(ids, np.cumsum(lengths)[:-1])] if len(lengths) else []
     outgoing: dict[int, list[int]] = {}
     for k, p in enumerate(s0):
         outgoing.setdefault(p, []).append(k)

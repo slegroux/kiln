@@ -178,10 +178,11 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   about three times faster: 1,000 five-vertex polygons take 4.4 ms to build where they took
   12.7 ms. The polygon is cut in compiled loops, with the same triangles and the same edges
   as before. A filled shape that crosses itself into slivers is about twice as fast when it is
-  large (an 80-point scribble takes 15 ms where it took 32 ms), since the check for slivers
-  thinner than a pixel is compiled too. The loops load after a sketch has made 200 such
+  large (an 80-point scribble takes 14.5 ms where it took 34 ms), since the check for slivers
+  thinner than a pixel and the edge-splitting steps are compiled too. The loops load after a sketch has made 200 such
   fills, so a sketch with only a few never imports Numba; the one that does pays the load once,
-  0.15 s from Numba's cache or about 1.6 s the first time on a machine.
+  0.2 s from Numba's cache, or about 4 s the first time on a machine, split over the first
+  short polygon (1.9 s), the first self-crossing fill (1.2 s) and the first sliver check (0.7 s).
 - `agents.Agent.run` moves a step to all cores by what it costs, not at 5,000 agents. A step
   starts on one core; after three timed runs of 2,000 agents or more, it moves for good once a
   run on one core would take about 0.25 ms (about three launches of the threads). A single
