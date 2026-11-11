@@ -92,6 +92,9 @@ def save_screen(path: str | PathLike) -> bool:
     last clear; a frame with ``Blend.REPLACE`` pixels, or other blend
     modes over a coloured transparent background, is saved as stored. To
     be sure of a transparent capture, draw into an Fbo and save that.
+    Over a background that is not opaque, getting straight alpha costs a
+    pass over the frame, about 70 ms at 1920 by 1080: a sketch that saves
+    every frame should use an opaque background, or an Fbo.
 
     Args:
         path: The file to write, e.g. ``"frame.png"``.

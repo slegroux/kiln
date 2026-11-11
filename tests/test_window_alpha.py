@@ -6,6 +6,7 @@ from PIL import Image as PILImage
 
 import kiln
 from kiln import _state
+from kiln._window import GlfwWindow
 from kiln.graphics._style import Blend
 from kiln.testing import render_frames
 
@@ -289,3 +290,214 @@ def test_add_over_a_coloured_transparent_background_reads_back_as_stored():
     app = Capture(paint)
     render_frames(app, size=SIZE)
     assert np.array_equal(app.read, app.stored)
+
+
+def fbo_read(paint):
+    """What ``paint`` leaves in an Fbo of SIZE, as straight alpha: the reference for the window."""
+
+    class Reference(kiln.App):
+        def setup(self):
+            self.fbo = kiln.Fbo(*SIZE)
+
+        def draw(self):
+            kiln.background(0)
+            with self.fbo:
+                paint()
+            self.read = self.fbo.read()
+
+    app = Reference()
+    render_frames(app, size=SIZE)
+    return app.read.astype(int)
+
+
+def test_a_coloured_edge_over_a_translucent_coloured_clear_is_the_composite_by_hand():
+    clear, colour = np.array([200, 100, 0]), np.array([250, 40, 10])
+
+    def shape():
+        kiln.stroke(None)
+        kiln.fill(*colour)
+        kiln.circle(15.7, 16.3, 10)
+
+    def paint():
+        kiln.clear(*clear, 128)
+        shape()
+
+    app = Capture(paint)
+    render_frames(app, size=SIZE)
+    # the circle's coverage k is the alpha an Fbo gives the same shape over nothing
+    k = fbo_read(lambda: (kiln.clear(0), shape())[1])[..., 3:] / 255
+    ca = 128 / 255
+    alpha = k + ca * (1 - k)  # "over", from the blend equation
+    expected = (colour * k + clear * ca * (1 - k)) / alpha  # the straight colour of the composite
+    edge = ((k > 0.15) & (k < 0.85))[..., 0]
+    assert edge.sum() >= 15
+    read = app.read.astype(int)
+    assert np.abs(read[..., 3:] - 255 * alpha).max() <= 2
+    assert np.abs(read[..., :3][edge] - expected[edge]).max() <= 6
+    # a wrong clear term would be off by clear * ca * (1 - k) / alpha, tens of levels here
+    wrong = (colour * k) / alpha
+    assert np.abs(wrong[edge] - expected[edge]).max() > 30
+
+
+def test_an_fbo_drawn_to_a_transparent_window_reads_back_as_the_fbo_does():
+    class Composite(kiln.App):
+        def setup(self):
+            self.fbo = kiln.Fbo(*SIZE)
+
+        def draw(self):
+            kiln.clear(0)
+            with self.fbo:
+                kiln.clear(0)
+                scene((0, 0, 0, 0))
+            self.fbo.draw(0, 0)
+            self.layer = self.fbo.read()
+            self.read = _state.renderer.read_pixels()
+            self.stored = stored(_state.renderer)
+
+    app = Composite()
+    render_frames(app, size=SIZE)
+    edge = (app.layer[..., 3] > 0) & (app.layer[..., 3] < 255)
+    assert edge.sum() >= 20
+    assert np.abs(app.read.astype(int) - app.layer.astype(int)).max() <= 3
+    assert not np.array_equal(app.read, app.stored)  # the stored edge is premultiplied
+
+
+def test_trails_over_a_transparent_clear_stay_straight_across_three_frames():
+    def stamp(i):
+        kiln.stroke(None)
+        kiln.fill(255, 255, 255, 100)
+        kiln.circle(9.3 + 6 * i, 16.4, 8)
+
+    class Trails(kiln.App):
+        frame = 0
+
+        def draw(self):
+            stamp(self.frame)
+            self.frame += 1
+            _state.renderer.flush()
+            self.read = _state.renderer.read_pixels()
+
+    class Reference(kiln.App):
+        frame = 0
+
+        def setup(self):
+            self.fbo = kiln.Fbo(*SIZE)
+
+        def draw(self):
+            kiln.background(0)
+            with self.fbo:
+                stamp(self.frame)
+            self.frame += 1
+            self.read = self.fbo.read()
+
+    trails, reference = Trails(), Reference()
+    # the clear (60, 0, 120, 0) is only drawn over once: the later frames keep the pixels
+    render_frames(trails, frames=3, size=SIZE, auto_clear=False, background=(60, 0, 120, 0))
+    render_frames(reference, frames=3, size=SIZE)
+    layer = reference.read.astype(int)
+    overlap = layer[..., 3] > 150  # drawn over twice or more
+    assert overlap.sum() >= 10
+    assert tuple(trails.read[0, 0]) == (60, 0, 120, 0)
+    seen = layer[..., 3] >= 60
+    assert np.abs(trails.read.astype(int)[seen] - layer[seen]).max() <= 8
+
+
+def test_a_clear_after_draws_reads_back_only_what_follows_it():
+    def paint():
+        kiln.clear(0, 0, 0, 255)  # opaque first: what is drawn before the second clear is gone
+        kiln.stroke(None)
+        kiln.fill(255)
+        kiln.circle(8.4, 8.6, 6)
+        kiln.clear(50, 0, 100, 0)
+        kiln.fill(0, 200, 255, 180)
+        kiln.circle(20.3, 21.2, 7)
+
+    app = Capture(paint)
+    render_frames(app, size=SIZE)
+    layer = fbo_read(
+        lambda: (
+            (kiln.clear(0), kiln.stroke(None), kiln.fill(0, 200, 255, 180))
+            and kiln.circle(20.3, 21.2, 7)
+        )
+    )
+    read = app.read.astype(int)
+    assert tuple(read[8, 8]) == (50, 0, 100, 0)  # the first circle was erased, the clear is back
+    touched = layer[..., 3] >= 60
+    assert touched.sum() >= 20
+    assert np.abs(read[touched] - layer[touched]).max() <= 8
+
+
+def test_an_opaque_clear_after_draws_over_a_transparent_one_reads_back_as_stored():
+    def paint():
+        kiln.clear(0)
+        kiln.stroke(None)
+        kiln.fill(255)
+        kiln.circle(8.4, 8.6, 6)
+        kiln.clear(30, 60, 90)
+        kiln.fill(255, 255, 255, 140)
+        kiln.circle(20.3, 21.2, 7)
+
+    app = Capture(paint)
+    render_frames(app, size=SIZE)
+    assert np.array_equal(app.read, app.stored)
+    assert (app.read[..., 3] == 255).all()
+
+
+def test_a_resize_between_frames_reads_back_the_new_size_straight():
+    class Disc(kiln.App):
+        def setup(self):
+            kiln.window.background = (200, 100, 0, 0)
+
+        def draw(self):
+            kiln.stroke(None)
+            kiln.fill(255)
+            w, h = _state.renderer.size
+            kiln.circle(w / 2 + 0.3, h / 2 + 0.7, 9)
+
+    window = GlfwWindow(64, 48, visible=False, vsync=False, pixel_ratio=1.0)
+    try:
+        app = Disc()
+        reads = []
+        window.loop(app, frames=1)
+        reads.append(window.renderer.read_pixels())
+        window.renderer.resize((40, 30), (40, 30))
+        window.loop(app, frames=1)
+        reads.append(window.renderer.read_pixels())
+    finally:
+        window.close()
+    for pixels, shape in zip(reads, ((48, 64, 4), (30, 40, 4)), strict=True):
+        assert pixels.shape == shape
+        assert tuple(pixels[0, 0]) == (200, 100, 0, 0)  # untouched: the clear as stored
+        edge = pixels[(pixels[..., 3] >= 64) & (pixels[..., 3] < 255)]
+        assert len(edge) >= 10
+        assert edge[:, :3].min() >= 250  # white at every coverage
+
+
+@pytest.mark.parametrize("clear", [(0, 0, 0, 0), (40, 40, 40, 0), (30, 60, 90, 255)])
+def test_a_replace_draw_in_the_overlay_reads_back_as_it_was_stored(clear):
+    class Overlay(kiln.App):
+        def draw(self):
+            kiln.clear(*clear)
+            kiln.stroke(None)
+            kiln.fill(255)
+            kiln.circle(8.2, 8.7, 6)
+            r = _state.renderer
+            r.begin_overlay()
+            kiln.blend(Blend.REPLACE)
+            kiln.fill(10, 200, 30, 128)
+            kiln.rect(16, 16, 10, 10)
+            r.end_overlay()
+            w, h = r.pixel_size
+            raw = r._screen.image.read(size=(w, h), offset=(0, 0))
+            self.stored = np.frombuffer(raw, np.uint8).reshape(h, w, 4)[::-1]
+            self.shown = r.read_pixels(overlay=True)
+            self.canvas = r.read_pixels()
+
+    app = Overlay()
+    render_frames(app, size=SIZE)
+    assert np.array_equal(app.shown, app.stored)
+    assert tuple(app.shown[20, 20]) == (10, 200, 30, 128)
+    if clear[3] == 0:  # the canvas has no panel, so it still reads back straight
+        edge = app.canvas[(app.canvas[..., 3] >= 64) & (app.canvas[..., 3] < 255)]
+        assert len(edge) >= 10
+        assert edge[:, :3].min() >= 250

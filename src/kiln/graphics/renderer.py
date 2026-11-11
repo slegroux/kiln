@@ -351,7 +351,11 @@ bytes are returned, when the clear is opaque (every alpha stays 255 over it), af
 ``Blend.REPLACE`` draw (straight pixels, indistinguishable from blended ones), after
 ``clear_alpha``, and after a draw in another blend mode unless ``c`` is (0, 0, 0, 0),
 where every mode stores a premultiplied value as an Fbo does. A pixel with alpha 0 is
-never changed.
+never changed. The presentation image has its own note, ``_overlay_composited_over``,
+copied from the window's when the overlay begins and dropped by an overlay draw on the
+same terms, so ``read_pixels(overlay=True)`` stays right and the canvas keeps its own.
+The correction is a numpy pass over the frame, about 70 ms at 1920 by 1080, paid per
+read over a background that is not opaque.
 """
 
 import re
@@ -1230,6 +1234,9 @@ class Renderer2D:
         # "Reading the window"), that clear as 8-bit RGBA; None when the window holds
         # opaque colour or any straight-written pixel, which read back as stored.
         self._composited_over = None
+        # The same for the presentation image: the window's note when the overlay began, until
+        # an overlay draw other than ALPHA drops it.
+        self._overlay_composited_over = None
         # Each batch's current length in its own units, for segment first/count.
         self._batch_len = {
             SDF: self._sdf_len,
@@ -2165,6 +2172,7 @@ class Renderer2D:
             screen = self._screen = _ScreenSlot(self.ctx.image(self.target.size, "rgba8unorm"))
         w, h = self.pixel_size
         self.target.blit(screen.image, offset=(0, 0), size=(w, h), crop=(0, 0, w, h))
+        self._overlay_composited_over = self._composited_over
         self._overlay_saved = (
             self.current_target,
             self.current_shader,
@@ -2203,6 +2211,7 @@ class Renderer2D:
         if screen is None:
             return
         self._screen = None
+        self._overlay_composited_over = None
         self.overlay_shown = False
         self.pipelines.release_owner(screen)
         self.ctx.release(screen.image)
@@ -2302,10 +2311,16 @@ class Renderer2D:
                 continue
             if count == 0:
                 continue
-            if target is None and self._composited_over is not None:
+            if blend != Blend.ALPHA:
                 # REPLACE writes straight colour; the other modes undo only over (0, 0, 0, 0).
-                if blend != Blend.ALPHA and (blend == Blend.REPLACE or any(self._composited_over)):
-                    self._composited_over = None
+                if target is None:
+                    if self._composited_over is not None and (
+                        blend == Blend.REPLACE or any(self._composited_over)
+                    ):
+                        self._composited_over = None
+                elif target is self._screen and self._overlay_composited_over is not None:
+                    if blend == Blend.REPLACE or any(self._overlay_composited_over):
+                        self._overlay_composited_over = None
             pipeline, base = get(batch, blend, target, texture, shader)
             if shader is not None:
                 shader.apply(pipeline)  # the segment's uniform values
@@ -2591,6 +2606,10 @@ class Renderer2D:
             anti-aliased edges are returned as straight alpha too (see
             ``read_pixels``).
 
+        Over a background that is not opaque the straight-alpha pass runs on
+        the rectangle only: about 70 ms for a full 1920 by 1080 frame, in
+        proportion to the area.
+
         Raises:
             ValueError: The rectangle is empty or outside the target.
         """
@@ -2635,7 +2654,13 @@ class Renderer2D:
         over a background other than transparent black, holds straight and
         premultiplied pixels side by side that cannot be told apart, so it
         reads back as stored. To capture a transparent image of such a frame,
-        draw it into an Fbo.
+        draw it into an Fbo. With ``overlay=True`` the same holds for the Gui's draws.
+
+        Over a background that is not opaque this costs a pass over the whole
+        frame on the CPU: about 70 ms at 1920 by 1080 (measured with
+        ``timeit``, on a Mac). A sketch that reads every frame (``on_frame``,
+        the notebook, a recorder) should use an opaque background, or draw
+        into an Fbo and read that.
 
         Returns:
             An (h, w, 4) uint8 RGBA array of ``pixel_size``, top row first.
@@ -2652,6 +2677,7 @@ class Renderer2D:
         image.blit(flipped, offset=(0, 0), size=(w, -h), crop=(0, 0, w, h))
         pixels = np.empty((h, w, 4), np.uint8)
         flipped.read(size=(w, h), offset=(0, 0), into=pixels)
-        if self._composited_over is not None:
-            return composited_to_straight_rgba8(pixels, self._composited_over)
+        over = self._overlay_composited_over if image is not self.target else self._composited_over
+        if over is not None:
+            return composited_to_straight_rgba8(pixels, over)
         return pixels
