@@ -2174,9 +2174,8 @@ class Renderer2D:
         ``_flush_target_draws``).
         """
         self._flush_target_draws()
-        if self.target_stack:  # an Fbo entered in update (end_frame ends those left open)
-            self.target_stack.clear()
-            self.current_target = None
+        if self.target_stack:  # an Fbo entered in update and left open: end it as end_frame does
+            self._end_unended_targets()
         self.overlay_shown = False
         self.textures.drain()
         self.vbos.drain()
@@ -2233,6 +2232,14 @@ class Renderer2D:
             self._clear_color = None
         if not self.segments:
             return
+        try:
+            self._draw_segments()
+        except BaseException:
+            # What was uploaded stays, the draws not rendered go: the next frame starts clean.
+            self._discard_pending()
+            raise
+
+    def _draw_segments(self) -> None:
         self._close_segment()
         self._upload_records()
         self._upload_mesh()
@@ -2394,6 +2401,9 @@ class Renderer2D:
         if shader is not None and shader._raw:
             self._push_raw(vbo, texture, mode, indexed, first, count, instances)
             return
+        if shader is not None:
+            # A material's Vbo variant compiles here, so its ShaderError comes from the draw call.
+            self.pipelines.template(VBO, shader._state)
         self.open_segment(VBO, texture, vbo, mode, indexed)
         m00, m01, m10, m11, tx, ty = self.matrix
         if texture is None:
