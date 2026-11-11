@@ -92,8 +92,15 @@ def _draw(contours: list[tuple[list[float], bool]]) -> None:
     stroked = line_rgba is not None
     blocks = []
     if len(contours) == 1 and len(contours[0][0]) <= 2 * tessellate.SMALL:
-        # A short single contour, the common case, stays in plain Python.
+        # A short single contour, the common case, stays off numpy's per-call cost.
         pts, closed = contours[0]
+        if not stroked and s.winding in tessellate.FILLS_SIMPLE:
+            block = tessellate.fill_flat(pts, r.matrix, fringe, fill_rgba)
+            if block is not None:
+                if r.open_batch != MESH:
+                    r.open_segment(MESH)
+                r.push_mesh(block)
+                return
         world = []
         for k in range(0, len(pts), 2):
             x = pts[k]

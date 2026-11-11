@@ -38,7 +38,9 @@ Fills follow the five winding rules of ``Winding`` exactly, including
 self-intersecting and self-touching paths:
 
 - A single contour of at most 12 points whose edges never touch takes a
-  plain-Python path (numpy's per-call cost dominates such small shapes).
+  plain-Python path (numpy's per-call cost dominates such small shapes). A fill with no
+  stroke goes further, to compiled loops (``fill_flat``) once a sketch has drawn enough
+  of them; they give the same blocks.
 - When no two edges touch or cross, each contour is either a boundary of the
   filled area or not, decided by the winding numbers on its two sides.
 - Otherwise the edges are split wherever they cross or touch: at proper
@@ -58,6 +60,8 @@ way it is drawn.
 """
 
 import math
+import threading
+import warnings
 from array import array
 
 import mapbox_earcut
@@ -86,6 +90,19 @@ _RULES = {
     "negative": lambda w: w < 0,
     "abs_geq_two": lambda w: np.abs(w) >= 2,
 }
+
+# The rules that fill a simple contour (winding +1), the ones ``fill_flat`` serves.
+FILLS_SIMPLE = frozenset(mode for mode, rule in _RULES.items() if rule(1))
+
+# The compiled loops. A sketch that makes only a few such fills never loads them: the first
+# _COLD_FILLS calls take the plain path, so Numba is imported only by a sketch that draws enough
+# to gain from it. Then one background thread imports and compiles them (a few seconds on a cold
+# cache) while the plain path keeps drawing, and ``_kernels`` is set once all are ready.
+_kernels = None
+_COLD_FILLS = 200
+_cold_fills = 0
+_warm_thread: threading.Thread | None = None  # the warm-up, once started; it never restarts
+_warm_lock = threading.Lock()
 
 # The stroke_px value of fill vertices.
 _FILL_PX = -1.0
@@ -234,6 +251,9 @@ def _is_simple_small(pts: list[list[float]]) -> bool:
 
 def _winding(q: np.ndarray, a: np.ndarray, b: np.ndarray) -> np.ndarray:
     """Winding numbers of points ``q`` (P, 2) around the edges a[i] -> b[i]."""
+    kernels = _compiled()
+    if kernels is not None:
+        return kernels.winding(q, a, b)
     out = np.empty(len(q), np.int64)
     ax, ay, bx, by = a[:, 0], a[:, 1], b[:, 0], b[:, 1]
     for k in range(0, len(q), 256):
@@ -330,6 +350,9 @@ def _snap(points: np.ndarray, tol: float) -> tuple[np.ndarray, np.ndarray]:
     Returns:
         An id per point, and the coordinates of each id (its first point).
     """
+    kernels = _compiled()
+    if kernels is not None:
+        return kernels.snap(points, tol)
     inv = 1.0 / tol
     cells: dict[tuple[int, int], list[int]] = {}
     xy: list[tuple[float, float]] = []
@@ -454,6 +477,10 @@ def _trace(s0: list[int], s1: list[int], xy: np.ndarray) -> list[np.ndarray]:
     separates regions that only touch at that point. A walk that can't get
     back to its start is dropped rather than closed with a made-up edge.
     """
+    kernels = _compiled()
+    if kernels is not None:
+        ids, lengths = kernels.trace(np.array(s0, np.int64), np.array(s1, np.int64), xy)
+        return [xy[loop] for loop in np.split(ids, np.cumsum(lengths)[:-1])] if len(lengths) else []
     outgoing: dict[int, list[int]] = {}
     for k, p in enumerate(s0):
         outgoing.setdefault(p, []).append(k)
@@ -531,6 +558,10 @@ def _is_thin(tri: np.ndarray, rings: list[np.ndarray], fringe: float) -> bool:
     thick.
     """
     a = np.concatenate(rings)
+    kernels = _compiled()
+    if kernels is not None:
+        ends = np.cumsum([len(r) for r in rings])
+        return kernels.is_thin(tri, a, ends, fringe)
     ab = np.concatenate([_next(r) for r in rings]) - a
     ab2 = np.maximum((ab * ab).sum(-1), 1e-300)
 
@@ -845,6 +876,77 @@ def fill_points(points: list[list[float]], mode: str, fringe: float, color) -> n
     else:
         bounds = _boundary_loops([np.array(q)], rule)
     return _fill_groups(bounds, fringe, color) if bounds else None
+
+
+def _compiled():
+    """The compiled loops, or None until a sketch has made enough fills to gain from them.
+
+    The call that passes the gate starts their warm-up on a daemon thread and, like every call
+    until it ends, returns None: the plain Python path draws meanwhile. A warm-up that fails
+    leaves Kiln on that path for good.
+    """
+    global _cold_fills
+    if _kernels is None and _warm_thread is None:
+        _cold_fills += 1
+        if _cold_fills > _COLD_FILLS:
+            _start_warm_up()
+    return _kernels
+
+
+def _start_warm_up() -> None:
+    global _warm_thread
+    with _warm_lock:
+        if _warm_thread is None:
+            _warm_thread = threading.Thread(target=_warm_up, name="kiln-tessellate", daemon=True)
+            _warm_thread.start()
+
+
+def _warm_up() -> None:
+    """Imports the compiled loops and calls each once, then publishes them."""
+    global _kernels
+    try:
+        from kiln.graphics import _tessellate_kernels
+
+        _tessellate_kernels.warm_up()
+    except Exception as error:
+        warnings.warn(
+            f"Kiln could not load its compiled tessellation ({error!r}); "
+            "it keeps drawing shapes on the slower Python path.",
+            RuntimeWarning,
+            stacklevel=1,
+        )
+        return
+    _kernels = _tessellate_kernels  # last, in one assignment: the loops are all ready
+
+
+def fill_flat(
+    flat: list[float], matrix: tuple[float, float, float, float, float, float], fringe: float, color
+) -> np.ndarray | None:
+    """The fill block of one short simple polygon given in local coordinates, or None.
+
+    Gives the block ``fill_points`` gives for the same polygon after the transform, in
+    compiled loops. None means the polygon is not a short simple ring at least a pixel thick,
+    or the loops are not loaded yet, and is left to ``fill_points``.
+
+    Args:
+        flat: x0, y0, x1, y1, ... of the contour in local coordinates.
+        matrix: The transform (m00, m01, m10, m11, tx, ty).
+        fringe: Half the anti-aliasing fringe, in points.
+        color: The fill colour.
+    """
+    kernels = _compiled()
+    if kernels is None:
+        return None
+    ring = kernels.inset(flat, *matrix, fringe)
+    n = len(ring) // 2
+    if not n:
+        return None
+    if n == 3:
+        block = kernels.block(ring, _TRIANGLE, False, *color)
+    else:
+        tri = mapbox_earcut.triangulate_float64(ring[:n], _ring_ends(n))
+        block = kernels.block(ring, tri, True, *color)
+    return block if len(block) else None
 
 
 def _clean_list(points: list[list[float]], closed: bool) -> list[list[float]]:
