@@ -1362,7 +1362,7 @@ requires-dist = [
     { name = "python-rtmidi", marker = "extra == 'midi'", specifier = ">=1.5.8" },
     { name = "sounddevice", marker = "extra == 'sound'", specifier = ">=0.5,<1" },
     { name = "soundfile", marker = "extra == 'sound'", specifier = ">=0.13,<1" },
-    { name = "zengl", specifier = ">=2.7.3,<3" },
+    { name = "zengl", specifier = ">=2.7.3,<2.8" },
 ]
 provides-extras = ["midi", "minds", "notebook", "sound", "video"]
 

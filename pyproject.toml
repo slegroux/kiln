@@ -21,7 +21,7 @@ classifiers = [
     "Topic :: Multimedia :: Graphics",
 ]
 dependencies = [
-    "zengl>=2.7.3,<3",
+    "zengl>=2.7.3,<2.8",
     "glfw>=2.10,<3",
     "numpy>=2.0",
     "mapbox-earcut>=2.1,<3",

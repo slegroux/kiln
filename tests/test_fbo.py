@@ -907,6 +907,23 @@ def test_an_fbo_left_open_is_ended_before_the_next_update_and_events():
     assert app.matrix[4:] == (3, 3) and tuple(app.color[:3]) == (0, 255, 0)
 
 
+def test_an_fbo_left_open_in_update_is_ended_with_a_warning_and_its_style_does_not_reach_draw():
+    def update(app):
+        app.before = kiln.current_style().fill
+        app.stack = contextlib.ExitStack()
+        app.stack.enter_context(app.fbo)  # never closed
+        kiln.fill(255, 0, 0)
+
+    def draw(app):
+        app.target = _state.renderer.current_target
+        app.fill = kiln.current_style().fill
+
+    with pytest.warns(RuntimeWarning, match="inside 1 `with fbo:` scopes"):
+        _, app = render(draw, make_fbo(8, 8), update=update)
+    assert app.target is None
+    assert app.fill == app.before and tuple(app.fill[:3]) != (255, 0, 0)
+
+
 def test_with_block_raising_unwinds_inner_begins_and_keeps_the_original_exception():
     def setup(app):
         app.a, app.b = kiln.Fbo(8, 8), kiln.Fbo(8, 8)
