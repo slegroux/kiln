@@ -193,8 +193,8 @@ if (( tests )); then
     # would name those tests. Importing _engine and rendering once covers what the tests load.
     # The tessellation kernels likewise: the first shape test to load them would compile them.
     step "warm-$py" "${(@)mode[2,-1]}" env KILN_AUDIO=offline uv run --no-sync python -c \
-      "import kiln; kiln.Synth(); from kiln.sound import _engine, offline; offline.render(0.05);
-       from kiln.graphics import _tessellate_kernels; _tessellate_kernels.warm_up()"
+      "import kiln; kiln.Synth(); from kiln.sound import _engine, offline; offline.render(0.05)
+from kiln.graphics import _tessellate_kernels; _tessellate_kernels.warm_up()"
     if [[ $py == 3.13 ]]; then
       # Only this step fails on a new slow test: the allow-list was built from its logs.
       step "tests-${mode[1]}-$py" "${(@)mode[2,-1]}" env KILN_SLOW_REPORT=fail uv run --no-sync pytest -q \
