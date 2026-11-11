@@ -409,6 +409,32 @@ class Window:
     def exit_on_escape(self, quits: bool) -> None:
         _state.escape_quits = bool(quits)
 
+    @property
+    def fx(self) -> list:
+        """The post effects of the finished frame, in order (a copy: assign a list to change them).
+
+        Empty by default, and then they cost nothing:
+
+            kiln.window.fx = [kiln.Bloom(radius=16)]
+
+        Each effect reads the frame the one before it left, so the order in the list is the
+        order applied. The Gui's panels draw after them and are not processed. ``save_screen``,
+        ``read_pixels`` and the frames ``render_frames`` returns have the effects applied;
+        ``Image.grab_screen`` reads the frame without them. The canvas keeps its own pixels,
+        so with ``auto_clear`` off each frame draws on the last one's art, not on its glow.
+
+        Raises:
+            TypeError: The value is not a list of effects.
+            ValueError: An effect appears twice in the list.
+        """
+        return _window("kiln.window.fx").renderer.fx
+
+    @fx.setter
+    def fx(self, effects: object) -> None:
+        from kiln.graphics.post import check_effects
+
+        _window("kiln.window.fx").renderer.set_fx(check_effects(effects))
+
     def __repr__(self) -> str:
         if _state.window is None:
             return "<kiln.window (no App running)>"

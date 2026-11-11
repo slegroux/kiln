@@ -373,6 +373,7 @@ quartodoc:
             - name: typing.TextureWrapValue
               package: kiln
             - Fbo
+            - Bloom
             - save_screen
             - cutout
     - title: Video and camera

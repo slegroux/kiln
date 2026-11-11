@@ -12,6 +12,14 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 
 ### Added
 
+- Post effects: `kiln.window.fx = [kiln.Bloom()]` runs the finished frame through a list of
+  effects, in order, between the sketch's canvas and the window. `kiln.Bloom(threshold, radius,
+  strength)` is the first: the part of the frame brighter than `threshold` is blurred by `radius`
+  points (a Gaussian, so the look is the same on a Retina display) and added back at `strength`.
+  `save_screen`, `render_frames` and the frames given to `on_frame` have the effects applied;
+  the Gui panels draw after them and are not processed; `Image.grab_screen` reads the frame
+  without them. With `fx` empty, the default, nothing is allocated and nothing is drawn
+  differently.
 - `SoundStream.stats`: a frozen `StreamStats` of what the audio thread counted, `underruns`,
   `steals`, `budget_fades`, `queue_dropped` and `buffers`, to tell a dropout from a note that
   never fired. `underruns` and `buffers` start again when the stream opens or starts; the rest

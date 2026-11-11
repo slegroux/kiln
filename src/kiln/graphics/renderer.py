@@ -337,6 +337,27 @@ sketch with no panel never makes it and never pays the copy. Reads
 see the sketch's canvas, without panels; ``read_pixels(overlay=True)`` reads
 what was shown.
 
+Post effects (kiln.window.fx)
+-----------------------------
+
+``fx`` is the list of effects (``post.Bloom``) that process the window's finished frame.
+With it empty, the default, nothing below exists: no ``PostChain``, no images, no pipelines,
+no pass, and every path reads ``target`` as before. With effects, ``PostChain.run`` renders
+them in order over the target's ``pixel_size`` corner into images of its own, and the last
+one is the frame: ``_frame_image`` returns it (or ``target``) to ``present``, to
+``begin_overlay``, which copies it into the presentation image so the Gui's panels draw
+over the processed frame and are not themselves processed, and to ``read_pixels``, so
+``save_screen`` and a recorder get the frame as shown. The target is never written by the
+chain: with the automatic background off it keeps the sketch's own pixels, and the next
+frame draws on them, not on the glow. ``read_region`` (so ``grab_screen``) also reads the
+target, unprocessed, so a sketch that grabs the screen and draws it back does not apply
+the effects twice.
+
+The result is rendered when first needed after the target changed (``_post_valid``): once
+for a frame that is read, presented and given a Gui copy. Setting ``fx`` to an empty list,
+or replacing the target (it only grows, in steps), releases the chain; the next non-empty
+run builds it again.
+
 Reading the window
 ------------------
 
@@ -354,6 +375,8 @@ where every mode stores a premultiplied value as an Fbo does. A pixel with alpha
 never changed. The presentation image has its own note, ``_overlay_composited_over``,
 copied from the window's when the overlay begins and dropped by an overlay draw on the
 same terms, so ``read_pixels(overlay=True)`` stays right and the canvas keeps its own.
+With effects on, a window cleared to transparent black still reads back as straight alpha (an
+effect keeps premultiplied colour valid), and any other non-opaque clear reads back as stored.
 The correction is a numpy pass over the frame, about 70 ms at 1920 by 1080, paid per
 read over a background that is not opaque.
 """
@@ -375,6 +398,7 @@ from kiln.graphics import bitmap_font
 from kiln.graphics._style import Blend, Style
 from kiln.graphics.matrix import IDENTITY
 from kiln.graphics.pipeline_cache import PipelineCache, next_owner_key
+from kiln.graphics.post import Bloom, PostChain
 
 if TYPE_CHECKING:
     from kiln.graphics.shader import Shader
@@ -1221,6 +1245,12 @@ class Renderer2D:
         # The window segments' target key: None, or the presentation image in the overlay.
         self._window_slot = None
         self.overlay_shown = False
+        # Post effects (see "Post effects"): the window's fx list; the chain that runs it,
+        # made on the first run of a non-empty list; whether its result is current.
+        self._fx: list[Bloom] = []
+        self._post: PostChain | None = None
+        self._post_image = None
+        self._post_valid = False
         # Window size in points and framebuffer size in pixels: set by resize, below.
         self.size: tuple[int, int] = (0, 0)
         self.pixel_size: tuple[int, int] = (0, 0)
@@ -1336,6 +1366,7 @@ class Renderer2D:
         if self.target is not None and self.pixel_size == pixel_size and self.size == size:
             return
         self.size = size
+        self._post_valid = False
         if self.pixel_size != pixel_size:
             self.pixel_size = pixel_size
             self._clear_pending = True
@@ -1355,6 +1386,7 @@ class Renderer2D:
         """Replaces the target with a ``size`` image, keeping the frame drawn so far."""
         old = self.target
         self.release_overlay()  # the next overlay makes its image at the new size
+        self._release_post()  # its images are this target's size, and it reads this target
         self.target = self.ctx.image(size, "rgba8unorm")
         if old is not None and not self._clear_pending:
             w, h = self.pixel_size
@@ -2152,6 +2184,59 @@ class Renderer2D:
         if self.segments:
             self.flush()
 
+    # --- Post effects (kiln.window.fx) -----------------------------------------------
+
+    @property
+    def fx(self) -> list:
+        """The window's effects, in order (a copy); see "Post effects"."""
+        return list(self._fx)
+
+    def set_fx(self, effects: list) -> None:
+        """Sets the window's effects. An empty list releases the chain's images and pipelines.
+
+        Args:
+            effects: A checked list (``post.check_effects``).
+        """
+        self._fx = effects
+        self._post_valid = False
+        if not effects:
+            self._release_post()
+
+    def _release_post(self) -> None:
+        post = self._post
+        if post is not None:
+            self._post = None
+            post.release()
+        self._post_valid = False
+
+    def _frame_image(self):
+        """The window's finished frame so far: the target, or the effects' result over it.
+
+        The effects run when they are first needed after the target changed, and once for
+        the reads and the presentation that follow.
+        """
+        if not self._fx:
+            return self.target
+        post = self._post
+        if post is None:
+            post = self._post = PostChain(self.ctx, _FULLSCREEN_VERT, self.target)
+        if not self._post_valid:
+            ratio = self.pixel_size[0] / self.size[0]
+            self._post_image = post.run(self._fx, self.pixel_size, ratio)
+            self._post_valid = True
+        return self._post_image
+
+    def _frame_composited_over(self, image) -> tuple[int, int, int, int] | None:
+        """The ``_composited_over`` note that holds for ``image``, the target or its result.
+
+        Effects keep premultiplied colour valid, so a clear of transparent black still
+        reads back as straight alpha; any other non-opaque clear is lost in the result.
+        """
+        over = self._composited_over
+        if image is self.target or over == (0, 0, 0, 0):
+            return over
+        return None
+
     # --- Overlay (kiln.Gui) ---------------------------------------------------------
 
     def begin_overlay(self) -> None:
@@ -2171,8 +2256,9 @@ class Renderer2D:
         if screen is None:
             screen = self._screen = _ScreenSlot(self.ctx.image(self.target.size, "rgba8unorm"))
         w, h = self.pixel_size
-        self.target.blit(screen.image, offset=(0, 0), size=(w, h), crop=(0, 0, w, h))
-        self._overlay_composited_over = self._composited_over
+        frame = self._frame_image()  # the canvas, or the effects' result: panels draw over it
+        frame.blit(screen.image, offset=(0, 0), size=(w, h), crop=(0, 0, w, h))
+        self._overlay_composited_over = self._frame_composited_over(frame)
         self._overlay_saved = (
             self.current_target,
             self.current_shader,
@@ -2274,6 +2360,8 @@ class Renderer2D:
 
     def _render_segments(self) -> None:
         """The frame's pending clear, then each segment in order (see ``end_frame``)."""
+        if self._fx and self._window_slot is None and (self._clear_pending or self.segments):
+            self._post_valid = False  # the window's target is about to change
         if self._clear_pending:
             color = self.bg_color if self._clear_color is None else self._clear_color
             self.target.clear_value = color
@@ -2564,14 +2652,14 @@ class Renderer2D:
     def present(self, framebuffer_size: tuple[int, int]) -> None:
         """Blits the frame (the ``pixel_size`` corner) to the window's framebuffer.
 
-        The frame is the target, or the presentation image when this frame
-        drew an overlay (see "Overlay").
+        The frame is the target (or the effects' result, see "Post effects"), or the
+        presentation image when this frame drew an overlay (see "Overlay").
 
         Args:
             framebuffer_size: The window's framebuffer size in pixels.
         """
         fb_size = tuple(framebuffer_size)
-        image = self._screen.image if self.overlay_shown else self.target
+        image = self._screen.image if self.overlay_shown else self._frame_image()
         if fb_size == self.pixel_size == image.size:
             image.blit()
         else:
@@ -2584,7 +2672,8 @@ class Renderer2D:
     def read_region(self, x: float, y: float, w: float, h: float) -> np.ndarray:
         """Returns a rectangle of the current target drawn so far: the window, or the open Fbo.
 
-        From the window it reads the sketch's canvas, without the Gui panels.
+        From the window it reads the sketch's canvas, without the Gui panels and without
+        the effects of ``window.fx``.
 
         Draws made so far are rendered first. The rectangle is in drawing
         units: window points, or the Fbo's pixels inside ``with fbo:``. It is
@@ -2640,7 +2729,8 @@ class Renderer2D:
 
         Args:
             overlay: Read the frame as shown, Gui panels included, when this
-                frame drew them. False reads the sketch's canvas, without them.
+                frame drew them. False reads the sketch's canvas, without them
+                but with the effects of ``window.fx`` applied.
 
         Over a window background that is not opaque (``clear(0)``, a transparent
         ``background``), blending stores each edge pixel's colour times its
@@ -2666,7 +2756,8 @@ class Renderer2D:
             An (h, w, 4) uint8 RGBA array of ``pixel_size``, top row first.
         """
         w, h = self.pixel_size
-        image = self._screen.image if overlay and self.overlay_shown else self.target
+        shown = overlay and self.overlay_shown
+        image = self._screen.image if shown else self._frame_image()
         flipped = self._flipped
         if flipped is None or flipped.size != (w, h):
             if flipped is not None:
@@ -2677,7 +2768,7 @@ class Renderer2D:
         image.blit(flipped, offset=(0, 0), size=(w, -h), crop=(0, 0, w, h))
         pixels = np.empty((h, w, 4), np.uint8)
         flipped.read(size=(w, h), offset=(0, 0), into=pixels)
-        over = self._overlay_composited_over if image is not self.target else self._composited_over
+        over = self._overlay_composited_over if shown else self._frame_composited_over(image)
         if over is not None:
             return composited_to_straight_rgba8(pixels, over)
         return pixels
