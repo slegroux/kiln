@@ -859,7 +859,9 @@ def fill_points(points: list[list[float]], mode: str, fringe: float, color) -> n
     return _fill_groups(bounds, fringe, color) if bounds else None
 
 
-def fill_flat(flat: list[float], matrix: tuple, fringe: float, color) -> np.ndarray | None:
+def fill_flat(
+    flat: list[float], matrix: tuple[float, float, float, float, float, float], fringe: float, color
+) -> np.ndarray | None:
     """The fill block of one short simple polygon given in local coordinates, or None.
 
     Gives the block ``fill_points`` gives for the same polygon after the transform, in
