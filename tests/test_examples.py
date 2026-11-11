@@ -1177,12 +1177,15 @@ def test_showcase_names_every_public_api():
 @pytest.mark.gpu
 @pytest.mark.gpu_heavy
 def test_showcase_uses_sound():
-    """The showcase calls kiln.sound, yet a run with no clicks imports Numba for its agents only.
+    """The showcase calls kiln.sound, yet a run with no clicks imports Numba for its agents and,
+    after enough custom shapes, for the tessellation kernels only.
 
     The agents panel is an ``agents.Agent`` class, which numba compiles at its first run, in
-    setup. Nothing else loads numba: importing the showcase and setting up the panels before
-    the agents don't, and with the agents panel left out 120 frames of every other panel
-    never import it.
+    setup. The custom-shape panels load the compiled tessellation loops once the showcase has
+    drawn enough shapes (``tessellate._COLD_FILLS``; tests/test_shape.py covers that gate).
+    Nothing else loads numba: importing the showcase and setting up the panels before the
+    agents don't, and with the agents panel left out and that gate held shut, 120 frames of
+    every other panel never import it.
     """
     import ast
 
@@ -1208,6 +1211,8 @@ def test_showcase_uses_sound():
         "    def setup_agents(self): pass\n"
         "    def step_agents(self, dt): pass\n"
         "    def p_agents(self, mx, my, hover): pass\n"
+        "from kiln.graphics import tessellate\n"
+        "tessellate._COLD_FILLS = 10**9\n"
         "with pinned_clock(60):\n"
         "    render_frames(NoAgents(), frames=120, size=(showcase.W, showcase.H))\n"
         "assert 'numba' not in sys.modules, 'numba was imported'\n"
