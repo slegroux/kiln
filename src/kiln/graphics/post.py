@@ -1,4 +1,4 @@
-"""Post effects: ``kiln.window.fx = [kiln.Bloom()]`` processes the finished frame.
+"""Post effects: ``kiln.window.fx = [kiln.Bloom(), kiln.Trails()]`` processes the finished frame.
 
 The renderer draws the frame into its target as always. When ``window.fx`` holds effects, it
 then runs them in list order on that image, each reading the one before and writing an
@@ -10,7 +10,14 @@ A ``PostChain`` owns the images and pipelines of the passes, made on the first r
 dropped when the list is emptied or the window's target is replaced. Its images are sized
 from the target's, which only grows in steps, and a frame uses their ``pixel_size`` corner,
 so resizing within the target rebuilds nothing. Every GL object is here and in the
-renderer: ``Bloom`` is plain settings that the chain reads when it runs.
+renderer: ``Bloom`` and ``Trails`` are plain settings that the chain reads when it runs.
+
+An effect has ``settings`` (a tuple of its values, which the renderer compares to see that one
+changed) and ``stateful``. A stateless effect (``Bloom``) is a function of the image before it,
+so a frame that did not change need not run it again. A stateful one (``Trails``) also reads
+what it made on earlier frames, so it runs once for every frame, changed or not, and the chain
+keeps its images between runs; ``run`` is told which frame it is (``step``), and the effect's
+state moves on only when that number does, so reading a frame twice does not step it twice.
 
 Bloom
 -----
@@ -25,6 +32,16 @@ Threshold, blur and add back, in float images so the glow is not rounded to 8 bi
 3. A Gaussian blur of that deviation runs along x, then y, with edge texels repeated.
 4. The frame plus ``strength`` times the glow, read back at full size with bilinear
    filtering, is the result.
+
+Trails
+------
+
+A float image (``rgba32float``: a fade rounded to 8 bits, or even to 16-bit floats near white,
+stalls at a faint ghost that never goes) holds the effect's last output, its history. Each
+frame, the history is faded towards the background colour by ``decay`` and then, per channel,
+the frame or the faded history is kept, whichever is farther from the background. The
+result is the effect's output and the next frame's history; ``Trails`` says what that means
+for the picture.
 """
 
 import math
@@ -80,8 +97,10 @@ class Bloom:
         ValueError: A value is NaN, ``threshold`` is outside 0 to 1, ``radius`` is not above
             0 or ``strength`` is negative.
 
-    See also: ``Window.fx``.
+    See also: ``Window.fx``, ``Trails``.
     """
+
+    stateful = False
 
     def __init__(self, threshold: float = 0.7, radius: float = 12.0, strength: float = 0.6) -> None:
         self.threshold = threshold
@@ -124,8 +143,95 @@ class Bloom:
             raise ValueError(f"Bloom strength must be 0 or more, got {value}")
         self._strength = value
 
+    @property
+    def settings(self) -> tuple:
+        """The values the glow depends on, to tell that one changed."""
+        return (self._threshold, self._radius, self._strength)
+
     def __repr__(self) -> str:
         return f"Bloom(threshold={self.threshold}, radius={self.radius}, strength={self.strength})"
+
+
+class Trails:
+    """Motion trails: what moved leaves a fading copy of itself. Put it in ``kiln.window.fx``.
+
+        kiln.window.fx = [kiln.Trails(0.92)]
+
+    Each frame, the effect's last output is faded by ``decay`` towards the window's
+    background colour and put under the new frame: a circle drawn in one frame and gone in
+    the next is still there, at ``decay`` times its colour, the frame after, at ``decay`` squared
+    the one after that, and so on until it is the background. The sketch keeps the automatic
+    background on and draws only what is there now; the trails are not drawn by it.
+
+    The rule, for each colour channel and the alpha, on the premultiplied pixels: let ``b``
+    be the background (the colour the window was last cleared to, which is
+    ``kiln.window.background`` or what ``kiln.clear`` set; transparent black in an Fbo), ``h``
+    the effect's last output and ``f`` the new frame. The faded history is ``b + (h - b) * decay``,
+    and the result is whichever of it and ``f`` is farther from ``b`` in that channel (``f`` if
+    they are as far). On a black background that is the brighter of the two, so light
+    shapes leave light trails; on a white background it is the darker, so ink leaves trails;
+    on any other it is the one that differs more from it. Two things follow. Nothing is
+    ever added: light drawn additively every frame stays at the brightness it is drawn at,
+    and does not pile up towards white. And a static picture stays as it is, since it is its
+    own history.
+
+    ``decay`` is **per frame**, not per second, so a trail fades twice as slowly in real
+    time at half the frame rate and renders the same under ``render_frames`` at any speed. For
+    a fade by time, set it each frame from the clock: a half-life of 0.3 seconds is
+    ``trails.decay = 0.5 ** (kiln.clock.dt / 0.3)``.
+
+    The history is a 32-bit float image, so a fade is exact to the visible 8 bits and reaches
+    the background exactly (a ``decay`` as close to 1 as 0.9999 still does; an 8-bit history
+    would stall at a faint ghost, as a 16-bit float one does near white). A frame counts when
+    it is shown or read (``save_screen``, ``on_frame``): one that nothing looked at does not
+    step the fade.
+    The history starts as the background and is dropped, so the next frame starts clean, when
+    the effect leaves ``fx`` (and so when ``fx`` is set to ``[]``) or the window's size in
+    pixels changes. It costs two float images (16 bytes a pixel each) the size of the frame
+    while it is in ``fx``.
+
+    Its place in the list matters. ``[kiln.Trails(), kiln.Bloom()]`` blooms the trailed
+    frame, so the glow follows the trails but is not itself trailed; ``[kiln.Bloom(),
+    kiln.Trails()]`` trails the bloomed frame, so the glow fades behind the shapes too. Either
+    way the history is the Trails' own output, never what a later effect made of it.
+
+    Args:
+        decay: How much of the history is kept each frame, from 0 (no trail) up to but not
+            including 1 (a trail that never fades).
+
+    Attributes:
+        decay: As above.
+
+    Raises:
+        ValueError: ``decay`` is NaN, below 0, or 1 or more.
+
+    See also: ``Window.fx``, ``Bloom``.
+    """
+
+    stateful = True
+
+    def __init__(self, decay: float = 0.9) -> None:
+        self.decay = decay
+
+    @property
+    def decay(self) -> float:
+        """The part of the last output kept each frame; 0 up to, not including, 1."""
+        return self._decay
+
+    @decay.setter
+    def decay(self, value: float) -> None:
+        value = float(value)
+        if not 0.0 <= value < 1.0:
+            raise ValueError(f"Trails decay must be from 0 up to but not including 1, got {value}")
+        self._decay = value
+
+    @property
+    def settings(self) -> tuple:
+        """The values the trails depend on, to tell that one changed."""
+        return (self._decay,)
+
+    def __repr__(self) -> str:
+        return f"Trails(decay={self.decay})"
 
 
 def check_effects(value: object) -> list:
@@ -134,8 +240,8 @@ def check_effects(value: object) -> list:
         raise TypeError(f"fx takes a list of effects such as [kiln.Bloom()], got {value!r}")
     effects = list(value)
     for effect in effects:
-        if not isinstance(effect, Bloom):
-            raise TypeError(f"fx takes effects (Bloom), got {effect!r}")
+        if not isinstance(effect, (Bloom, Trails)):
+            raise TypeError(f"fx takes effects (Bloom, Trails), got {effect!r}")
     if len({id(e) for e in effects}) != len(effects):
         raise ValueError("an effect can only appear once in an fx list")
     return effects
@@ -163,6 +269,10 @@ class PostChain:
         self._pipelines = {}  # (shader, destination name, source names) -> pipeline
         self._used_images: set[str] = set()  # those the current run touched
         self._used_pipelines: set[tuple] = set()
+        # A stateful effect's images "trail<n>" (its output, and its history) outlive a run.
+        self._slots: dict = {}  # effect -> n
+        self._steps: dict = {}  # effect -> the step its history was last moved on at
+        self._next_slot = 0
         self.runs = 0  # how many times the effects have run
 
     def release(self) -> None:
@@ -173,14 +283,49 @@ class PostChain:
             self.ctx.release(image)
         self._pipelines.clear()
         self._images.clear()
+        self._slots.clear()
+        self._steps.clear()
 
-    def run(self, effects: list, pixel_size: tuple[int, int], ratio: float):
+    def forget(self, effects: list) -> None:
+        """Drops the history of each stateful effect not in ``effects``.
+
+        An effect listed again afterwards starts clean.
+
+        Args:
+            effects: The effects that stay; the rest lose their images and pipelines now.
+        """
+        for effect in [e for e in self._slots if not any(e is kept for kept in effects)]:
+            n = self._slots.pop(effect)
+            names = {f"trail{n}", f"trail{n}_prev"}
+            self._steps.pop(effect, None)
+            self._release_named(names)
+
+    def _release_named(self, names: set[str]) -> None:
+        """Releases the images called ``names`` and every pipeline that draws or reads them."""
+        for key in [k for k in self._pipelines if k[1] in names or names & set(k[2])]:
+            self.ctx.release(self._pipelines.pop(key))
+        for name in names & self._images.keys():
+            self.ctx.release(self._images.pop(name))
+
+    def run(
+        self,
+        effects: list,
+        pixel_size: tuple[int, int],
+        ratio: float,
+        step: int,
+        background: tuple[float, float, float, float],
+    ):
         """Runs ``effects`` in order over the target's ``pixel_size`` corner.
 
         Args:
             effects: The ``fx`` list; not empty.
             pixel_size: The frame's size in pixels.
             ratio: Pixels per point.
+            step: Which frame this is. A stateful effect moves its history on when it
+                differs from the one it last ran at, so running again for the same frame
+                (the frame changed, or an effect's values did) does not step it twice.
+            background: The colour a stateful effect fades towards, as stored in the
+                target (premultiplied where the target is).
 
         Returns:
             The image holding the result in its ``pixel_size`` corner.
@@ -190,6 +335,12 @@ class PostChain:
         self._used_pipelines.clear()
         source, source_name = self.target, "target"
         for i, effect in enumerate(effects):
+            if effect.stateful:
+                source_name = self._trails(
+                    effect, source, source_name, pixel_size, step, background
+                )
+                source = self._images[source_name]
+                continue
             name = f"out{i % 2}"
             out = self._image(name, self.target.size, "rgba8unorm")
             self._bloom(effect, source, source_name, out, name, pixel_size, ratio)
@@ -213,6 +364,38 @@ class PostChain:
         if image is None:
             image = self._images[name] = self.ctx.image(size, fmt)
         return image
+
+    def _trails(self, trails, frame, frame_name, pixel_size, step, background) -> str:
+        """Runs one Trails over ``frame``; returns the name of the image holding its output."""
+        n = self._slots.get(trails)
+        if n is None:
+            n = self._slots[trails] = self._next_slot
+            self._next_slot += 1
+        name = f"trail{n}"
+        fresh = name not in self._images  # also after the images were released while unlisted
+        size = self.target.size
+        out = self._image(name, size, "rgba32float")
+        history = self._image(f"{name}_prev", size, "rgba32float")
+        if fresh:
+            for image in (out, history):
+                image.clear_value = background
+                image.clear()
+        elif self._steps.get(trails) != step:
+            out.blit(history)  # the last frame's output is this frame's history
+        self._steps[trails] = step
+        self._pass(
+            "post_trails",
+            name,
+            out,
+            pixel_size,
+            {
+                "kiln_frame": (frame_name, frame, False),
+                "kiln_history": (f"{name}_prev", history, False),
+            },
+            kiln_decay=trails.decay,
+            kiln_background=tuple(float(c) for c in background),
+        )
+        return name
 
     def _bloom(self, bloom, frame, frame_name, out, out_name, pixel_size, ratio) -> None:
         sigma = max(bloom.radius * ratio, 0.5)
@@ -314,4 +497,4 @@ class PostChain:
         pipeline.render()
 
 
-__all__ = ["Bloom", "PostChain", "check_effects"]
+__all__ = ["Bloom", "PostChain", "Trails", "check_effects"]

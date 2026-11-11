@@ -537,3 +537,337 @@ def test_bloom_values_can_be_changed_after_it_is_made():
     bloom.threshold = 0.2
     assert (bloom.threshold, bloom.radius, bloom.strength) == (0.2, 5.0, 2.0)
     assert "radius=5.0" in repr(bloom)
+
+
+# --- Trails ----------------------------------------------------------------------------------
+
+DISC = (100, 80)  # the disc's centre, in points
+COLOR = (200, 120, 40)
+
+
+class Flash(kiln.App):
+    """A disc in frame 0 only, over ``background``; ``changes`` runs by frame, in update."""
+
+    def __init__(self, fx, *, background=0, color=COLOR, changes=None, auto_clear=True):
+        self.fx_list = fx
+        self.background = background
+        self.color = color
+        self.changes = changes or {}
+        self.auto_clear = auto_clear
+
+    def setup(self):
+        kiln.window.auto_clear = self.auto_clear
+        kiln.window.background = self.background
+        kiln.window.fx = self.fx_list
+
+    def update(self):
+        self.changes.get(kiln.clock.frame, lambda: None)()
+
+    def draw(self):
+        if self.auto_clear or kiln.clock.frame == 0:
+            kiln.background(self.background)
+        kiln.stroke(None)
+        if kiln.clock.frame == 0:
+            kiln.fill(*self.color)
+            kiln.circle(*DISC, 30)
+
+
+def frames_of(app, count, **kwargs):
+    """Every frame's pixels, top row first, and the chain's run count after each."""
+    seen = []
+
+    def on_frame(pixels):
+        post = _state.renderer._post
+        seen.append((pixels, post.runs if post is not None else 0))
+
+    render_frames(app, frames=count, size=kwargs.pop("size", SIZE), on_frame=on_frame, **kwargs)
+    return [p for p, _ in seen], [r for _, r in seen]
+
+
+def disc_pixel(pixels, ratio=1):
+    return pixels[DISC[1] * ratio, DISC[0] * ratio].astype(np.float64)
+
+
+def test_a_disc_drawn_in_frame_one_reads_decay_to_the_power_of_k_minus_one_in_frame_k():
+    decay = 0.9
+    frames, _ = frames_of(Flash([kiln.Trails(decay)]), 6)
+    color = np.array(COLOR, np.float64)
+    for k, pixels in enumerate(frames, start=1):  # frame k is the (k - 1)th fade
+        expected = color * decay ** (k - 1)
+        assert np.abs(disc_pixel(pixels)[:3] - expected).max() <= 2.0, f"frame {k}"
+        assert disc_pixel(pixels)[3] == 255
+        assert (pixels[5, 5] == (0, 0, 0, 255)).all(), "away from the disc: the background"
+    assert tuple(disc_pixel(frames[0])[:3]) == COLOR, "the first frame is the plain frame"
+
+
+def test_the_fade_is_per_frame_so_it_does_not_depend_on_the_clock_rate():
+    slow, _ = frames_of(Flash([kiln.Trails(0.8)]), 4, fps=30)
+    fast, _ = frames_of(Flash([kiln.Trails(0.8)]), 4, fps=240)
+    for a, b in zip(slow, fast, strict=True):
+        assert np.array_equal(a, b)
+
+
+def test_a_frame_that_did_not_change_still_steps_the_fade():
+    # The canvas is cleared to black in frame 1 and never touched again (the automatic
+    # background is off): frames 2.. are the same canvas as frame 1, and the disc fades on.
+    decay = 0.85
+
+    class ClearInOne(Flash):
+        def draw(self):
+            if kiln.clock.frame == 1:
+                kiln.background(0)
+            elif kiln.clock.frame == 0:
+                super().draw()
+
+    app = ClearInOne([kiln.Trails(decay)], auto_clear=False)
+    frames, runs = frames_of(app, 7)
+    color = np.array(COLOR, np.float64)
+    assert tuple(disc_pixel(frames[0])[:3]) == COLOR
+    for k in range(1, 7):
+        assert np.abs(disc_pixel(frames[k])[:3] - color * decay**k).max() <= 2.0, f"frame {k}"
+    assert runs == list(range(1, 8)), "the effect ran once for every frame"
+
+
+def test_a_stateless_effect_still_skips_a_frame_that_did_not_change():
+    seen = run_frames(Once([kiln.Bloom(0.5, 12, 0.6)]), frames=4)
+    assert [r for _, r, _ in seen] == [1, 1, 1, 1]
+
+
+@pytest.mark.parametrize(
+    "background, color",
+    [(0, (200, 120, 40)), (255, (0, 0, 0)), (60, (255, 255, 255)), (60, (10, 10, 10))],
+    ids=["light on black", "ink on white", "light on grey", "dark on grey"],
+)
+def test_a_trail_fades_to_the_background_whichever_it_is(background, color):
+    decay = 0.9
+    frames, _ = frames_of(Flash([kiln.Trails(decay)], background=background, color=color), 6)
+    c, b = np.array(color, np.float64), float(background)
+    for k, pixels in enumerate(frames):
+        expected = b + (c - b) * decay**k  # by hand: the difference from the background fades
+        assert np.abs(disc_pixel(pixels)[:3] - expected).max() <= 2.0, f"frame {k + 1}"
+        assert (pixels[5, 5, :3] == background).all()
+
+
+def test_light_drawn_additively_every_frame_does_not_pile_up():
+    class Glow(kiln.App):
+        def setup(self):
+            kiln.window.fx = [kiln.Trails(0.9)]
+
+        def draw(self):
+            kiln.background(0)
+            kiln.stroke(None)
+            kiln.blend(kiln.Blend.ADD)
+            kiln.fill(90, 90, 90)
+            kiln.circle(100, 80, 30)  # two stacked discs: 180 where they overlap
+            kiln.circle(110, 80, 30)
+            kiln.blend(kiln.Blend.ALPHA)
+
+    frames, _ = frames_of(Glow(), 12)
+    for pixels in frames:  # every frame is exactly what that frame drew
+        assert pixels[80, 75, 0] == 90 and pixels[80, 105, 0] == 180 and pixels[80, 135, 0] == 90
+    plain = render_frames(Glow(), frames=1, size=SIZE)
+    assert np.array_equal(frames[-1], plain), "a steady picture is its own trail"
+
+
+def test_a_trail_reaches_the_background_exactly_not_a_faint_ghost():
+    # Rounded to 8 bits each frame, a fade by 0.95 stalls at 10/255 forever (10 * 0.95 rounds
+    # back to 10). The history is a float, so the visible value must go all the way down.
+    for background, color, final in [(0, (255, 255, 255), 0), (255, (0, 0, 0), 255)]:
+        app = Flash([kiln.Trails(0.95)], background=background, color=color)
+        frames, _ = frames_of(app, 150)
+        trace = [int(f[DISC[1], DISC[0], 0]) for f in frames]
+        assert trace[0] == color[0]
+        step = -np.diff(trace) if background == 255 else np.diff(trace)
+        assert (step <= 0).all(), "the value never turns back"
+        assert any(abs(v - background) < 10 for v in trace), "it went below the 8-bit stall"
+        assert trace[-1] == final
+        assert (frames[-1] == frames[-1][5, 5]).all(), "the whole frame is the background"
+
+
+def test_trails_then_bloom_and_bloom_then_trails_differ_as_described():
+    decay = 0.7
+    bloom = (0.4, 10, 0.9)
+
+    class Square(Scene):
+        def draw(self):
+            kiln.background(0)
+            kiln.stroke(None)
+            if kiln.clock.frame == 0:
+                kiln.fill(255)
+                kiln.rect(*SQUARE)
+
+    first = render_frames(Square(), frames=1, size=SIZE).astype(np.float64)  # the plain frame 0
+    a, _ = frames_of(Square([kiln.Trails(decay), kiln.Bloom(*bloom)]), 2)
+    b, _ = frames_of(Square([kiln.Bloom(*bloom), kiln.Trails(decay)]), 2)
+
+    # [Trails, Bloom]: the trailed frame (decay times frame 0) is what blooms.
+    after_trails = reference(first * decay, *bloom)
+    assert np.abs(a[1][..., :3] - after_trails).max() <= 1.5
+    # [Bloom, Trails]: the bloomed frame 0 is what fades.
+    after_bloom = reference(first, *bloom) * decay
+    assert np.abs(b[1][..., :3] - after_bloom).max() <= 2.0
+    assert np.abs(a[1][..., :3].astype(float) - b[1][..., :3]).max() > 8, "the order matters"
+    assert np.array_equal(a[0], b[0]), "the first frame has no history, in either order"
+
+
+def test_removing_trails_and_listing_it_again_starts_clean():
+    trails = kiln.Trails(0.9)
+    other = kiln.Bloom()
+
+    left = []
+
+    def swap():  # out and back in with no frame between: no run could have released it
+        kiln.window.fx = [other]
+        left.append(sorted(_state.renderer._post._images))  # the history goes the moment it leaves
+        kiln.window.fx = [trails]
+
+    def empty():
+        kiln.window.fx = []
+
+    def back():
+        kiln.window.fx = [trails]
+
+    changes = {2: swap, 4: empty, 5: back}
+    frames, _ = frames_of(Flash([trails], changes=changes), 7)
+    color = np.array(COLOR, np.float64)
+    assert np.abs(disc_pixel(frames[1])[:3] - color * 0.9).max() <= 2.0
+    assert left == [[]]
+    assert (disc_pixel(frames[2])[:3] == 0).all(), "the swap dropped the trail"
+    assert (disc_pixel(frames[4])[:3] == 0).all(), "fx = [] shows the plain frame"
+    assert (disc_pixel(frames[5])[:3] == 0).all() and (disc_pixel(frames[6])[:3] == 0).all()
+
+
+def test_clearing_fx_mid_run_returns_the_next_frame_to_plain_and_frees_the_images():
+    seen = {}
+
+    class Clearing(Flash):
+        def draw(self):
+            super().draw()
+            post = _state.renderer._post
+            if kiln.clock.frame == 1:
+                seen["images"] = sorted(post._images)
+            if kiln.clock.frame == 2:
+                kiln.window.fx = []
+                seen["after"] = _state.renderer._post
+
+    frames, _ = frames_of(Clearing([kiln.Trails(0.9)]), 4)
+    assert seen["images"] == ["trail0", "trail0_prev"]
+    assert seen["after"] is None
+    assert np.abs(disc_pixel(frames[1])[:3] - np.array(COLOR) * 0.9).max() <= 2.0
+    assert (disc_pixel(frames[2])[:3] == 0).all() and (disc_pixel(frames[3])[:3] == 0).all()
+
+
+def test_decay_can_change_between_frames():
+    trails = kiln.Trails(0.9)
+    frames, _ = frames_of(Flash([trails], changes={2: lambda: setattr(trails, "decay", 0.5)}), 4)
+    color = np.array(COLOR, np.float64)
+    expected = [color, color * 0.9, color * 0.9 * 0.5, color * 0.9 * 0.5 * 0.5]
+    for k, want in enumerate(expected):
+        assert np.abs(disc_pixel(frames[k])[:3] - want).max() <= 2.0, f"frame {k + 1}"
+
+
+def test_decay_zero_is_the_plain_frame():
+    plain, _ = frames_of(Flash([]), 3)
+    zero, _ = frames_of(Flash([kiln.Trails(0)]), 3)
+    for a, b in zip(plain, zero, strict=True):
+        assert np.array_equal(a, b)
+
+
+def test_reading_a_frame_twice_does_not_step_the_fade_twice():
+    class Reads(Flash):
+        def draw(self):
+            super().draw()
+            if kiln.clock.frame == 2:
+                _state.renderer.flush()
+                _state.renderer.read_pixels()  # a mid-frame read: the effect runs on part of it
+                kiln.fill(255)
+                kiln.rect(0, 0, 4, 4)  # and the frame changes after it
+                _state.renderer.flush()
+                _state.renderer.read_pixels()
+
+    frames, _ = frames_of(Reads([kiln.Trails(0.9)]), 4)
+    expected = np.array(COLOR, np.float64) * 0.9**2
+    assert np.abs(disc_pixel(frames[2])[:3] - expected).max() <= 2.0
+    assert np.abs(disc_pixel(frames[3])[:3] - expected * 0.9).max() <= 2.0
+
+
+def test_trails_at_pixel_ratio_2_fade_the_same():
+    one, _ = frames_of(Flash([kiln.Trails(0.9)]), 4, pixel_ratio=1.0)
+    two, _ = frames_of(Flash([kiln.Trails(0.9)]), 4, pixel_ratio=2.0)
+    assert two[0].shape[:2] == (SIZE[1] * 2, SIZE[0] * 2)
+    for a, b in zip(one, two, strict=True):
+        assert np.abs(disc_pixel(a) - disc_pixel(b, 2)).max() <= 2.0
+
+
+def test_trails_start_again_when_the_window_changes_size():
+    sizes = [(200, 160), (120, 100), (260, 220)]  # the last passes the pooled target
+
+    class Resizing(Flash):
+        def update(self):
+            n = kiln.clock.frame
+            if 0 < n < len(sizes):
+                w, h = sizes[n]
+                _state.renderer.resize((w, h), (w, h))
+
+    frames, _ = frames_of(Resizing([kiln.Trails(0.9)]), 3)
+    assert [f.shape[:2] for f in frames] == [(h, w) for w, h in sizes]
+    assert tuple(disc_pixel(frames[0])[:3]) == COLOR
+    assert (frames[1][80, 100, :3] == 0).all() and (frames[2][80, 100, :3] == 0).all(), (
+        "no ghost of the old size's history"
+    )
+
+
+def test_a_transparent_window_keeps_valid_premultiplied_pixels_and_fades_alpha():
+    decay = 0.8
+
+    class Clear(kiln.App):
+        def setup(self):
+            kiln.window.fx = [kiln.Trails(decay)]
+
+        def draw(self):
+            kiln.clear(0)
+            kiln.stroke(None)
+            if kiln.clock.frame == 0:
+                kiln.fill(255, 128, 0)
+                kiln.circle(*DISC, 25.5)  # an anti-aliased edge
+
+    stored, reads = [], []
+
+    def on_frame(pixels):
+        r = _state.renderer
+        reads.append(pixels)
+        w, h = r.pixel_size
+        image = r._frame_image()
+        raw = np.frombuffer(image.read(), np.float32).reshape(image.size[1], image.size[0], 4)
+        stored.append(raw[:h, :w].astype(np.float64))
+
+    render_frames(Clear(), frames=4, size=SIZE, on_frame=on_frame)
+    for k, (raw, read) in enumerate(zip(stored, reads, strict=True)):
+        assert (raw[..., :3] <= raw[..., 3:] + 1e-3).all(), f"frame {k + 1}: colour above alpha"
+        centre = read[DISC[1], DISC[0]].astype(np.float64)
+        assert abs(centre[3] - 255 * decay**k) <= 3, f"alpha of frame {k + 1}"
+        assert abs(centre[0] - 255) <= 4 and abs(centre[1] - 128) <= 4, "straight colour stays"
+        assert tuple(read[5, 5]) == (0, 0, 0, 0)
+
+
+@pytest.mark.parametrize("decay", [-0.1, 1.0, 1.5, float("nan")])
+def test_trails_rejects_a_decay_outside_zero_to_one(decay):
+    with pytest.raises(ValueError, match="Trails decay"):
+        kiln.Trails(decay)
+
+
+def test_trails_decay_is_settable_and_listed_with_the_other_effects():
+    trails = kiln.Trails()
+    assert trails.decay == 0.9 and "decay=0.9" in repr(trails)
+    trails.decay = 0
+    assert trails.decay == 0.0
+    with pytest.raises(ValueError, match="Trails decay"):
+        trails.decay = 1
+
+    class Listed(kiln.App):
+        def setup(self):
+            both = [kiln.Bloom(), trails]
+            kiln.window.fx = both
+            assert kiln.window.fx == both
+
+    render_frames(Listed(), frames=1, size=SIZE)

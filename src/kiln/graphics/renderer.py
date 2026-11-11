@@ -358,6 +358,14 @@ for a frame that is read, presented and given a Gui copy. Setting ``fx`` to an e
 or replacing the target (it only grows, in steps), releases the chain; the next non-empty
 run builds it again.
 
+A stateful effect (``Trails``) also reads what it made on earlier frames, so the result is
+stale at every ``begin_frame`` even if nothing was drawn (``_post_stateful`` makes it so, and
+counts the frame in ``_post_step``). ``PostChain.run`` moves its history on only when the
+step it is given differs from the last, so a second run in the same frame (a mid-frame read,
+a changed setting) starts from the same history. The chain fades towards the colour the
+window was last cleared to (``_window_clear``). A change of the window's pixel size, or taking
+the effect out of ``fx``, drops the history.
+
 Reading the window
 ------------------
 
@@ -405,7 +413,7 @@ from kiln.graphics import bitmap_font
 from kiln.graphics._style import Blend, Style
 from kiln.graphics.matrix import IDENTITY
 from kiln.graphics.pipeline_cache import PipelineCache, next_owner_key
-from kiln.graphics.post import Bloom, PostChain
+from kiln.graphics.post import Bloom, PostChain, Trails
 
 if TYPE_CHECKING:
     from kiln.graphics.shader import Shader
@@ -1254,8 +1262,11 @@ class Renderer2D:
         self.overlay_shown = False
         # Post effects (see "Post effects"): the window's fx list; the chain that runs it,
         # made on the first run of a non-empty list; whether its result is current.
-        self._fx: list[Bloom] = []
+        self._fx: list[Bloom | Trails] = []
         self._post: PostChain | None = None
+        self._post_stateful = False  # whether some effect in fx is stateful (Trails)
+        self._post_step = 0  # the frame number a stateful effect steps by; see begin_frame
+        self._window_clear = DEFAULT_BACKGROUND  # the colour the window was last cleared to
         self._post_image = None
         self._post_valid = False
         self._post_key: tuple = ()  # the effects' values the result was made with
@@ -1376,6 +1387,8 @@ class Renderer2D:
         self.size = size
         self._post_valid = False
         if self.pixel_size != pixel_size:
+            if self._post is not None and self._post_stateful:
+                self._post.forget([])  # a history of another size is not a trail
             self.pixel_size = pixel_size
             self._clear_pending = True
             self._clear_color = None
@@ -2207,8 +2220,11 @@ class Renderer2D:
         """
         self._fx = effects
         self._post_valid = False
+        self._post_stateful = any(e.stateful for e in effects)
         if not effects:
             self._release_post()
+        elif self._post is not None:
+            self._post.forget(effects)  # an effect taken out leaves nothing behind
 
     def _release_post(self) -> None:
         post = self._post
@@ -2229,10 +2245,12 @@ class Renderer2D:
         post = self._post
         if post is None:
             post = self._post = PostChain(self.ctx, _FULLSCREEN_VERT, self.target)
-        key = tuple((e.threshold, e.radius, e.strength) for e in self._fx)
+        key = tuple(e.settings for e in self._fx)
         if not self._post_valid or key != self._post_key:
             ratio = self.pixel_size[0] / self.size[0]
-            self._post_image = post.run(self._fx, self.pixel_size, ratio)
+            self._post_image = post.run(
+                self._fx, self.pixel_size, ratio, self._post_step, self._window_clear
+            )
             self._post_key = key
             self._post_valid = True
         return self._post_image
@@ -2341,6 +2359,9 @@ class Renderer2D:
                 )
             self.current_shader = None
         self._shrink_if_oversized()
+        if self._post_stateful:  # a stateful effect runs for every frame, changed or not
+            self._post_step += 1
+            self._post_valid = False
         self.draw_calls = 0
         self.matrix = IDENTITY
         # A texture binding lasts to the end of the frame, like the transform.
@@ -2392,6 +2413,7 @@ class Renderer2D:
 
     def _note_window_clear(self, color: tuple[float, float, float, float]) -> None:
         """Records the window's clear for ``read_pixels`` (see "Reading the window")."""
+        self._window_clear = color
         r, g, b, a = (round(min(max(c, 0.0), 1.0) * 255) for c in color)
         self._composited_over = None if a == 255 else (r, g, b, a)
 

@@ -374,6 +374,7 @@ quartodoc:
               package: kiln
             - Fbo
             - Bloom
+            - Trails
             - save_screen
             - cutout
     - title: Video and camera

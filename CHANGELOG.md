@@ -20,6 +20,13 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   the Gui panels draw after them and are not processed; `Image.grab_screen` reads the frame
   without them. With `fx` empty, the default, nothing is allocated and nothing is drawn
   differently.
+- Motion trails: `kiln.window.fx = [kiln.Trails(0.9)]` keeps what moved as a fading copy, with the
+  automatic background left on. Each frame the last output is faded by `decay` towards the
+  background colour and the frame is kept where it differs from the background more than the
+  faded history does (the brighter on black, the darker on white), so light drawn additively
+  every frame does not pile up. `decay` is per frame. A trail reaches the background exactly,
+  `fx = []` or taking `Trails` out of the list starts clean, and its place in the list decides
+  whether a later `Bloom` glows the trails or the trails fade the glow.
 - `SoundStream.stats`: a frozen `StreamStats` of what the audio thread counted, `underruns`,
   `steals`, `budget_fades`, `queue_dropped` and `buffers`, to tell a dropout from a note that
   never fired. `underruns` and `buffers` start again when the stream opens or starts; the rest
