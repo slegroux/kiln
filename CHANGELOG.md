@@ -189,6 +189,9 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 - `numba` is pinned to `>=0.68,<0.69`: Kiln names an error on the user's line by reading numba's
   messages, which 0.59 and 0.62 reworded. The phrases are in one table (`agents/_checks.py`)
   that a test checks against numba.
+- `zengl` is pinned to `>=2.7.3,<2.8`: Kiln reads three of zengl's error messages to drop the
+  uniforms, textures and vertex inputs a shader leaves unused. Tests keep a material and a raw
+  program that use none of theirs loading, so a reworded message fails a test, not a shader.
 - A `gui.Parameter` listener that raises no longer stops the others: each `on_change` listener
   runs on its own, a failure gives one `RuntimeWarning` naming the listener and its error, and
   the value stays set. It used to propagate out of the setter with the value already changed and
