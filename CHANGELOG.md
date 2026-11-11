@@ -27,6 +27,12 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   every frame does not pile up. `decay` is per frame. A trail reaches the background exactly,
   `fx = []` or taking `Trails` out of the list starts clean, and its place in the list decides
   whether a later `Bloom` glows the trails or the trails fade the glow.
+- Effects on an Fbo: `fbo.fx = [kiln.Bloom(), kiln.Trails()]`, the same list as `kiln.window.fx`
+  with the same checks. At the end of each `with fbo:` block the effects run over what the Fbo
+  holds, and `draw`, `texture` and `read` show the result while the Fbo keeps its own pixels
+  underneath, so the next block draws on them and not on the glow. `Trails` steps once per
+  block. One effect can sit in the window's list and in Fbos' lists, each with its own history.
+  An Fbo with no `fx` makes nothing and draws as before.
 - `SoundStream.stats`: a frozen `StreamStats` of what the audio thread counted, `underruns`,
   `steals`, `budget_fades`, `queue_dropped` and `buffers`, to tell a dropout from a note that
   never fired. `underruns` and `buffers` start again when the stream opens or starts; the rest

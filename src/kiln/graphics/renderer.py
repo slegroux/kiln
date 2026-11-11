@@ -366,6 +366,16 @@ a changed setting) starts from the same history. The chain fades towards the col
 window was last cleared to (``_window_clear``). A change of the window's pixel size, or taking
 the effect out of ``fx``, drops the history.
 
+An Fbo has the same list (``fbo.fx``), with nothing made while it is empty: the Fbo draws into
+its own image as ever. With effects it has a second image of the same size and format, the
+canvas, which its segments target (``Fbo._draw``; ``Fbo._slot`` stays the image that is shown
+and sampled, and the feedback checks compare it). The end of every ``with fbo:`` block queues a
+``POST`` pseudo-segment ``[POST, (fbo, step), 0, 1, canvas, None, None]``, so the effects run
+in order with the draws around it: ``PostChain.run`` reads the canvas and its result is copied
+into ``_slot``. The canvas keeps the Fbo's own pixels, ``draw``, ``texture`` and ``read`` show
+the result, and a stateful effect steps once per block, not per frame. Emptying the list copies
+the canvas back into ``_slot`` and releases the canvas and the chain.
+
 Reading the window
 ------------------
 
@@ -434,6 +444,7 @@ TMESH = 5  # Mesh triangles with uv and smooth colour, counted in vertices (MESH
 CLEAR = 6  # an ordered clear of a segment's target; its blend slot holds the colour
 VBO = 7  # Vbo draws, counted in draw records (Renderer2D.vbo_draws)
 RAW = 8  # Vbo draws under a raw program (Shader.load), also records in Renderer2D.vbo_draws
+POST = 10  # an Fbo's effects step; its blend slot holds (fbo, step), see "Post effects"
 BEND = 9  # bent images: a TEX record plus a parameter record each, in the SDF instance array
 # The batches that run materials (see "Materials"), and how ShaderError names
 # them. Each one's fragment shader includes "kiln_material" and "kiln_shade",
@@ -1267,6 +1278,7 @@ class Renderer2D:
         self._post_stateful = False  # whether some effect in fx is stateful (Trails)
         self._post_step = 0  # the frame number a stateful effect steps by; see begin_frame
         self._window_clear = DEFAULT_BACKGROUND  # the colour the window was last cleared to
+        self.post_collected: list[PostChain] = []  # chains of collected Fbos, freed at begin_frame
         self._post_image = None
         self._post_valid = False
         self._post_key: tuple = ()  # the effects' values the result was made with
@@ -1296,6 +1308,7 @@ class Renderer2D:
             VBO: self._vbo_len,
             RAW: self._vbo_len,
             CLEAR: _one,  # a CLEAR segment always counts 1 (first is 0)
+            POST: _one,
         }
         self._includes = {
             "kiln_kinds": "\n".join(f"#define {k} {v}" for k, v in SHADER_MACROS.items()),
@@ -1981,7 +1994,7 @@ class Renderer2D:
                 storage.read_gens.add(texture.gens)
         if target is not None:
             used.add(target)
-            target = target._slot  # the Fbo's image owns the pipelines that draw into it
+            target = target._draw  # the Fbo's image owns the pipelines that draw into it
         else:
             target = self._window_slot  # None, or the presentation image in the overlay
         if shader is not None:
@@ -2073,7 +2086,7 @@ class Renderer2D:
                 segments.pop()
         if target is not None:
             self._used.add(target)
-            target = target._slot
+            target = target._draw
             # An Fbo holds premultiplied colour, as blending stores it.
             r, g, b, a = color
             color = (r * a, g * a, b * a, a)
@@ -2090,7 +2103,7 @@ class Renderer2D:
         target = self.current_target
         if target is None:
             self._composited_over = None  # every alpha is 255 now: nothing to undo
-        self.pipelines.get(_OPAQUE, None, None if target is None else target._slot)[0].render()
+        self.pipelines.get(_OPAQUE, None, None if target is None else target._draw)[0].render()
         self.draw_calls += 1
 
     def flush(self) -> None:
@@ -2180,6 +2193,9 @@ class Renderer2D:
         """Ends the ``n`` Fbos entered last, restoring the target, matrix and style from before."""
         stack = self.target_stack
         entry = stack[-n]
+        for i in range(len(stack) - 1, len(stack) - n - 1, -1):  # innermost first
+            if stack[i][0]._fx:
+                self.queue_fbo_post(stack[i][0])
         del stack[-n:]
         _, self.current_target, self.matrix, style = entry
         self.open_batch = None
@@ -2254,6 +2270,103 @@ class Renderer2D:
             self._post_key = key
             self._post_valid = True
         return self._post_image
+
+    # --- Post effects on an Fbo (fbo.fx) -----------------------------------------------
+
+    def attach_fbo_post(self, fbo) -> None:
+        """Gives an allocated Fbo with effects its drawing image and its chain.
+
+        The Fbo's own image keeps what is shown (``fbo.draw``, ``texture``, ``read``); draws go
+        to a second image of the same size and format, the canvas, which starts as a copy of
+        what the Fbo holds. The chain reads the canvas.
+
+        Args:
+            fbo: An allocated Fbo of this renderer whose ``_fx`` is not empty and that has no
+                canvas yet.
+        """
+        self.flush_if_used(fbo)  # the draws already made go to the image they were made for
+        slot = fbo._slot
+        canvas, _ = self.textures.acquire(
+            fbo.width, fbo.height, slot.format, slot.sampler, exact=True
+        )
+        slot.image.blit(canvas.image)
+        fbo._canvas = fbo._draw = canvas
+        fbo._post = PostChain(self.ctx, _FULLSCREEN_VERT, canvas.image)
+        fbo._post_step = 0
+        self.open_batch = None
+
+    def detach_fbo_post(self, fbo) -> None:
+        """Ends an Fbo's effects: its own pixels (the canvas) become what the Fbo holds.
+
+        Args:
+            fbo: An allocated Fbo of this renderer with a canvas, whose ``_fx`` is now empty.
+        """
+        self.flush_if_used(fbo)
+        fbo._canvas.image.blit(fbo._slot.image)
+        self.release_fbo_post(fbo)
+
+    def release_fbo_post(self, fbo) -> None:
+        """Releases an Fbo's canvas and chain, if it has them; the Fbo draws into its own image.
+
+        Args:
+            fbo: An Fbo of this renderer.
+        """
+        canvas, post = fbo._canvas, fbo._post
+        fbo._canvas = fbo._post = None
+        fbo._draw = fbo._slot
+        self.open_batch = None
+        if post is not None:
+            post.release()
+        if canvas is not None:
+            self.textures.release(canvas)
+
+    def set_fbo_fx(self, fbo, effects: list) -> None:
+        """Sets an allocated Fbo's effects; the result is made with the next render.
+
+        Args:
+            fbo: An allocated Fbo of this renderer, not being drawn into.
+            effects: A checked list (``post.check_effects``).
+        """
+        had = bool(fbo._fx)
+        self.flush_if_used(fbo)
+        fbo._fx = effects
+        if not effects:
+            if had:
+                self.detach_fbo_post(fbo)
+            return
+        if had:
+            fbo._post.forget(effects)
+        else:
+            self.attach_fbo_post(fbo)
+        self.queue_fbo_post(fbo, step=False)
+
+    def queue_fbo_post(self, fbo, step: bool = True) -> None:
+        """Queues the Fbo's effects to run on its canvas, in order with the draws around it.
+
+        Args:
+            fbo: An Fbo with effects.
+            step: Whether this moves a stateful effect on a frame: True for a block of drawing
+                (or an upload) that ended, False when only the effects changed.
+        """
+        if step:
+            fbo._post_step += 1
+        segments = self.segments
+        if segments:
+            self._close_segment()
+            if segments[-1][3] == 0:
+                segments.pop()
+        self._used.add(fbo)
+        segments.append([POST, (fbo, fbo._post_step), 0, 1, fbo._draw, None, None])
+        self.open_batch = None
+        self.open_texture = None
+
+    def _run_fbo_post(self, fbo, step: int) -> None:
+        """Runs an Fbo's effects over its canvas and copies the result into the image it shows."""
+        post = fbo._post
+        if post is None or not fbo._fx:  # released or emptied since it was queued
+            return
+        result = post.run(fbo._fx, (fbo.width, fbo.height), 1.0, step, (0.0, 0.0, 0.0, 0.0))
+        result.blit(fbo._slot.image)
 
     def _frame_composited_over(self, image) -> tuple[int, int, int, int] | None:
         """The ``_composited_over`` note that holds for ``image``, the target or its result.
@@ -2346,6 +2459,9 @@ class Renderer2D:
         self.textures.drain()
         self.vbos.drain()
         self.pipelines.drain()
+        if self.post_collected:
+            while self.post_collected:
+                self.post_collected.pop().release()
         if self.streaming:
             now = _state.frame_num
             for texture in list(self.streaming):
@@ -2432,6 +2548,9 @@ class Renderer2D:
                     self._note_window_clear(blend)
                 continue
             if count == 0:
+                continue
+            if batch == POST:  # an Fbo's effects step; blend holds (fbo, step)
+                self._run_fbo_post(*blend)
                 continue
             if blend != Blend.ALPHA:
                 # REPLACE writes straight colour; the other modes undo only over (0, 0, 0, 0).
@@ -2743,7 +2862,7 @@ class Renderer2D:
             kx, ky = pw / self.size[0], ph / self.size[1]
         else:
             # An Fbo: one unit is one pixel, and the rows are stored bottom first too.
-            image, pw, ph, where = fbo._slot.image, fbo.width, fbo.height, "Fbo"
+            image, pw, ph, where = fbo._draw.image, fbo.width, fbo.height, "Fbo"
             kx = ky = 1.0
         x0, y0 = max(round(x * kx), 0), max(round(y * ky), 0)
         x1, y1 = min(round((x + w) * kx), pw), min(round((y + h) * ky), ph)

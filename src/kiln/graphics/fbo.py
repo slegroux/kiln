@@ -10,6 +10,7 @@ import numpy as np
 
 from kiln import _state
 from kiln.graphics import clear as _clear
+from kiln.graphics.post import PostChain, check_effects
 from kiln.graphics.renderer import premultiply_rgba8, unpremultiply_rgba8
 from kiln.graphics.texture import (
     _DEFAULT_SAMPLER,
@@ -113,7 +114,9 @@ class _FboTexture(Texture):
         fbo._flush_if_used()
         if data.dtype == np.uint8:
             data = premultiply_rgba8(data)
-        self._slot.image.write(np.ascontiguousarray(data[::-1]), size=(w, h), offset=(0, 0))
+        fbo._draw.image.write(np.ascontiguousarray(data[::-1]), size=(w, h), offset=(0, 0))
+        if fbo._fx:  # the pixels are the Fbo's own: the effects see them as a finished block
+            fbo._renderer.queue_fbo_post(fbo)
 
     def read(self) -> np.ndarray:
         """Returns the Fbo's pixels. See ``Fbo.read``."""
@@ -190,7 +193,8 @@ class Fbo:
     alpha at 255, or use a float Fbo, which reads back exactly what it stores.
 
     Drawing an Fbo into itself raises ``ValueError``: GPUs can't read and
-    write one image at once. For feedback effects use two Fbos and swap them
+    write one image at once. For a fading trail or a glow set ``fx``
+    (``fbo.fx = [kiln.Trails()]``); for any other feedback use two Fbos and swap them
     each frame (ping-pong). The same goes for binding its texture to a
     Mesh drawn into it.
 
@@ -211,8 +215,9 @@ class Fbo:
         width: Width in pixels, 0 until allocated and after ``release``.
         height: Height in pixels, like ``width``.
         format: The TextureFormat.
+        fx: Post effects applied at the end of each ``with fbo:`` block; empty by default.
 
-    See also: ``Texture``, ``Shader``, ``save_screen``.
+    See also: ``Texture``, ``Shader``, ``save_screen``, ``Bloom``, ``Trails``.
     """
 
     def __init__(
@@ -226,6 +231,13 @@ class Fbo:
         # and serve the next Fbo of the same size and format.
         self._slot = None
         self._renderer = None
+        # The image draws go to: _slot, or with effects the canvas (see Renderer2D, "Post
+        # effects"); effects (fx) and what they need, all empty or None without fx.
+        self._draw = None
+        self._fx: list | tuple = ()
+        self._canvas = None
+        self._post: PostChain | None = None
+        self._post_step = 0
         self.width = 0
         self.height = 0
         self.format = TextureFormat(format)
@@ -268,8 +280,11 @@ class Fbo:
         slot.bottom_up = True  # as GL renders
         slot.image.clear_value = (0.0, 0.0, 0.0, 0.0)
         slot.image.clear()
-        self._slot, self._renderer = slot, renderer
+        self._slot = self._draw = slot
+        self._renderer = renderer
         self.width, self.height, self.format = width, height, format
+        if self._fx:  # the effects outlast the image: a new one gets its canvas and chain
+            renderer.attach_fbo_post(self)
         if bound is not None:
             renderer.bound_texture = bound
 
@@ -431,6 +446,50 @@ class Fbo:
             self._texture_ref = weakref.ref(texture)
         return texture
 
+    @property
+    def fx(self) -> list:
+        """The post effects of this Fbo, in order (a copy: assign a list to change them).
+
+        The same list as ``kiln.window.fx``, and empty by default, when nothing is made and
+        nothing is drawn differently:
+
+            fbo.fx = [kiln.Bloom(radius=8), kiln.Trails(0.9)]
+
+        At the end of every ``with fbo:`` block the effects run, in list order, over what the
+        Fbo holds, and ``draw``, ``texture`` and ``read`` show the result; between blocks it
+        stays as it was. The Fbo keeps its own pixels underneath: the next block draws on them,
+        not on the glow, so an Fbo that is not cleared keeps accumulating its art. Setting
+        ``fx`` applies the new effects to what the Fbo holds now, and emptying it shows those
+        pixels as they are. The list may be set before the Fbo is allocated and stays across
+        ``allocate``.
+
+        A ``Bloom`` radius is in the Fbo's pixels. A ``Trails`` steps once per block, so an
+        Fbo that is not drawn into some frames does not fade in them, and it fades towards
+        transparent black (clear the Fbo at the start of the block to see a trail). An effect
+        can be in the list of the window and of Fbos at once: each list has its own history.
+        Changing an effect's values takes effect at the next block. Drawing an Fbo with ``fx``
+        into itself still raises ``ValueError``.
+
+        Raises:
+            TypeError: The value is not a list of effects.
+            ValueError: An effect appears twice in the list.
+            RuntimeError: The Fbo is being drawn into (set it outside its ``with fbo:``).
+        """
+        return list(self._fx)
+
+    @fx.setter
+    def fx(self, effects: object) -> None:
+        effects = check_effects(effects)
+        r = self._renderer
+        if r is not _state.renderer or self._slot is None:  # not allocated: kept for allocate
+            self._fx = effects
+            return
+        if self._in_use_as_target():
+            raise RuntimeError(
+                "Fbo.fx: the Fbo is being drawn into; set it after its `with fbo:` block"
+            )
+        r.set_fbo_fx(self, effects)
+
     def read(self) -> np.ndarray:
         """Returns the Fbo's pixels, top row first.
 
@@ -492,8 +551,21 @@ class Fbo:
             self._flush_if_used()
             if self._owns(r.bound_texture):
                 r.bound_texture = None
+            r.release_fbo_post(self)
             r.textures.release(slot)
-        self._slot = self._renderer = None
+        self._slot = self._renderer = self._draw = self._canvas = self._post = None
         self.width = self.height = 0
 
-    __del__ = _release_on_collect
+    @property
+    def _spares(self) -> list:
+        """The slots besides ``_slot`` that a collected Fbo hands back (``_release_on_collect``)."""
+        return [] if self._canvas is None else [self._canvas]
+
+    def __del__(self) -> None:
+        _release_on_collect(self)
+        try:  # a chain's images are freed at the next frame start: a finaliser makes no GL calls
+            post = self._post
+            if post is not None and self._renderer is _state.renderer:
+                self._renderer.post_collected.append(post)
+        except Exception:  # never raise from a finaliser (at exit, say)
+            pass

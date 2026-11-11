@@ -257,8 +257,8 @@ class PostChain:
     Args:
         ctx: The zengl context.
         vertex_shader: The full-screen triangle's vertex shader, source text.
-        target: The window's target image, which the frame is read from and which the
-            chain's own images are sized by.
+        target: The image the frame is read from (the window's target, or an Fbo's drawing
+            image), which the chain's own images are sized and formatted by.
     """
 
     def __init__(self, ctx, vertex_shader: str, target) -> None:
@@ -342,7 +342,7 @@ class PostChain:
                 source = self._images[source_name]
                 continue
             name = f"out{i % 2}"
-            out = self._image(name, self.target.size, "rgba8unorm")
+            out = self._image(name, self.target.size, self.target.format)
             self._bloom(effect, source, source_name, out, name, pixel_size, ratio)
             source, source_name = out, name
         self._release_unused()

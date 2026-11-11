@@ -1,5 +1,6 @@
 """Post effects: ``kiln.window.fx = [kiln.Bloom()]`` on the window's finished frame."""
 
+import gc
 import math
 
 import numpy as np
@@ -45,7 +46,7 @@ def render(fx=None, **kwargs):
 # --- the numpy reference: threshold, mean-halving, Gaussian, bilinear up, add ---------------
 
 
-def reference(frame, threshold, radius, strength, ratio=1.0):
+def reference(frame, threshold, radius, strength, ratio=1.0, clip=True):
     """Bloom of an (h, w, 4) uint8 frame (top row first), written from the description in post.py.
 
     The shader's images start at the bottom row, so an odd side repeats its last row at the
@@ -83,7 +84,8 @@ def reference(frame, threshold, radius, strength, ratio=1.0):
         return np.take(array, lo, axis=axis) * (1 - t) + np.take(array, hi, axis=axis) * t
 
     glow = up(up(level, 0, h), 1, w)
-    return (np.clip(rgb + strength * glow, 0.0, 1.0) * 255.0)[::-1]
+    result = rgb + strength * glow
+    return (np.clip(result, 0.0, 1.0) * 255.0 if clip else result * 255.0)[::-1]
 
 
 def test_bloom_lights_pixels_around_a_square_and_matches_the_numpy_reference():
@@ -871,3 +873,400 @@ def test_trails_decay_is_settable_and_listed_with_the_other_effects():
             assert kiln.window.fx == both
 
     render_frames(Listed(), frames=1, size=SIZE)
+
+
+# --- fbo.fx ----------------------------------------------------------------------------------
+
+
+class FboScene(kiln.App):
+    """Draws into an Fbo on the frames ``blocks`` names, shows it on the window, and reads it.
+
+    ``paint`` is the content of a block (black, and a disc in frame 0 only, by default);
+    ``reads`` collects ``fbo.read()`` at the end of every frame.
+    """
+
+    def __init__(self, fx=None, blocks=None, paint=None, size=SIZE, fmt=kiln.TextureFormat.RGBA8):
+        self.fx_list = fx
+        self.blocks = blocks
+        self.paint = paint or self.flash
+        self.size = size
+        self.fmt = fmt
+        self.reads = []
+        self.raws = []  # the canvas's own pixels at the end of each frame, when it has one
+        self.fbo = None
+
+    def flash(self, frame):
+        kiln.background(0)
+        kiln.stroke(None)
+        if frame == 0:
+            kiln.fill(*COLOR)
+            kiln.circle(*DISC, 30)
+
+    def setup(self):
+        self.fbo = kiln.Fbo(*self.size, self.fmt)
+        if self.fx_list is not None:
+            self.fbo.fx = self.fx_list
+
+    def draw(self):
+        frame = kiln.clock.frame
+        kiln.background(0)
+        if self.blocks is None or frame in self.blocks:
+            with self.fbo:
+                self.paint(frame)
+        self.fbo.draw(0, 0)
+        self.reads.append(self.fbo.read())
+        if self.fbo._canvas is not None and self.fmt == kiln.TextureFormat.RGBA8:
+            w, h = self.size
+            raw = np.frombuffer(self.fbo._canvas.image.read(), np.uint8)
+            self.raws.append(raw.reshape(h, w, 4)[::-1].copy())
+
+
+def squares(frame):
+    kiln.background(0)
+    kiln.stroke(None)
+    kiln.fill(255)
+    kiln.rect(*SQUARE)
+
+
+def fbo_read(app, frames=1, **kwargs):
+    """Runs ``app``; returns the window's last frame and ``app.reads`` (the Fbo each frame)."""
+    window = render_frames(app, frames=frames, size=kwargs.pop("size", SIZE), **kwargs)
+    return window, app.reads
+
+
+def test_bloom_on_an_fbo_matches_the_numpy_reference_and_the_same_shapes_on_the_window():
+    bloom = kiln.Bloom(0.5, 12, 0.6)
+    plain_window = render()  # the white square on black, no effects
+    bloomed_window = render([bloom])
+    window, reads = fbo_read(FboScene([bloom], paint=squares))
+    expected = reference(plain_window, 0.5, 12, 0.6)
+    assert np.abs(reads[0][..., :3].astype(np.float64) - expected).max() <= 1.0
+    assert np.abs(window[..., :3].astype(np.float64) - bloomed_window[..., :3]).max() <= 3.0
+    assert np.array_equal(window, reads[0]), "draw shows what read returns"
+    assert (reads[0][..., 3] == 255).all()
+
+
+def test_an_fbo_keeps_its_own_pixels_under_the_effects():
+    bloom = kiln.Bloom(0.5, 12, 0.6)
+    bars = [(10, 10, 30, 30), (140, 100, 30, 30)]
+
+    def paint(frame):
+        if frame == 0:
+            kiln.background(0)
+        kiln.stroke(None)
+        kiln.fill(255)
+        kiln.rect(*bars[frame])
+
+    app = FboScene([bloom], paint=paint)
+    _, shown = fbo_read(app, frames=2)
+    plain_app = FboScene([], paint=paint)
+    _, plain = fbo_read(plain_app, frames=2)
+    # The Fbo is never cleared after frame 0: frame 1's block draws on the squares of frame 0,
+    # not on frame 0's glow, so the result is the glow of both squares.
+    for k in (0, 1):
+        error = np.abs(shown[k][..., :3].astype(np.float64) - reference(plain[k], 0.5, 12, 0.6))
+        assert error.max() <= 1.0, f"frame {k}"
+    assert not np.array_equal(shown[0], plain[0])
+    assert np.array_equal(app.raws[1], plain[1]), "the canvas holds the Fbo's pixels, glow-free"
+
+
+def test_an_fbo_without_fx_makes_nothing_and_draws_into_its_own_image():
+    seen = {}
+
+    class Plain(FboScene):
+        def draw(self):
+            pool = _state.renderer.textures
+            before = pool.created
+            fbo = kiln.Fbo(*SIZE)
+            seen["slots"] = pool.created - before
+            seen["state"] = (fbo._canvas, fbo._post, fbo._draw is fbo._slot, fbo.fx, fbo._fx)
+            posts = []
+            original = _state.renderer._run_fbo_post
+            _state.renderer._run_fbo_post = lambda *a: posts.append(a)
+            try:
+                with fbo:
+                    squares(0)
+                fbo.draw(0, 0)
+                fbo.read()
+            finally:
+                _state.renderer._run_fbo_post = original
+            seen["posts"] = posts
+            seen["pixels"] = fbo.read()
+            seen["chains"] = _state.renderer.post_collected
+
+    render_frames(Plain(), frames=1, size=SIZE)
+    assert seen["slots"] == 1, "one pooled image for the Fbo"
+    assert seen["state"] == (None, None, True, [], ())
+    assert seen["posts"] == [] and seen["chains"] == []
+    assert np.array_equal(seen["pixels"], render()), "the same pixels as the shapes on the window"
+
+
+def test_an_fbo_with_fx_has_a_canvas_and_a_chain_that_go_when_the_list_is_emptied():
+    seen = {}
+
+    class Toggle(FboScene):
+        def draw(self):
+            fbo, pool = self.fbo, _state.renderer.textures
+            n = kiln.clock.frame
+            if n == 1:
+                seen["with"] = (
+                    fbo._canvas is not None,
+                    fbo._post is not None,
+                    fbo._draw is fbo._canvas,
+                )
+                seen["free"] = len(pool._lru)
+                fbo.fx = []
+                seen["off"] = (fbo._canvas, fbo._post, fbo._draw is fbo._slot, len(pool._lru))
+            super().draw()
+
+    app = Toggle([kiln.Bloom(0.5, 12, 0.6)], blocks=[0], paint=squares)
+    _, reads = fbo_read(app, frames=3)
+    assert seen["with"] == (True, True, True)
+    assert seen["off"][:3] == (None, None, True)
+    assert seen["off"][3] == seen["free"] + 1, "the canvas went back to the pool"
+    plain = render()
+    assert not np.array_equal(reads[0], plain), "frame 0 shows the glow"
+    assert np.array_equal(reads[1], plain) and np.array_equal(reads[2], plain), (
+        "emptied in frame 1: the Fbo shows its own pixels"
+    )
+
+
+def test_setting_fx_on_an_fbo_that_has_pixels_applies_the_effects_to_them():
+    class Late(FboScene):
+        def draw(self):
+            if kiln.clock.frame == 1:
+                self.fbo.fx = [kiln.Bloom(0.5, 12, 0.6)]  # no block in this frame
+            super().draw()
+
+    _, reads = fbo_read(Late([], blocks=[0], paint=squares), frames=2)
+    plain = render()
+    assert np.array_equal(reads[0], plain)
+    error = np.abs(reads[1][..., :3].astype(np.float64) - reference(plain, 0.5, 12, 0.6))
+    assert error.max() <= 1.0
+
+
+def test_fx_set_before_the_fbo_is_allocated_stays_across_allocate():
+    class Early(kiln.App):
+        def setup(self):
+            self.fbo = kiln.Fbo()
+            self.fbo.fx = [kiln.Bloom(0.5, 12, 0.6)]
+            assert len(self.fbo.fx) == 1
+            self.fbo.allocate(*SIZE)
+
+        def draw(self):
+            with self.fbo:
+                squares(0)
+            if kiln.clock.frame == 1:
+                self.glow = self.fbo.read()
+                self.fbo.allocate(*SIZE)  # again: the effects stay
+            if kiln.clock.frame == 2:
+                with self.fbo:
+                    squares(0)
+                self.again = self.fbo.read()
+
+    app = Early()
+    render_frames(app, frames=3, size=SIZE)
+    expected = reference(render(), 0.5, 12, 0.6)
+    for pixels in (app.glow, app.again):
+        assert np.abs(pixels[..., :3].astype(np.float64) - expected).max() <= 1.0
+
+
+def test_an_fbo_with_fx_drawn_into_itself_still_raises():
+    class Loop(kiln.App):
+        def setup(self):
+            self.fbo = kiln.Fbo(*SIZE)
+            self.fbo.fx = [kiln.Bloom()]
+
+        def draw(self):
+            with self.fbo:
+                with pytest.raises(ValueError, match="feedback loop"):
+                    self.fbo.draw(0, 0)
+                with pytest.raises(RuntimeError, match="being drawn into"):
+                    self.fbo.fx = []
+
+    render_frames(Loop(), frames=1, size=SIZE)
+
+
+@pytest.mark.parametrize(
+    "value, error",
+    [(kiln.Bloom(), TypeError), ("bloom", TypeError), (3, TypeError), ([3], TypeError)],
+)
+def test_fbo_fx_checks_its_list_as_the_window_does(value, error):
+    class Bad(kiln.App):
+        def setup(self):
+            fbo = kiln.Fbo(*SIZE)
+            with pytest.raises(error, match="fx takes") as on_fbo:
+                fbo.fx = value
+            with pytest.raises(error, match="fx takes") as on_window:
+                kiln.window.fx = value
+            assert str(on_fbo.value) == str(on_window.value)
+            same = kiln.Bloom()
+            with pytest.raises(ValueError, match="only appear once"):
+                fbo.fx = [same, same]
+            fbo.fx = (same,)
+            listed = fbo.fx
+            listed.clear()
+            assert fbo.fx == [same], "the list read back is a copy"
+
+    render_frames(Bad(), frames=1, size=SIZE)
+
+
+def test_trails_on_an_fbo_step_once_per_block_not_once_per_frame():
+    decay = 0.8
+    # Blocks at frames 0, 3 and 4: the Fbo is not drawn into in frames 1 and 2, so it does
+    # not fade in them; each block that clears it fades the disc one step further.
+    app = FboScene([kiln.Trails(decay)], blocks=[0, 3, 4])
+    _, reads = fbo_read(app, frames=6)
+    color = np.array(COLOR, np.float64)
+    expected = [color, color, color, color * decay, color * decay**2, color * decay**2]
+    for k, want in enumerate(expected):
+        got = reads[k][DISC[1], DISC[0], :3].astype(np.float64)
+        assert np.abs(got - want).max() <= 2.0, f"frame {k}"
+
+
+def test_one_trails_in_the_window_and_in_an_fbo_keeps_a_history_for_each():
+    trails = kiln.Trails(0.8)
+    small = (100, 80)
+    mid = (50, 40)
+
+    def corner_disc(frame):
+        kiln.background(0)
+        kiln.stroke(None)
+        if frame == 0:
+            kiln.fill(*COLOR)
+            kiln.circle(*mid, 20)
+
+    class Both(FboScene):
+        def setup(self):
+            super().setup()
+            kiln.window.fx = [trails]
+
+        def draw(self):
+            frame = kiln.clock.frame
+            kiln.background(0)
+            kiln.stroke(None)
+            if frame == 0:
+                kiln.fill(*COLOR)
+                kiln.circle(30, 120, 20)  # the window's own disc, away from the Fbo's corner
+            if frame in (0, 3):
+                with self.fbo:
+                    self.paint(frame)
+            self.fbo.draw(100, 0)  # the Fbo's 100 x 80 corner, top right
+            self.reads.append(self.fbo.read())
+
+    app = Both([trails], size=small, paint=corner_disc)
+    frames = []
+    render_frames(app, frames=5, size=SIZE, on_frame=frames.append)
+    color = np.array(COLOR, np.float64)
+    for k, pixels in enumerate(frames):  # the window's history steps every frame
+        window_disc = pixels[120, 30, :3].astype(np.float64)
+        assert np.abs(window_disc - color * 0.8**k).max() <= 2.0, f"window frame {k}"
+    # The Fbo's steps with its blocks (frames 0 and 3): whole until the second block.
+    fbo_values = [int(r[mid[1], mid[0], 0]) for r in app.reads]
+    assert fbo_values[:3] == [COLOR[0]] * 3
+    assert abs(fbo_values[3] - COLOR[0] * 0.8) <= 2 and abs(fbo_values[4] - COLOR[0] * 0.8) <= 2
+
+
+def test_nested_fbos_each_apply_their_own_effects_in_order():
+    inner_bloom, outer_bloom = (0.5, 6, 0.8), (0.3, 14, 0.7)
+    inner_size, at = (100, 80), (50, 40)
+    square = (30, 20, 30, 30)
+
+    class Nested(kiln.App):
+        def setup(self):
+            self.inner = kiln.Fbo(*inner_size)
+            self.outer = kiln.Fbo(*SIZE)
+            self.inner.fx = [kiln.Bloom(*inner_bloom)]
+            self.outer.fx = [kiln.Bloom(*outer_bloom)]
+
+        def draw(self):
+            with self.outer:
+                kiln.background(0)
+                with self.inner:
+                    kiln.background(0)
+                    kiln.stroke(None)
+                    kiln.fill(255)
+                    kiln.rect(*square)
+                self.inner.draw(*at)
+            self.result = self.outer.read()
+
+    app = Nested()
+    render_frames(app, frames=1, size=SIZE)
+
+    inner_plain = np.zeros((inner_size[1], inner_size[0], 4), np.uint8)
+    inner_plain[..., 3] = 255
+    x, y, w, h = square
+    inner_plain[y : y + h, x : x + w, :3] = 255
+    inner_done = reference(inner_plain, *inner_bloom)
+    placed = np.zeros((SIZE[1], SIZE[0], 4), np.float64)
+    placed[..., 3] = 255
+    placed[at[1] : at[1] + inner_size[1], at[0] : at[0] + inner_size[0], :3] = inner_done
+    expected = reference(placed, *outer_bloom)
+    error = np.abs(app.result[..., :3].astype(np.float64) - expected)
+    assert error.max() <= 3.0, f"max difference {error.max():.2f}/255"
+
+
+def test_a_float_fbo_keeps_its_range_through_the_effects():
+    bloom = kiln.Bloom(0.5, 12, 0.6)
+    app = FboScene([bloom], paint=squares, fmt=kiln.TextureFormat.RGBA16F)
+    _, reads = fbo_read(app)
+    assert reads[0].dtype == np.float32
+    expected = reference(render(), 0.5, 12, 0.6, clip=False) / 255.0
+    assert np.abs(reads[0][..., :3] - expected).max() <= 2.0 / 255.0
+    assert reads[0].max() > 1.3, "white plus its glow stays above 1 in a float Fbo"
+
+
+def test_releasing_an_fbo_with_fx_frees_its_canvas_and_chain_and_a_collected_one_does_too():
+    seen = {}
+
+    class Releasing(FboScene):
+        def draw(self):
+            pool = _state.renderer.textures
+            n = kiln.clock.frame
+            if n == 0:
+                seen["free_before"] = len(pool._lru)
+                chain = self.fbo._post
+                with self.fbo:
+                    squares(0)
+                self.fbo.release()
+                seen["released"] = (self.fbo._canvas, self.fbo._post, len(pool._lru), chain)
+                kiln.background(0)
+                return
+            if n == 1:
+                lost = kiln.Fbo(*SIZE)
+                lost.fx = [kiln.Trails()]
+                with lost:
+                    squares(0)
+                seen["chain"] = lost._post
+                _state.renderer.flush()  # the pending draws hold the Fbo until they are rendered
+                del lost
+                gc.collect()
+                seen["pending"] = list(_state.renderer.post_collected)
+            kiln.background(0)
+
+    app = Releasing([kiln.Bloom()])
+    render_frames(app, frames=3, size=SIZE)
+    canvas, post, free, chain = seen["released"]
+    assert canvas is None and post is None
+    assert free == seen["free_before"] + 2, "the Fbo's image and its canvas went back to the pool"
+    assert chain._images == {} and chain._pipelines == {}
+    assert seen["pending"] == [seen["chain"]]
+    assert seen["chain"]._images == {}, "freed at the next frame's start"
+
+
+def test_uploading_into_an_fbo_with_fx_shows_the_effects_of_the_pixels():
+    plain = render()
+
+    class Upload(kiln.App):
+        def setup(self):
+            self.fbo = kiln.Fbo(*SIZE)
+            self.fbo.fx = [kiln.Bloom(0.5, 12, 0.6)]
+
+        def draw(self):
+            self.fbo.texture.upload(plain)
+            self.result = self.fbo.read()
+
+    app = Upload()
+    render_frames(app, frames=1, size=SIZE)
+    error = np.abs(app.result[..., :3].astype(np.float64) - reference(plain, 0.5, 12, 0.6))
+    assert error.max() <= 1.0
