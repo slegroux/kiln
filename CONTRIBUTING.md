@@ -147,7 +147,7 @@ isn't.
   end of the frame (plus an extra flush if, say, you load or release a texture mid-frame),
   and never rewritten while an earlier draw still reads them, which would stall the GPU.
 - **Signed distance fields, not triangles.** Cutting each shape into triangles on the CPU
-  costs far more Python: in the table above a five-vertex polygon costs about 4.4 µs, a
+  costs far more Python: in the table above a five-vertex polygon costs about 5 µs, a
   circle about 0.7 µs. A distance field costs one record whatever the size, and the GPU
   anti-aliases the edge for free. The cost moves to the pixels: a shape costs what it
   covers, which is why large ellipses are the dearest shape.
