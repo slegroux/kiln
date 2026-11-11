@@ -1409,3 +1409,159 @@ def test_uploading_into_an_fbo_with_fx_shows_the_effects_of_the_pixels():
     render_frames(app, frames=1, size=SIZE)
     error = np.abs(app.result[..., :3].astype(np.float64) - reference(plain, 0.5, 12, 0.6))
     assert error.max() <= 1.0
+
+
+# --- the cost guard: no effects, no cost -----------------------------------------------------
+
+
+def objects_by_frame(app, frames, *, only=None):
+    """Runs ``app``; returns {frame: zengl objects alive} read after each frame was presented."""
+    counts = {}
+
+    def on_frame(_):
+        frame = kiln.clock.frame
+        if only is None or frame in only:
+            counts[frame] = len(_state.renderer.ctx.gc())
+
+    render_frames(app, frames=frames, size=SIZE, on_frame=on_frame)
+    return counts
+
+
+@pytest.fixture
+def chains(monkeypatch):
+    """Counts the chains made and the effects run, for the window and for any Fbo."""
+    from kiln.graphics import fbo, renderer
+
+    made, ran = [], []
+
+    class Counting(renderer.PostChain):
+        def __init__(self, *args, **kwargs):
+            made.append(self)
+            super().__init__(*args, **kwargs)
+
+        def run(self, *args, **kwargs):
+            ran.append(self)
+            return super().run(*args, **kwargs)
+
+    monkeypatch.setattr(renderer, "PostChain", Counting)
+    monkeypatch.setattr(fbo, "PostChain", Counting)
+    return made, ran
+
+
+def test_no_cost_a_window_without_fx_makes_no_chain_image_or_pipeline_in_30_frames(chains):
+    made, ran = chains
+    seen = []
+
+    class Plain(Scene):
+        def update(self):
+            r = _state.renderer
+            seen.append((r._post, r._post_image, r._post_valid, r._frame_image() is r.target))
+
+    plain = objects_by_frame(Plain(), 30, only={4, 29})
+    assert made == [] and ran == [], "a chain was made or run for a sketch with no effects"
+    assert seen == [(None, None, False, True)] * 30
+    assert plain[4] == plain[29], "the zengl objects grow while no effects are set"
+    with_bloom = objects_by_frame(Scene([kiln.Bloom()]), 30, only={29})
+    assert plain[29] < with_bloom[29], "the count cannot tell a chain's images from none"
+
+
+def test_no_cost_an_fbo_without_fx_makes_no_chain_canvas_or_pass_in_30_frames(chains):
+    made, ran = chains
+    seen = []
+
+    class Plain(FboScene):
+        def draw(self):
+            super().draw()
+            pool = _state.renderer.textures
+            seen.append(
+                (self.fbo._post, self.fbo._canvas, pool.created, len(_state.renderer.ctx.gc()))
+            )
+
+    app = Plain(None, paint=squares)
+    render_frames(app, frames=30, size=SIZE)
+    assert made == [] and ran == [], "a chain was made or run for an Fbo with no effects"
+    assert {post for post, _, _, _ in seen} == {None}
+    assert {canvas for _, canvas, _, _ in seen} == {None}
+    assert len({(created, alive) for _, _, created, alive in seen[3:]}) == 1, (
+        "the Fbo's cost grows frame by frame"
+    )
+
+    seen.clear()
+    render_frames(Plain([kiln.Bloom()], paint=squares), frames=30, size=SIZE)
+    assert len(made) == 1 and ran, "the guard cannot see a chain"
+    assert seen[-1][0] is not None and seen[-1][1] is not None
+
+
+class Toggling(Scene):
+    """Sets ``effects`` in the update of every fourth frame and empties ``fx`` two frames on."""
+
+    def __init__(self, effects):
+        super().__init__(None)
+        self.effects = effects
+
+    def update(self):
+        phase = kiln.clock.frame % 4
+        if phase == 2:
+            kiln.window.fx = self.effects
+        elif phase == 0:
+            kiln.window.fx = []
+
+
+def test_no_cost_setting_then_clearing_window_fx_over_200_frames_frees_every_image():
+    effects = [kiln.Bloom(), kiln.Trails(0.9)]
+    cleared = {f for f in range(60, 200) if f % 4 in (0, 1)}
+    holding = {f for f in range(60, 200) if f % 4 in (2, 3)}
+    counts = objects_by_frame(Toggling(effects), 200, only=cleared | holding)
+    baseline = objects_by_frame(Scene(None), 200, only={199})[199]
+    assert {counts[f] for f in cleared} == {baseline}, "an emptied fx leaves objects behind"
+    assert len({counts[f] for f in holding}) == 1, "each time fx is set it makes more"
+    assert counts[min(holding)] > baseline, "the count cannot tell a chain's images from none"
+
+
+def test_no_cost_the_chain_of_an_emptied_window_fx_holds_nothing():
+    made = {}
+
+    class Watching(Toggling):
+        def update(self):
+            super().update()
+            post = _state.renderer._post
+            made.setdefault("last", post)
+            if post is not None:
+                made[id(post)] = post
+            made["last"] = post
+
+    render_frames(Watching([kiln.Bloom(), kiln.Trails(0.9)]), frames=13, size=SIZE)
+    assert made.pop("last") is None  # emptied in frame 12
+    assert len(made) == 3  # made in frames 2, 6 and 10
+    assert all(not chain._images and not chain._pipelines for chain in made.values())
+
+
+class TogglingFbo(FboScene):
+    """Sets the Fbo's effects every fourth frame and empties them two frames on."""
+
+    def __init__(self, effects):
+        super().__init__(None, paint=squares)
+        self.effects = effects
+        self.counts = {}
+
+    def draw(self):
+        phase = kiln.clock.frame % 4
+        if phase == 2:
+            self.fbo.fx = self.effects
+        elif phase == 0:
+            self.fbo.fx = []
+        super().draw()
+        pool = _state.renderer.textures
+        self.counts[kiln.clock.frame] = (len(_state.renderer.ctx.gc()), len(pool._lru))
+
+
+def test_no_cost_setting_then_clearing_fbo_fx_over_200_frames_frees_every_image():
+    app = TogglingFbo([kiln.Bloom(), kiln.Trails(0.9)])
+    render_frames(app, frames=200, size=SIZE)
+    cleared = {app.counts[f] for f in range(60, 200) if f % 4 in (0, 1)}
+    holding = {app.counts[f] for f in range(60, 200) if f % 4 in (2, 3)}
+    plain = FboScene(None, paint=squares)
+    render_frames(plain, frames=200, size=SIZE)
+    assert len(cleared) == 1, f"an emptied fbo.fx leaves objects behind: {sorted(cleared)}"
+    assert len(holding) <= 2, f"each time fx is set it makes more: {sorted(holding)}"
+    assert min(holding) > min(cleared), "the count cannot tell a chain's images from none"
