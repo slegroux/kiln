@@ -180,9 +180,9 @@ class Step:
             timed so far; once three have been, ``run`` moves the step to all cores if a run
             would cost more than a few launches of the threads.
         timed: How many such runs were timed.
-        on_cores: Whether ``run`` has moved the step to all cores; it never moves back, but
-            a run of too few agents to cost that much on one core stays on one, so a small
-            population does not change with the machine.
+        on_cores: Whether ``run`` has moved the step to all cores; it never moves back. A run
+            whose population would cost less than that on one core, at the step's measured
+            cost per agent, stays on one core.
         warm: Whether the one-core kernel has finished a run since it was last built.
         steers: The steering functions it calls with ``self`` first, whose versions for
             one agent fill its closure at the first run.
