@@ -143,7 +143,8 @@ def test_forage_class_matches_arrays():
     assert largest_difference(ours, theirs) <= 1e-9
 
 
-def test_debug_runs_the_same_step_as_compiled():
+def test_debug_runs_the_same_step_as_compiled(monkeypatch):
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 10**12)  # one core: its draws are numba's
     n = 500
     pos, vel, energy = edge_start(n)
     fast = Forager.population(n, pos=pos, vel=vel, energy=energy)

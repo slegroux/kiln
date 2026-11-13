@@ -11,7 +11,10 @@ nine gate logs before it: a test near the limit moves in and out with the load.
 ALLOWED: dict[str, str] = {
     # Numba compiles an Agent class on first use (1-17 s each, more cold): that is what these
     # test, and a smaller class would test less. Named by test family, measured 2026-10-17
-    # (warm cache, 6 workers): a new slow test in these files is named, not hidden.
+    # (warm cache, 6 workers): a new slow test in these files is named, not hidden. The gate
+    # compiles the classes the agents tests define once, before the checked run (warm-classes in
+    # scripts/ci_local.sh), so only a test whose class is compiled again each run is named
+    # here: re-measured 2026-11-13 after a change to kiln/agents, 6 workers.
     "tests/test_agents_class_cache.py::*cache_cold_misses*": "fresh Pythons compile a class",
     "tests/test_agents_class_cache.py::*parallel_function*": "fresh Pythons and a parallel kernel",
     "tests/test_agents_class_cache.py::*two_threads_running*": "two threads share compiled cores",
@@ -23,22 +26,15 @@ ALLOWED: dict[str, str] = {
     "tests/test_agents_class_tree.py::*overlay_of_a_tree*": "compiles a tree of over 31 nodes",
     "tests/test_agents_class_tree.py::*newcomers_mistakes*": "compiles to reach the message",
     "tests/test_agents_class_tree.py::*kill_and_a_spawn*": "compiles a class",
-    "tests/test_agents_fields.py::*a_current_runs_as_the_look_dev_water*": "compiles a Field",
     "tests/test_agents_brains.py::*generations_of_brains*": "trains generations in compiled code",
-    "tests/test_agents_class_steer.py::*wrong_steering_argument*": "compiles a class per case",
-    "tests/test_agents_class.py::test_steering_flock_on_all_cores_is_the_flock_on_one": (
-        "compiles the steering kernels cold, 2 s on the first run after a change to the agents "
-        "code, 0.04 s warm"
-    ),
     "tests/test_agents_class_runtime.py::*many_fields*": "compiles wide Field classes",
     "tests/test_agents_class_runtime.py::*no_call_numba_must_inline*": "compiles a class",
-    "tests/test_agents_class_runtime.py::*calls_count*": "compiles a class",
-    # 1-6 s on the first run after a change to the agents code, 0.1 s warm (gate logs 2026-10).
-    "tests/test_agents_class_random.py::*random_edge_cases*": "compiles a class per case",
     "tests/test_agents_class_runtime.py::*run_leaves_pythons_random_alone*": "compiles a class",
     "tests/test_agents_class_random.py::*random_draws_run_on_3_threads*": "compiles, 3 threads",
     "tests/test_agents_class_steer.py::*compiled_kernel_calls_no_steering*": "compiles a class",
-    "tests/test_agents_class_errors.py::*mistake_gets_kilns_message*": "compiles a class per case",
+    "tests/test_agents_class_errors.py::*mistake_gets_kilns_message*": (
+        "its setup runs each case in a fresh Python"
+    ),
     "tests/test_agents_steer_more.py::*contain_keeps_wanderers*": "compiles a steering class",
     "tests/test_agents_claude.py::*cli_folder*": "starts and kills a real child process",
     # Seconds of simulated sound and drawing, checked sample-exact; the chunking is already
@@ -90,17 +86,12 @@ ALLOWED: dict[str, str] = {
     "tests/test_agents_voices.py::*analog_voice_plays_the_rule_on_every_sample*": (
         "seconds of audio against a 2 ms phase gate"
     ),
-    # Compiles a class (the cache is warm, but the first step of each case still runs it).
-    "tests/test_agents_class_runtime.py::*hoisted_read_falls_back*": "compiles a class per case",
-    "tests/test_agents_class_runtime.py::*call_numba_can_not_inline*": "compiles a class",
     "tests/test_agents_class_errors.py::*loop_local_set*": "compiles a class per case",
-    "tests/test_agents_class_runtime.py::*drift_in_a_step_is_the_flow*": "compiles a class",
     # A notebook cell's real hook, and a fresh process for the typecheck, are the point.
     "tests/test_docs_render_order.py::*installs_the_reset_hook_once": "runs the page's real hook",
     "tests/test_docs_render_order.py::*hook_zeroes_the_clock*": "runs the page's real hook",
     "tests/test_typecheck.py::*wrong_argument_type_names_the_parameter": "a fresh interpreter",
     "tests/test_midi.py::*import_kiln_does_not_load_rtmidi": "a fresh interpreter: imports",
-    "tests/test_agents_class_tree.py::*one_core_all_cores_and_debug_agree": "compiles three modes",
     "tests/test_typecheck.py::test_numpy_numbers_and_number_parameters_pass_as_numbers": (
         "a fresh interpreter"
     ),

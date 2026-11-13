@@ -561,7 +561,13 @@ class Agent:
         nested = step.nests or any(_holds_tuple(a) for a in args)  # numba's prange can't
         pinned_to_one = step.writes or parallel or step.debug or nested
         if _CORES_FROM is None:
-            cores = step.on_cores and not pinned_to_one
+            # a step that moved stays on all cores for populations that cost this much only
+            cores = (
+                step.on_cores
+                and step.cost is not None
+                and step.cost * len(pop) >= _CORES_AT_S
+                and not pinned_to_one
+            )
         else:
             cores = len(pop) >= _CORES_FROM and not pinned_to_one
         threads = _ALL_CORES if cores or parallel else contextlib.nullcontext()

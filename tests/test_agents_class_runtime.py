@@ -1686,6 +1686,29 @@ def test_a_step_moves_to_all_cores_by_what_a_run_costs_not_by_how_many_agents(
     assert step.on_cores == on_cores  # it never moves back
 
 
+def test_a_step_on_all_cores_runs_a_small_population_on_one(monkeypatch):
+    # A step that moved with 2,000 agents must not take 100 to all cores: its draws (np.random)
+    # would then change with the machine's load, where a small population is not timed at all.
+    entered = []
+
+    class Counting:
+        def __enter__(self):
+            entered.append(1)
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(agent_module, "_CORES_FROM", None)
+    monkeypatch.setattr(agent_module, "_ALL_CORES", Counting())
+    step = HeavyStep._step
+    for field, made in (("cost", 1e-6), ("timed", 3), ("on_cores", True), ("warm", True)):
+        monkeypatch.setattr(step, field, made)
+    HeavyStep.run(HeavyStep.population(2_000), 0.01)
+    assert len(entered) == 1  # 2,000 agents at 1 us each: all cores
+    HeavyStep.run(HeavyStep.population(100), 0.01)
+    assert len(entered) == 1  # 100 agents: 0.1 ms, one core
+
+
 class FakeClock:
     """``time`` for ``agent_module``, where the Nth run takes ``took[N]`` seconds."""
 
