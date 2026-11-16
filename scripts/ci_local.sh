@@ -195,7 +195,24 @@ if (( tests )); then
     step "warm-$py" "${(@)mode[2,-1]}" env KILN_AUDIO=offline uv run --no-sync python -c \
       "import kiln; kiln.Synth(); from kiln.sound import _engine, offline; offline.render(0.05)
 from kiln.graphics import _tessellate_kernels; _tessellate_kernels.warm_up()"
+    # The agents' cached kernels (Fluid, FlowField, Field): after a change to kiln/agents the
+    # first test to step one compiles them, 6-14 s, on whichever worker gets there first.
+    step "warm-agents-$py" "${(@)mode[2,-1]}" env KILN_AUDIO=offline uv run --no-sync python \
+      scripts/warm_agents.py
     if [[ $py == 3.13 ]]; then
+      # The classes the agents tests define compile on their first run, and again after any change
+      # to kiln/agents (numba's key holds that code's source): 1-2 s each, which the creep guard
+      # below would name. A class can only be warmed as its test defines it, so one pass over those
+      # tests (the guard off), when their sources are not the ones the cache was last warmed for.
+      stamp="$NUMBA_CACHE_DIR/agents-tests.stamp"
+      key=$(git ls-files -s src/kiln/agents 'tests/test_agents*.py' tests/_class_helpers.py \
+        tests/conftest.py pyproject.toml uv.lock | shasum)
+      if [[ $(cat "$stamp" 2>/dev/null) != $key ]]; then
+        rm -f "$stamp"  # a failed pass leaves the cache half rewritten: no stamp until one passes
+        step "warm-classes-$py" "${(@)mode[2,-1]}" env KILN_SLOW_REPORT=0 uv run --no-sync pytest -q \
+          -m "$ci and not perf" -n "$workers" --dist loadfile tests/test_agents*.py
+        print -r -- "$key" >"$stamp"
+      fi
       # Only this step fails on a new slow test: the allow-list was built from its logs.
       step "tests-${mode[1]}-$py" "${(@)mode[2,-1]}" env KILN_SLOW_REPORT=fail uv run --no-sync pytest -q \
         -m "$ci and not perf" -n "$workers" --dist loadfile

@@ -212,7 +212,8 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   and the plain path stays.
 - `agents.Agent.run` moves a step to all cores by what it costs, not at 5,000 agents. A step
   starts on one core; after three timed runs of 2,000 agents or more, it moves for good once a
-  run on one core would take about 0.25 ms (about three launches of the threads). A single
+  run on one core would take about 0.25 ms (about three launches of the threads), and from then on
+  runs a population on all cores only if its run on one core would take that long. A single
   scalar update stays on one core past 100,000 agents, two lines of arithmetic move at about
   8,000, a flock at a few thousand, and a heavy step at 2,000. The results are bit-identical on one core and on all;
   `random.random()` and `np.random` draws in a step, already dependent on the threads, now
