@@ -91,3 +91,12 @@ def test_a_detail_outside_3_to_256_raises(detail):
     for draw in (lambda: kiln.sphere(10, detail), lambda: kiln.cylinder(10, 20, detail)):
         with pytest.raises(ValueError, match="detail"):
             draw()
+
+
+@pytest.mark.parametrize("detail", [24.5, float("nan"), float("inf"), "24", None])
+def test_a_detail_that_is_not_a_whole_number_raises_the_same_error(detail):
+    # kiln.sphere's type hint turns these away when type checking is on (the tests run with it);
+    # without it the value reaches the check, which must still name the detail
+    with pytest.raises(ValueError, match="detail"):
+        kiln.graphics._detail(detail)
+    assert kiln.graphics._detail(24.0) == 24

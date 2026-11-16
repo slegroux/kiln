@@ -626,7 +626,10 @@ def translate(x: float, y: float, z: float = 0.0) -> None:
         r.matrix3d = _m3.then_translate(r.matrix3d, x, y, z)
 
 
-def rotate(angle: float, axis: Sequence[float] = (0.0, 0.0, 1.0)) -> None:
+_Z_AXIS = (0.0, 0.0, 1.0)
+
+
+def rotate(angle: float, axis: Sequence[float] = _Z_AXIS) -> None:
     """Rotates the coordinate system around the origin, in radians.
 
     Outside ``with camera:`` the rotation is about z. A positive angle turns
@@ -648,6 +651,9 @@ def rotate(angle: float, axis: Sequence[float] = (0.0, 0.0, 1.0)) -> None:
         RuntimeError: ``axis`` is not along z outside ``with camera:``.
     """
     r = _state.renderer
+    if r._scene is None and axis is _Z_AXIS:  # the 2D fast path
+        r.matrix = _m.then_rotate(r.matrix, angle)
+        return
     if r._scene is not None:
         r.matrix3d = _m3.then_rotate(r.matrix3d, angle, axis)
         return
@@ -681,12 +687,11 @@ def scale(x: float, y: float | None = None, z: float | None = None) -> None:
             (1) when ``y`` is given. Ignored outside ``with camera:``.
     """
     r = _state.renderer
-    sy = x if y is None else y
     if r._scene is None:
-        r.matrix = _m.then_scale(r.matrix, x, sy)
+        r.matrix = _m.then_scale(r.matrix, x, x if y is None else y)
     else:
         sz = (x if y is None else 1.0) if z is None else z
-        r.matrix3d = _m3.then_scale(r.matrix3d, x, sy, sz)
+        r.matrix3d = _m3.then_scale(r.matrix3d, x, x if y is None else y, sz)
 
 
 def _scene_shape(name: str, kind: int, sx: float, sy: float, sz: float) -> None:
@@ -733,7 +738,8 @@ def sphere(r: float, detail: int = 24) -> None:
     Args:
         r: The radius.
         detail: Segments around the sphere (3 to 256); there are half as many rings from
-            pole to pole. A sphere has ``2 * detail * (detail // 2 - 1)`` triangles.
+            pole to pole (at least 2). A sphere has ``2 * detail * (max(detail // 2, 2) - 1)``
+            triangles.
 
     Raises:
         RuntimeError: Not inside ``with camera:``.
@@ -747,8 +753,8 @@ def plane(w: float, h: float | None = None) -> None:
     """Draws a flat rectangle of width ``w`` (x) and height ``h`` (y) in the plane z = 0.
 
     Valid only inside ``with camera:``, lit and textured as ``box`` is. It faces +z, toward
-    the default camera, and is seen from that side only: turn it with the 3D transforms to
-    face another way. Under ``with texture:`` the texture covers it, upright.
+    the default camera, and is seen from both sides, lit on the side that faces the viewer.
+    Under ``with texture:`` the texture covers it, upright.
 
     Args:
         w: Width (along x), and the height too when it is omitted.
@@ -779,18 +785,22 @@ def cylinder(r: float, h: float, detail: int = 24) -> None:
     _scene_shape("cylinder", primitives3d.cylinder_kind(d), 2 * r, h, 2 * r)
 
 
-def _detail(detail: int) -> int:
+def _detail(detail: Any) -> int:
     """Returns ``detail`` if it is a usable detail.
 
     Raises:
         ValueError: ``detail`` is not a whole number from 3 to 256.
     """
-    if not primitives3d.MIN_DETAIL <= detail <= primitives3d.MAX_DETAIL:
+    try:
+        whole = int(detail) == detail
+    except (TypeError, ValueError, OverflowError):  # a string, nan, inf
+        whole = False
+    if not whole or not primitives3d.MIN_DETAIL <= detail <= primitives3d.MAX_DETAIL:
         raise ValueError(
             f"detail takes a whole number from {primitives3d.MIN_DETAIL} to "
             f"{primitives3d.MAX_DETAIL}, got {detail!r}"
         )
-    return detail
+    return int(detail)
 
 
 def light(
@@ -825,7 +835,8 @@ def light(
             from it, from 0 (black) to 1 (no shading); clamped.
 
     Raises:
-        ValueError: The direction is not three finite numbers, or has no length.
+        ValueError: The direction is not three finite numbers, or has no length, or ``ambient``
+            is not finite.
     """
     style = _state.renderer.style
     if x is None:
@@ -837,11 +848,14 @@ def light(
     length = math.sqrt(sum(c * c for c in direction))
     if not math.isfinite(length) or length == 0.0:
         raise ValueError(f"light needs a finite direction with a length, got {(x, y, z)}")
+    ambient = float(ambient)
+    if not math.isfinite(ambient):
+        raise ValueError(f"light needs a finite ambient, got {ambient!r}")
     r, g, b, _ = _unit(to_rgba255(color))
     style.light = Light(
         (direction[0] / length, direction[1] / length, direction[2] / length),
         (r, g, b),
-        min(max(float(ambient), 0.0), 1.0),
+        min(max(ambient, 0.0), 1.0),
     )
 
 
@@ -967,7 +981,10 @@ def _set_style_field(st: Style, name: str, value) -> None:
         st.winding = Winding(value)
     elif name == "light":
         if value is not None and not isinstance(value, Light):
-            raise TypeError("style(light=...) takes a Light or None; kiln.light() sets one")
+            raise TypeError(
+                "style(light=...) takes a light from kiln.current_style().light, or None; "
+                "kiln.light() sets one"
+            )
         st.light = value
     else:
         raise TypeError(

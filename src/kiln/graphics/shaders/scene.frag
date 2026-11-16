@@ -14,6 +14,8 @@ uniform vec3 kiln_eye;            // the camera's position
 uniform vec3 kiln_light_dir;      // the unit vector the light travels along
 uniform vec3 kiln_light_color;
 uniform float kiln_ambient;
+uniform int kiln_two_sided;       // 1: lit on whichever side faces the viewer (a plane)
+uniform int kiln_mirrored;        // 1: the model mirrors, so its triangles wind the other way
 uniform int kiln_textured;        // 1: kiln_texture times the colour
 uniform int kiln_premultiplied;   // 1: kiln_texture holds premultiplied colour (an Fbo's)
 uniform vec4 kiln_uv;             // the texture's pixels in its pooled image: u0 v0 u1 v1
@@ -42,9 +44,17 @@ void main() {
         }
         base *= texel;
     }
+    if (base.a <= 0.0) {
+        discard;  // nothing to show, so nothing to hide what is drawn behind it later
+    }
     vec3 rgb = base.rgb;
     if (kiln_lit != 0) {
         vec3 n = normalize(v_normal);
+        // v_normal is the model's front side. A mirrored model winds its front side clockwise,
+        // so the back side is the one gl_FrontFacing reports as front.
+        if (kiln_two_sided != 0 && gl_FrontFacing == (kiln_mirrored != 0)) {
+            n = -n;
+        }
         vec3 to_light = -kiln_light_dir;
         float lambert = max(dot(n, to_light), 0.0);
         vec3 half_way = normalize(to_light + normalize(kiln_eye - v_world));

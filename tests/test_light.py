@@ -11,13 +11,15 @@ from functools import partial
 
 import numpy as np
 import pytest
-from _sketch import DrawSketch, render
+from _sketch import DrawSketch, render, render_app
 
 import kiln
 from kiln import _state
 from kiln.graphics import _style
 from kiln.graphics import matrix3d as m3
 from kiln.graphics.primitives3d import BOX, PLANE, cylinder_kind, sphere_kind
+
+pytestmark = pytest.mark.gpu
 
 W, H = 160, 120
 FOV = 60.0
@@ -31,10 +33,12 @@ def unit(v):
     return v / np.linalg.norm(v)
 
 
-def lit(base, normal, to_light, point=(0.0, 0.0, 0.0), ambient=0.15, color=(1.0, 1.0, 1.0)):
-    """The 0-255 colour of a surface with ``normal`` at ``point``, seen from the camera."""
+def lit(
+    base, normal, to_light, point=(0.0, 0.0, 0.0), ambient=0.15, color=(1.0, 1.0, 1.0), eye=EYE
+):
+    """The 0-255 colour of a surface with ``normal`` at ``point``, seen from ``eye``."""
     n, light = unit(normal), unit(to_light)
-    view = unit(EYE - np.asarray(point, np.float64))
+    view = unit(np.asarray(eye, np.float64) - np.asarray(point, np.float64))
     lambert = max(float(n @ light), 0.0)
     half = unit(light + view)
     highlight = max(float(n @ half), 0.0) ** SHININESS if lambert > 0 else 0.0
@@ -262,6 +266,8 @@ def test_light_validates_its_arguments_and_is_part_of_the_style():
                 kiln.light(*bad)
         with pytest.raises(ValueError, match="direction"):
             kiln.light(1, 2)
+        with pytest.raises(ValueError, match="ambient"):
+            kiln.light(0, -1, 0, ambient=math.nan)
         kiln.light(0, -2, 0, "red", 0.3)
         assert kiln.current_style().light == _style.Light((0.0, -1.0, 0.0), (1.0, 0.0, 0.0), 0.3)
         saved = kiln.current_style()
@@ -401,3 +407,99 @@ def test_no_texture_binding_or_light_state_leaves_a_2d_sketch_unchanged():
         background()
 
     assert np.array_equal(render(background), render(with_light_calls))
+
+
+def test_the_same_light_call_before_each_shape_costs_no_extra_draw_calls():
+    def boxes(repeat_light):
+        def draw():
+            with kiln.Camera():
+                for _ in range(50):
+                    if repeat_light:
+                        kiln.light(0.4, -0.8, -0.6)
+                    kiln.translate(2, 0, 0)
+                    kiln.box(10)
+
+        return draw
+
+    plain, repeated = (render_app(boxes(flag), size=(W, H), sketch=DrawSketch) for flag in (0, 1))
+    assert np.array_equal(plain[0], repeated[0])
+    assert repeated[1].renderer.draw_calls == plain[1].renderer.draw_calls
+
+
+def test_a_mirrored_box_is_lit_on_its_outside_by_the_numpy_lambert_value():
+    base = (200, 150, 100)
+    angle = math.radians(30)  # tips the box's top toward the camera, so top and front both show
+    c, s = math.cos(angle), math.sin(angle)
+    m = model(turn=(angle, (1, 0, 0)), stretch=(-1, 1, 1), size=(100, 100, 100))
+    to_light = unit((-0.4, 0.8, 0.6))  # the default light travels along (0.4, -0.8, -0.6)
+
+    def draw():
+        with kiln.Camera():
+            draw_shape(BOX, m, (*np.array(base) / 255, 1.0))
+
+    pixels = render(draw)
+    for name, local, world in (
+        ("top", (0.0, 1.0, 0.0), (0.0, c, s)),
+        ("front", (0.0, 0.0, 1.0), (0.0, -s, c)),
+    ):
+        centre = 50 * np.array(world)
+        normal = normal_of(m, local)  # outward, by numpy's inverse transpose
+        assert np.abs(normal - world).max() < 1e-9, name
+        want = lit(base, normal, to_light, point=centre)
+        assert np.abs(pixel(pixels, centre) - want).max() <= 2, name
+        assert want[0] > lit(base, -normal, to_light, point=centre)[0] + 15, name  # not inward
+
+
+def look_at_pixel(point, eye, target=(0.0, 0.0, 0.0), up=(0.0, 1.0, 0.0)):
+    """The (column, row) of a world point for a camera at ``eye`` looking at ``target``."""
+    forward = unit(np.asarray(target, np.float64) - eye)
+    right = unit(np.cross(forward, up))
+    true_up = np.cross(right, forward)
+    rel = np.asarray(point, np.float64) - eye
+    depth, t = rel @ forward, math.tan(math.radians(FOV) / 2)
+    return (
+        ((rel @ right) / (depth * t * W / H) + 1) / 2 * W,
+        (1 - (rel @ true_up) / (depth * t)) / 2 * H,
+    )
+
+
+def test_the_highlight_follows_the_camera_when_it_is_not_at_the_default_position():
+    eye = np.array([400.0, 100.0, 400.0])
+    normal = unit((0.3, 0.2, 0.9))
+    point = 100 * normal
+    view = unit(eye - point)
+    to_light = 2 * (normal @ view) * normal - view  # mirrors the view about the normal
+    base = (100, 100, 100)
+
+    def draw():
+        kiln.light(*(-to_light), ambient=0.15)
+        with kiln.Camera(position=tuple(eye)):
+            kiln.fill(*base)
+            kiln.sphere(100, 128)
+
+    col, row = (int(c) for c in look_at_pixel(point, eye))
+    got = render(draw)[row, col, :3].astype(np.float64)
+    want = lit(base, normal, to_light, point=point, eye=eye)
+    default_eye = lit(base, normal, to_light, point=point)
+    assert np.abs(got - want).max() <= 4
+    assert np.abs(default_eye - want).max() > 20  # a wrong eye is told apart
+
+
+@pytest.mark.parametrize("mirrored", [False, True])
+@pytest.mark.parametrize("from_behind", [False, True])
+def test_a_plane_is_seen_and_lit_from_both_sides(from_behind, mirrored):
+    eye = np.array([0.0, 0.0, -600.0 if from_behind else 600.0])
+    visible = np.array([0.0, 0.0, -1.0 if from_behind else 1.0])  # the side that faces the viewer
+    to_light = unit((0.4, 0.3, visible[2]))
+    base = (128, 128, 128)
+    m = model(stretch=(-1 if mirrored else 1, 1, 1), size=(100, 100, 1))
+
+    def draw():
+        kiln.light(*(-to_light), ambient=0.15)
+        with kiln.Camera(position=tuple(eye)):
+            draw_shape(PLANE, m, (*np.array(base) / 255, 1.0))
+
+    got = render(draw, bg=(0, 0, 0))[H // 2, W // 2, :3].astype(np.float64)
+    want = lit(base, visible, to_light, eye=eye)
+    assert np.abs(got - want).max() <= 2
+    assert want[0] > lit(base, -visible, to_light, eye=eye)[0] + 20  # the other side is dim

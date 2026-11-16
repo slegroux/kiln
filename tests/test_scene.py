@@ -583,3 +583,46 @@ def test_a_mirrored_box_hides_what_is_inside_it():
 
     pixels = render(draw)
     assert tuple(pixels[H // 2, W // 2, :3]) == (255, 0, 0)
+
+
+def test_a_fully_transparent_texel_does_not_hide_what_is_drawn_behind_it_later():
+    def draw():
+        clear = kiln.Texture()
+        clear.upload(np.zeros((4, 4, 4), np.uint8))
+        with kiln.Camera():
+            with clear:
+                kiln.translate(0, 0, 100)
+                kiln.plane(300)
+            place(cube(z=-100), BLUE)
+
+    assert tuple(render(draw, bg=(50, 50, 50))[H // 2, W // 2, :3]) == (0, 0, 255)
+
+
+def test_releasing_a_texture_inside_a_camera_keeps_the_draws_made_with_it():
+    def draw():
+        red = kiln.Texture()
+        red.upload(np.full((8, 8, 4), (255, 0, 0, 255), np.uint8))
+        with kiln.Camera():
+            with red:
+                kiln.plane(300)
+            red.release()
+            blue = kiln.Texture()  # the pool hands it the slot red had
+            blue.upload(np.full((8, 8, 4), (0, 0, 255, 255), np.uint8))
+
+    assert tuple(render(draw)[H // 2, W // 2, :3]) == (255, 0, 0)
+
+
+@pytest.mark.parametrize("near_first", [True, False])
+def test_a_flush_inside_a_camera_keeps_the_depths_of_the_draws_before_it(near_first):
+    def draw():
+        with kiln.Camera():
+            if near_first:
+                place(cube(z=100), RED)
+                _state.renderer.flush()
+                place(cube(z=-100), BLUE)
+            else:
+                place(cube(z=-100), BLUE)
+                _state.renderer.flush()
+                place(cube(z=100), RED)
+
+    assert tuple(render(draw)[H // 2, W // 2, :3]) == (255, 0, 0)

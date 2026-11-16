@@ -472,6 +472,8 @@ _SCENE_UNIFORMS = {
     "kiln_light_dir": (0.0, 0.0, -1.0),
     "kiln_light_color": (1.0, 1.0, 1.0),
     "kiln_ambient": 0.0,
+    "kiln_two_sided": 0,
+    "kiln_mirrored": 0,
     "kiln_textured": 0,
     "kiln_premultiplied": 0,
     "kiln_uv": (0.0, 0.0, 1.0, 1.0),
@@ -1204,6 +1206,7 @@ class _SceneImages:
         resolved: The single-sample image ``colour`` is resolved into.
         last_used: The frame number this was last rendered in.
         oversized_frames: Consecutive frames the images were over twice the area needed.
+        rendered: True once a scene has drawn into them (the depth holds its depths).
     """
 
     __slots__ = (
@@ -1212,12 +1215,14 @@ class _SceneImages:
         "depth",
         "last_used",
         "oversized_frames",
+        "rendered",
         "resolved",
         "size",
     )
 
     def __init__(self, ctx, size: tuple[int, int], samples: int) -> None:
         self._key = next_owner_key()
+        self.rendered = False
         self.size = size
         self.colour = ctx.image(size, "rgba8unorm", samples=samples)
         self.depth = ctx.image(size, "depth24plus", samples=samples)
@@ -1261,9 +1266,11 @@ class _SceneBlock:
         kinds: The 20-float records so far under ``light``, by ``(kind, texture)``, where
             ``texture`` is ``(slot, uv, uv_max)`` or None.
         parts: ``(light, kinds)`` of the draws before the last change of light.
+        resumed: True once a flush rendered some of the block's draws: the rest draw over
+            their depths.
     """
 
-    __slots__ = ("eye", "kinds", "light", "matrix", "parts", "view_projection")
+    __slots__ = ("eye", "kinds", "light", "matrix", "parts", "resumed", "view_projection")
 
     def __init__(self, view_projection: Matrix4, eye, matrix: tuple, light) -> None:
         self.view_projection = view_projection
@@ -1272,6 +1279,7 @@ class _SceneBlock:
         self.light = light
         self.kinds = {}
         self.parts = []
+        self.resumed = False
 
 
 class Renderer2D:
@@ -2226,6 +2234,8 @@ class Renderer2D:
 
     def flush(self) -> None:
         """Renders this frame's draws so far into the target, mid-frame."""
+        if self._scene is not None:  # the open block's draws so far render too; it stays open
+            self._queue_scene_block(self._scene)
         # Fbos being drawn into are normal mid-frame: don't end them.
         self._flushing = True
         try:
@@ -2649,7 +2659,17 @@ class Renderer2D:
         self._scene = None
         self.matrix = block.matrix
         self.open_batch = None
+        self._queue_scene_block(block)
+
+    def _queue_scene_block(self, block: _SceneBlock) -> None:
+        """Queues the block's draws so far as a scene segment and empties them.
+
+        ``end_scene`` calls it for the block's end, ``flush`` for a block that stays open: the
+        block's later draws then draw over the depths of these (see ``_SceneBlock.resumed``).
+        """
         parts = [*block.parts, (block.light, block.kinds)]
+        block.parts = []
+        block.kinds = {}
         entries = []
         instances = self.instances
         for light, kinds in parts:
@@ -2659,7 +2679,7 @@ class Renderer2D:
             for (kind, texture), records in kinds.items():
                 runs.append((kind, texture, self._sdf_len(), len(records) // 20))
                 instances.extend(records)
-            entries.append((block.view_projection, block.eye, light, runs))
+            entries.append((block.view_projection, block.eye, light, runs, block.resumed))
         if not entries:
             return
         target = self.current_target
@@ -2675,6 +2695,7 @@ class Renderer2D:
             last[6].extend(entries)
         else:
             segments.append([SCENE, blend, 0, 1, target, None, entries])
+        block.resumed = True
 
     def scene_draw(
         self,
@@ -2710,7 +2731,7 @@ class Renderer2D:
         ) < 0.0:  # a mirrored model turns triangles inside out: cull the other side
             kind |= _MIRRORED
         light = self.style.light
-        if light is not block.light:
+        if light != block.light:
             if block.kinds:
                 block.parts.append((block.light, block.kinds))
                 block.kinds = {}
@@ -2769,6 +2790,8 @@ class Renderer2D:
             resources=[self._records_sampler(), sampler],
             uniforms={
                 **_SCENE_UNIFORMS,
+                "kiln_two_sided": int(shape == primitives3d.PLANE),
+                "kiln_mirrored": int(draw.kind & _MIRRORED != 0),
                 "kiln_textured": int(slot is not None),
                 "kiln_premultiplied": int(slot is not None and slot.premultiplied),
             },
@@ -2776,7 +2799,9 @@ class Renderer2D:
             viewport=(0, 0, *images.size),
             blend=_BLEND[Blend.ALPHA],  # premultiplied over, in draw order
             topology="triangles",
-            cull_face="front" if draw.kind & _MIRRORED else "back",
+            cull_face="none"
+            if shape == primitives3d.PLANE
+            else ("front" if draw.kind & _MIRRORED else "back"),
             depth={"func": "less", "write": True},
             vertex_buffers=zengl.bind(buffer[0], "3f 3f 2f", 0, 1, 2),
             vertex_count=buffer[1],
@@ -2793,12 +2818,14 @@ class Renderer2D:
         images = self._scene_images_for(None if window else target, size)
         images.colour.clear_value = (0.0, 0.0, 0.0, 0.0)
         images.colour.clear()
-        images.depth.clear_value = 1.0
-        images.depth.clear()
+        if not (blocks[0][4] and images.rendered):  # not the rest of a block a flush cut short
+            images.depth.clear_value = 1.0
+            images.depth.clear()
+        images.rendered = True
         draws = 0
         previous = None
         cache = self.pipelines
-        for view_projection, eye, light, runs in blocks:
+        for view_projection, eye, light, runs, _resumed in blocks:
             if previous is not None and view_projection != previous:
                 images.depth.clear()  # another camera: the depths of the one before mean nothing
             previous = view_projection
