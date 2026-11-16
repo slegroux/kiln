@@ -415,10 +415,14 @@ class Window:
 
         Empty by default, and then they cost nothing:
 
-            kiln.window.fx = [kiln.Bloom(radius=16)]
+            kiln.window.fx = [kiln.Trails(0.9), kiln.Bloom()]
 
         Each effect reads the frame the one before it left, so the order in the list is the
-        order applied. The Gui's panels draw after them and are not processed. ``save_screen``,
+        order applied: here the tails are made first and the glow follows them. ``[kiln.Bloom(),
+        kiln.Trails(0.9)]`` instead keeps each head crisp. The same effect object can be in
+        this list and in the lists of Fbos, each with its own history.
+
+        The Gui's panels draw after the effects and are not processed. ``save_screen``,
         ``read_pixels`` and the frames ``render_frames`` returns have the effects applied;
         ``Image.grab_screen`` reads the frame without them. The canvas keeps its own pixels,
         so with ``auto_clear`` off each frame draws on the last one's art, not on its glow.

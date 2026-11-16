@@ -373,8 +373,6 @@ quartodoc:
             - name: typing.TextureWrapValue
               package: kiln
             - Fbo
-            - Bloom
-            - Trails
             - save_screen
             - cutout
     - title: Video and camera
@@ -423,6 +421,22 @@ quartodoc:
           contents:
             - Shader
             - ShaderError
+    - title: Post effects
+      desc: Glow and motion trails on the whole frame or on an Fbo, set as one list of effects.
+      contents:
+        - kind: page
+          path: post
+          summary:
+            name: Post effects
+            desc: |
+              Glow and motion trails on the whole frame or on an Fbo, set as one list of effects.
+              Taught in: [Offscreen drawing](../tutorials/offscreen.qmd#post-effects)
+          contents:
+            - name: utils.Window.fx
+              package: kiln
+            - Fbo.fx
+            - Bloom
+            - Trails
     - title: Agent class
       desc: An agent class with a per-agent step, its population and its senses.
       contents:

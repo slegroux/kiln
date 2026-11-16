@@ -36,6 +36,8 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   the cheap way to use it. Inside its own block `fbo.read()` returns what was drawn so far, without
   the effects. One effect can sit in the window's list and in Fbos' lists, each with its own history.
   An Fbo with no `fx` makes nothing and draws as before.
+  `examples/40_post.py`: four hundred fireflies on black, with keys `b` and `t` to switch the glow and
+  the trails; the Post effects reference page and the Offscreen drawing tutorial teach the list.
 - `SoundStream.stats`: a frozen `StreamStats` of what the audio thread counted, `underruns`,
   `steals`, `budget_fades`, `queue_dropped` and `buffers`, to tell a dropout from a note that
   never fired. `underruns` and `buffers` start again when the stream opens or starts; the rest

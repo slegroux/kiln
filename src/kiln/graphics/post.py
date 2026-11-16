@@ -76,6 +76,13 @@ class Bloom:
     blue least. A saturated blue (luminance 0.07) is far under the default 0.7 and barely
     glows; lower ``threshold``, or use lighter colours, to make it.
 
+    On small pale dots on black, the defaults make a soft halo that is clearly there.
+    ``Bloom(0.8, 8, 0.3)`` is barely visible, ``Bloom(0.6, 16, 0.8)`` reads as glowing at a
+    glance, and ``Bloom(0.5, 24, 1.0)`` starts to haze the whole frame around dense groups.
+    The glow is whitish rather than coloured, as it adds only the part of a colour above the
+    threshold. A ``Bloom`` takes about 0.3 ms of GPU time at 1920 x 1080 (measured at radii
+    6, 12 and 30), and runs again only when the frame or one of its three values changes.
+
     All three are plain attributes, to change at any time (a canvas that is not redrawn
     shows the new glow on the next frame). The Gui's panels draw after the effects and are
     not bloomed. With a window background that is not opaque the glow adds to the frame's
@@ -190,6 +197,10 @@ class Trails:
     colours overlap the channels are chosen one by one, so the colour can be a mix of them
     that neither shape had.
 
+    On a black background, ``Trails(0.8)`` leaves a short tail of about 5 frames and the
+    default ``Trails(0.9)`` a clear tail of about 20. ``Trails(0.95)`` is long and starts to
+    cross-hatch where shapes cross their own tails, and ``Trails(0.98)`` is a tangle.
+
     ``decay`` is **per frame**, not per second, so a trail fades twice as slowly in real
     time at half the frame rate and renders the same under ``render_frames`` at any speed. For
     a fade by time, set it each frame from the clock: a half-life of 0.3 seconds is
@@ -213,7 +224,9 @@ class Trails:
     Its place in the list matters. ``[kiln.Trails(), kiln.Bloom()]`` blooms the trailed
     frame, so the glow follows the trails but is not itself trailed; ``[kiln.Bloom(),
     kiln.Trails()]`` trails the bloomed frame, so the glow fades behind the shapes too. Either
-    way the history is the Trails' own output, never what a later effect made of it.
+    way the history is the Trails' own output, never what a later effect made of it. The first
+    is the list to start from; the second keeps the head of each shape crisp, with its halo
+    fading along the tail.
 
     Args:
         decay: How much of the history is kept each frame, from 0 (no trail) up to but not

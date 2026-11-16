@@ -30,7 +30,7 @@ from quartodoc.autosummary import Builder
 GROUPS = {
     "Start here": ["app", "events"],
     "Drawing": ["drawing", "style", "transforms", "custom-shapes", "text", "math"],
-    "Images and GPU": ["images-and-textures", "video", "mesh-and-vbo", "shader"],
+    "Images and GPU": ["images-and-textures", "video", "mesh-and-vbo", "shader", "post"],
     "Agents": [
         "agents",
         "steering",
