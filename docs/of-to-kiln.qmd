@@ -265,7 +265,7 @@ fails if a Kiln name here does not exist. The [API reference](reference/index.qm
 
 | oF | Kiln | Notes |
 |---|---|---|
-| `ofCamera`, `ofCamera::begin`, `end` | `kiln.Camera` | `with cam:` draws through it: `Camera(position=, target=, up=, fov=, near=, far=)`, y up, right-handed, in the same points as 2D, with the origin in the middle of the window. It nests like every `with` block, and depth testing is on inside it, so there is no `ofEnableDepthTest`. |
+| `ofCamera`, `ofCamera::begin`, `end` | `kiln.Camera` | `with cam:` draws through it: `Camera(position=, target=, up=, fov=, near=, far=)`, y up, right-handed, in world units rather than 2D points (with the default camera the plane z = 0 shows about 693 units top to bottom, whatever the window size), with the origin in the middle of the window. A camera block can sit inside `with fbo:`, but camera blocks don't nest and an Fbo can't start inside one. Depth testing is on inside it, so there is no `ofEnableDepthTest`. |
 | `ofEasyCam` | `kiln.Camera` | `Camera(orbit=True)`: drag the left button to orbit the target, scroll to dolly. No pan. |
 | `ofCamera::worldToScreen` | `kiln.Camera.world_to_screen` | Points from the top-left, y down, or `None` behind the camera; `screenToWorld` is not there. |
 | `ofDrawBox`, `ofDrawSphere`, `ofDrawPlane`, `ofDrawCylinder` | `kiln.box`, `kiln.sphere`, `kiln.plane`, `kiln.cylinder` | Centred on the origin, moved by the transform; `sphere(r, detail=24)` takes a radius. They take `fill`, or the texture bound with `with image.texture:`. Only inside `with camera:`. |

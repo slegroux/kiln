@@ -42,11 +42,14 @@ still(draw)
 ```
 
 Space is **right-handed, with y up**: x points right, y up and z toward you. (2D has y
-pointing down; in 3D it points up, the way a camera's world does.) Units are the same points
-as in 2D, and the origin is in the middle of the window, not the corner. The default
-camera, `kiln.Camera()`, stands at (0, 0, 600) and looks at the origin, so x and y match the
-window's right and up and a shape there is seen from the front: a box looks like a square
-until you move the camera. `position` is where it stands, `target` is the point it looks at,
+pointing down; in 3D it points up, the way a camera's world does.) Sizes are in world units,
+not the points of 2D, and the origin is in the middle of the window, not the corner. The
+default camera, `kiln.Camera()`, stands at (0, 0, 600) and looks at the origin with a 60
+degree field of view, so the plane z = 0 shows about 693 units from top to bottom, whatever
+the window's size: a `box(100)` there is about a seventh of the window's height. How big a
+shape looks depends on the camera (move it closer, or narrow `fov`, and shapes grow), not on
+the window. x and y match the window's right and up and a shape at the origin is seen from
+the front: a box looks like a square until you move the camera. `position` is where it stands, `target` is the point it looks at,
 `up` says which way is up on screen, and `fov` is the vertical field of view in degrees.
 Move any of them between frames, `cam.position = (x, y, z)`, and the view follows.
 
@@ -63,7 +66,9 @@ with a third axis. Inside a camera block, `translate(x, y, z)` moves along all t
 `scale(s)` scales all three (`scale(x, y, z)` stretches each), and
 `rotate(angle, axis=(x, y, z))` turns about any axis through the origin, by an angle in
 radians. A positive angle turns counterclockwise as you look down the axis toward the
-origin. Without `axis`, `rotate` turns about z, as it does in 2D.
+origin. Without `axis`, `rotate` turns about z, as it does in 2D, but the other way on
+screen: y points up here and down in 2D, so a positive angle turns counterclockwise in a
+camera block and clockwise outside it.
 
 Each move works in the axes the previous ones left, and `with kiln.transform():` saves the
 transform and restores it at the end of the block, so each shape moves on its own:
@@ -336,7 +341,8 @@ still(draw)
 A mesh with no `normals` is drawn flat: every triangle takes its own shade, from the way it
 faces you. Inside a camera, a mesh and a `Vbo` draw from both sides, as a `plane` does, so
 the order you list a triangle's corners in never makes it vanish. `tex_coords` and a bound
-texture work as they do in 2D (`v = 0` is the picture's top row). `reset_matrix` and
+texture work as they do in 2D (`v = 0` is the picture's top row; a mesh without `tex_coords`
+takes the texture's first texel, as in 2D). `reset_matrix` and
 `apply_matrix` act on the 3D transform in a camera block, with 4×4 matrices; `current_matrix()`
 returns the 4×4 matrix as a numpy array.
 

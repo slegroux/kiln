@@ -166,7 +166,7 @@ Most of these change a drawing without raising an error.
   top-left corner, with y down, as in p5.js's default 2D mode. Inside `with cam:` (see
   [3D](tutorials/3d.qmd)) the origin is the middle of the window, as in WEBGL, but **y points
   up** and z toward you, where WEBGL's y points down. A WEBGL sketch moved over needs its
-  y values and its `rotateX` angles flipped.
+  y values and its `rotateX` and `rotateZ` angles flipped (`rotateY` is unchanged).
 - **`kiln.rotate` is always in radians.** Kiln has no `angleMode`: where a sketch uses
   `angleMode(DEGREES)`, convert with `math.radians` (`kiln.rotate(math.radians(45))`).
   Positive angles turn clockwise on screen in both.
