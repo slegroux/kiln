@@ -273,6 +273,16 @@ class Camera:
             return None
         return ((clip[0] / clip[3] + 1.0) * 0.5 * width, (1.0 - clip[1] / clip[3]) * 0.5 * height)
 
+    def matrices(self, aspect: float) -> tuple[Matrix4, Matrix4]:
+        """Returns ``(view, projection)``, the world to eye and eye to clip matrices.
+
+        Raises:
+            ValueError: As for ``view_projection``.
+        """
+        view = matrix3d.look_at(self._position, self._target, self._up)
+        projection = matrix3d.perspective(math.radians(self._fov), aspect, self._near, self._far)
+        return view, projection
+
     def view_projection(self, aspect: float) -> Matrix4:
         """Returns the matrix taking a world point to clip space, for a window ``aspect`` wide.
 

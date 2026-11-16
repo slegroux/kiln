@@ -705,6 +705,13 @@ class Vbo:
         the Vbo's data through its attributes (see ``Shader``), once per
         instance when it has per-instance attributes.
 
+        Inside ``with camera:`` it draws in 3D at the current 3D transform, as ``Mesh.draw``
+        does (lit with the Vbo's normals, flat-shaded without them). A raw shader there gets
+        the camera's real matrices: ``modelViewProjectionMatrix`` and ``modelViewMatrix``
+        built from the camera and the 3D transform, and the camera's ``projectionMatrix``;
+        its draws are depth-tested with the other 3D shapes. ``instances`` still needs a raw
+        shader.
+
         Args:
             mode: How to read the vertices; the Vbo's own ``mode`` if omitted.
             first: The first vertex (or index) to draw.
