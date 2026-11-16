@@ -120,6 +120,7 @@ def background(
 
     Raises:
         TypeError: ``a`` given with a colour (give its alpha as ``g``).
+        RuntimeError: Called inside ``with camera:`` (draw it before or after the block).
     """
     if a != 255 and b is None and (r.__class__ is str or hasattr(r, "__iter__")):
         raise TypeError("background(color, alpha): give the alpha as the second argument")
@@ -322,6 +323,9 @@ def clear(
         b: Blue.
         a: Alpha of ``clear(r, g, b, a)`` (255 when omitted) or of
             ``clear(gray, a=alpha)`` (0 when omitted).
+
+    Raises:
+        RuntimeError: Called inside ``with camera:`` (draw it before or after the block).
     """
     if b is not None:
         rgba = _rgba(r, g, b, 255 if a is None else a)
@@ -690,7 +694,7 @@ def rotate(angle: float, axis: Sequence[float] = _Z_AXIS) -> None:
         raise ValueError("The rotation axis has no length")
     else:
         raise RuntimeError(
-            "kiln.rotate(axis=) turns about x or y only inside `with camera:`; "
+            "kiln.rotate(axis=) turns about an axis other than z only inside `with camera:`; "
             "outside it the sketch is 2D and turns about z"
         )
 

@@ -90,6 +90,8 @@ class Camera:
     ``s`` steps by ``0.9 ** s``, up and away from you moving closer); the distance stays between
     ``near`` and ``far``, so the camera never reaches ``target`` or leaves the far plane.
     Orbiting changes ``position`` only; ``target``, ``up`` and the lens stay.
+    Every camera with ``orbit`` on follows the same drag and scroll; turn it off on the ones
+    that shouldn't move.
 
     ``world_to_screen`` finds where a world point appears, to put a label beside it.
 

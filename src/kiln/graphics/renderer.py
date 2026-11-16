@@ -227,7 +227,8 @@ Inside ``with camera:`` a Vbo draw (a Mesh's goes through a Vbo made at the draw
 and one draw call that reads the Vbo's own buffers through ``scene.vert`` / ``scene.frag``
 (``_SCENE_VBO``, the scene program compiled with ``KILN_VBO`` for its vertex colour input).
 A Vbo without normals is shaded flat (the fragment shader derives the triangle's normal, facing
-the viewer), one without uvs ignores the bound texture, a mesh's v runs down (``kiln_v_up`` 0).
+the viewer), one without uvs samples texel (0, 0) of the bound texture, as in 2D, a mesh's v runs
+down (``kiln_v_up`` 0).
 Both sides of a triangle draw (no culling), a back face lit by the flipped normal. A raw program
 draws into the scene's own images, depth-tested (``_SCENE_RAW``, ``_SceneRaw``), with the camera's
 real ``modelViewProjectionMatrix``, ``modelViewMatrix`` and ``projectionMatrix``.
@@ -2316,9 +2317,17 @@ class Renderer2D:
         Args:
             color: The colour as four floats in [0, 1].
         """
+        self._reject_clear_in_scene()
         if self.current_target is None:
             self.bg_color = color
         self.clear(color)
+
+    def _reject_clear_in_scene(self) -> None:
+        """Raises inside ``with camera:``: a clear would run before the whole block."""
+        if self._scene is not None:
+            raise RuntimeError(
+                "background() and clear() draw before or after `with camera:`, not inside it"
+            )
 
     def set_background_color(self, color: tuple[float, float, float, float]) -> None:
         """Sets the colour the automatic clear uses, without clearing now.
@@ -2338,6 +2347,7 @@ class Renderer2D:
         Args:
             color: The colour as four floats in [0, 1].
         """
+        self._reject_clear_in_scene()
         target = self.current_target
         if target is None and not any(seg[4] is not None for seg in self.segments):
             self._clear_color = color
@@ -2836,7 +2846,15 @@ class Renderer2D:
         blend = self.style.blend
         segments = self.segments
         last = segments[-1] if segments else None
-        if last is not None and last[0] == SCENE and last[1] == blend and last[4] is target:
+        # Blocks merge into one pass only under ALPHA, where compositing the merged pass once
+        # equals compositing each block over the one before. Any other blend would blend the
+        # blocks "over" each other first: each block is a layer in the segment's blend mode.
+        if (
+            last is not None
+            and last[0] == SCENE
+            and last[1] == blend == Blend.ALPHA
+            and last[4] is target
+        ):
             last[6].extend(entries)
         else:
             segments.append([SCENE, blend, 0, 1, target, None, entries])
@@ -2863,12 +2881,13 @@ class Renderer2D:
             texture: The Texture sampled by the shape's uvs, or None for the plain colour.
 
         Raises:
-            RuntimeError: No ``with camera:`` block is open.
+            RuntimeError: No ``with camera:`` block is open, or a material is active.
             ValueError: ``texture`` is the texture of the Fbo being drawn into.
         """
         block = self._scene
         if block is None:
             raise RuntimeError("3D shapes draw inside `with camera:`; draw them in its block")
+        self._reject_material_in_scene()
         if (
             (model[0] * model[5] - model[1] * model[4]) * model[10]
             + (model[2] * model[4] - model[0] * model[6]) * model[9]
@@ -2924,18 +2943,29 @@ class Renderer2D:
             storage.read_gens.add(binding.gens)
         return binding
 
+    def _reject_material_in_scene(self) -> None:
+        """Raises when a material (``with shader:``, not a raw program) is active in a block."""
+        shader = self.current_shader
+        if shader is not None and not shader._raw:
+            raise RuntimeError(
+                "Materials (`with shader:`) don't apply inside `with camera:`: 3D shapes draw "
+                "with Kiln's own shading; only raw programs (Shader.load) draw in a camera"
+            )
+
     def _scene_vbo_draw(
         self, vbo, texture, mode: str, indexed: bool, first: int, count: int
     ) -> None:
         """Adds a draw of ``vbo``'s buffers to the open block, at the current 3D matrix.
 
         Lit by the style's light with the Vbo's normals (flat normals without them), tinted by
-        ``tint``, and textured by ``texture`` through the uvs (a Vbo without uvs ignores it).
-        Both sides of a triangle draw, as a plane's do (see ``_build_scene_vbo``).
+        ``tint``, and textured by ``texture`` through the uvs (texel (0, 0) without them, as
+        in 2D). Both sides of a triangle draw, as a plane's do (see ``_build_scene_vbo``).
 
         Raises:
+            RuntimeError: A material (``with shader:``) is active.
             ValueError: ``texture`` is the texture of the Fbo being drawn into.
         """
+        self._reject_material_in_scene()
         key = None
         if texture is not None:
             target = self.current_target
@@ -3040,7 +3070,7 @@ class Renderer2D:
                 # winds its front side the other way); flat normals face the viewer already
                 "kiln_two_sided": 1,
                 "kiln_mirrored": int(draw.mirrored),
-                "kiln_textured": int(slot is not None and "tex_coords" in buffers),
+                "kiln_textured": int(slot is not None),
                 "kiln_premultiplied": int(slot is not None and slot.premultiplied),
             },
             framebuffer=[images.colour, images.depth],
@@ -3150,12 +3180,13 @@ class Renderer2D:
             texture: The Texture sampled by the shapes' uvs, or None for the plain colour.
 
         Raises:
-            RuntimeError: No ``with camera:`` block is open.
+            RuntimeError: No ``with camera:`` block is open, or a material is active.
             ValueError: ``texture`` is the texture of the Fbo being drawn into.
         """
         block = self._scene
         if block is None:
             raise RuntimeError("3D shapes draw inside `with camera:`; draw them in its block")
+        self._reject_material_in_scene()
         light = self.style.light
         if light != block.light:
             if block.kinds:
@@ -3192,11 +3223,12 @@ class Renderer2D:
                 straight RGBA colour.
 
         Raises:
-            RuntimeError: No ``with camera:`` block is open.
+            RuntimeError: No ``with camera:`` block is open, or a material is active.
         """
         block = self._scene
         if block is None:
             raise RuntimeError("3D lines draw inside `with camera:`; draw them in its block")
+        self._reject_material_in_scene()
         key = (_SCENE_LINE_RUN, None)
         target_records = block.kinds.get(key)
         if target_records is None:

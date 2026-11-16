@@ -329,6 +329,17 @@ def test_a_2d_shape_inside_a_camera_says_to_draw_it_after():
         render(draw)
 
 
+@pytest.mark.parametrize("call", [lambda: kiln.background(0, 255, 0), lambda: kiln.clear(0)])
+def test_background_and_clear_inside_a_camera_say_to_draw_them_around_it(call):
+    def draw():
+        with kiln.Camera():
+            kiln.box(100)
+            call()
+
+    with pytest.raises(RuntimeError, match="draw before or after `with camera:`, not inside it"):
+        render(draw)
+
+
 def test_camera_blocks_do_not_nest():
     def draw():
         with kiln.Camera():
@@ -393,6 +404,35 @@ def test_a_translucent_box_blends_over_the_one_behind_it():
     pixels = render(draw)
     expected = np.array([255 * alpha, 0, 255 * (1 - alpha)])
     assert np.abs(pixels[H // 2, W // 2, :3] - expected).max() <= 2
+
+
+def _two_blocks(mode, between):
+    def draw():
+        kiln.blend(mode)
+        camera = kiln.Camera()
+        with camera:
+            place(cube(size=300), RED)
+        if between:
+            kiln.fill(0, 0, 0, 0)
+            kiln.rect(0, 0, 1, 1)  # transparent 2D: it only splits the two blocks
+        with camera:
+            place(cube(size=300), BLUE)
+
+    return draw
+
+
+@pytest.mark.parametrize("mode", [kiln.Blend.ADD, kiln.Blend.SCREEN])
+def test_each_block_is_a_layer_under_a_non_alpha_blend_whatever_sits_between_them(mode):
+    together = render(_two_blocks(mode, between=False))
+    split = render(_two_blocks(mode, between=True))
+    assert np.array_equal(together, split)
+    assert tuple(split[H // 2, W // 2, :3]) == (255, 0, 255)  # red and blue, each added once
+
+
+def test_back_to_back_blocks_under_alpha_still_merge_into_one_pass():
+    together = _draw_calls(_two_blocks(kiln.Blend.ALPHA, between=False))
+    split = _draw_calls(_two_blocks(kiln.Blend.ALPHA, between=True))
+    assert together < split
 
 
 def test_add_blend_composites_a_scene_over_the_2d_by_addition():
@@ -1685,7 +1725,7 @@ def test_a_flat_shaded_mesh_is_lit_by_its_normal_facing_the_viewer_mirrored_or_n
 
 
 @pytest.mark.parametrize("use_mesh", [True, False])
-def test_a_textured_vbo_or_mesh_without_uvs_ignores_the_bound_texture_in_a_camera(use_mesh):
+def test_a_textured_vbo_or_mesh_without_uvs_multiplies_by_texel_zero_in_a_camera_as_in_2d(use_mesh):
     mesh = quad([0, 1, 2, 0, 2, 3], normals=False)
     image = np.zeros((4, 4, 4), np.uint8)
     image[...] = (0, 255, 0, 255)  # green everywhere, texel (0, 0) included
@@ -1694,9 +1734,41 @@ def test_a_textured_vbo_or_mesh_without_uvs_ignores_the_bound_texture_in_a_camer
         texture = kiln.Texture()
         texture.filter = kiln.TextureFilter.NEAREST
         texture.upload(image)
-        kiln.tint(255, 0, 0)
+        kiln.tint(255, 100, 0)
         with texture, kiln.Camera():
             kiln.scale(200)
             (mesh if use_mesh else kiln.Vbo(mesh)).draw()
 
-    assert tuple(render(draw)[H // 2, W // 2, :3]) == (255, 0, 0)  # the tint, not tint x green
+    # the tint times texel (0, 0), as 2D draws a mesh or Vbo without uvs under a texture
+    assert tuple(render(draw)[H // 2, W // 2, :3]) == (0, 100, 0)
+
+
+MATERIAL = "vec4 shade(Material m) { return vec4(1.0, 0.0, 1.0, 1.0); }"
+
+
+@pytest.mark.parametrize(
+    "shape",
+    [
+        lambda: kiln.box(50),
+        lambda: kiln.boxes(np.zeros((2, 3)), 10),
+        lambda: kiln.lines([(0, 0, 0)], [(10, 10, 10)]),
+        lambda: kiln.Vbo(quad([0, 1, 2, 0, 2, 3])).draw(),
+        lambda: quad([0, 1, 2, 0, 2, 3]).draw(),
+    ],
+    ids=["box", "boxes", "line", "vbo", "mesh"],
+)
+def test_a_material_inside_a_camera_raises_instead_of_being_ignored(shape):
+    def draw():
+        with kiln.Shader(MATERIAL), kiln.Camera():
+            shape()
+
+    with pytest.raises(RuntimeError, match="Materials .* don't apply inside `with camera:`"):
+        render(draw)
+
+
+def test_rotate_about_another_axis_outside_a_camera_says_so():
+    def draw():
+        kiln.rotate(0.5, axis=(1, 0, 1))
+
+    with pytest.raises(RuntimeError, match="axis other than z only inside `with camera:`"):
+        render(draw)

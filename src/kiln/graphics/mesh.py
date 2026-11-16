@@ -124,8 +124,10 @@ class Mesh:
     Normals and named attributes (``mesh.attributes["age"] = ages``) are for raw
     shaders (``Shader.load``): under one, the mesh is drawn as ``Vbo(mesh)``
     and each reaches the vertex input of the same name (``in vec3 normal;``,
-    ``in float age;``). Kiln's own drawing ignores them, and z, since it is 2D.
-    ``load`` reads .obj and .ply files.
+    ``in float age;``). Kiln's own 2D drawing ignores them, and z. Inside
+    ``with camera:`` z is drawn, the normals light the mesh (a mesh without
+    them is shaded flat) and both sides of a triangle show. ``load`` reads .obj
+    and .ply files.
 
     Args:
         vertices: Optional (n, 2) or (n, 3) array of positions.
@@ -521,7 +523,7 @@ class Mesh:
         Inside ``with camera:`` the mesh draws in 3D, as ``Vbo(mesh).draw()`` would: at the
         current 3D transform, depth-tested and anti-aliased with the other 3D shapes, tinted
         by ``tint`` (times its vertex colours), textured by a bound texture through its
-        texture coordinates (a mesh without them ignores the texture, as in 2D) and lit by
+        texture coordinates (a mesh without them multiplies by texel (0, 0), as in 2D) and lit by
         ``kiln.light`` with its normals. A mesh without normals is shaded flat, each triangle by
         its own normal (lines and points are not shaded). Both sides of a triangle draw,
         whatever its winding; a back face is lit by the flipped normal (a flat-shaded one by

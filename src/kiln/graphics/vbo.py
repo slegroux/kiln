@@ -139,6 +139,10 @@ class Vbo:
     round dots; the GPU draws only these), and triangles are not
     anti-aliased, as for Mesh. Vertex colours are stored as 8 bits per channel.
 
+    Inside ``with camera:`` a Vbo draws in 3D: z is used, the normals light it (a Vbo
+    without them is shaded flat), both sides of a triangle show, and it is depth-tested
+    with the other 3D shapes. Materials (``with shader:``) don't apply there.
+
     Keywords given with a ``mesh`` override that mesh's arrays: ``Vbo(mesh,
     vertices=xy)`` takes the mesh's colours, texture coordinates and indices
     and the new vertices; ``mode`` overrides the mesh's mode too.
