@@ -10,14 +10,19 @@
 uniform mat4 kiln_view_projection;  // world to clip space, for the current block's camera
 uniform int kiln_base;              // record index of this draw's first instance
 uniform sampler2D kiln_records;     // RECORDS_PER_ROW records per row
+uniform float kiln_point_size;      // a Vbo's POINTS, in pixels
 
 layout(location = 0) in vec3 in_position;  // unit shape space
 layout(location = 1) in vec3 in_normal;
 layout(location = 2) in vec2 in_uv;
+#ifdef KILN_VBO  // the program of a Vbo's draws, compiled with this defined
+layout(location = 3) in vec4 in_color;     // unorm8x4, straight alpha
+#endif
 
 out vec3 v_normal;  // world space, not unit length
 out vec3 v_world;   // world position, for the highlight
 out vec2 v_uv;
+out vec4 v_vertex_color;
 flat out vec4 v_color;
 
 void main() {
@@ -42,5 +47,11 @@ void main() {
     vec4 world = model * vec4(in_position, 1.0);
     v_world = world.xyz;
     v_uv = in_uv;
+#ifdef KILN_VBO
+    v_vertex_color = in_color;
+#else
+    v_vertex_color = vec4(1.0);
+#endif
+    gl_PointSize = kiln_point_size;
     gl_Position = kiln_view_projection * world;
 }

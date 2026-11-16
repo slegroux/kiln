@@ -131,3 +131,29 @@ def _unit(v: Sequence[float], what: str) -> tuple[float, float, float]:
     if n < 1e-12:
         raise ValueError(f"The {what} has no length")
     return (v[0] / n, v[1] / n, v[2] / n)
+
+
+def from_array(a) -> Matrix4:
+    """Converts a 4x4 array-like (column-vector convention) to sixteen column-major floats.
+
+    Raises:
+        ValueError: The shape is not 4x4, or the last row is not (0, 0, 0, 1).
+    """
+    try:
+        rows = [tuple(float(v) for v in row) for row in a]
+    except TypeError as e:
+        raise ValueError(f"Expected a 4x4 matrix, got {a!r}") from e
+    if len(rows) != 4 or any(len(r) != 4 for r in rows):
+        raise ValueError(f"Inside `with camera:` a matrix is 4x4, got {len(rows)} rows of {a!r}")
+    if rows[3] != (0.0, 0.0, 0.0, 1.0):
+        raise ValueError(
+            f"Kiln transforms are affine: last row must be (0, 0, 0, 1), got {rows[3]}"
+        )
+    return tuple(rows[row][column] for column in range(4) for row in range(4))
+
+
+def to_array(m: Matrix4):
+    """Returns ``m`` as a 4x4 float64 numpy array (column-vector convention)."""
+    import numpy as np
+
+    return np.array(m, dtype=np.float64).reshape(4, 4).T

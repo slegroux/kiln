@@ -849,16 +849,22 @@ def reset_matrix(m: np.ndarray | Sequence[Sequence[float]] | None = None) -> Non
     """Resets the transform to identity, or replaces it with ``m``.
 
     Inside ``with transform():`` the end of the block still restores the transform
-    from before it.
+    from before it. Inside ``with camera:`` it is the 3D transform that is reset, and
+    ``m`` is a 4x4 matrix.
 
     Args:
         m: None for the identity, or a 3x3 (last row 0, 0, 1) or 2x3 array-like,
-            column-vector convention, as returned by ``current_matrix``.
+            column-vector convention, as returned by ``current_matrix``; inside
+            ``with camera:`` a 4x4 one (last row 0, 0, 0, 1).
 
     Raises:
-        ValueError: ``m`` is not an affine 3x3 or 2x3 matrix.
+        ValueError: ``m`` is not an affine 3x3 or 2x3 matrix (4x4 inside ``with camera:``).
     """
-    _state.renderer.matrix = _m.IDENTITY if m is None else _m.from_array(m)
+    r = _state.renderer
+    if r._scene is None:
+        r.matrix = _m.IDENTITY if m is None else _m.from_array(m)
+    else:
+        r.matrix3d = _m3.IDENTITY4 if m is None else _m3.from_array(m)
 
 
 def current_matrix() -> np.ndarray:
@@ -867,10 +873,13 @@ def current_matrix() -> np.ndarray:
     Returns:
         A new 3x3 float64 numpy array in the column-vector convention,
         ``[[m00, m01, tx], [m10, m11, ty], [0, 0, 1]]``: a point (x, y) is
-        placed at ``(M @ [x, y, 1])[:2]``. Editing it does not change the
+        placed at ``(M @ [x, y, 1])[:2]``. Inside ``with camera:`` it is the 3D
+        transform, a 4x4 array placing a point (x, y, z) at
+        ``(M @ [x, y, z, 1])[:3]``. Editing it does not change the
         transform; pass it to ``reset_matrix``.
     """
-    return _m.to_array(_state.renderer.matrix)
+    r = _state.renderer
+    return _m.to_array(r.matrix) if r._scene is None else _m3.to_array(r.matrix3d)
 
 
 def apply_matrix(m: np.ndarray | Sequence[Sequence[float]]) -> None:
@@ -878,15 +887,21 @@ def apply_matrix(m: np.ndarray | Sequence[Sequence[float]]) -> None:
 
     The current transform becomes ``current @ m``, like ``translate`` and friends.
 
+    Inside ``with camera:`` it applies to the 3D transform, and ``m`` is 4x4.
+
     Args:
         m: A 3x3 (last row 0, 0, 1) or 2x3 array-like, column-vector convention,
-            as returned by ``current_matrix``.
+            as returned by ``current_matrix``; inside ``with camera:`` a 4x4 one
+            (last row 0, 0, 0, 1).
 
     Raises:
-        ValueError: ``m`` is not an affine 3x3 or 2x3 matrix.
+        ValueError: ``m`` is not an affine 3x3 or 2x3 matrix (4x4 inside ``with camera:``).
     """
     r = _state.renderer
-    r.matrix = _m.multiply(r.matrix, _m.from_array(m))
+    if r._scene is None:
+        r.matrix = _m.multiply(r.matrix, _m.from_array(m))
+    else:
+        r.matrix3d = _m3.multiply(r.matrix3d, _m3.from_array(m))
 
 
 def current_style() -> Style:

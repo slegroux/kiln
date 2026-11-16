@@ -482,9 +482,8 @@ class Mesh:
         its points, without indices, in mode POINTS. OBJ is read as ASCII; PLY as ascii or
         binary_little_endian. As ``Image.load``, a file that can't be read, or
         is malformed or cut short, leaves the mesh as it was and returns
-        False, with a warning. Kiln
-        draws in 2D, so a model's z is the shader's to use (see the Meshes
-        tutorial).
+        False, with a warning. In 2D a model's z is the shader's to use (see the
+        Meshes tutorial); inside ``with camera:`` it is drawn in 3D, lit by its normals.
 
         Args:
             path: The file to read.
@@ -518,6 +517,16 @@ class Mesh:
         docstring for how colours combine). Under a raw shader
         (``Shader.load``) the mesh is drawn as ``Vbo(mesh).draw()`` would draw
         it: by the program, with lines and points as the GPU draws them.
+
+        Inside ``with camera:`` the mesh draws in 3D, as ``Vbo(mesh).draw()`` would: at the
+        current 3D transform, depth-tested and anti-aliased with the other 3D shapes, tinted
+        by ``tint`` (times its vertex colours), textured by a bound texture through its
+        texture coordinates (the first texel without them) and lit by ``kiln.light`` with its
+        normals. A mesh without normals is shaded flat, each triangle by its own normal
+        (lines and points are not shaded). Triangles wound counterclockwise face out, and
+        back faces are culled. Lines and points are as the GPU draws them (hairlines, and
+        squares ``stroke(width=)`` across), and ``wireframe=True`` draws the triangles'
+        edges as such lines.
 
         ``wireframe=True`` strokes the edges of the triangles instead:
         each edge once, ``stroke(width=)`` points wide
@@ -562,7 +571,7 @@ class Mesh:
         mode = self.mode
         seq = self._order(n)
         shader = r.current_shader
-        if shader is not None and shader._raw:
+        if r._scene is not None or (shader is not None and shader._raw):
             self._draw_raw(seq, wireframe)
             return
         colors = self._tinted_colors(n, r.style._tint_rgba)
