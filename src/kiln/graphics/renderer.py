@@ -355,7 +355,10 @@ on (one instanced draw per kind, clearing depth where a block's camera differs f
 one before), resolve the colour by a blit, and composite the result onto the target as
 one premultiplied quad in the segment's blend mode. The draw pipelines are in the pipeline
 cache, keyed by the scene images, the primitive and the texture's pooled image (a primitive
-under a ``with texture:`` samples it by its uvs). The images and pipelines are made
+under a ``with texture:`` samples it by its uvs). 3D lines (``scene_line_block``) are runs of
+the same kind of record, drawn by their own pipeline: one instanced draw of six vertices per
+segment, which ``scene_line.vert`` expands into a screen-space quad of constant pixel width,
+clipped to the near plane. The images and pipelines are made
 on the first 3D draw, so a sketch without a camera never pays for them. Inside the block
 the 2D matrix is saved (and restored by ``end_scene``), and any 2D draw raises.
 
@@ -422,6 +425,7 @@ BEND = 9  # bent images: a TEX record plus a parameter record each, in the SDF i
 SCENE = 10  # a `with camera:` pass (see "Scenes (3D)"); the segment holds its blocks
 _SCENE_COMPOSITE = 11  # the pipeline that composites the resolved scene (never a segment's batch)
 _SCENE_DRAW = 12  # a scene's primitive draw pipeline (never a segment's batch)
+_SCENE_LINES = 13  # a scene's line draw pipeline (never a segment's batch)
 # The batches that run materials (see "Materials"), and how ShaderError names
 # them. Each one's fragment shader includes "kiln_material" and "kiln_shade",
 # and Shader compiles a material for every kind listed here: all but VBO
@@ -478,6 +482,13 @@ _SCENE_UNIFORMS = {
     "kiln_premultiplied": 0,
     "kiln_uv": (0.0, 0.0, 1.0, 1.0),
     "kiln_uv_max": (-1.0, -1.0),
+}
+# The uniforms of the scene line program (see scene_line.vert).
+_SCENE_LINE_UNIFORMS = {
+    "kiln_view_projection": IDENTITY4,
+    "kiln_base": 0,
+    "kiln_viewport": (1.0, 1.0),
+    "kiln_pixel_scale": 1.0,
 }
 _TEXELS_PER_RECORD = FLOATS_PER_INSTANCE // 4
 # GL 4.1 guarantees textures at least 16384 texels wide; 2048 records use 10240.
@@ -1234,6 +1245,8 @@ class _SceneImages:
 # Added to a scene kind whose model matrix mirrors (negative determinant): its own draw, culling
 # the other side. A kind is a shape and a detail of at most 256 in the low bits: this bit is free.
 _MIRRORED = 1 << 24
+# The run kind of the 3D line records (never a primitive's): see ``scene_line_block``.
+_SCENE_LINE_RUN = 1 << 25
 
 
 class _SceneDraw:
@@ -1415,6 +1428,8 @@ class Renderer2D:
         }
         self._scene_vert = (_SHADER_DIR / "scene.vert").read_text()
         self._scene_frag = (_SHADER_DIR / "scene.frag").read_text()
+        self._scene_line_vert = (_SHADER_DIR / "scene_line.vert").read_text()
+        self._scene_line_frag = (_SHADER_DIR / "scene_line.frag").read_text()
         self._sdf_vert = (_SHADER_DIR / "sdf.vert").read_text()
         self._sdf_frag = (_SHADER_DIR / "sdf.frag").read_text()
         self._records = ctx.image((_TEXELS_PER_ROW, 1), "rgba32float")
@@ -1462,6 +1477,7 @@ class Renderer2D:
         self.pipelines.register(_OPAQUE, self._build_opaque)
         self.pipelines.register(_SCENE_COMPOSITE, self._build_scene_composite)
         self.pipelines.register(_SCENE_DRAW, self._build_scene_draw)
+        self.pipelines.register(_SCENE_LINES, self._build_scene_lines)
         self.resize(size, pixel_size)
         if self.target is None:
             raise ValueError(f"Renderer2D needs a non-empty size, got {size} / {pixel_size}")
@@ -2612,7 +2628,9 @@ class Renderer2D:
         # The SDF and TEX pipelines sample the records image. Records already
         # uploaded this frame have been drawn, so the new image needs none of them.
         # (the scene draws read the records too)
-        self.pipelines.release_where(lambda key: key[0] in (SDF, TEX, BEND, _SCENE_DRAW))
+        self.pipelines.release_where(
+            lambda key: key[0] in (SDF, TEX, BEND, _SCENE_DRAW, _SCENE_LINES)
+        )
         self.ctx.release(self._records)
         self._records = self.ctx.image((_TEXELS_PER_ROW, height), "rgba32float")
 
@@ -2807,6 +2825,111 @@ class Renderer2D:
             vertex_count=buffer[1],
         )
 
+    def scene_draw_block(self, kind: int, records: np.ndarray, texture=None) -> None:
+        """Adds many instances of the primitive ``kind`` to the open ``with camera:`` block.
+
+        The same as ``scene_draw`` for each row, in one call: no Python loop.
+
+        Args:
+            kind: A ``primitives3d`` kind.
+            records: ``(n, 20)`` float32 scene records: a 4x4 model matrix in column-major
+                order (16 floats), then the straight RGBA colour. Rows whose matrix mirrors
+                are drawn with the other side culled, as ``scene_draw`` does.
+            texture: The Texture sampled by the shapes' uvs, or None for the plain colour.
+
+        Raises:
+            RuntimeError: No ``with camera:`` block is open.
+            ValueError: ``texture`` is the texture of the Fbo being drawn into.
+        """
+        block = self._scene
+        if block is None:
+            raise RuntimeError("3D shapes draw inside `with camera:`; draw them in its block")
+        light = self.style.light
+        if light != block.light:
+            if block.kinds:
+                block.parts.append((block.light, block.kinds))
+                block.kinds = {}
+            block.light = light
+        texture_key = None
+        if texture is not None:
+            target = self.current_target
+            if target is not None and texture._slot is target._slot:
+                raise ValueError(
+                    "Can't draw an Fbo's texture into the same Fbo (a feedback loop): draw into "
+                    "a second Fbo and swap them each step (ping-pong)"
+                )
+            self._used.add(texture)
+            texture._drawn = _state.frame_num  # the GPU may read it for a few frames
+            texture_key = (texture._slot, texture._uv, texture._uv_max)
+        m0, m1, m2 = records[:, 0:3], records[:, 4:7], records[:, 8:11]
+        mirrored = np.einsum("ij,ij->i", m0, np.cross(m1, m2)) < 0.0
+        for flag, rows in ((False, records[~mirrored]), (True, records[mirrored])):
+            if len(rows):
+                key = (kind | _MIRRORED if flag else kind, texture_key)
+                target_records = block.kinds.get(key)
+                if target_records is None:
+                    target_records = block.kinds[key] = array("f")
+                target_records.frombytes(np.ascontiguousarray(rows, dtype=np.float32).tobytes())
+
+    def scene_line_block(self, records: np.ndarray) -> None:
+        """Adds 3D line segments to the open ``with camera:`` block, unlit.
+
+        Args:
+            records: ``(n, 20)`` float32 line records: p1 (3 floats, world space) and the
+                width in points, p2 (3) and a spare float, eight unused floats, then the
+                straight RGBA colour.
+
+        Raises:
+            RuntimeError: No ``with camera:`` block is open.
+        """
+        block = self._scene
+        if block is None:
+            raise RuntimeError("3D lines draw inside `with camera:`; draw them in its block")
+        key = (_SCENE_LINE_RUN, None)
+        target_records = block.kinds.get(key)
+        if target_records is None:
+            target_records = block.kinds[key] = array("f")
+        target_records.frombytes(np.ascontiguousarray(records, dtype=np.float32).tobytes())
+
+    def _build_scene_lines(self, blend, images, texture, shader, template):
+        """Builds the pipeline drawing the scene's line segments into ``images``."""
+        if template is None:
+            return self.ctx.pipeline(
+                vertex_shader=self._scene_line_vert,
+                fragment_shader=self._scene_line_frag,
+                includes=self._includes,
+                layout=[{"name": "kiln_records", "binding": 0}],
+                resources=[self._records_sampler(self._placeholder)],
+                uniforms=_SCENE_LINE_UNIFORMS,
+                topology="triangles",
+                vertex_count=6,
+                **self._template_settings(),
+            )
+        return self.ctx.pipeline(
+            template=template,
+            resources=[self._records_sampler()],
+            uniforms=_SCENE_LINE_UNIFORMS,
+            framebuffer=[images.colour, images.depth],
+            viewport=(0, 0, *images.size),
+            blend=_BLEND[Blend.ALPHA],  # premultiplied over, in draw order
+            topology="triangles",
+            depth={"func": "less", "write": True},
+            vertex_count=6,
+        )
+
+    def _render_scene_lines(self, images, view_projection, first, count, size, window) -> None:
+        """Draws ``count`` line records from ``first`` into ``images`` (one instanced draw)."""
+        pipeline, base = self.pipelines.get(_SCENE_LINES, Blend.ALPHA, images)
+        uniforms = pipeline.uniforms
+        uniforms["kiln_view_projection"].cast("f")[:] = array("f", view_projection)
+        uniforms["kiln_viewport"].cast("f")[:] = array("f", size)
+        # a width is in points: pixels per point is the window's density, 1 in an Fbo
+        uniforms["kiln_pixel_scale"].cast("f")[0] = size[0] / self.size[0] if window else 1.0
+        base[0] = first
+        pipeline.instance_count = count
+        pipeline.viewport = (0, 0, *size)
+        pipeline.render()
+
     def _render_scene(self, blend, target, blocks) -> int:
         """Renders a SCENE segment's blocks and composites them onto ``target``.
 
@@ -2830,6 +2953,10 @@ class Renderer2D:
                 images.depth.clear()  # another camera: the depths of the one before mean nothing
             previous = view_projection
             for kind, texture, first, count in runs:
+                if kind == _SCENE_LINE_RUN:
+                    self._render_scene_lines(images, view_projection, first, count, size, window)
+                    draws += 1
+                    continue
                 slot = None if texture is None else texture[0]
                 pipeline, base = cache.get(_SCENE_DRAW, Blend.ALPHA, images, _SceneDraw(kind, slot))
                 uniforms = pipeline.uniforms

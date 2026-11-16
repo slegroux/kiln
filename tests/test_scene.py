@@ -626,3 +626,263 @@ def test_a_flush_inside_a_camera_keeps_the_depths_of_the_draws_before_it(near_fi
                 place(cube(z=100), RED)
 
     assert tuple(render(draw)[H // 2, W // 2, :3]) == (255, 0, 0)
+
+
+# --- bulk 3D: boxes, spheres and 3D lines ------------------------------------------------
+
+
+def _draw_calls(draw) -> int:
+    return render_app(draw)[1].renderer.draw_calls
+
+
+def test_bulk_ten_thousand_spheres_issue_one_draw_call():
+    rng = np.random.default_rng(0)
+    xyz = rng.uniform(-150, 150, (10_000, 3))
+    radii = rng.uniform(1, 3, 10_000)
+
+    def one():
+        with kiln.Camera():
+            kiln.sphere(2, 8)
+
+    def many():
+        kiln.fill(255, 120, 0)
+        with kiln.Camera():
+            kiln.spheres(xyz, radii, detail=8)
+
+    pixels, app = render_app(many)
+    assert app.renderer.draw_calls == _draw_calls(one)  # the instanced draw and the composite
+    assert pixels[..., 0].max() > 200  # and they are on screen
+
+
+def _scatter(n, seed):
+    rng = np.random.default_rng(seed)
+    return rng.uniform(-90, 90, (n, 3)), rng.integers(0, 256, (n, 3))
+
+
+def test_bulk_spheres_match_the_same_number_of_single_calls():
+    n = 50
+    xyz, colors = _scatter(n, 1)
+    radii = np.random.default_rng(2).uniform(5, 18, n)
+
+    def scene(bulk):
+        def draw():
+            kiln.light(0, -1, -1)  # lit: the normals and the model matrix must agree too
+            with kiln.Camera():
+                kiln.rotate(0.3, axis=(1, 1, 0))
+                if bulk:
+                    kiln.spheres(xyz, radii, colors)
+                else:
+                    for p, r, c in zip(xyz, radii, colors, strict=True):
+                        with kiln.transform():
+                            kiln.translate(*p)
+                            kiln.fill(*c)
+                            kiln.sphere(r)
+
+        return _render(draw)  # not unlit: this test wants the light
+
+    assert np.abs(scene(True).astype(int) - scene(False).astype(int)).max() <= 1
+
+
+def test_bulk_boxes_match_the_same_number_of_single_calls_with_sizes_and_colours():
+    n = 50
+    xyz, colors = _scatter(n, 3)
+    sizes = np.random.default_rng(4).uniform(5, 30, (n, 3))
+    sizes[::7, 0] *= -1  # a negative side mirrors the box: the bulk form must cull the same side
+
+    def scene(bulk):
+        def draw():
+            with kiln.Camera():
+                kiln.rotate(0.5, axis=(0, 1, 0))
+                kiln.translate(5, -4, 10)
+                if bulk:
+                    kiln.boxes(xyz, sizes, colors)
+                else:
+                    for p, s, c in zip(xyz, sizes, colors, strict=True):
+                        with kiln.transform():
+                            kiln.translate(*p)
+                            kiln.fill(*c)
+                            kiln.box(*s)
+
+        return render(draw)
+
+    bulk = scene(True)
+    assert bulk.max() > 100
+    assert np.abs(bulk.astype(int) - scene(False).astype(int)).max() <= 1
+
+
+def test_bulk_forms_default_to_the_fill_and_take_one_colour_a_size_or_a_radius_for_all():
+    def draw():
+        kiln.fill(0, 255, 0)
+        with kiln.Camera():
+            kiln.boxes([[-40, 0, 0], [40, 0, 0]], 30)  # one side for every box, the fill
+            kiln.spheres([[0, 40, 0]], [12], (255, 0, 0))  # one colour, an (n,) radius
+
+    pixels = render(draw)
+    x, y = project((-40, 0, 15))
+    assert tuple(pixels[int(y), int(x), :3]) == (0, 255, 0)
+    x, y = project((0, 40, 12))
+    assert tuple(pixels[int(y), int(x), :3]) == (255, 0, 0)
+
+
+def test_bulk_forms_validate_their_arguments_and_name_the_block():
+    def draw():
+        with kiln.Camera():
+            with pytest.raises(ValueError, match=r"xyz must have shape \(n, 3\)"):
+                kiln.boxes(np.zeros((4, 2)), 10)
+            with pytest.raises(ValueError, match="ambiguous"):
+                kiln.boxes(np.zeros((3, 3)), (1, 2, 3))
+            with pytest.raises(ValueError, match="size must be"):
+                kiln.boxes(np.zeros((4, 3)), np.ones((5, 3)))
+            with pytest.raises(ValueError, match="color must be"):
+                kiln.spheres(np.zeros((4, 3)), 5, np.zeros((3, 3)))
+            with pytest.raises(ValueError, match="detail"):
+                kiln.spheres(np.zeros((4, 3)), 5, detail=2)
+        with pytest.raises(RuntimeError, match="with camera"):
+            kiln.boxes(np.zeros((1, 3)), 10)
+        with pytest.raises(RuntimeError, match="with camera"):
+            kiln.spheres(np.zeros((1, 3)), 10)
+
+    render(draw)
+
+
+def _bright(pixels, threshold=127):
+    return pixels[..., 0] > threshold
+
+
+def test_bulk_3d_line_endpoints_land_where_the_numpy_projection_says():
+    def draw():
+        kiln.stroke(255, 255, 255, width=4)
+        with kiln.Camera():
+            kiln.line(-60, 10, 0, 60, 10, 0)
+
+    pixels = render(draw)
+    cols = np.nonzero(_bright(pixels).any(axis=0))[0]
+    (x0, y0), (x1, _) = project((-60, 10, 0)), project((60, 10, 0))
+    assert cols.min() == pytest.approx(x0, abs=1)
+    assert cols.max() == pytest.approx(x1 - 1, abs=1)
+    rows = np.nonzero(_bright(pixels).any(axis=1))[0]
+    assert rows.min() <= y0 <= rows.max() + 1  # centred on the projected row
+
+
+def test_bulk_3d_diagonal_line_stops_at_its_projected_ends():
+    a, b = (-60.0, -30.0, 40.0), (50.0, 35.0, -80.0)
+
+    def draw():
+        kiln.stroke(255, 255, 255, width=3)
+        with kiln.Camera():
+            kiln.line(*a, *b)
+
+    pixels = render(draw)
+    pa, pb = np.array(project(a)), np.array(project(b))
+    along = (pb - pa) / np.linalg.norm(pb - pa)
+    for end, outward in ((pa, -along), (pb, along)):
+        inside = end - outward * 3  # 3 px in from the end
+        beyond = end + outward * 3  # 3 px past it
+        assert pixels[int(inside[1]), int(inside[0]), 0] > 200
+        assert pixels[int(beyond[1]), int(beyond[0]), 0] < 60
+
+
+def test_bulk_3d_line_is_the_same_number_of_pixels_wide_near_and_far():
+    def vertical(x, z, scale=1.0):
+        with kiln.transform():
+            kiln.scale(scale)
+            kiln.line(x, -2000, z, x, 2000, z)
+
+    def draw():
+        kiln.stroke(255, 255, 255, width=6)
+        with kiln.Camera():
+            vertical(-40, 300)  # 300 away
+            vertical(300, -600)  # 1200 away
+            vertical(8, -100, 10.0)  # 10x scaled: the width does not grow either
+
+    pixels = render(draw)
+    row = pixels[H // 2, :, 0].astype(float) / 255
+    for x in (project((-40, 0, 300))[0], project((300, 0, -600))[0], project((80, 0, -1000))[0]):
+        lo = int(x) - 8
+        assert row[lo : lo + 16].sum() == pytest.approx(6, abs=1)
+
+
+def test_bulk_3d_line_width_is_in_points_on_a_high_density_window():
+    def draw():
+        kiln.stroke(255, 255, 255, width=3)
+        with kiln.Camera():
+            kiln.line(0, -2000, 0, 0, 2000, 0)
+
+    pixels = render(draw, pixel_ratio=2)
+    row = pixels[pixels.shape[0] // 2, :, 0].astype(float) / 255
+    assert row.sum() == pytest.approx(6, abs=1)  # 3 points are 6 pixels
+
+
+def test_bulk_lines_take_a_colour_each_and_hide_behind_nearer_shapes():
+    def draw():
+        kiln.stroke(255, 255, 255, width=3)
+        with kiln.Camera():
+            kiln.lines(
+                [(-50, 30, 0), (-50, -30, 0), (-50, 0, 0)],
+                [(50, 30, 0), (50, -30, 0), (50, 0, 0)],
+                [(255, 0, 0), (0, 255, 0), (255, 255, 255)],
+            )
+            kiln.fill(0, 0, 255)
+            kiln.box(30, 30, 30)  # the third line runs through it: hidden where inside
+
+    pixels = render(draw)
+    x, y = project((-30, 30, 0))
+    assert tuple(pixels[int(y), int(x), :3]) == (255, 0, 0)
+    x, y = project((-30, -30, 0))
+    assert tuple(pixels[int(y), int(x), :3]) == (0, 255, 0)
+    x, y = project((-30, 0, 0))
+    assert tuple(pixels[int(y), int(x), :3]) == (255, 255, 255)
+    x, y = project((0, 0, 15))
+    assert tuple(pixels[int(y), int(x), :3]) == (0, 0, 255)  # the box's front covers it
+
+
+def test_bulk_lines_issue_one_draw_call_for_n_segments():
+    def lines(n):
+        def draw():
+            kiln.stroke(255, 255, 255, width=2)
+            p1 = np.column_stack([np.full(n, -50.0), np.linspace(-40, 40, n), np.zeros(n)])
+            with kiln.Camera():
+                kiln.lines(p1, p1 + (100.0, 0.0, 0.0))
+
+        return draw
+
+    pixels, app = render_app(lines(1000))
+    assert pixels[..., 0].max() == 255
+    assert app.renderer.draw_calls == _draw_calls(lines(2))
+
+
+def test_bulk_3d_line_crossing_the_near_plane_draws_its_visible_part():
+    def draw():
+        kiln.stroke(255, 255, 255, width=3)
+        with kiln.Camera():  # the camera is at z = 600: this ends 600 behind it
+            kiln.line(30, 0, 0, 30, 0, 1200)
+
+    pixels = render(draw)
+    x0, y0 = project((30, 0, 0))
+    bright = _bright(pixels)
+    assert bright[int(y0), int(x0) + 1]  # the start, where the segment begins
+    cols = np.nonzero(bright.any(axis=0))[0]
+    assert cols.min() >= x0 - 2  # nothing is drawn mirrored to the other side
+    assert cols.max() > x0 + 10  # it runs toward the edge of the view as it nears the camera
+
+
+def test_bulk_line_arguments_name_the_block():
+    def draw():
+        with pytest.raises(RuntimeError, match="with camera"):
+            kiln.line(0, 0, 0, 10, 10, 10)
+        with pytest.raises(RuntimeError, match="with camera"):
+            kiln.lines(np.zeros((2, 3)), np.ones((2, 3)))
+        with pytest.raises(ValueError, match=r"shape \(n, 2\)"):
+            kiln.lines(np.zeros((2, 4)), np.ones((2, 4)))
+        kiln.line(0, 0, 10, 10)  # 2D unchanged
+        with kiln.Camera():
+            with pytest.raises(ValueError, match="takes 6 numbers"):
+                kiln.line(0, 0, 10, 10)
+            with pytest.raises(ValueError, match="takes 6 numbers"):
+                kiln.line(0, 0, 10, 10, 5)
+            with pytest.raises(ValueError, match=r"p1 must have shape \(n, 3\)"):
+                kiln.lines(np.zeros((2, 2)), np.ones((2, 2)))
+            with pytest.raises(ValueError, match=r"p2 must have shape \(2, 3\)"):
+                kiln.lines(np.zeros((2, 3)), np.ones((3, 3)))
+
+    render(draw)

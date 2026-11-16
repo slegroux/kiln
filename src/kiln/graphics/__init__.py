@@ -13,6 +13,7 @@ from itertools import accumulate, repeat
 from typing import Any, cast, overload
 
 import numpy as np
+from numpy.typing import ArrayLike
 
 from kiln import _state
 from kiln.color import ColorLike, to_rgba255
@@ -41,7 +42,18 @@ from kiln.graphics._style import (
     Style,
     Winding,
 )
-from kiln.graphics.bulk import circles, ellipses, images, lines, rects
+from kiln.graphics.bulk import (
+    _per_shape,
+    _points3,
+    _sizes3,
+    circles,
+    ellipses,
+    images,
+    line3d,
+    lines,
+    rects,
+    scene_instances,
+)
 from kiln.graphics.primitives3d import BOX, PLANE
 from kiln.graphics.renderer import (
     _INV255,
@@ -468,7 +480,7 @@ def rect(
     r.instances.frombytes(record)
 
 
-def line(x1: float, y1: float, x2: float, y2: float) -> None:
+def line(x1: float, y1: float, x2: float, y2: float, *more: float) -> None:
     """Draws a line segment from (x1, y1) to (x2, y2).
 
     Lines are ``stroke(width=)`` points wide (1 by default) and have flat (butt)
@@ -476,13 +488,27 @@ def line(x1: float, y1: float, x2: float, y2: float) -> None:
     colour when the stroke is None (a line has no inside, and Kiln's default has no
     stroke); with neither, nothing is drawn.
 
+    Inside ``with camera:`` a line takes six numbers, ``line(x1, y1, z1, x2, y2, z2)``,
+    points in the world (moved by the current 3D transform). It is unlit, depth-tested and
+    anti-aliased, and ``stroke(width=)`` is still points wide on screen, whatever the
+    distance or the transform. The part of a segment behind the camera is cut off at the
+    near plane.
+
     Args:
         x1: Start x.
         y1: Start y.
-        x2: End x.
-        y2: End y.
+        x2: End x, or, inside ``with camera:``, start z.
+        y2: End y, or, inside ``with camera:``, end x.
+        *more: Inside ``with camera:``, end y and end z.
+
+    Raises:
+        ValueError: Inside ``with camera:`` and not six numbers.
+        RuntimeError: Six numbers outside ``with camera:``.
     """
     r = _state.renderer
+    if more or r._scene is not None:
+        line3d((x1, y1, x2, y2, *more))
+        return
     s = r.style
     c = s._stroke_rgba or s._fill_rgba
     if c is None:
@@ -801,6 +827,69 @@ def _detail(detail: Any) -> int:
             f"{primitives3d.MAX_DETAIL}, got {detail!r}"
         )
     return int(detail)
+
+
+def _bulk_scene(name: str) -> None:
+    """Raises unless a ``with camera:`` block is open (for the bulk 3D forms)."""
+    if _state.renderer._scene is None:
+        raise RuntimeError(f"kiln.{name}() draws inside `with camera:`; open a block with a Camera")
+
+
+def boxes(xyz: ArrayLike, size: ArrayLike, color: ArrayLike | None = None) -> None:
+    """Draws many boxes in one call, one draw call for all of them.
+
+    The picture is the one n calls of ``translate(x, y, z)`` and ``box(w, h, d)`` (each in
+    its own ``transform()`` block) make, in the current 3D transform, light and texture, but
+    built with numpy and drawn instanced. Valid only inside ``with camera:``.
+
+    Args:
+        xyz: Centres, an array of shape (n, 3).
+        size: One side for every box, or an array of shape (n,) or (n, 1) with one side per
+            box (cubes), (n, 3) for (w, h, d) per box, or ``[[w, h, d]]`` (shape (1, 3)) for
+            one (w, h, d) for every box. A bare triple ``(w, h, d)`` raises ValueError,
+            because with three boxes it could also mean one side each.
+        color: None for the current fill colour (the tint under ``with texture:``), one
+            colour, or an array of shape (n, 3) or (n, 4) with one colour per box, 0-255
+            like ``fill``.
+
+    Raises:
+        RuntimeError: Not inside ``with camera:``.
+        ValueError: If an argument has the wrong shape or is None.
+    """
+    _bulk_scene("boxes")
+    xyz = _points3("xyz", xyz)
+    scene_instances(BOX, xyz, _sizes3("size", size, len(xyz)), color)
+
+
+def spheres(xyz: ArrayLike, r: ArrayLike, color: ArrayLike | None = None, detail: int = 24) -> None:
+    """Draws many spheres in one call, one draw call for all of them.
+
+    The picture is the one n calls of ``translate(x, y, z)`` and ``sphere(r, detail)`` make
+    (see ``boxes``), built with numpy and drawn instanced. Valid only inside
+    ``with camera:``.
+
+    Args:
+        xyz: Centres, an array of shape (n, 3).
+        r: One radius for every sphere, or an array of shape (n,) or (n, 1) with one radius
+            per sphere.
+        color: None for the current fill colour (the tint under ``with texture:``), one
+            colour, or an array of shape (n, 3) or (n, 4) with one colour per sphere, 0-255
+            like ``fill``.
+        detail: Segments around each sphere (3 to 256), as for ``sphere``. All the spheres
+            of a call share it; the default 24 gives 1,104 triangles each, so 10,000 spheres
+            are 11 million triangles: lower it for a swarm of small ones.
+
+    Raises:
+        RuntimeError: Not inside ``with camera:``.
+        ValueError: If an argument has the wrong shape or is None, or ``detail`` is not a
+            whole number from 3 to 256.
+    """
+    _bulk_scene("spheres")
+    xyz = _points3("xyz", xyz)
+    n = len(xyz)
+    diameter = 2.0 * _per_shape("r", r, n, allow_pairs=False)
+    d = _detail(detail)
+    scene_instances(primitives3d.sphere_kind(d), xyz, np.broadcast_to(diameter, (n, 3)), color)
 
 
 def light(
@@ -1251,6 +1340,7 @@ __all__ = [
     "bezier_vertex",
     "blend",
     "box",
+    "boxes",
     "circle",
     "circles",
     "clear",
@@ -1279,6 +1369,7 @@ __all__ = [
     "scale",
     "shape",
     "sphere",
+    "spheres",
     "stroke",
     "style",
     "text",

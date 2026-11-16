@@ -13,7 +13,8 @@ floats of each rewritten every frame must each take at most 16.7 ms per frame (m
 the same 10k circle filled and stroked (set_stroke_color) at most twice as long as
 filled only. The 200k bulk circles with a stroke are reported next to the
 unstroked ones with their ratio, not gated. The Fbo, material, Vbo and
-two-texture scenarios are reported but not gated. The "gui panel, 40 widgets" scenario
+two-texture scenarios are reported but not gated. ``spheres_10k`` (10,000 spheres in one
+kiln.spheres call inside a camera) is reported, not gated. The "gui panel, 40 widgets" scenario
 draws a few hundred circles under one Gui panel of 40 controls (every kind); it gates the
 CPU the panel adds per frame (the time in the GUI layer's draw, which includes the
 presentation-image copy, reported separately) at most GUI_GATE_MS (1.0 ms) and its
@@ -377,6 +378,25 @@ def fbo_pass(n):
     return prepare
 
 
+def spheres_bulk(n, detail=8):
+    """n spheres through one kiln.spheres call inside a camera (3D; 48 triangles each at 8)."""
+
+    def prepare():
+        rng = np.random.default_rng(11)
+        xyz = rng.uniform(-300, 300, (n, 3))
+        radius = rng.uniform(3, 8, n)
+        colors = rng.integers(80, 256, (n, 3))
+        camera = kiln.Camera()
+
+        def draw():
+            with camera:
+                kiln.spheres(xyz, radius, colors, detail=detail)
+
+        return draw
+
+    return prepare
+
+
 RIPPLES = """
 vec3 palette(float t) {
     return 0.5 + 0.5 * cos(6.28318 * (t + vec3(0.0, 0.33, 0.67)));
@@ -533,6 +553,7 @@ SCENARIOS = [
     Scenario("4,096 instances x 12 floats, per frame", instanced_swarm(4096), gate=True),
     Scenario("gui sketch, no panel (300 circles)", gui_panel(False)),
     Scenario("gui panel, 40 widgets", gui_panel(True), measure_gui=True),
+    Scenario("spheres_10k", spheres_bulk(10_000)),
 ]
 
 
