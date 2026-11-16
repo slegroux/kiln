@@ -268,6 +268,7 @@ def test_example_runs_120_frames_and_exits(filename):
         ("26_chorus.py", "Chorus"),
         ("27_paths.py", "Paths"),
         ("28_flow_field.py", "FlowFieldExample"),
+        ("40_post.py", "Post"),
         ("abyss.py", "Abyss"),
         ("pilgrim.py", "Pilgrim"),
     ],
