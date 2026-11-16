@@ -1170,6 +1170,9 @@ def test_showcase_names_every_public_api():
         "Motion": "the camera's movement: the ripple-pool tutorial and examples/33_ripple_pool.py",
         "images": "one image drawn many times: examples/37_sprites.py",
         "cutout": "a scanned plate cut into figures: examples/37_sprites.py",
+        # Effects on the whole frame would glow and trail every panel: an example of their own.
+        "Bloom": "the frame's glow: examples/40_post.py",
+        "Trails": "the frame's trails: examples/40_post.py",
     }
     missing = [name for name in names if name != "run" and name not in used | sound | {*elsewhere}]
     assert missing == []
