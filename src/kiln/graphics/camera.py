@@ -41,7 +41,7 @@ class Camera:
         kiln.text("on top", 10, 20)
 
     Hidden surfaces are removed by a depth test, and edges are anti-aliased
-    with 4x multisampling.
+    with 4x multisampling. One directional light shades the shapes (``kiln.light``).
 
     Args:
         position: Where the camera is.

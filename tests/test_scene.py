@@ -20,8 +20,29 @@ pytestmark = pytest.mark.gpu
 
 W, H = 160, 120
 FOV = 60.0
-render = partial(render, size=(W, H), sketch=DrawSketch)
-render_app = partial(render_app, size=(W, H), sketch=DrawSketch)
+
+
+def unlit(draw):
+    """``draw`` after ``kiln.light(None)``: these tests expect the flat fill colours."""
+
+    def wrapped():
+        kiln.light(None)
+        draw()
+
+    return wrapped
+
+
+_render = partial(render, size=(W, H), sketch=DrawSketch)
+_render_app = partial(render_app, size=(W, H), sketch=DrawSketch)
+
+
+def render(draw, *args, **kwargs):
+    return _render(unlit(draw), *args, **kwargs)
+
+
+def render_app(draw, *args, **kwargs):
+    return _render_app(unlit(draw), *args, **kwargs)
+
 
 RED = (1.0, 0.0, 0.0, 1.0)
 BLUE = (0.0, 0.0, 1.0, 1.0)

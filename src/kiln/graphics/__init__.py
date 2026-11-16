@@ -18,6 +18,7 @@ from kiln import _state
 from kiln.color import ColorLike, to_rgba255
 from kiln.graphics import matrix as _m
 from kiln.graphics import matrix3d as _m3
+from kiln.graphics import primitives3d
 from kiln.graphics._cutout import cutout
 from kiln.graphics._shape import (
     bezier,
@@ -34,13 +35,14 @@ from kiln.graphics._style import (
     _RGBA,
     Blend,
     BlendValue,
+    Light,
     RectMode,
     RectModeValue,
     Style,
     Winding,
 )
 from kiln.graphics.bulk import circles, ellipses, images, lines, rects
-from kiln.graphics.primitives3d import BOX
+from kiln.graphics.primitives3d import BOX, PLANE
 from kiln.graphics.renderer import (
     _INV255,
     _PACK,
@@ -687,11 +689,29 @@ def scale(x: float, y: float | None = None, z: float | None = None) -> None:
         r.matrix3d = _m3.then_scale(r.matrix3d, x, sy, sz)
 
 
+def _scene_shape(name: str, kind: int, sx: float, sy: float, sz: float) -> None:
+    """Draws the scene primitive ``kind`` scaled by (sx, sy, sz) at the current 3D matrix.
+
+    It takes the fill colour, or, under ``with texture:``, the texture's texels times the tint.
+    """
+    r = _state.renderer
+    if r._scene is None:
+        raise RuntimeError(f"kiln.{name}() draws inside `with camera:`; open a block with a Camera")
+    tex = r.bound_texture
+    if tex is not None and (tex._slot is None or tex._renderer is not r):
+        tex = None
+    rgba = r.style._fill_rgba if tex is None else r.style._tint_rgba
+    if rgba is None:
+        return
+    r.scene_draw(kind, _m3.then_scale(r.matrix3d, sx, sy, sz), rgba, tex)
+
+
 def box(w: float, h: float | None = None, d: float | None = None) -> None:
     """Draws a box centred on the origin, in the current fill colour.
 
-    Valid only inside ``with camera:`` (see ``kiln.Camera``). The box is flat
-    coloured, anti-aliased and hidden behind nearer shapes.
+    Valid only inside ``with camera:`` (see ``kiln.Camera``). The box is lit by
+    ``kiln.light`` (flat coloured after ``kiln.light(None)``), anti-aliased and hidden behind
+    nearer shapes. Under ``with texture:`` each face shows the texture, tinted by ``tint``.
 
     Args:
         w: Width (along x), and the height and depth too when they are omitted.
@@ -701,14 +721,128 @@ def box(w: float, h: float | None = None, d: float | None = None) -> None:
     Raises:
         RuntimeError: Not inside ``with camera:``.
     """
-    r = _state.renderer
-    if r._scene is None:
-        raise RuntimeError("kiln.box() draws inside `with camera:`; open a block with a Camera")
-    f = r.style._fill_rgba
-    if f is None:
+    _scene_shape("box", BOX, w, w if h is None else h, w if d is None else d)
+
+
+def sphere(r: float, detail: int = 24) -> None:
+    """Draws a sphere of radius ``r`` centred on the origin, in the current fill colour.
+
+    Valid only inside ``with camera:``, lit and textured as ``box`` is. Under
+    ``with texture:`` the texture wraps around it, its top row at the north pole (+y).
+
+    Args:
+        r: The radius.
+        detail: Segments around the sphere (3 to 256); there are half as many rings from
+            pole to pole. A sphere has ``2 * detail * (detail // 2 - 1)`` triangles.
+
+    Raises:
+        RuntimeError: Not inside ``with camera:``.
+        ValueError: ``detail`` is not a whole number from 3 to 256.
+    """
+    d = _detail(detail)
+    _scene_shape("sphere", primitives3d.sphere_kind(d), 2 * r, 2 * r, 2 * r)
+
+
+def plane(w: float, h: float | None = None) -> None:
+    """Draws a flat rectangle of width ``w`` (x) and height ``h`` (y) in the plane z = 0.
+
+    Valid only inside ``with camera:``, lit and textured as ``box`` is. It faces +z, toward
+    the default camera, and is seen from that side only: turn it with the 3D transforms to
+    face another way. Under ``with texture:`` the texture covers it, upright.
+
+    Args:
+        w: Width (along x), and the height too when it is omitted.
+        h: Height (along y); None means ``w``.
+
+    Raises:
+        RuntimeError: Not inside ``with camera:``.
+    """
+    _scene_shape("plane", PLANE, w, w if h is None else h, 1.0)
+
+
+def cylinder(r: float, h: float, detail: int = 24) -> None:
+    """Draws a cylinder of radius ``r`` and height ``h`` along y, centred on the origin.
+
+    Valid only inside ``with camera:``, lit and textured as ``box`` is. Under
+    ``with texture:`` the texture wraps around the side and each cap shows it as a disc.
+
+    Args:
+        r: The radius.
+        h: The height (along y).
+        detail: Sides around the cylinder (3 to 256); it has ``4 * detail`` triangles.
+
+    Raises:
+        RuntimeError: Not inside ``with camera:``.
+        ValueError: ``detail`` is not a whole number from 3 to 256.
+    """
+    d = _detail(detail)
+    _scene_shape("cylinder", primitives3d.cylinder_kind(d), 2 * r, h, 2 * r)
+
+
+def _detail(detail: int) -> int:
+    """Returns ``detail`` if it is a usable detail.
+
+    Raises:
+        ValueError: ``detail`` is not a whole number from 3 to 256.
+    """
+    if not primitives3d.MIN_DETAIL <= detail <= primitives3d.MAX_DETAIL:
+        raise ValueError(
+            f"detail takes a whole number from {primitives3d.MIN_DETAIL} to "
+            f"{primitives3d.MAX_DETAIL}, got {detail!r}"
+        )
+    return detail
+
+
+def light(
+    x: float | None,
+    y: float | None = None,
+    z: float | None = None,
+    color: ColorLike = "white",
+    ambient: float = 0.15,
+) -> None:
+    """Sets the one directional light that lights 3D shapes.
+
+    A light is on by default, so shapes in a ``with camera:`` block are shaded without
+    calling this: it shines from the upper front left (direction (0.4, -0.8, -0.6)), so a
+    box seen from the front shows its top brightest, then its front, then its left side. A
+    shape's colour times ``color`` is lit by ``ambient + (1 - ambient) * cos`` of the angle
+    between its surface and the light (a surface facing the light shows its own colour, one
+    facing away shows ``ambient`` of it), plus a modest white highlight where the surface
+    mirrors the light toward the camera. The light is in world space, so it does not move
+    with the camera.
+
+    The light is part of the style: shapes drawn after the call use it, inside the block or
+    later, and ``with kiln.style():`` restores the one from before. ``light(None)`` turns the
+    light off: shapes draw in their flat fill colour.
+
+    Args:
+        x: The x of the direction the light travels along (``light(0, -1, 0)`` shines
+            straight down), or None for no light.
+        y: The y of the direction.
+        z: The z of the direction (the viewer is at positive z).
+        color: The light's colour, anything ``fill`` takes as one argument; its alpha is ignored.
+        ambient: The share of the light's colour that reaches a surface facing away
+            from it, from 0 (black) to 1 (no shading); clamped.
+
+    Raises:
+        ValueError: The direction is not three finite numbers, or has no length.
+    """
+    style = _state.renderer.style
+    if x is None:
+        style.light = None
         return
-    model = _m3.then_scale(r.matrix3d, w, w if h is None else h, w if d is None else d)
-    r.scene_draw(BOX, model, f)
+    if y is None or z is None:
+        raise ValueError("light takes a direction (x, y, z), or None for no light")
+    direction = (float(x), float(y), float(z))
+    length = math.sqrt(sum(c * c for c in direction))
+    if not math.isfinite(length) or length == 0.0:
+        raise ValueError(f"light needs a finite direction with a length, got {(x, y, z)}")
+    r, g, b, _ = _unit(to_rgba255(color))
+    style.light = Light(
+        (direction[0] / length, direction[1] / length, direction[2] / length),
+        (r, g, b),
+        min(max(float(ambient), 0.0), 1.0),
+    )
 
 
 def reset_matrix(m: np.ndarray | Sequence[Sequence[float]] | None = None) -> None:
@@ -800,6 +934,7 @@ _STYLE_FIELDS = (
     "rect_mode",
     "winding",
     "curve_resolution",
+    "light",
 )
 
 
@@ -830,6 +965,10 @@ def _set_style_field(st: Style, name: str, value) -> None:
         st.blend = Blend.REPLACE if value is None else Blend(value)
     elif name == "winding":
         st.winding = Winding(value)
+    elif name == "light":
+        if value is not None and not isinstance(value, Light):
+            raise TypeError("style(light=...) takes a Light or None; kiln.light() sets one")
+        st.light = value
     else:
         raise TypeError(
             f"style() got an unknown setting {name!r}; the settings are {list(_STYLE_FIELDS)}"
@@ -863,7 +1002,7 @@ def style(s: Style | None = None, /, **settings: Any) -> AbstractContextManager:
     Args:
         s: A ``Style`` to apply first, or None to start from the current one. It is copied.
         **settings: ``Style`` fields to set: ``fill``, ``stroke``, ``stroke_width``,
-            ``tint``, ``blend``, ``rect_mode``, ``winding``, ``curve_resolution``.
+            ``tint``, ``blend``, ``rect_mode``, ``winding``, ``curve_resolution``, ``light``.
 
     Returns:
         A context manager that restores the style from before the call.
@@ -1105,13 +1244,16 @@ __all__ = [
     "curve_resolution",
     "curve_vertex",
     "cutout",
+    "cylinder",
     "ellipse",
     "ellipses",
     "fill",
     "images",
+    "light",
     "line",
     "lines",
     "next_contour",
+    "plane",
     "rect",
     "rect_mode",
     "rects",
@@ -1119,6 +1261,7 @@ __all__ = [
     "rotate",
     "scale",
     "shape",
+    "sphere",
     "stroke",
     "style",
     "text",
