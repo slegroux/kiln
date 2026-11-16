@@ -350,6 +350,8 @@ class GlfwWindow:
             return  # a drag that started on a Gui panel is the panel's
         if self.buttons_down:
             event = MouseEvent(x, y, self.buttons_down[-1], modifiers=self.modifiers)
+            if _state.mouse_hooks:
+                _state.run_mouse_hooks(event, x - self.previous_mouse_x, y - self.previous_mouse_y)
             app.mouse_dragged_event(event)
         else:
             app.mouse_moved_event(MouseEvent(x, y, modifiers=self.modifiers))
@@ -380,6 +382,8 @@ class GlfwWindow:
             if self.gui_layer.scroll(self.mouse_x, self.mouse_y, dx, dy):
                 return
             event = MouseEvent(self.mouse_x, self.mouse_y, -1, dx, dy, self.modifiers)
+            if _state.mouse_hooks:
+                _state.run_mouse_hooks(event, 0.0, 0.0)
             self.app.mouse_scrolled_event(event)
 
     def _on_focus(self, handle, focused: int) -> None:
