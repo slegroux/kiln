@@ -13,10 +13,13 @@ from itertools import accumulate, repeat
 from typing import Any, cast, overload
 
 import numpy as np
+from numpy.typing import ArrayLike
 
 from kiln import _state
 from kiln.color import ColorLike, to_rgba255
 from kiln.graphics import matrix as _m
+from kiln.graphics import matrix3d as _m3
+from kiln.graphics import primitives3d
 from kiln.graphics._cutout import cutout
 from kiln.graphics._shape import (
     bezier,
@@ -33,12 +36,25 @@ from kiln.graphics._style import (
     _RGBA,
     Blend,
     BlendValue,
+    Light,
     RectMode,
     RectModeValue,
     Style,
     Winding,
 )
-from kiln.graphics.bulk import circles, ellipses, images, lines, rects
+from kiln.graphics.bulk import (
+    _per_shape,
+    _points3,
+    _sizes3,
+    circles,
+    ellipses,
+    images,
+    line3d,
+    lines,
+    rects,
+    scene_instances,
+)
+from kiln.graphics.primitives3d import BOX, PLANE
 from kiln.graphics.renderer import (
     _INV255,
     _PACK,
@@ -104,6 +120,7 @@ def background(
 
     Raises:
         TypeError: ``a`` given with a colour (give its alpha as ``g``).
+        RuntimeError: Called inside ``with camera:`` (draw it before or after the block).
     """
     if a != 255 and b is None and (r.__class__ is str or hasattr(r, "__iter__")):
         raise TypeError("background(color, alpha): give the alpha as the second argument")
@@ -306,6 +323,9 @@ def clear(
         b: Blue.
         a: Alpha of ``clear(r, g, b, a)`` (255 when omitted) or of
             ``clear(gray, a=alpha)`` (0 when omitted).
+
+    Raises:
+        RuntimeError: Called inside ``with camera:`` (draw it before or after the block).
     """
     if b is not None:
         rgba = _rgba(r, g, b, 255 if a is None else a)
@@ -464,7 +484,7 @@ def rect(
     r.instances.frombytes(record)
 
 
-def line(x1: float, y1: float, x2: float, y2: float) -> None:
+def line(x1: float, y1: float, x2: float, y2: float, *more: float) -> None:
     """Draws a line segment from (x1, y1) to (x2, y2).
 
     Lines are ``stroke(width=)`` points wide (1 by default) and have flat (butt)
@@ -472,13 +492,27 @@ def line(x1: float, y1: float, x2: float, y2: float) -> None:
     colour when the stroke is None (a line has no inside, and Kiln's default has no
     stroke); with neither, nothing is drawn.
 
+    Inside ``with camera:`` a line takes six numbers, ``line(x1, y1, z1, x2, y2, z2)``,
+    points in the world (moved by the current 3D transform). It is unlit, depth-tested and
+    anti-aliased, and ``stroke(width=)`` is still points wide on screen, whatever the
+    distance or the transform. The part of a segment behind the camera is cut off at the
+    near plane.
+
     Args:
         x1: Start x.
         y1: Start y.
-        x2: End x.
-        y2: End y.
+        x2: End x, or, inside ``with camera:``, start z.
+        y2: End y, or, inside ``with camera:``, end x.
+        *more: Inside ``with camera:``, end y and end z.
+
+    Raises:
+        ValueError: Inside ``with camera:`` and not six numbers.
+        RuntimeError: Six numbers outside ``with camera:``.
     """
     r = _state.renderer
+    if more or r._scene is not None:
+        line3d((x1, y1, x2, y2, *more))
+        return
     s = r.style
     c = s._stroke_rgba or s._fill_rgba
     if c is None:
@@ -555,7 +589,7 @@ class _Transform:
     lose the first saved transform), and a stack would cost every block a list.
     """
 
-    __slots__ = ("_renderer", "_matrix")
+    __slots__ = ("_renderer", "_matrix", "_matrix3d")
 
     def __init__(self) -> None:
         self._renderer = None
@@ -568,12 +602,14 @@ class _Transform:
             )
         r = self._renderer = _state.renderer
         self._matrix = r.matrix
+        self._matrix3d = r.matrix3d
         return self
 
     def __exit__(self, *exc) -> None:
         r, self._renderer = self._renderer, None
         if r is not None:  # always, after __enter__
             r.matrix = self._matrix
+            r.matrix3d = self._matrix3d
 
 
 def transform() -> AbstractContextManager:
@@ -588,6 +624,9 @@ def transform() -> AbstractContextManager:
             kiln.rotate(angle)
             kiln.rect(-10, -10, 20, 20)
 
+    The same block saves the 3D transform inside ``with camera:``, and the 2D
+    one around it.
+
     The transform is reset to identity at the start of every frame. A scope
     that spans methods (entered in ``update``, left in ``draw``) goes through
     ``contextlib.ExitStack``.
@@ -601,58 +640,338 @@ def transform() -> AbstractContextManager:
 def translate(x: float, y: float, z: float = 0.0) -> None:
     """Moves the origin of the coordinate system.
 
+    Inside ``with camera:`` the move is in 3D. Outside it the sketch is 2D and
+    ``z`` is accepted and ignored.
+
     Args:
         x: Offset along x, in the current (possibly rotated or scaled) axes.
         y: Offset along y.
-        z: Accepted and ignored: Kiln is 2D.
+        z: Offset along z (toward the viewer for the default camera); ignored outside
+            ``with camera:``.
     """
     r = _state.renderer
-    r.matrix = _m.then_translate(r.matrix, x, y)
+    if r._scene is None:
+        r.matrix = _m.then_translate(r.matrix, x, y)
+    else:
+        r.matrix3d = _m3.then_translate(r.matrix3d, x, y, z)
 
 
-def rotate(radians: float) -> None:
+_Z_AXIS = (0.0, 0.0, 1.0)
+
+
+def rotate(angle: float, axis: Sequence[float] = _Z_AXIS) -> None:
     """Rotates the coordinate system around the origin, in radians.
 
-    A positive angle turns clockwise on screen, because y points down:
-    after ``rotate(math.radians(90))`` a circle drawn at (50, 0) lands at (0, 50),
-    below the origin. To rotate around a point, ``translate`` there first.
+    Outside ``with camera:`` the rotation is about z. A positive angle turns
+    clockwise on screen, because y points down: after ``rotate(math.radians(90))``
+    a circle drawn at (50, 0) lands at (0, 50), below the origin. To rotate around
+    a point, ``translate`` there first.
+
+    Inside ``with camera:`` the rotation is about ``axis`` through the origin, and a
+    positive angle turns counterclockwise looking down the axis toward the origin
+    (y points up in 3D).
 
     Args:
-        radians: Angle in radians (``math.radians`` converts degrees).
+        angle: Angle in radians (``math.radians`` converts degrees).
+        axis: The axis to turn about, any length but zero; only z is allowed outside
+            ``with camera:``.
+
+    Raises:
+        ValueError: ``axis`` has no length.
+        RuntimeError: ``axis`` is not along z outside ``with camera:``.
     """
     r = _state.renderer
-    r.matrix = _m.then_rotate(r.matrix, radians)
+    if r._scene is None and axis is _Z_AXIS:  # the 2D fast path
+        r.matrix = _m.then_rotate(r.matrix, angle)
+        return
+    if r._scene is not None:
+        r.matrix3d = _m3.then_rotate(r.matrix3d, angle, axis)
+        return
+    x, y, z = axis
+    if x == 0 and y == 0 and z != 0:
+        r.matrix = _m.then_rotate(r.matrix, angle if z > 0 else -angle)
+    elif x == 0 and y == 0:
+        raise ValueError("The rotation axis has no length")
+    else:
+        raise RuntimeError(
+            "kiln.rotate(axis=) turns about an axis other than z only inside `with camera:`; "
+            "outside it the sketch is 2D and turns about z"
+        )
 
 
-def scale(x: float, y: float | None = None) -> None:
+def scale(x: float, y: float | None = None, z: float | None = None) -> None:
     """Scales the coordinate system around the origin.
 
     Outline and line widths do not scale: ``stroke(width=)`` is in points on
     screen whatever the transform, including a non-uniform scale or a shear,
     so every edge of a stretched shape keeps the same thickness.
 
+    Inside ``with camera:`` the scale is in 3D, and a negative factor mirrors
+    (shapes still draw with their front side out). Outside it the sketch is 2D
+    and ``z`` is accepted and ignored.
+
     Args:
-        x: Scale along x (and along y when ``y`` is omitted).
+        x: Scale along x (and along y and z when they are omitted).
         y: Scale along y; None means uniform.
+        z: Scale along z; None means uniform when ``y`` is omitted and no scaling
+            (1) when ``y`` is given. Ignored outside ``with camera:``.
     """
     r = _state.renderer
-    r.matrix = _m.then_scale(r.matrix, x, x if y is None else y)
+    if r._scene is None:
+        r.matrix = _m.then_scale(r.matrix, x, x if y is None else y)
+    else:
+        sz = (x if y is None else 1.0) if z is None else z
+        r.matrix3d = _m3.then_scale(r.matrix3d, x, x if y is None else y, sz)
+
+
+def _scene_shape(name: str, kind: int, sx: float, sy: float, sz: float) -> None:
+    """Draws the scene primitive ``kind`` scaled by (sx, sy, sz) at the current 3D matrix.
+
+    It takes the fill colour, or, under ``with texture:``, the texture's texels times the tint.
+    """
+    r = _state.renderer
+    if r._scene is None:
+        raise RuntimeError(f"kiln.{name}() draws inside `with camera:`; open a block with a Camera")
+    tex = r.bound_texture
+    if tex is not None and (tex._slot is None or tex._renderer is not r):
+        tex = None
+    rgba = r.style._fill_rgba if tex is None else r.style._tint_rgba
+    if rgba is None:
+        return
+    r.scene_draw(kind, _m3.then_scale(r.matrix3d, sx, sy, sz), rgba, tex)
+
+
+def box(w: float, h: float | None = None, d: float | None = None) -> None:
+    """Draws a box centred on the origin, in the current fill colour.
+
+    Valid only inside ``with camera:`` (see ``kiln.Camera``). The box is lit by
+    ``kiln.light`` (flat coloured after ``kiln.light(None)``), anti-aliased and hidden behind
+    nearer shapes. Under ``with texture:`` each face shows the texture, tinted by ``tint``.
+
+    Args:
+        w: Width (along x), and the height and depth too when they are omitted.
+        h: Height (along y); None means ``w``.
+        d: Depth (along z); None means ``w``.
+
+    Raises:
+        RuntimeError: Not inside ``with camera:``.
+    """
+    _scene_shape("box", BOX, w, w if h is None else h, w if d is None else d)
+
+
+def sphere(r: float, detail: int = 24) -> None:
+    """Draws a sphere of radius ``r`` centred on the origin, in the current fill colour.
+
+    Valid only inside ``with camera:``, lit and textured as ``box`` is. Under
+    ``with texture:`` the texture wraps around it, its top row at the north pole (+y).
+
+    Args:
+        r: The radius.
+        detail: Segments around the sphere (3 to 256); there are half as many rings from
+            pole to pole (at least 2). A sphere has ``2 * detail * (max(detail // 2, 2) - 1)``
+            triangles.
+
+    Raises:
+        RuntimeError: Not inside ``with camera:``.
+        ValueError: ``detail`` is not a whole number from 3 to 256.
+    """
+    d = _detail(detail)
+    _scene_shape("sphere", primitives3d.sphere_kind(d), 2 * r, 2 * r, 2 * r)
+
+
+def plane(w: float, h: float | None = None) -> None:
+    """Draws a flat rectangle of width ``w`` (x) and height ``h`` (y) in the plane z = 0.
+
+    Valid only inside ``with camera:``, lit and textured as ``box`` is. It faces +z, toward
+    the default camera, and is seen from both sides, lit on the side that faces the viewer.
+    Under ``with texture:`` the texture covers it, upright.
+
+    Args:
+        w: Width (along x), and the height too when it is omitted.
+        h: Height (along y); None means ``w``.
+
+    Raises:
+        RuntimeError: Not inside ``with camera:``.
+    """
+    _scene_shape("plane", PLANE, w, w if h is None else h, 1.0)
+
+
+def cylinder(r: float, h: float, detail: int = 24) -> None:
+    """Draws a cylinder of radius ``r`` and height ``h`` along y, centred on the origin.
+
+    Valid only inside ``with camera:``, lit and textured as ``box`` is. Under
+    ``with texture:`` the texture wraps around the side and each cap shows it as a disc.
+
+    Args:
+        r: The radius.
+        h: The height (along y).
+        detail: Sides around the cylinder (3 to 256); it has ``4 * detail`` triangles.
+
+    Raises:
+        RuntimeError: Not inside ``with camera:``.
+        ValueError: ``detail`` is not a whole number from 3 to 256.
+    """
+    d = _detail(detail)
+    _scene_shape("cylinder", primitives3d.cylinder_kind(d), 2 * r, h, 2 * r)
+
+
+def _detail(detail: Any) -> int:
+    """Returns ``detail`` if it is a usable detail.
+
+    Raises:
+        ValueError: ``detail`` is not a whole number from 3 to 256.
+    """
+    try:
+        whole = int(detail) == detail
+    except (TypeError, ValueError, OverflowError):  # a string, nan, inf
+        whole = False
+    if not whole or not primitives3d.MIN_DETAIL <= detail <= primitives3d.MAX_DETAIL:
+        raise ValueError(
+            f"detail takes a whole number from {primitives3d.MIN_DETAIL} to "
+            f"{primitives3d.MAX_DETAIL}, got {detail!r}"
+        )
+    return int(detail)
+
+
+def _bulk_scene(name: str) -> None:
+    """Raises unless a ``with camera:`` block is open (for the bulk 3D forms)."""
+    if _state.renderer._scene is None:
+        raise RuntimeError(f"kiln.{name}() draws inside `with camera:`; open a block with a Camera")
+
+
+def boxes(xyz: ArrayLike, size: ArrayLike, color: ArrayLike | None = None) -> None:
+    """Draws many boxes in one call, one draw call for all of them.
+
+    The picture is the one n calls of ``translate(x, y, z)`` and ``box(w, h, d)`` (each in
+    its own ``transform()`` block) make, in the current 3D transform, light and texture, but
+    built with numpy and drawn instanced. Valid only inside ``with camera:``.
+
+    Args:
+        xyz: Centres, an array of shape (n, 3).
+        size: One side for every box, or an array of shape (n,) or (n, 1) with one side per
+            box (cubes), (n, 3) for (w, h, d) per box, or ``[[w, h, d]]`` (shape (1, 3)) for
+            one (w, h, d) for every box. A bare triple ``(w, h, d)`` raises ValueError,
+            because with three boxes it could also mean one side each.
+        color: None for the current fill colour (the tint under ``with texture:``), one
+            colour, or an array of shape (n, 3) or (n, 4) with one colour per box, 0-255
+            like ``fill``.
+
+    Raises:
+        RuntimeError: Not inside ``with camera:``.
+        ValueError: If an argument has the wrong shape or is None.
+    """
+    _bulk_scene("boxes")
+    xyz = _points3("xyz", xyz)
+    scene_instances(BOX, xyz, _sizes3("size", size, len(xyz)), color)
+
+
+def spheres(xyz: ArrayLike, r: ArrayLike, color: ArrayLike | None = None, detail: int = 24) -> None:
+    """Draws many spheres in one call, one draw call for all of them.
+
+    The picture is the one n calls of ``translate(x, y, z)`` and ``sphere(r, detail)`` make
+    (see ``boxes``), built with numpy and drawn instanced. Valid only inside
+    ``with camera:``.
+
+    Args:
+        xyz: Centres, an array of shape (n, 3).
+        r: One radius for every sphere, or an array of shape (n,) or (n, 1) with one radius
+            per sphere.
+        color: None for the current fill colour (the tint under ``with texture:``), one
+            colour, or an array of shape (n, 3) or (n, 4) with one colour per sphere, 0-255
+            like ``fill``.
+        detail: Segments around each sphere (3 to 256), as for ``sphere``. All the spheres
+            of a call share it; the default 24 gives 1,104 triangles each, so 10,000 spheres
+            are 11 million triangles: lower it for a swarm of small ones.
+
+    Raises:
+        RuntimeError: Not inside ``with camera:``.
+        ValueError: If an argument has the wrong shape or is None, or ``detail`` is not a
+            whole number from 3 to 256.
+    """
+    _bulk_scene("spheres")
+    xyz = _points3("xyz", xyz)
+    n = len(xyz)
+    diameter = 2.0 * _per_shape("r", r, n, allow_pairs=False)
+    d = _detail(detail)
+    scene_instances(primitives3d.sphere_kind(d), xyz, np.broadcast_to(diameter, (n, 3)), color)
+
+
+def light(
+    x: float | None,
+    y: float | None = None,
+    z: float | None = None,
+    color: ColorLike = "white",
+    ambient: float = 0.15,
+) -> None:
+    """Sets the one directional light that lights 3D shapes.
+
+    A light is on by default, so shapes in a ``with camera:`` block are shaded without
+    calling this: it shines from the upper front left (direction (0.4, -0.8, -0.6)), so a
+    box seen from the front shows its top brightest, then its front, then its left side. A
+    shape's colour times ``color`` is lit by ``ambient + (1 - ambient) * cos`` of the angle
+    between its surface and the light (a surface facing the light shows its own colour, one
+    facing away shows ``ambient`` of it), plus a modest white highlight where the surface
+    mirrors the light toward the camera. The light is in world space, so it does not move
+    with the camera.
+
+    The light is part of the style: shapes drawn after the call use it, inside the block or
+    later, and ``with kiln.style():`` restores the one from before. ``light(None)`` turns the
+    light off: shapes draw in their flat fill colour.
+
+    Args:
+        x: The x of the direction the light travels along (``light(0, -1, 0)`` shines
+            straight down), or None for no light.
+        y: The y of the direction.
+        z: The z of the direction (the viewer is at positive z).
+        color: The light's colour, anything ``fill`` takes as one argument; its alpha is ignored.
+        ambient: The share of the light's colour that reaches a surface facing away
+            from it, from 0 (black) to 1 (no shading); clamped.
+
+    Raises:
+        ValueError: The direction is not three finite numbers, or has no length, or ``ambient``
+            is not finite.
+    """
+    style = _state.renderer.style
+    if x is None:
+        style.light = None
+        return
+    if y is None or z is None:
+        raise ValueError("light takes a direction (x, y, z), or None for no light")
+    direction = (float(x), float(y), float(z))
+    length = math.sqrt(sum(c * c for c in direction))
+    if not math.isfinite(length) or length == 0.0:
+        raise ValueError(f"light needs a finite direction with a length, got {(x, y, z)}")
+    ambient = float(ambient)
+    if not math.isfinite(ambient):
+        raise ValueError(f"light needs a finite ambient, got {ambient!r}")
+    r, g, b, _ = _unit(to_rgba255(color))
+    style.light = Light(
+        (direction[0] / length, direction[1] / length, direction[2] / length),
+        (r, g, b),
+        min(max(ambient, 0.0), 1.0),
+    )
 
 
 def reset_matrix(m: np.ndarray | Sequence[Sequence[float]] | None = None) -> None:
     """Resets the transform to identity, or replaces it with ``m``.
 
     Inside ``with transform():`` the end of the block still restores the transform
-    from before it.
+    from before it. Inside ``with camera:`` it is the 3D transform that is reset, and
+    ``m`` is a 4x4 matrix.
 
     Args:
         m: None for the identity, or a 3x3 (last row 0, 0, 1) or 2x3 array-like,
-            column-vector convention, as returned by ``current_matrix``.
+            column-vector convention, as returned by ``current_matrix``; inside
+            ``with camera:`` a 4x4 one (last row 0, 0, 0, 1).
 
     Raises:
-        ValueError: ``m`` is not an affine 3x3 or 2x3 matrix.
+        ValueError: ``m`` is not an affine 3x3 or 2x3 matrix (4x4 inside ``with camera:``).
     """
-    _state.renderer.matrix = _m.IDENTITY if m is None else _m.from_array(m)
+    r = _state.renderer
+    if r._scene is None:
+        r.matrix = _m.IDENTITY if m is None else _m.from_array(m)
+    else:
+        r.matrix3d = _m3.IDENTITY4 if m is None else _m3.from_array(m)
 
 
 def current_matrix() -> np.ndarray:
@@ -661,10 +980,13 @@ def current_matrix() -> np.ndarray:
     Returns:
         A new 3x3 float64 numpy array in the column-vector convention,
         ``[[m00, m01, tx], [m10, m11, ty], [0, 0, 1]]``: a point (x, y) is
-        placed at ``(M @ [x, y, 1])[:2]``. Editing it does not change the
+        placed at ``(M @ [x, y, 1])[:2]``. Inside ``with camera:`` it is the 3D
+        transform, a 4x4 array placing a point (x, y, z) at
+        ``(M @ [x, y, z, 1])[:3]``. Editing it does not change the
         transform; pass it to ``reset_matrix``.
     """
-    return _m.to_array(_state.renderer.matrix)
+    r = _state.renderer
+    return _m.to_array(r.matrix) if r._scene is None else _m3.to_array(r.matrix3d)
 
 
 def apply_matrix(m: np.ndarray | Sequence[Sequence[float]]) -> None:
@@ -672,15 +994,21 @@ def apply_matrix(m: np.ndarray | Sequence[Sequence[float]]) -> None:
 
     The current transform becomes ``current @ m``, like ``translate`` and friends.
 
+    Inside ``with camera:`` it applies to the 3D transform, and ``m`` is 4x4.
+
     Args:
         m: A 3x3 (last row 0, 0, 1) or 2x3 array-like, column-vector convention,
-            as returned by ``current_matrix``.
+            as returned by ``current_matrix``; inside ``with camera:`` a 4x4 one
+            (last row 0, 0, 0, 1).
 
     Raises:
-        ValueError: ``m`` is not an affine 3x3 or 2x3 matrix.
+        ValueError: ``m`` is not an affine 3x3 or 2x3 matrix (4x4 inside ``with camera:``).
     """
     r = _state.renderer
-    r.matrix = _m.multiply(r.matrix, _m.from_array(m))
+    if r._scene is None:
+        r.matrix = _m.multiply(r.matrix, _m.from_array(m))
+    else:
+        r.matrix3d = _m3.multiply(r.matrix3d, _m3.from_array(m))
 
 
 def current_style() -> Style:
@@ -728,6 +1056,7 @@ _STYLE_FIELDS = (
     "rect_mode",
     "winding",
     "curve_resolution",
+    "light",
 )
 
 
@@ -758,6 +1087,13 @@ def _set_style_field(st: Style, name: str, value) -> None:
         st.blend = Blend.REPLACE if value is None else Blend(value)
     elif name == "winding":
         st.winding = Winding(value)
+    elif name == "light":
+        if value is not None and not isinstance(value, Light):
+            raise TypeError(
+                "style(light=...) takes a light from kiln.current_style().light, or None; "
+                "kiln.light() sets one"
+            )
+        st.light = value
     else:
         raise TypeError(
             f"style() got an unknown setting {name!r}; the settings are {list(_STYLE_FIELDS)}"
@@ -791,7 +1127,7 @@ def style(s: Style | None = None, /, **settings: Any) -> AbstractContextManager:
     Args:
         s: A ``Style`` to apply first, or None to start from the current one. It is copied.
         **settings: ``Style`` fields to set: ``fill``, ``stroke``, ``stroke_width``,
-            ``tint``, ``blend``, ``rect_mode``, ``winding``, ``curve_resolution``.
+            ``tint``, ``blend``, ``rect_mode``, ``winding``, ``curve_resolution``, ``light``.
 
     Returns:
         A context manager that restores the style from before the call.
@@ -1022,6 +1358,8 @@ __all__ = [
     "bezier",
     "bezier_vertex",
     "blend",
+    "box",
+    "boxes",
     "circle",
     "circles",
     "clear",
@@ -1032,13 +1370,16 @@ __all__ = [
     "curve_resolution",
     "curve_vertex",
     "cutout",
+    "cylinder",
     "ellipse",
     "ellipses",
     "fill",
     "images",
+    "light",
     "line",
     "lines",
     "next_contour",
+    "plane",
     "rect",
     "rect_mode",
     "rects",
@@ -1046,6 +1387,8 @@ __all__ = [
     "rotate",
     "scale",
     "shape",
+    "sphere",
+    "spheres",
     "stroke",
     "style",
     "text",

@@ -1346,3 +1346,26 @@ the tempo.
 Run it with `uv run python examples/36_midi_out.py`. Source:
 [`examples/36_midi_out.py`](https://github.com/slegroux/kiln/blob/main/examples/36_midi_out.py).
 :::
+
+::: {.gallery-card}
+### A stage in 3D
+
+A lit stage seen through a `kiln.Camera`: a floor, boxes, a sphere and a cylinder turning
+about their own axes, a sphere wrapped in a texture painted with 2D calls, a torus built as a
+`kiln.Mesh` (tinted, then textured), 6,000 stars in one `spheres` call and a ring of 400 boxes
+in one `boxes` call, a helix of 3D `lines`, and a translucent sphere drawn last. The labels
+are 2D text at the screen spots `cam.world_to_screen` gives for 3D points. The camera orbits:
+the video drags the mouse across the window.
+
+```{python}
+#| echo: false
+events = [(3, MousePress(x=300, y=350))]
+events += [(3 + i, MouseMove(300 + 4 * i, 350 + i // 3)) for i in range(1, 41)]
+events += [(44, MouseRelease())]
+clip(example("29_3d.py").Stage(), frames=60, size=(1100, 700), fps=30, events=events, width=480, crf=34, poster="last")
+```
+
+The techniques: the [3D tutorial](tutorials/3d.qmd). Drag to orbit and scroll to zoom. Run it with
+`uv run python examples/29_3d.py`. Source:
+[`examples/29_3d.py`](https://github.com/slegroux/kiln/blob/main/examples/29_3d.py).
+:::

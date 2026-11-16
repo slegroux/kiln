@@ -265,9 +265,14 @@ def lines(p1: ArrayLike, p2: ArrayLike, color: ArrayLike | None = None) -> None:
     with the stroke width, with flat ends. To draw an array of segments of shape
     (n, 2, 2), pass ``segments[:, 0]`` and ``segments[:, 1]``.
 
+    Inside ``with camera:`` the points are 3D, arrays of shape (n, 3) in the world (moved
+    by the current 3D transform), and the segments are unlit, depth-tested and anti-aliased,
+    ``stroke(width=)`` points wide on screen whatever their distance (see ``line``), all in
+    one draw call.
+
     Args:
-        p1: Start points, an array of shape (n, 2).
-        p2: End points, an array of shape (n, 2).
+        p1: Start points, an array of shape (n, 2), or (n, 3) inside ``with camera:``.
+        p2: End points, of the same shape as ``p1``.
         color: None for the current line colour (the stroke colour, else the
             fill colour, as for ``line``; with neither, nothing is drawn), one
             colour, or an array of shape (n, 3) or (n, 4), 0-255. Explicit
@@ -275,11 +280,23 @@ def lines(p1: ArrayLike, p2: ArrayLike, color: ArrayLike | None = None) -> None:
 
     Raises:
         ValueError: If an argument has the wrong shape or is None.
+        RuntimeError: ``p1`` has shape (n, 3) outside ``with camera:``.
     """
-    p1 = _points("p1", p1)
+    r = _state.renderer
+    if r._scene is not None:
+        lines3d(p1, p2, color)
+        return
+    try:
+        p1 = _points("p1", p1)
+    except ValueError:
+        if np.shape(p1)[-1:] == (3,):
+            raise RuntimeError(
+                "(n, 3) points draw 3D lines inside `with camera:`; outside it lines take "
+                "(n, 2) points"
+            ) from None
+        raise
     n = len(p1)
     p2 = _points("p2", p2, n)
-    r = _state.renderer
     current = r.style._stroke_rgba or r.style._fill_rgba
     if current is None and color is None:
         return
@@ -288,6 +305,123 @@ def lines(p1: ArrayLike, p2: ArrayLike, color: ArrayLike | None = None) -> None:
     block[:, 6:8] = p1
     block[:, 8:10] = p2
     r.append_records(block)
+
+
+# --- 3D (inside ``with camera:``) ------------------------------------------------------
+# The scene records are 20 floats like the SDF ones, but laid out for scene.vert (a 4x4 model
+# matrix, then the RGBA) or scene_line.vert (see ``line_records``).
+
+
+def _points3(name: str, value, n: int | None = None) -> np.ndarray:
+    a = np.asarray(value, dtype=np.float64)
+    if a.ndim != 2 or a.shape[1] != 3 or (n is not None and a.shape[0] != n):
+        want = f"({n}, 3)" if n is not None else "(n, 3)"
+        raise ValueError(f"{name} must have shape {want}, got {a.shape}")
+    return a
+
+
+def _sizes3(name: str, value, n: int) -> np.ndarray:
+    """Returns ``value`` as (n, 3) sizes: a number, (n,), (n, 1), (1, 3) or (n, 3)."""
+    a = np.asarray(value, dtype=np.float64)
+    if a.ndim == 0:
+        return np.full((n, 3), a)
+    if a.shape == (3,):
+        raise ValueError(
+            f"{name} of shape (3,) is ambiguous: pass [[w, h, d]] (shape (1, 3)) for one "
+            f"size for every box, or shape ({n},) for one side per box"
+        )
+    if a.ndim == 1 and a.shape[0] == n:
+        return np.broadcast_to(a[:, None], (n, 3))
+    if a.ndim == 2 and a.shape[0] in (n, 1) and a.shape[1] in (1, 3):
+        return np.broadcast_to(a, (n, 3))
+    raise ValueError(
+        f"{name} must be a number, (n,), (n, 1), (1, 3) or (n, 3) with n={n}, got shape {a.shape}"
+    )
+
+
+def scene_instances(kind: int, xyz: np.ndarray, sizes: np.ndarray, color) -> None:
+    """Adds one instance of the primitive ``kind`` per row to the open ``with camera:`` block.
+
+    Instance i is the unit shape scaled by ``sizes[i]`` (the world extents), centred at
+    ``xyz[i]`` and moved by the current 3D matrix, exactly the model matrix of
+    ``translate(*xyz[i]); scale(*sizes[i])`` then one single-shape call. A bound texture
+    (``with texture:``) covers every instance, times the colour (the tint by default).
+
+    Args:
+        kind: A ``primitives3d`` kind.
+        xyz: Centres, (n, 3).
+        sizes: Extents along x, y and z, (n, 3).
+        color: As for the bulk 2D forms: None, one colour or (n, 3) / (n, 4) of 0-255.
+    """
+    r = _state.renderer
+    n = len(xyz)
+    tex = r.bound_texture
+    if tex is not None and (tex._slot is None or tex._renderer is not r):
+        tex = None
+    default = r.style._fill_rgba if tex is None else r.style._tint_rgba
+    if n == 0 or (default is None and color is None):
+        return
+    col = _colors(color, n, default)
+    columns = np.array(r.matrix3d, dtype=np.float64).reshape(4, 4)  # columns[i] is column i
+    out = np.empty((n, 20), dtype=np.float32)
+    for i in range(3):
+        out[:, 4 * i : 4 * i + 4] = sizes[:, i : i + 1] * columns[i]
+    out[:, 12:16] = xyz @ columns[:3] + columns[3]
+    out[:, 16:20] = col
+    r.scene_draw_block(kind, out, tex)
+
+
+def lines3d(p1: ArrayLike, p2: ArrayLike, color: ArrayLike | None) -> None:
+    """``lines`` inside ``with camera:``: (n, 3) end points, in the world."""
+    r = _state.renderer
+    p1 = _points3("p1", p1)
+    n = len(p1)
+    p2 = _points3("p2", p2, n)
+    current = r.style._stroke_rgba or r.style._fill_rgba
+    if n == 0 or (current is None and color is None):
+        return
+    r.scene_line_block(line_records(p1, p2, r.style.stroke_width, _colors(color, n, current)))
+
+
+def line3d(coords: tuple) -> None:
+    """``line`` with ``coords`` (x1, y1, z1, x2, y2, z2) inside a camera; raises elsewhere.
+
+    Raises:
+        RuntimeError: Outside ``with camera:`` (``line`` got more than four numbers).
+        ValueError: Inside it, ``coords`` has other than six numbers.
+    """
+    r = _state.renderer
+    if r._scene is None:
+        raise RuntimeError(
+            f"line takes 4 numbers (x1, y1, x2, y2) outside `with camera:`, got {len(coords)}; "
+            "the 6-number form draws 3D lines inside it"
+        )
+    if len(coords) != 6:
+        raise ValueError(
+            f"inside `with camera:` line takes 6 numbers: x1, y1, z1, x2, y2, z2, got {len(coords)}"
+        )
+    s = r.style
+    c = s._stroke_rgba or s._fill_rgba
+    if c is None:
+        return
+    pair = np.array(coords, dtype=np.float64).reshape(2, 3)
+    r.scene_line_block(line_records(pair[:1], pair[1:], s.stroke_width, np.array([c])))
+
+
+def line_records(p1: np.ndarray, p2: np.ndarray, width: float, col: np.ndarray) -> np.ndarray:
+    """Returns the (n, 20) scene line records of the segments p1 to p2 (n, 3 each), in the world.
+
+    Both end points are moved by the current 3D matrix. A record holds p1 and the width in
+    points, p2, and the straight RGBA colour in its last four floats (scene_line.vert).
+    """
+    columns = np.array(_state.renderer.matrix3d, dtype=np.float64).reshape(4, 4)
+    n = len(p1)
+    out = np.zeros((n, 20), dtype=np.float32)
+    out[:, 0:3] = p1 @ columns[:3, :3] + columns[3, :3]
+    out[:, 3] = width
+    out[:, 4:7] = p2 @ columns[:3, :3] + columns[3, :3]
+    out[:, 16:20] = col
+    return out
 
 
 def images(

@@ -219,6 +219,20 @@ draws made in ``update`` and in ``draw`` count as one frame: a rewrite in
 start, are reading. A partial update of a buffer read this frame still
 renders the frame so far first (``flush_if_used``).
 
+Meshes, Vbos and raw programs in a scene
+----------------------------------------
+
+Inside ``with camera:`` a Vbo draw (a Mesh's goes through a Vbo made at the draw) adds a
+``_SceneVbo`` run to the block, in ``_scene_vbo_draw``: one record (the 3D matrix and the tint)
+and one draw call that reads the Vbo's own buffers through ``scene.vert`` / ``scene.frag``
+(``_SCENE_VBO``, the scene program compiled with ``KILN_VBO`` for its vertex colour input).
+A Vbo without normals is shaded flat (the fragment shader derives the triangle's normal, facing
+the viewer), one without uvs samples texel (0, 0) of the bound texture, as in 2D, a mesh's v runs
+down (``kiln_v_up`` 0).
+Both sides of a triangle draw (no culling), a back face lit by the flipped normal. A raw program
+draws into the scene's own images, depth-tested (``_SCENE_RAW``, ``_SceneRaw``), with the camera's
+real ``modelViewProjectionMatrix``, ``modelViewMatrix`` and ``projectionMatrix``.
+
 Materials (user shaders)
 ------------------------
 
@@ -337,6 +351,33 @@ sketch with no panel never makes it and never pays the copy. Reads
 see the sketch's canvas, without panels; ``read_pixels(overlay=True)`` reads
 what was shown.
 
+Scenes (3D)
+-----------
+
+``with camera:`` (``begin_scene`` / ``end_scene``) collects 3D draws, ``scene_draw`` one
+20-float record each (16 floats of model matrix, then the straight RGBA colour, the SDF
+record's size), by kind and texture. ``end_scene`` appends them to the records array, one run
+per (kind, texture), and adds a ``SCENE`` segment ``[SCENE, blend, 0, 1, target, None, blocks]``
+whose ``blocks`` are ``(view-projection matrix, eye, light, runs, continues)``, ``continues`` true
+for the parts of a block after its first and for the rest of a block a flush cut; a draw made
+under another light than the one before it (``style.light``) starts a new part of the block. A
+``SCENE`` segment directly after
+one with the same target and blend mode joins it (one pass, resolve and composite for both).
+``end_frame`` renders a ``SCENE`` segment in four steps: clear the pooled 4x multisampled
+colour and depth images of the target (grown in steps like the window's target, drawn
+into through the viewport), draw each block's runs with the depth test
+on (one instanced draw per kind, clearing depth at the start of every block: a block is a
+layer over the ones before it, the same camera or not), resolve the colour by a blit, and
+composite the result onto the target as one premultiplied quad in the segment's blend mode. The
+draw pipelines are in the pipeline
+cache, keyed by the scene images, the primitive and the texture's pooled image (a primitive
+under a ``with texture:`` samples it by its uvs). 3D lines (``scene_line_block``) are runs of
+the same kind of record, drawn by their own pipeline: one instanced draw of six vertices per
+segment, which ``scene_line.vert`` expands into a screen-space quad of constant pixel width,
+clipped to the near plane. The images and pipelines are made
+on the first 3D draw, so a sketch without a camera never pays for them. Inside the block
+the 2D matrix is saved (and restored by ``end_scene``), and any 2D draw raises.
+
 Reading the window
 ------------------
 
@@ -371,9 +412,10 @@ import numpy as np
 import zengl
 
 from kiln import _state
-from kiln.graphics import bitmap_font
+from kiln.graphics import bitmap_font, primitives3d
 from kiln.graphics._style import Blend, Style
 from kiln.graphics.matrix import IDENTITY
+from kiln.graphics.matrix3d import IDENTITY4, Matrix4, multiply
 from kiln.graphics.pipeline_cache import PipelineCache, next_owner_key
 
 if TYPE_CHECKING:
@@ -396,6 +438,12 @@ CLEAR = 6  # an ordered clear of a segment's target; its blend slot holds the co
 VBO = 7  # Vbo draws, counted in draw records (Renderer2D.vbo_draws)
 RAW = 8  # Vbo draws under a raw program (Shader.load), also records in Renderer2D.vbo_draws
 BEND = 9  # bent images: a TEX record plus a parameter record each, in the SDF instance array
+SCENE = 10  # a `with camera:` pass (see "Scenes (3D)"); the segment holds its blocks
+_SCENE_COMPOSITE = 11  # the pipeline that composites the resolved scene (never a segment's batch)
+_SCENE_DRAW = 12  # a scene's primitive draw pipeline (never a segment's batch)
+_SCENE_LINES = 13  # a scene's line draw pipeline (never a segment's batch)
+_SCENE_RAW = 14  # a raw program's pipeline into a scene's images (never a segment's batch)
+_SCENE_VBO = 15  # a Vbo's draw pipeline into a scene's images (never a segment's batch)
 # The batches that run materials (see "Materials"), and how ShaderError names
 # them. Each one's fragment shader includes "kiln_material" and "kiln_shade",
 # and Shader compiles a material for every kind listed here: all but VBO
@@ -436,6 +484,34 @@ _PACK = struct.Struct(f"{FLOATS_PER_INSTANCE}f").pack
 _PACK_HEAD = struct.Struct("14f").pack
 _PACK_TAIL = struct.Struct("6f").pack
 FLOATS_PER_MESH_VERTEX = 8
+_PACK_SCENE = struct.Struct("20f").pack  # a scene record: the 4x4 model matrix, then the RGBA
+# Every uniform of the scene draw program, with its starting value (see scene.vert/scene.frag).
+_SCENE_UNIFORMS = {
+    "kiln_view_projection": IDENTITY4,
+    "kiln_base": 0,
+    "kiln_eye": (0.0, 0.0, 0.0),
+    "kiln_lit": 0,
+    "kiln_light_dir": (0.0, 0.0, -1.0),
+    "kiln_light_color": (1.0, 1.0, 1.0),
+    "kiln_ambient": 0.0,
+    "kiln_two_sided": 0,
+    "kiln_mirrored": 0,
+    "kiln_textured": 0,
+    "kiln_premultiplied": 0,
+    "kiln_uv": (0.0, 0.0, 1.0, 1.0),
+    "kiln_uv_max": (-1.0, -1.0),
+    "kiln_v_up": 1,
+    "kiln_flat_normals": 0,
+    "kiln_vertex_colors": 0,
+    "kiln_point_size": 1.0,
+}
+# The uniforms of the scene line program (see scene_line.vert).
+_SCENE_LINE_UNIFORMS = {
+    "kiln_view_projection": IDENTITY4,
+    "kiln_base": 0,
+    "kiln_viewport": (1.0, 1.0),
+    "kiln_pixel_scale": 1.0,
+}
 _TEXELS_PER_RECORD = FLOATS_PER_INSTANCE // 4
 # GL 4.1 guarantees textures at least 16384 texels wide; 2048 records use 10240.
 RECORDS_PER_ROW = 2048
@@ -518,6 +594,9 @@ SHADER_MACROS = {
 # The render target grows in steps of this many pixels per side, and shrinks
 # after this many frames at under half its area (see Renderer2D.resize).
 _TARGET_STEP = 256
+# The samples per pixel of a scene's colour and depth images, clamped to the context's
+# max_samples (4 on Apple GPUs); 2 halves the cost of a pass at a visible price in edge quality.
+SCENE_SAMPLES = 4
 _SHRINK_AFTER_FRAMES = 120
 _MAX_TEXTURE_SIDE = 16384
 
@@ -1132,6 +1211,194 @@ void main() {
 """
 
 
+_SCENE_COMPOSITE_FRAG = """#version 330 core
+uniform int kiln_blend_disabled;  // 1 for Blend.REPLACE
+uniform sampler2D kiln_scene;     // the resolved scene, premultiplied
+layout (location = 0) out vec4 out_color;
+void main() {
+    vec4 c = texelFetch(kiln_scene, ivec2(gl_FragCoord.xy), 0);
+    if (kiln_blend_disabled != 0) {
+        if (c.a == 0.0) discard;  // no 3D here: REPLACE leaves the target as it is
+        c = vec4(c.rgb / c.a, c.a);
+    }
+    out_color = c;
+}
+"""
+
+
+class _SceneImages:
+    """The images a scene renders through, for one target; a pipeline owner.
+
+    The images are at least the target's size, grown in ``_TARGET_STEP`` steps like the
+    window's target; a scene draws into their bottom-left corner through the viewport.
+
+    Attributes:
+        size: The images' size in pixels.
+        colour: The multisampled ``rgba8unorm`` colour image the scene draws into.
+        depth: The multisampled depth image.
+        resolved: The single-sample image ``colour`` is resolved into.
+        last_used: The frame number this was last rendered in.
+        oversized_frames: Consecutive frames the images were over twice the area needed.
+        rendered: True once a scene has drawn into them (the depth holds its depths).
+    """
+
+    __slots__ = (
+        "_key",
+        "colour",
+        "depth",
+        "last_used",
+        "oversized_frames",
+        "rendered",
+        "resolved",
+        "size",
+    )
+
+    def __init__(self, ctx, size: tuple[int, int], samples: int) -> None:
+        self._key = next_owner_key()
+        self.rendered = False
+        self.size = size
+        self.colour = ctx.image(size, "rgba8unorm", samples=samples)
+        self.depth = ctx.image(size, "depth24plus", samples=samples)
+        self.resolved = ctx.image(size, "rgba8unorm")
+        self.last_used = _state.frame_num
+        self.oversized_frames = 0
+
+
+# Added to a scene kind whose model matrix mirrors (negative determinant): its own draw, culling
+# the other side. A kind is a shape and a detail of at most 256 in the low bits: this bit is free.
+_MIRRORED = 1 << 24
+# The run kind of the 3D line records (never a primitive's): see ``scene_line_block``.
+_SCENE_LINE_RUN = 1 << 25
+
+
+def _mirrors(model: Matrix4) -> bool:
+    """Whether the 4x4 ``model`` mirrors: its upper 3x3 has a negative determinant."""
+    return (
+        (model[0] * model[5] - model[1] * model[4]) * model[10]
+        + (model[2] * model[4] - model[0] * model[6]) * model[9]
+        + (model[1] * model[6] - model[2] * model[5]) * model[8]
+    ) < 0.0
+
+
+class _SceneDraw:
+    """The pipeline-cache texture part of a scene primitive draw (``Renderer2D._build_scene_draw``).
+
+    Its ``_key`` is ``(-1 - kind, texture slot key or 0)``: the slot is an owner, so releasing
+    it releases the pipelines that sample it, and no kind is mistaken for one.
+
+    Attributes:
+        kind: The ``primitives3d`` kind drawn.
+        slot: The TextureSlot sampled, or None.
+    """
+
+    __slots__ = ("_key", "kind", "slot")
+
+    def __init__(self, kind: int, slot) -> None:
+        self.kind = kind
+        self.slot = slot
+        self._key = (-1 - kind, 0 if slot is None else slot._key)
+
+
+class _SceneVbo:
+    """A Vbo or Mesh draw in a scene block: the part of a run that is not a unit primitive.
+
+    A run's key is ``(_SceneVbo, texture)``, one per draw, so each is one draw call with one
+    record (the model matrix and the tint). Its ``_key`` is the pipeline-cache texture part:
+    the ``VboBinding``'s key and whether the model mirrors.
+
+    Attributes:
+        binding: The VboBinding drawn (buffers, texture slot, mode, indexing).
+        first: The first vertex (or index).
+        count: How many.
+        mirrored: The model matrix mirrors, so its triangles are wound the other way.
+        lit: The light applies: the Vbo has normals, or draws triangles (flat normals).
+        flat: The Vbo has no normals: the fragment shader derives them.
+        colors: The Vbo has vertex colours.
+        point: The size in pixels of POINTS.
+    """
+
+    __slots__ = ("_key", "binding", "colors", "count", "first", "flat", "lit", "mirrored", "point")
+
+    def __init__(self, binding, first, count, mirrored, vbo, point) -> None:
+        self.binding = binding
+        self.first = first
+        self.count = count
+        self.mirrored = mirrored
+        self.flat = not vbo.has_normals()
+        self.lit = not self.flat or binding.mode in _TRIANGLE_TOPOLOGIES
+        self.colors = vbo.has_colors()
+        self.point = point
+        self._key = (*binding._key, mirrored)
+
+
+class _SceneRaw:
+    """A raw program's draw in a scene block: its matrices come from the block's camera.
+
+    Attributes:
+        binding: The VboBinding drawn.
+        state: The ShaderState (the program and its uniform values).
+        first: The first vertex (or index).
+        count: How many.
+        instances: How many instances.
+        matrices: ``(modelViewProjectionMatrix, modelViewMatrix, projectionMatrix)``.
+        color: The tint, straight RGBA.
+    """
+
+    __slots__ = ("binding", "color", "count", "first", "instances", "matrices", "state")
+
+    def __init__(self, binding, state, first, count, instances, matrices, color) -> None:
+        self.binding = binding
+        self.state = state
+        self.first = first
+        self.count = count
+        self.instances = instances
+        self.matrices = matrices
+        self.color = color
+
+
+# The PrimitiveMode values whose draws are surfaces, which a light can shade without normals.
+_TRIANGLE_TOPOLOGIES = ("triangles", "triangle_strip", "triangle_fan")
+
+
+class _SceneBlock:
+    """The draws of one ``with camera:`` block, while it is open.
+
+    Attributes:
+        view: The camera's world to eye matrix; ``projection``: its eye to clip matrix.
+        view_projection: The camera's world to clip matrix.
+        eye: The camera's position, for the highlight.
+        matrix: The 2D matrix to restore at the block's end.
+        light: The ``Light`` (or None) of the draws in ``kinds``.
+        kinds: The 20-float records so far under ``light``, by ``(kind, texture)``, where
+            ``texture`` is ``(slot, uv, uv_max)`` or None.
+        parts: ``(light, kinds)`` of the draws before the last change of light.
+        resumed: True once a flush rendered some of the block's draws: the rest draw over
+            their depths.
+    """
+
+    __slots__ = (
+        "eye",
+        "kinds",
+        "light",
+        "matrix",
+        "parts",
+        "projection",
+        "resumed",
+        "view",
+        "view_projection",
+    )
+
+    def __init__(self, view_projection: Matrix4, eye, matrix: tuple, light) -> None:
+        self.view_projection = view_projection
+        self.eye = eye
+        self.matrix = matrix
+        self.light = light
+        self.kinds = {}
+        self.parts = []
+        self.resumed = False
+        self.view = self.projection = IDENTITY4
+
+
 class Renderer2D:
     """Batches 2D drawing and renders it into a persistent offscreen image.
 
@@ -1156,6 +1423,7 @@ class Renderer2D:
             ``set_blend_mode`` or ``restore_style``, and its colour only
             together with its ``_fill_rgba`` (``fill`` does both).
         matrix: The current 2x3 transform as six floats (m00, m01, m10, m11, tx, ty).
+        matrix3d: The current 4x4 transform inside a ``with camera:`` block (column-major).
         instances: This frame's SDF and TEX instance records.
         mesh_blocks: This frame's mesh vertex blocks not uploaded yet, (m, 8)
             float32 arrays.
@@ -1189,6 +1457,13 @@ class Renderer2D:
         self.background_auto = True
         self.style = Style()
         self.matrix = IDENTITY
+        self.matrix3d = IDENTITY4
+        # The open ``with camera:`` block, or None; and the scene images made on the first
+        # 3D draw (one set per target), with each kind's vertex buffer (see "Scenes (3D)").
+        self._scene = None
+        self._scene_images = {}
+        self._scene_samples = min(SCENE_SAMPLES, ctx.info["max_samples"])
+        self._scene_buffers = {}
         self._warned_unended_fbo = False
         self._warned_unended_shader = False
         # True while flush() renders mid-frame (end_frame then keeps the target stack).
@@ -1247,6 +1522,7 @@ class Renderer2D:
             VBO: self._vbo_len,
             RAW: self._vbo_len,
             CLEAR: _one,  # a CLEAR segment always counts 1 (first is 0)
+            SCENE: _one,  # so does a SCENE segment
         }
         self._includes = {
             "kiln_kinds": "\n".join(f"#define {k} {v}" for k, v in SHADER_MACROS.items()),
@@ -1254,6 +1530,10 @@ class Renderer2D:
             # The built-in material (see "Materials"); a Shader replaces it.
             "kiln_shade": BUILTIN_SHADE,
         }
+        self._scene_vert = (_SHADER_DIR / "scene.vert").read_text()
+        self._scene_frag = (_SHADER_DIR / "scene.frag").read_text()
+        self._scene_line_vert = (_SHADER_DIR / "scene_line.vert").read_text()
+        self._scene_line_frag = (_SHADER_DIR / "scene_line.frag").read_text()
         self._sdf_vert = (_SHADER_DIR / "sdf.vert").read_text()
         self._sdf_frag = (_SHADER_DIR / "sdf.frag").read_text()
         self._records = ctx.image((_TEXELS_PER_ROW, 1), "rgba32float")
@@ -1299,6 +1579,11 @@ class Renderer2D:
         self.pipelines.register(VBO, self._build_vbo)
         self.pipelines.register(RAW, self._build_raw)
         self.pipelines.register(_OPAQUE, self._build_opaque)
+        self.pipelines.register(_SCENE_COMPOSITE, self._build_scene_composite)
+        self.pipelines.register(_SCENE_DRAW, self._build_scene_draw)
+        self.pipelines.register(_SCENE_LINES, self._build_scene_lines)
+        self.pipelines.register(_SCENE_RAW, self._build_scene_raw)
+        self.pipelines.register(_SCENE_VBO, self._build_scene_vbo)
         self.resize(size, pixel_size)
         if self.target is None:
             raise ValueError(f"Renderer2D needs a non-empty size, got {size} / {pixel_size}")
@@ -1631,9 +1916,30 @@ class Renderer2D:
     def _build_raw(self, blend, target, binding, state, template):
         if template is None:
             return self._compile(RAW, state, topology="triangles", **self._template_settings())
-        buffers, buffer = binding.storage.buffers, binding.buffer
         kwargs = self._target_settings(blend, target)
         kwargs["uniforms"] = {"kiln_blend_disabled": int(blend == Blend.REPLACE)}
+        self._raw_buffers(binding, state, kwargs)
+        self._material_settings(RAW, state, kwargs, target)
+        return self.ctx.pipeline(template=template, **kwargs)
+
+    def _build_scene_raw(self, blend, images, binding, state, template):
+        """Builds the raw pipeline drawing ``binding`` into the scene ``images``, depth-tested."""
+        if template is None:
+            return self._build_raw(None, None, None, state, None)
+        kwargs = {
+            "blend": _BLEND[Blend.ALPHA],  # premultiplied over, in draw order
+            "framebuffer": [images.colour, images.depth],
+            "viewport": (0, 0, *images.size),
+            "depth": {"func": "less", "write": True},
+            "uniforms": {"kiln_blend_disabled": 0},
+        }
+        self._raw_buffers(binding, state, kwargs)
+        self._material_settings(RAW, state, kwargs)
+        return self.ctx.pipeline(template=template, **kwargs)
+
+    def _raw_buffers(self, binding, state, kwargs: dict) -> None:
+        """Sets ``kwargs``' vertex buffers, topology and index buffer for a raw draw."""
+        buffers, buffer = binding.storage.buffers, binding.buffer
         vertex_buffers = []
         formats = binding.storage.formats
         for name, location in state.program.active_attributes.items():
@@ -1653,8 +1959,6 @@ class Renderer2D:
         kwargs["topology"] = binding.mode  # a PrimitiveMode value is zengl's name
         if binding.indexed:
             kwargs["index_buffer"] = buffer("indices")
-        self._material_settings(RAW, state, kwargs, target)
-        return self.ctx.pipeline(template=template, **kwargs)
 
     @staticmethod
     def _raw_defaults_data(capacity: int) -> bytes:
@@ -1683,7 +1987,7 @@ class Renderer2D:
             for name, location in program.active_attributes.items()
         ):
             return
-        self.pipelines.release_where(lambda key: key[0] == RAW)
+        self.pipelines.release_where(lambda key: key[0] in (RAW, _SCENE_RAW))
         self.ctx.release(self._raw_defaults)
         self._raw_defaults_capacity = capacity = _count_class(instances)
         self._raw_defaults = self.ctx.buffer(self._raw_defaults_data(capacity))
@@ -1829,6 +2133,33 @@ class Renderer2D:
             template=template, framebuffer=settings["framebuffer"], viewport=settings["viewport"]
         )
 
+    def _build_scene_composite(self, blend, target, images, shader, template):
+        if template is None:
+            return self.ctx.pipeline(
+                vertex_shader=_FULLSCREEN_VERT,
+                fragment_shader=_SCENE_COMPOSITE_FRAG,
+                layout=[{"name": "kiln_scene", "binding": 0}],
+                resources=[self._scene_sampler(self._placeholder)],
+                uniforms={"kiln_blend_disabled": 0},
+                topology="triangles",
+                vertex_count=3,
+                **self._template_settings(),
+            )
+        kwargs = self._target_settings(blend, target)
+        kwargs["resources"] = [self._scene_sampler(images.resolved)]
+        kwargs["uniforms"] = {"kiln_blend_disabled": int(blend == Blend.REPLACE)}
+        return self.ctx.pipeline(template=template, **kwargs)
+
+    @staticmethod
+    def _scene_sampler(image) -> dict:
+        return {
+            "type": "sampler",
+            "binding": 0,
+            "image": image,
+            "min_filter": "nearest",
+            "mag_filter": "nearest",
+        }
+
     def _sdf_len(self) -> int:
         return len(self.instances) // FLOATS_PER_INSTANCE
 
@@ -1887,6 +2218,8 @@ class Renderer2D:
             ValueError: ``texture``, or a texture the current shader samples,
                 is the texture of the Fbo being drawn into (a feedback loop).
         """
+        if self._scene is not None:
+            raise RuntimeError("2D shapes draw after `with camera:`, not inside it")
         target = self.current_target
         if target is not None and texture is not None and texture._slot is target._slot:
             raise ValueError(
@@ -1984,9 +2317,17 @@ class Renderer2D:
         Args:
             color: The colour as four floats in [0, 1].
         """
+        self._reject_clear_in_scene()
         if self.current_target is None:
             self.bg_color = color
         self.clear(color)
+
+    def _reject_clear_in_scene(self) -> None:
+        """Raises inside ``with camera:``: a clear would run before the whole block."""
+        if self._scene is not None:
+            raise RuntimeError(
+                "background() and clear() draw before or after `with camera:`, not inside it"
+            )
 
     def set_background_color(self, color: tuple[float, float, float, float]) -> None:
         """Sets the colour the automatic clear uses, without clearing now.
@@ -2006,6 +2347,7 @@ class Renderer2D:
         Args:
             color: The colour as four floats in [0, 1].
         """
+        self._reject_clear_in_scene()
         target = self.current_target
         if target is None and not any(seg[4] is not None for seg in self.segments):
             self._clear_color = color
@@ -2042,6 +2384,8 @@ class Renderer2D:
 
     def flush(self) -> None:
         """Renders this frame's draws so far into the target, mid-frame."""
+        if self._scene is not None:  # the open block's draws so far render too; it stays open
+            self._queue_scene_block(self._scene)
         # Fbos being drawn into are normal mid-frame: don't end them.
         self._flushing = True
         try:
@@ -2085,6 +2429,8 @@ class Renderer2D:
         Args:
             fbo: An allocated Fbo of this renderer.
         """
+        if self._scene is not None:
+            raise RuntimeError("`with fbo:` can't start inside `with camera:`: enter the Fbo first")
         self.target_stack.append((fbo, self.current_target, self.matrix, self.style.copy()))
         self.current_target = fbo
         self.matrix = IDENTITY
@@ -2223,6 +2569,8 @@ class Renderer2D:
         the window, are rendered first, so they are kept (see
         ``_flush_target_draws``).
         """
+        if self._scene is not None:  # a `with camera:` kept open across frames: end it
+            self.end_scene()
         self._flush_target_draws()
         if self.target_stack:  # an Fbo entered in update and left open: end it as end_frame does
             self._end_unended_targets()
@@ -2243,6 +2591,8 @@ class Renderer2D:
                 )
             self.current_shader = None
         self._shrink_if_oversized()
+        if self._scene_images:
+            self._sweep_scene_images()
         self.draw_calls = 0
         self.matrix = IDENTITY
         # A texture binding lasts to the end of the frame, like the transform.
@@ -2321,6 +2671,9 @@ class Renderer2D:
                 elif target is self._screen and self._overlay_composited_over is not None:
                     if blend == Blend.REPLACE or any(self._overlay_composited_over):
                         self._overlay_composited_over = None
+            if batch == SCENE:  # the segment's shader slot holds its blocks
+                draws += self._render_scene(blend, target, shader)
+                continue
             pipeline, base = get(batch, blend, target, texture, shader)
             if shader is not None:
                 shader.apply(pipeline)  # the segment's uniform values
@@ -2408,9 +2761,616 @@ class Renderer2D:
             height *= 2
         # The SDF and TEX pipelines sample the records image. Records already
         # uploaded this frame have been drawn, so the new image needs none of them.
-        self.pipelines.release_where(lambda key: key[0] in (SDF, TEX, BEND))
+        # (the scene draws read the records too)
+        self.pipelines.release_where(
+            lambda key: key[0] in (SDF, TEX, BEND, _SCENE_DRAW, _SCENE_LINES, _SCENE_VBO)
+        )
         self.ctx.release(self._records)
         self._records = self.ctx.image((_TEXELS_PER_ROW, height), "rgba32float")
+
+    # --- Scenes (3D) -----------------------------------------------------------
+
+    def begin_scene(self, camera) -> None:
+        """Starts a ``with camera:`` block: 3D draws until ``end_scene``, 2D draws raise.
+
+        The open 2D segment is closed, the 2D matrix saved (``end_scene`` restores it) and
+        the 3D matrix reset to identity.
+
+        Args:
+            camera: The Camera whose view and projection the block's draws use.
+
+        Raises:
+            RuntimeError: A camera block is already open.
+            ValueError: The camera's position and target coincide, or its up is parallel
+                to the line of sight.
+        """
+        if self._scene is not None:
+            raise RuntimeError("`with camera:` blocks can't nest: end the first before the next")
+        target = self.current_target
+        width, height = self.size if target is None else target._slot.size
+        view_projection = camera.view_projection(width / height)
+        segments = self.segments
+        if segments:
+            self._close_segment()
+            if segments[-1][3] == 0:
+                segments.pop()
+        self._scene = _SceneBlock(view_projection, camera.position, self.matrix, self.style.light)
+        self._scene.view, self._scene.projection = camera.matrices(width / height)
+        self.matrix3d = IDENTITY4
+        # Nothing equals this, so every 2D draw goes through open_segment, which raises.
+        self.open_batch = SCENE
+        self.open_texture = None
+
+    def end_scene(self) -> None:
+        """Ends ``begin_scene``: queues the block as a scene segment and restores the 2D matrix.
+
+        A block with no draws leaves nothing behind, and makes no images.
+        """
+        block = self._scene
+        if block is None:
+            return
+        self._scene = None
+        self.matrix = block.matrix
+        self.open_batch = None
+        self._queue_scene_block(block)
+
+    def _queue_scene_block(self, block: _SceneBlock) -> None:
+        """Queues the block's draws so far as a scene segment and empties them.
+
+        ``end_scene`` calls it for the block's end, ``flush`` for a block that stays open: the
+        block's later draws then draw over the depths of these (see ``_SceneBlock.resumed``).
+        """
+        parts = [*block.parts, (block.light, block.kinds)]
+        block.parts = []
+        block.kinds = {}
+        entries = []
+        instances = self.instances
+        continues = block.resumed  # only the rest of a block cut by a flush keeps its depths
+        for light, kinds in parts:
+            if not kinds:
+                continue
+            runs = []
+            for (kind, texture), records in kinds.items():
+                runs.append((kind, texture, self._sdf_len(), len(records) // 20))
+                instances.extend(records)
+            entries.append((block.view_projection, block.eye, light, runs, continues))
+            continues = True  # a change of light splits one block: its parts share the depths
+        if not entries:
+            return
+        target = self.current_target
+        if target is not None:
+            self._used.add(target)
+            target = target._slot
+        else:
+            target = self._window_slot
+        blend = self.style.blend
+        segments = self.segments
+        last = segments[-1] if segments else None
+        # Blocks merge into one pass only under ALPHA, where compositing the merged pass once
+        # equals compositing each block over the one before. Any other blend would blend the
+        # blocks "over" each other first: each block is a layer in the segment's blend mode.
+        if (
+            last is not None
+            and last[0] == SCENE
+            and last[1] == blend == Blend.ALPHA
+            and last[4] is target
+        ):
+            last[6].extend(entries)
+        else:
+            segments.append([SCENE, blend, 0, 1, target, None, entries])
+        block.resumed = True
+
+    def scene_draw(
+        self,
+        kind: int,
+        model: Matrix4,
+        rgba: tuple[float, float, float, float],
+        texture=None,
+    ) -> None:
+        """Adds one instance of the primitive ``kind`` to the open ``with camera:`` block.
+
+        It is lit by the current style's light (``style.light``): a draw made under another
+        light than the one before it starts a new part of the block.
+
+        Args:
+            kind: A ``primitives3d`` kind, such as ``primitives3d.BOX``.
+            model: The 4x4 matrix from the unit shape to world space. A mirroring one
+                (negative determinant) still shows the shape's outside.
+            rgba: The straight RGBA colour, four floats in [0, 1]; a texture's texels
+                are multiplied by it.
+            texture: The Texture sampled by the shape's uvs, or None for the plain colour.
+
+        Raises:
+            RuntimeError: No ``with camera:`` block is open, or a material is active.
+            ValueError: ``texture`` is the texture of the Fbo being drawn into.
+        """
+        block = self._scene
+        if block is None:
+            raise RuntimeError("3D shapes draw inside `with camera:`; draw them in its block")
+        self._reject_material_in_scene()
+        if (
+            (model[0] * model[5] - model[1] * model[4]) * model[10]
+            + (model[2] * model[4] - model[0] * model[6]) * model[9]
+            + (model[1] * model[6] - model[2] * model[5]) * model[8]
+        ) < 0.0:  # a mirrored model turns triangles inside out: cull the other side
+            kind |= _MIRRORED
+        light = self.style.light
+        if light != block.light:
+            if block.kinds:
+                block.parts.append((block.light, block.kinds))
+                block.kinds = {}
+            block.light = light
+        key = (kind, None)
+        if texture is not None:
+            target = self.current_target
+            if target is not None and texture._slot is target._slot:
+                raise ValueError(
+                    "Can't draw an Fbo's texture into the same Fbo (a feedback loop): draw into "
+                    "a second Fbo and swap them each step (ping-pong)"
+                )
+            self._used.add(texture)
+            texture._drawn = _state.frame_num  # the GPU may read it for a few frames
+            key = (kind, (texture._slot, texture._uv, texture._uv_max))
+        records = block.kinds.get(key)
+        if records is None:
+            records = block.kinds[key] = array("f")
+        records.frombytes(_PACK_SCENE(*model, *rgba))
+
+    def _scene_kinds(self) -> dict:
+        """The open block's records for the current light: a change of light starts a new part."""
+        block = self._scene
+        light = self.style.light
+        if light != block.light:
+            if block.kinds:
+                block.parts.append((block.light, block.kinds))
+                block.kinds = {}
+            block.light = light
+        return block.kinds
+
+    def _note_vbo_read(self, vbo, texture, mode: str, indexed: bool) -> VboBinding:
+        """Returns the VboBinding of a draw of ``vbo`` and notes what this frame reads of it."""
+        self._used.add(vbo)
+        if texture is not None:
+            self._used.add(texture)
+            texture._drawn = _state.frame_num  # the GPU may read it for a few frames
+            texture = texture._slot
+        storage = vbo._storage
+        binding = VboBinding(storage, texture, mode, indexed)
+        if storage.read_serial != self.frame_serial:  # the generations, see "Vbo batch"
+            storage.read_serial = self.frame_serial
+            storage.read_gens = {binding.gens}
+        else:
+            storage.read_gens.add(binding.gens)
+        return binding
+
+    def _reject_material_in_scene(self) -> None:
+        """Raises when a material (``with shader:``, not a raw program) is active in a block."""
+        shader = self.current_shader
+        if shader is not None and not shader._raw:
+            raise RuntimeError(
+                "Materials (`with shader:`) don't apply inside `with camera:`: 3D shapes draw "
+                "with Kiln's own shading; only raw programs (Shader.load) draw in a camera"
+            )
+
+    def _scene_vbo_draw(
+        self, vbo, texture, mode: str, indexed: bool, first: int, count: int
+    ) -> None:
+        """Adds a draw of ``vbo``'s buffers to the open block, at the current 3D matrix.
+
+        Lit by the style's light with the Vbo's normals (flat normals without them), tinted by
+        ``tint``, and textured by ``texture`` through the uvs (texel (0, 0) without them, as
+        in 2D). Both sides of a triangle draw, as a plane's do (see ``_build_scene_vbo``).
+
+        Raises:
+            RuntimeError: A material (``with shader:``) is active.
+            ValueError: ``texture`` is the texture of the Fbo being drawn into.
+        """
+        self._reject_material_in_scene()
+        key = None
+        if texture is not None:
+            target = self.current_target
+            if target is not None and texture._slot is target._slot:
+                raise ValueError(
+                    "Can't draw an Fbo's texture into the same Fbo (a feedback loop): draw into "
+                    "a second Fbo and swap them each step (ping-pong)"
+                )
+            key = (texture._slot, texture._uv, texture._uv_max)
+        model = self.matrix3d
+        binding = self._note_vbo_read(vbo, texture, mode, indexed)
+        target = self.current_target
+        point = (
+            self.style.stroke_width * self._projection(None if target is None else target._slot)[1]
+        )
+        draw = _SceneVbo(binding, first, count, _mirrors(model), vbo, point)
+        records = array("f")
+        records.frombytes(_PACK_SCENE(*model, *self.style._tint_rgba))
+        self._scene_kinds()[(draw, key)] = records
+
+    def _scene_raw_draw(
+        self, vbo, mode: str, indexed: bool, first: int, count: int, instances: int
+    ) -> None:
+        """Adds a raw program's draw of ``vbo`` to the open block.
+
+        The program gets the block's real matrices: ``modelViewProjectionMatrix`` and
+        ``modelViewMatrix`` from the camera and the current 3D matrix, and the camera's
+        ``projectionMatrix``. It draws into the scene's multisampled images with depth testing.
+        """
+        block = self._scene
+        shader = self.current_shader
+        self._used.add(shader)
+        state = shader._segment_state(self._used)
+        binding = self._note_vbo_read(vbo, None, mode, indexed)
+        model_view = multiply(block.view, self.matrix3d)
+        matrices = (
+            multiply(block.projection, model_view),
+            model_view,
+            block.projection,
+        )
+        draw = _SceneRaw(binding, state, first, count, instances, matrices, self.style._tint_rgba)
+        self._scene_kinds()[(draw, None)] = array("f")
+
+    def _build_scene_vbo(self, blend, images, draw, shader, template):
+        """Builds the pipeline drawing a Vbo's buffers into ``images`` (see ``_SceneVbo``)."""
+        if template is None:  # the scene program again, with the vertex colour input
+            return self.ctx.pipeline(
+                vertex_shader=self._scene_vert.replace(
+                    "#version 330 core", "#version 330 core\n#define KILN_VBO", 1
+                ),
+                fragment_shader=self._scene_frag,
+                includes=self._includes,
+                layout=[
+                    {"name": "kiln_records", "binding": 0},
+                    {"name": "kiln_texture", "binding": 1},
+                ],
+                resources=[
+                    self._records_sampler(self._placeholder),
+                    {"type": "sampler", "binding": 1, "image": self._placeholder},
+                ],
+                uniforms=_SCENE_UNIFORMS,
+                topology="triangles",
+                vertex_count=3,
+                vertex_buffers=[
+                    *zengl.bind(self._placeholder_buffer, "3f 3f 2f", 0, 1, 2),
+                    *zengl.bind(self._placeholder_buffer, "4nu1", 3, instance=True),
+                ],
+                **self._template_settings(),
+            )
+        binding = draw.binding
+        buffers, buffer = binding.storage.buffers, binding.buffer
+        slot = binding.slot
+        sampler = {"type": "sampler", "binding": 1}
+        if slot is None:
+            sampler["image"] = self._placeholder
+        else:
+            sampler.update(image=slot.image, **slot.sampler)
+        vertex_buffers = zengl.bind(buffer("vertices"), "3f", 0)
+        # An attribute the Vbo lacks reads one default value, through a buffer stepped per
+        # instance (every attribute the program uses must be bound; a Vbo draw is one instance).
+        for name, layout, location in (
+            ("normals", "3f", 1),
+            ("tex_coords", "2f", 2),
+            ("colors", "4nu1", 3),
+        ):
+            if name in buffers:
+                vertex_buffers += zengl.bind(buffer(name), layout, location)
+            else:
+                vertex_buffers += zengl.bind(
+                    self._placeholder_buffer, layout, location, instance=True
+                )
+        kwargs = {}
+        if binding.indexed:
+            kwargs["index_buffer"] = buffer("indices")
+        return self.ctx.pipeline(
+            template=template,
+            resources=[self._records_sampler(), sampler],
+            uniforms={
+                **_SCENE_UNIFORMS,
+                "kiln_v_up": 0,  # a mesh's v = 0 is the top row
+                # a back face is lit by the flipped normal, as a plane's is (a mirroring model
+                # winds its front side the other way); flat normals face the viewer already
+                "kiln_two_sided": 1,
+                "kiln_mirrored": int(draw.mirrored),
+                "kiln_textured": int(slot is not None),
+                "kiln_premultiplied": int(slot is not None and slot.premultiplied),
+            },
+            framebuffer=[images.colour, images.depth],
+            viewport=(0, 0, *images.size),
+            blend=_BLEND[Blend.ALPHA],  # premultiplied over, in draw order
+            topology=binding.mode,  # a PrimitiveMode value is zengl's name
+            cull_face="none",  # both sides draw: the winding of a mesh is the user's business
+            depth={"func": "less", "write": True},
+            vertex_buffers=vertex_buffers,
+            **kwargs,
+        )
+
+    def _render_scene_raw(self, draw, images, target, size) -> None:
+        """Renders a ``_SceneRaw`` into the scene images, with the block's matrices."""
+        state = draw.state
+        pipeline, _ = self.pipelines.get(_SCENE_RAW, Blend.ALPHA, images, draw.binding, state)
+        state.apply(pipeline)
+        uniforms = pipeline.uniforms
+        mvp, model_view, projection = draw.matrices
+        for name, value in zip(_RAW_DRAW_UNIFORMS, (mvp, model_view, draw.color), strict=True):
+            view = uniforms.get(name)
+            if view is not None:
+                view.cast("f")[:] = array("f", value)
+        program = state.program
+        _, resolution, ratio = self._raw_target_values(target)
+        values = {
+            "projectionMatrix": array("f", projection),
+            "resolution": resolution,
+            "pixelRatio": ratio,
+        }
+        for name, value in values.items():
+            if name in program.filled and name not in state.values:
+                uniforms[name].cast("f")[:] = value
+        if "textureMatrix" in uniforms:
+            uniforms["textureMatrix"].cast("f")[:] = _IDENTITY_4
+        pipeline.first_vertex = draw.first
+        pipeline.vertex_count = draw.count
+        pipeline.instance_count = draw.instances
+        pipeline.viewport = (0, 0, *size)
+        pipeline.render()
+
+    def _build_scene_draw(self, blend, images, draw, shader, template):
+        """Builds the pipeline drawing ``draw.kind`` into ``images``, sampling ``draw.slot``."""
+        if template is None:
+            return self.ctx.pipeline(
+                vertex_shader=self._scene_vert,
+                fragment_shader=self._scene_frag,
+                includes=self._includes,
+                layout=[
+                    {"name": "kiln_records", "binding": 0},
+                    {"name": "kiln_texture", "binding": 1},
+                ],
+                resources=[
+                    self._records_sampler(self._placeholder),
+                    {"type": "sampler", "binding": 1, "image": self._placeholder},
+                ],
+                uniforms=_SCENE_UNIFORMS,
+                topology="triangles",
+                vertex_count=3,
+                vertex_buffers=zengl.bind(self._placeholder_buffer, "3f 3f 2f", 0, 1, 2),
+                **self._template_settings(),
+            )
+        slot = draw.slot
+        shape = draw.kind & ~_MIRRORED
+        buffer = self._scene_buffers.get(shape)
+        if buffer is None:
+            vertices = primitives3d.vertices(shape)
+            buffer = (self.ctx.buffer(vertices.tobytes()), len(vertices))
+            self._scene_buffers[shape] = buffer
+        sampler = {"type": "sampler", "binding": 1}
+        if slot is None:
+            sampler["image"] = self._placeholder
+        else:
+            sampler.update(image=slot.image, **slot.sampler)
+        return self.ctx.pipeline(
+            template=template,
+            resources=[self._records_sampler(), sampler],
+            uniforms={
+                **_SCENE_UNIFORMS,
+                "kiln_two_sided": int(shape == primitives3d.PLANE),
+                "kiln_mirrored": int(draw.kind & _MIRRORED != 0),
+                "kiln_textured": int(slot is not None),
+                "kiln_premultiplied": int(slot is not None and slot.premultiplied),
+            },
+            framebuffer=[images.colour, images.depth],
+            viewport=(0, 0, *images.size),
+            blend=_BLEND[Blend.ALPHA],  # premultiplied over, in draw order
+            topology="triangles",
+            cull_face="none"
+            if shape == primitives3d.PLANE
+            else ("front" if draw.kind & _MIRRORED else "back"),
+            depth={"func": "less", "write": True},
+            vertex_buffers=zengl.bind(buffer[0], "3f 3f 2f", 0, 1, 2),
+            vertex_count=buffer[1],
+        )
+
+    def scene_draw_block(self, kind: int, records: np.ndarray, texture=None) -> None:
+        """Adds many instances of the primitive ``kind`` to the open ``with camera:`` block.
+
+        The same as ``scene_draw`` for each row, in one call: no Python loop.
+
+        Args:
+            kind: A ``primitives3d`` kind.
+            records: ``(n, 20)`` float32 scene records: a 4x4 model matrix in column-major
+                order (16 floats), then the straight RGBA colour. Rows whose matrix mirrors
+                are drawn with the other side culled, as ``scene_draw`` does.
+            texture: The Texture sampled by the shapes' uvs, or None for the plain colour.
+
+        Raises:
+            RuntimeError: No ``with camera:`` block is open, or a material is active.
+            ValueError: ``texture`` is the texture of the Fbo being drawn into.
+        """
+        block = self._scene
+        if block is None:
+            raise RuntimeError("3D shapes draw inside `with camera:`; draw them in its block")
+        self._reject_material_in_scene()
+        light = self.style.light
+        if light != block.light:
+            if block.kinds:
+                block.parts.append((block.light, block.kinds))
+                block.kinds = {}
+            block.light = light
+        texture_key = None
+        if texture is not None:
+            target = self.current_target
+            if target is not None and texture._slot is target._slot:
+                raise ValueError(
+                    "Can't draw an Fbo's texture into the same Fbo (a feedback loop): draw into "
+                    "a second Fbo and swap them each step (ping-pong)"
+                )
+            self._used.add(texture)
+            texture._drawn = _state.frame_num  # the GPU may read it for a few frames
+            texture_key = (texture._slot, texture._uv, texture._uv_max)
+        m0, m1, m2 = records[:, 0:3], records[:, 4:7], records[:, 8:11]
+        mirrored = np.einsum("ij,ij->i", m0, np.cross(m1, m2)) < 0.0
+        for flag, rows in ((False, records[~mirrored]), (True, records[mirrored])):
+            if len(rows):
+                key = (kind | _MIRRORED if flag else kind, texture_key)
+                target_records = block.kinds.get(key)
+                if target_records is None:
+                    target_records = block.kinds[key] = array("f")
+                target_records.frombytes(np.ascontiguousarray(rows, dtype=np.float32).tobytes())
+
+    def scene_line_block(self, records: np.ndarray) -> None:
+        """Adds 3D line segments to the open ``with camera:`` block, unlit.
+
+        Args:
+            records: ``(n, 20)`` float32 line records: p1 (3 floats, world space) and the
+                width in points, p2 (3) and a spare float, eight unused floats, then the
+                straight RGBA colour.
+
+        Raises:
+            RuntimeError: No ``with camera:`` block is open, or a material is active.
+        """
+        block = self._scene
+        if block is None:
+            raise RuntimeError("3D lines draw inside `with camera:`; draw them in its block")
+        self._reject_material_in_scene()
+        key = (_SCENE_LINE_RUN, None)
+        target_records = block.kinds.get(key)
+        if target_records is None:
+            target_records = block.kinds[key] = array("f")
+        target_records.frombytes(np.ascontiguousarray(records, dtype=np.float32).tobytes())
+
+    def _build_scene_lines(self, blend, images, texture, shader, template):
+        """Builds the pipeline drawing the scene's line segments into ``images``."""
+        if template is None:
+            return self.ctx.pipeline(
+                vertex_shader=self._scene_line_vert,
+                fragment_shader=self._scene_line_frag,
+                includes=self._includes,
+                layout=[{"name": "kiln_records", "binding": 0}],
+                resources=[self._records_sampler(self._placeholder)],
+                uniforms=_SCENE_LINE_UNIFORMS,
+                topology="triangles",
+                vertex_count=6,
+                **self._template_settings(),
+            )
+        return self.ctx.pipeline(
+            template=template,
+            resources=[self._records_sampler()],
+            uniforms=_SCENE_LINE_UNIFORMS,
+            framebuffer=[images.colour, images.depth],
+            viewport=(0, 0, *images.size),
+            blend=_BLEND[Blend.ALPHA],  # premultiplied over, in draw order
+            topology="triangles",
+            depth={"func": "less", "write": True},
+            vertex_count=6,
+        )
+
+    def _render_scene_lines(self, images, view_projection, first, count, size, window) -> None:
+        """Draws ``count`` line records from ``first`` into ``images`` (one instanced draw)."""
+        pipeline, base = self.pipelines.get(_SCENE_LINES, Blend.ALPHA, images)
+        uniforms = pipeline.uniforms
+        uniforms["kiln_view_projection"].cast("f")[:] = array("f", view_projection)
+        uniforms["kiln_viewport"].cast("f")[:] = array("f", size)
+        # a width is in points: pixels per point is the window's density, 1 in an Fbo
+        uniforms["kiln_pixel_scale"].cast("f")[0] = size[0] / self.size[0] if window else 1.0
+        base[0] = first
+        pipeline.instance_count = count
+        pipeline.viewport = (0, 0, *size)
+        pipeline.render()
+
+    def _render_scene(self, blend, target, blocks) -> int:
+        """Renders a SCENE segment's blocks and composites them onto ``target``.
+
+        Returns:
+            The draw calls issued.
+        """
+        window = target is None or target is self._screen
+        size = self.pixel_size if window else target.size
+        images = self._scene_images_for(None if window else target, size)
+        images.colour.clear_value = (0.0, 0.0, 0.0, 0.0)
+        images.colour.clear()
+        if not (blocks[0][4] and images.rendered):  # not the rest of a block a flush cut short
+            images.depth.clear_value = 1.0
+            images.depth.clear()
+        images.rendered = True
+        draws = 0
+        cache = self.pipelines
+        for index, (view_projection, eye, light, runs, continues) in enumerate(blocks):
+            if index and not continues:
+                images.depth.clear()  # a new block draws over the ones before it
+            for kind, texture, first, count in runs:
+                if type(kind) is _SceneRaw:
+                    self._render_scene_raw(kind, images, target, size)
+                    draws += 1
+                    continue
+                if kind == _SCENE_LINE_RUN:
+                    self._render_scene_lines(images, view_projection, first, count, size, window)
+                    draws += 1
+                    continue
+                vbo = type(kind) is _SceneVbo
+                slot = None if texture is None else texture[0]
+                draw = kind if vbo else _SceneDraw(kind, slot)
+                pipeline, base = cache.get(
+                    _SCENE_VBO if vbo else _SCENE_DRAW, Blend.ALPHA, images, draw
+                )
+                uniforms = pipeline.uniforms
+                uniforms["kiln_view_projection"].cast("f")[:] = array("f", view_projection)
+                uniforms["kiln_eye"].cast("f")[:] = array("f", eye)
+                uniforms["kiln_lit"].cast("i")[0] = light is not None and (not vbo or kind.lit)
+                if vbo:
+                    uniforms["kiln_flat_normals"].cast("i")[0] = kind.flat
+                    uniforms["kiln_vertex_colors"].cast("i")[0] = kind.colors
+                    uniforms["kiln_point_size"].cast("f")[0] = kind.point
+                    pipeline.first_vertex = kind.first
+                    pipeline.vertex_count = kind.count
+                if light is not None:
+                    uniforms["kiln_light_dir"].cast("f")[:] = array("f", light.direction)
+                    uniforms["kiln_light_color"].cast("f")[:] = array("f", light.color)
+                    uniforms["kiln_ambient"].cast("f")[0] = light.ambient
+                if texture is not None:
+                    uniforms["kiln_uv"].cast("f")[:] = array("f", texture[1])
+                    uniforms["kiln_uv_max"].cast("f")[:] = array("f", texture[2])
+                base[0] = first
+                pipeline.instance_count = count
+                pipeline.viewport = (0, 0, *size)
+                pipeline.render()
+                draws += 1
+        images.colour.blit(images.resolved, size=size, crop=(0, 0, *size))
+        self.pipelines.get(_SCENE_COMPOSITE, blend, target, images)[0].render()
+        return draws + 1
+
+    def _scene_images_for(self, key, size: tuple[int, int]) -> _SceneImages:
+        """Returns the scene images of the target ``key`` (None: the window) fit for ``size``.
+
+        One set per target, grown in ``_TARGET_STEP`` steps like the window's target, and
+        shrunk after ``_SHRINK_AFTER_FRAMES`` frames over twice the area needed; a replaced
+        set is released with its pipelines.
+        """
+        w, h = _round_up(size[0]), _round_up(size[1])
+        images = self._scene_images.get(key)
+        if images is not None:
+            cw, ch = images.size
+            if size[0] <= cw and size[1] <= ch:
+                over = cw * ch > 2 * w * h
+                images.oversized_frames = images.oversized_frames + 1 if over else 0
+                if images.oversized_frames < _SHRINK_AFTER_FRAMES:
+                    images.last_used = _state.frame_num
+                    return images
+            else:
+                w, h = max(w, cw), max(h, ch)  # never narrow a side
+            self._release_scene_images(images)
+        images = self._scene_images[key] = _SceneImages(self.ctx, (w, h), self._scene_samples)
+        return images
+
+    def _release_scene_images(self, images: _SceneImages) -> None:
+        """Releases ``images``, their pipelines and the composite pipelines that read them."""
+        self.pipelines.release_owner(images)
+        for image in (images.colour, images.depth, images.resolved):
+            self.ctx.release(image)
+
+    def _sweep_scene_images(self) -> None:
+        """Releases the scene images no scene has used for ``_SHRINK_AFTER_FRAMES`` frames."""
+        stale = _state.frame_num - _SHRINK_AFTER_FRAMES
+        for key, images in list(self._scene_images.items()):
+            if images.last_used < stale:
+                del self._scene_images[key]
+                self._release_scene_images(images)
 
     # --- Mesh batch ------------------------------------------------------------
 
@@ -2469,6 +3429,9 @@ class Renderer2D:
         if shader is not None and shader._raw:
             self._push_raw(vbo, texture, mode, indexed, first, count, instances)
             return
+        if self._scene is not None:
+            self._scene_vbo_draw(vbo, texture, mode, indexed, first, count)
+            return
         if shader is not None:
             # A material's Vbo variant compiles here, so its ShaderError comes from the draw call.
             self.pipelines.template(VBO, shader._state)
@@ -2517,6 +3480,9 @@ class Renderer2D:
                 "give it to the shader with shader['name'] = texture. (Warned once.)"
             )
         self._raw_defaults_for(instances, vbo._storage, self.current_shader._program)
+        if self._scene is not None:
+            self._scene_raw_draw(vbo, mode, indexed, first, count, instances)
+            return
         self.open_segment(RAW, None, vbo, mode, indexed)
         m00, m01, m10, m11, tx, ty = self.matrix
         target = self.current_target
