@@ -1359,10 +1359,10 @@ the video drags the mouse across the window.
 
 ```{python}
 #| echo: false
-events = [(5, MousePress(x=300, y=350))]
-events += [(5 + i, MouseMove(300 + 3 * i, 350 + i // 4)) for i in range(1, 56)]
-events += [(61, MouseRelease())]
-clip(example("29_3d.py").Stage(), frames=90, size=(1100, 700), fps=30, events=events, width=640, crf=30, poster="last")
+events = [(3, MousePress(x=300, y=350))]
+events += [(3 + i, MouseMove(300 + 4 * i, 350 + i // 3)) for i in range(1, 41)]
+events += [(44, MouseRelease())]
+clip(example("29_3d.py").Stage(), frames=60, size=(1100, 700), fps=30, events=events, width=480, crf=34, poster="last")
 ```
 
 The techniques: the [3D tutorial](tutorials/3d.qmd). Drag to orbit and scroll to zoom. Run it with

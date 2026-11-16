@@ -12,8 +12,9 @@ panels = load_module("docs_showcase_coverage", DOCS / "_showcase.py")
 showcase = load_example("showcase.py")
 
 TAUGHT = {page for panel in panels.PANELS.values() for _, page in panel.tutorials}
-# Tutorials about working with Kiln rather than a feature the showcase can draw.
-NO_PANEL = {"dandelion"}
+# Tutorials about working with Kiln rather than a feature the showcase can draw, and 3D,
+# whose panel waits for the next change to the showcase grid (it is full).
+NO_PANEL = {"dandelion", "3d"}
 
 
 def test_the_exemptions_are_tutorials_that_exist():

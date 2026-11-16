@@ -155,7 +155,8 @@ def _reserved_names() -> list[str]:
     Read from the shaders themselves: the uniforms, inputs, outputs and
     functions of every fragment shader that runs materials (it includes
     "kiln_material") and of the prelude, and the vertex shaders' uniforms
-    (a program shares one set). Kiln's macros are #undef'd for materials,
+    (a program shares one set), and the uniforms of the other fragment shaders (the
+    scene's, which never run a material). Kiln's macros are #undef'd for materials,
     so they are free. Names starting with ``kiln_`` are Kiln's too.
     """
     declared = re.compile(
@@ -165,11 +166,11 @@ def _reserved_names() -> list[str]:
     names = set()
     for path in sorted(_SHADER_DIR.iterdir()):
         code = _strip_comments(path.read_text())
-        if path.suffix == ".vert":
-            names.update(re.findall(r"^uniform\s+\w+\s+(\w+)", code, re.M))
-        elif path.suffix == ".glsl" or '#include "kiln_material"' in code:
+        if path.suffix == ".glsl" or '#include "kiln_material"' in code:
             names.update(declared.findall(code))
             names.update(function.findall(code))
+        else:
+            names.update(re.findall(r"^uniform\s+\w+\s+(\w+)", code, re.M))
     names.discard("shade")  # the material's own
     return sorted(names, key=lambda n: (n.startswith("kiln_"), n.lower()))
 
