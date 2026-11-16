@@ -15,6 +15,7 @@ from kiln import _state
 from kiln.graphics import matrix3d as m3
 from kiln.graphics.primitives3d import BOX
 from kiln.graphics.renderer import SCENE, SDF
+from kiln.testing import MouseMove, MousePress, MouseRelease, MouseScroll
 
 pytestmark = pytest.mark.gpu
 
@@ -886,3 +887,263 @@ def test_bulk_line_arguments_name_the_block():
                 kiln.lines(np.zeros((2, 3)), np.ones((3, 3)))
 
     render(draw)
+
+
+# --- orbit, world_to_screen and Fbo scenes --------------------------------------------------
+
+DRAG = [
+    (0, MousePress(kiln.MouseButton.LEFT, 30, 60)),
+    (0, MouseMove(130, 60)),
+    (0, MouseRelease()),
+]
+
+
+def look_project(point, eye, target=(0.0, 0.0, 0.0), size=(W, H)):
+    """The (column, row) of a world point for a camera at ``eye`` looking at ``target``, y up."""
+    p, e, t = (np.asarray(v, dtype=float) for v in (point, eye, target))
+    f = (t - e) / np.linalg.norm(t - e)
+    s = np.cross(f, (0.0, 1.0, 0.0))
+    s /= np.linalg.norm(s)
+    u = np.cross(s, f)
+    rel = p - e
+    depth = rel @ f
+    tan = math.tan(math.radians(FOV) / 2)
+    ndc_x = (rel @ s) / (depth * tan * size[0] / size[1])
+    ndc_y = (rel @ u) / (depth * tan)
+    return ((ndc_x + 1) / 2 * size[0], (1 - ndc_y) / 2 * size[1])
+
+
+def red_centre(pixels, ratio=1.0):
+    """The centroid, in points, of the mostly red pixels (pixel centres at +0.5)."""
+    rows, cols = np.nonzero((pixels[..., 0] > 127) & (pixels[..., 2] < 64))
+    return ((cols.mean() + 0.5) / ratio, (rows.mean() + 0.5) / ratio)
+
+
+def orbit_scene(camera, at=(150.0, 0.0, 0.0)):
+    """A draw function: a small red sphere at ``at`` seen through ``camera``."""
+
+    def draw():
+        kiln.fill(255, 0, 0)
+        with camera:
+            kiln.translate(*at)
+            kiln.sphere(6)
+
+    return draw
+
+
+def test_orbit_is_off_by_default_and_registers_no_listener():
+    camera = kiln.Camera()
+    assert camera.orbit is False
+    assert _state.mouse_hooks == []
+    camera.orbit = True
+    assert len(_state.mouse_hooks) == 1
+    camera.orbit = False
+    assert _state.mouse_hooks == []
+
+
+def test_orbit_stops_listening_when_the_camera_is_collected():
+    camera = kiln.Camera(orbit=True)
+    assert len(_state.mouse_hooks) == 1
+    del camera
+    assert _state.mouse_hooks == []
+
+
+def test_orbit_drag_turns_the_view_one_radian_per_100_points():
+    camera = kiln.Camera(orbit=True)
+    pixels = render(orbit_scene(camera), events=DRAG)
+    # dragging right turns the camera about y by -0.01 rad per point: 1 rad for 100 points
+    expected = (-600 * math.sin(1.0), 0.0, 600 * math.cos(1.0))
+    assert camera.position == pytest.approx(expected, abs=1e-6)
+    assert camera.target == (0.0, 0.0, 0.0)
+    cx, cy = look_project((150, 0, 0), expected)
+    x, y = red_centre(pixels)
+    assert (x, y) == (pytest.approx(cx, abs=1.5), pytest.approx(cy, abs=1.5))
+
+
+def test_orbit_vertical_drag_raises_the_camera_by_the_documented_angle():
+    camera = kiln.Camera(orbit=True)
+    drag = [(0, MousePress(kiln.MouseButton.LEFT, 80, 20)), (0, MouseMove(80, 50))]
+    render(orbit_scene(camera), events=drag)
+    elevation = 0.3  # 30 points down at 0.01 rad per point
+    expected = (0.0, 600 * math.sin(elevation), 600 * math.cos(elevation))
+    assert camera.position == pytest.approx(expected, abs=1e-6)
+
+
+def test_orbit_elevation_stops_one_degree_short_of_the_poles():
+    camera = kiln.Camera(position=(0, 100, 600), orbit=True)
+    far_down = [(0, MousePress(kiln.MouseButton.LEFT, 10, 10)), (0, MouseMove(10, 5000))]
+    render(orbit_scene(camera), events=far_down)
+    r = math.sqrt(100**2 + 600**2)
+    limit = math.radians(89)
+    assert camera.position[1] == pytest.approx(r * math.sin(limit), abs=1e-6)
+    assert camera.position[2] == pytest.approx(r * math.cos(limit), abs=1e-6)
+    camera.position = (0, 100, 600)
+    far_up = [(0, MousePress(kiln.MouseButton.LEFT, 10, 5000)), (0, MouseMove(10, 10))]
+    render(orbit_scene(camera), events=far_up)
+    assert camera.position[1] == pytest.approx(-r * math.sin(limit), abs=1e-6)
+
+
+def test_orbit_keeps_the_distance_and_turns_about_the_up_axis():
+    camera = kiln.Camera(position=(300, 200, 500), target=(10, 20, 30), up=(0, 0, 1), orbit=True)
+    drag = [(0, MousePress(kiln.MouseButton.LEFT, 30, 60)), (0, MouseMove(60, 70))]
+    render(orbit_scene(camera, at=(10, 20, 30)), events=drag)
+    before = np.array([290.0, 180.0, 470.0])
+    after = np.array(camera.position) - (10, 20, 30)
+    assert np.linalg.norm(after) == pytest.approx(np.linalg.norm(before))
+    # height above the target along up (z) changes only by the elevation: asin(z / r) + 0.1
+    r = np.linalg.norm(before)
+    assert after[2] == pytest.approx(r * math.sin(math.asin(before[2] / r) + 0.1), abs=1e-6)
+    # azimuth about z: atan2(y, x) moves by -0.3
+    assert math.atan2(after[1], after[0]) == pytest.approx(math.atan2(180, 290) - 0.3, abs=1e-9)
+
+
+def test_orbit_scroll_dollies_by_a_factor_of_0_9_a_step():
+    camera = kiln.Camera(orbit=True)
+    render(orbit_scene(camera), events=[(0, MouseScroll(0, 2))])
+    assert camera.position == pytest.approx((0.0, 0.0, 600 * 0.9**2), abs=1e-6)
+    render(orbit_scene(camera), events=[(0, MouseScroll(0, -1))])
+    assert camera.position == pytest.approx((0.0, 0.0, 600 * 0.9**2 / 0.9), abs=1e-6)
+
+
+def test_orbit_scroll_stops_at_near_and_far():
+    camera = kiln.Camera(near=5.0, far=700.0, orbit=True)
+    render(orbit_scene(camera), events=[(0, MouseScroll(0, 500))])
+    assert camera.position == pytest.approx((0.0, 0.0, 5.0))
+    render(orbit_scene(camera), events=[(0, MouseScroll(0, -500))])
+    assert camera.position == pytest.approx((0.0, 0.0, 700.0))
+
+
+def test_orbit_off_ignores_drag_and_scroll():
+    camera = kiln.Camera()
+    render(orbit_scene(camera), events=[*DRAG, (0, MouseScroll(0, 3))])
+    assert camera.position == (0.0, 0.0, 600.0)
+
+
+def test_orbit_ignores_a_drag_that_started_on_a_gui_panel():
+    camera = kiln.Camera(orbit=True)
+
+    class Panelled(kiln.App):
+        def setup(self):
+            self.gui = kiln.Gui()  # at (16, 16); its first slider row is x 26..266, y 64..88
+            self.gui.slider("amount", 0.5, 0.0, 1.0)
+
+        def draw(self):
+            orbit_scene(camera)()
+
+    drag = [(0, MousePress(kiln.MouseButton.LEFT, 100, 76)), (0, MouseMove(200, 76))]
+    kiln.testing.render_frames(Panelled(), frames=1, size=(400, 300), events=drag)
+    assert camera.position == (0.0, 0.0, 600.0)
+
+
+def test_world_to_screen_matches_the_drawn_pixel():
+    camera = kiln.Camera(position=(200, 150, 450))
+    point = (-30.0, 20.0, 10.0)
+    seen = {}
+
+    def draw():
+        orbit_scene(camera, at=point)()
+        seen["screen"] = camera.world_to_screen(*point)
+
+    pixels = render(draw)
+    x, y = red_centre(pixels)
+    assert seen["screen"] == pytest.approx((x, y), abs=1.0)
+    assert seen["screen"] == pytest.approx(look_project(point, camera.position), abs=1e-4)
+
+
+def test_world_to_screen_is_the_same_in_points_at_pixel_ratio_2():
+    camera = kiln.Camera(position=(200, 150, 450))
+    point = (-30.0, 20.0, 10.0)
+    seen = {}
+
+    def draw():
+        orbit_scene(camera, at=point)()
+        seen["screen"] = camera.world_to_screen(*point)
+
+    pixels = render(draw, pixel_ratio=2)
+    assert pixels.shape[:2] == (2 * H, 2 * W)
+    x, y = red_centre(pixels, ratio=2)
+    assert seen["screen"] == pytest.approx((x, y), abs=1.0)
+    assert seen["screen"] == pytest.approx(look_project(point, camera.position), abs=1e-4)
+
+
+def test_world_to_screen_is_none_behind_the_camera():
+    camera = kiln.Camera()
+    seen = {}
+
+    def draw():
+        seen["behind"] = camera.world_to_screen(0, 0, 900)
+        seen["ahead"] = camera.world_to_screen(0, 0, 0)
+
+    render(draw)
+    assert seen["behind"] is None
+    assert seen["ahead"] == pytest.approx((W / 2, H / 2))
+
+
+def test_world_to_screen_in_an_fbo_uses_the_fbos_pixels():
+    camera = kiln.Camera(position=(200, 150, 450))
+    seen = {}
+
+    def draw():
+        fbo = kiln.Fbo(80, 40)
+        with fbo:
+            seen["screen"] = camera.world_to_screen(10, 20, 0)
+        seen["window"] = camera.world_to_screen(10, 20, 0)
+
+    render(draw)
+    assert seen["screen"] == pytest.approx(
+        look_project((10, 20, 0), camera.position, size=(80, 40)), abs=1e-4
+    )
+    assert seen["window"] == pytest.approx(look_project((10, 20, 0), camera.position), abs=1e-4)
+
+
+def test_a_scene_in_an_fbo_drawn_to_the_window_matches_the_scene_drawn_directly():
+    camera = kiln.Camera(position=(120, 90, 400))
+
+    def scene():
+        kiln.fill(255, 0, 0)
+        with camera:
+            kiln.rotate(0.6, (0, 1, 0))
+            kiln.box(100)
+
+    def direct():
+        scene()
+
+    def via_fbo():
+        fbo = kiln.Fbo(W, H)
+        with fbo:
+            scene()
+        fbo.draw(0, 0, W, H)
+
+    a = render(direct).astype(int)
+    b = render(via_fbo).astype(int)
+    assert np.abs(a - b).max() <= 2
+    assert (a[..., 0] > 200).sum() > 500  # the box is really there
+
+
+def test_an_fbo_scene_uses_the_fbos_aspect_ratio():
+    camera = kiln.Camera()
+
+    def draw():
+        fbo = kiln.Fbo(200, 50)  # four times as wide as high
+        with fbo:
+            kiln.fill(255, 0, 0)
+            with camera:
+                kiln.box(100)
+        fbo.draw(0, 0)
+
+    pixels = render(draw, size=(200, 50))
+    left, right, top, bottom = red_box_extent(pixels)
+    aspect = 200 / 50
+    t = math.tan(math.radians(FOV) / 2)
+    half_w = 50 / (600 - 50) / (t * aspect) * 100  # the front face (z = 50): 50 across in 550
+    assert (right - left + 1) == pytest.approx(2 * half_w, abs=2)
+    assert (bottom - top + 1) == pytest.approx(2 * 50 / 550 / t * 25, abs=2)
+
+
+def test_orbit_from_straight_above_comes_down_to_the_elevation_limit():
+    camera = kiln.Camera(position=(0, 600, 0), orbit=True)
+    drag = [(0, MousePress(kiln.MouseButton.LEFT, 10, 10)), (0, MouseMove(10, 20))]
+    render(orbit_scene(camera, at=(0, 0, 0)), events=drag)
+    limit = math.radians(89)
+    assert np.linalg.norm(camera.position) == pytest.approx(600)
+    assert camera.position[1] == pytest.approx(600 * math.sin(limit), abs=1e-6)
