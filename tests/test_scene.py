@@ -269,3 +269,122 @@ def test_camera_properties_validate():
         camera.fov = 200
     with pytest.raises(ValueError, match="near < far"):
         kiln.Camera(near=10, far=5)
+
+
+def test_resizing_the_window_keeps_one_set_of_scene_images():
+    sizes = [(100 + 7 * i, 80 + 5 * i) for i in range(8)]
+    live = []
+
+    def draw():
+        r = _state.renderer
+        w, h = sizes[len(live)]
+        r.resize((w, h), (w, h))
+        with kiln.Camera():
+            kiln.box(20)
+        live.append(len(r._scene_images))
+
+    render(draw, frames=len(sizes))
+    assert max(live) <= 2
+
+
+def test_replace_blend_leaves_the_target_where_nothing_3d_was_drawn():
+    def draw():
+        kiln.fill(0, 255, 0)
+        kiln.rect(0, 0, W, H)
+        kiln.blend(kiln.Blend.REPLACE)
+        kiln.fill(255, 0, 0)
+        with kiln.Camera():
+            kiln.box(40)
+
+    pixels = render(draw)
+    assert tuple(pixels[2, 2]) == (0, 255, 0, 255)
+    assert tuple(pixels[H // 2, W // 2]) == (255, 0, 0, 255)
+
+
+def test_a_translucent_box_blends_over_the_one_behind_it():
+    alpha = 128 / 255
+
+    def draw():
+        with kiln.Camera():
+            place(cube(z=-100, size=200), BLUE)
+            place(cube(z=100), (1.0, 0.0, 0.0, alpha))
+
+    pixels = render(draw)
+    expected = np.array([255 * alpha, 0, 255 * (1 - alpha)])
+    assert np.abs(pixels[H // 2, W // 2, :3] - expected).max() <= 2
+
+
+def test_add_blend_composites_a_scene_over_the_2d_by_addition():
+    def draw():
+        kiln.fill(0, 0, 200)
+        kiln.rect(0, 0, W, H)
+        kiln.blend(kiln.Blend.ADD)
+        kiln.fill(255, 0, 100)
+        with kiln.Camera():
+            kiln.box(40)
+
+    pixels = render(draw)
+    assert tuple(pixels[2, 2, :3]) == (0, 0, 200)  # no 3D here: unchanged
+    assert tuple(pixels[H // 2, W // 2, :3]) == (255, 0, min(255, 200 + 100))
+
+
+def test_an_exception_inside_a_block_restores_the_2d_state():
+    seen = {}
+
+    def draw():
+        kiln.translate(12, 34)
+        before = kiln.current_matrix()
+        with pytest.raises(ZeroDivisionError):
+            with kiln.Camera():
+                kiln.translate(5, 5)
+                raise ZeroDivisionError
+        r = _state.renderer
+        seen["restored"] = np.array_equal(before, kiln.current_matrix())
+        seen["closed"] = r._scene is None and r.open_batch is None
+        kiln.fill(0, 255, 0)
+        kiln.rect(0, 0, 10, 10)  # 2D draws work again
+
+    pixels = render(draw)
+    assert seen == {"restored": True, "closed": True}
+    assert tuple(pixels[34 + 5, 12 + 5, :3]) == (0, 255, 0)
+
+
+def test_an_fbo_cannot_start_inside_a_camera():
+    def draw():
+        fbo = kiln.Fbo(32, 32)
+        with kiln.Camera():
+            with pytest.raises(RuntimeError, match="can't start inside `with camera:`"):
+                with fbo:
+                    pass
+
+    render(draw)
+
+
+def test_scene_samples_stay_within_what_the_context_allows():
+    def draw():
+        with kiln.Camera():
+            kiln.box(20)
+
+    _, app = render_app(draw)
+    allowed = app.renderer.ctx.info["max_samples"]
+    assert 1 <= app.renderer._scene_samples <= min(allowed, 4)
+    image = next(iter(app.renderer._scene_images.values())).colour
+    assert image.samples == app.renderer._scene_samples
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "named"),
+    [
+        ({"far": math.inf}, "inf"),
+        ({"far": math.nan}, "nan"),
+        ({"near": 0}, "near=0"),
+        ({"near": -1}, "near=-1"),
+        ({"near": 50, "far": 50}, "far=50"),
+        ({"fov": 0}, "got 0"),
+        ({"fov": 180}, "got 180"),
+        ({"fov": math.inf}, "inf"),
+    ],
+)
+def test_camera_rejects_a_degenerate_lens_naming_the_value(kwargs, named):
+    with pytest.raises(ValueError, match=named):
+        kiln.Camera(**kwargs)

@@ -61,7 +61,7 @@ class Camera:
 
     Raises:
         ValueError: A vector is not three numbers, ``fov`` is not between 0 and 180
-            degrees, or the planes are not ``0 < near < far``.
+            degrees, or the planes are not finite with ``0 < near < far``.
     """
 
     def __init__(
@@ -80,10 +80,10 @@ class Camera:
         self._set_lens(fov, near, far)
 
     def _set_lens(self, fov: float, near: float, far: float) -> None:
-        if not 0.0 < fov < 180.0:
+        if not (math.isfinite(fov) and 0.0 < fov < 180.0):
             raise ValueError(f"Camera fov is in degrees between 0 and 180, got {fov}")
-        if not 0.0 < near < far:
-            raise ValueError(f"Camera needs 0 < near < far, got near={near} and far={far}")
+        if not (math.isfinite(near) and math.isfinite(far) and 0.0 < near < far):
+            raise ValueError(f"Camera needs finite 0 < near < far, got near={near} and far={far}")
         self._fov, self._near, self._far = float(fov), float(near), float(far)
 
     @property

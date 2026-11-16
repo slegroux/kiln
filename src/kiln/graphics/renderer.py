@@ -347,7 +347,8 @@ per kind, and adds a ``SCENE`` segment ``[SCENE, blend, 0, 1, target, None, bloc
 whose ``blocks`` are ``(view-projection matrix, runs)``. A ``SCENE`` segment directly after
 one with the same target and blend mode joins it (one pass, resolve and composite for both).
 ``end_frame`` renders a ``SCENE`` segment in four steps: clear the pooled 4x multisampled
-colour and depth images of the target's size, draw each block's runs with the depth test
+colour and depth images of the target (grown in steps like the window's target, drawn
+into through the viewport), draw each block's runs with the depth test
 on (one instanced draw per kind, clearing depth where a block's camera differs from the
 one before), resolve the colour by a blit, and composite the result onto the target as
 one premultiplied quad in the segment's blend mode. The images and pipelines are made
@@ -539,8 +540,8 @@ SHADER_MACROS = {
 # The render target grows in steps of this many pixels per side, and shrinks
 # after this many frames at under half its area (see Renderer2D.resize).
 _TARGET_STEP = 256
-# The samples per pixel of a scene's colour and depth images (zengl's max_samples is 4 on
-# Apple GPUs); 2 halves the cost of a pass at a visible price in edge quality.
+# The samples per pixel of a scene's colour and depth images, clamped to the context's
+# max_samples (4 on Apple GPUs); 2 halves the cost of a pass at a visible price in edge quality.
 SCENE_SAMPLES = 4
 _SHRINK_AFTER_FRAMES = 120
 _MAX_TEXTURE_SIDE = 16384
@@ -1163,7 +1164,8 @@ layout (location = 0) out vec4 out_color;
 void main() {
     vec4 c = texelFetch(kiln_scene, ivec2(gl_FragCoord.xy), 0);
     if (kiln_blend_disabled != 0) {
-        c = c.a > 0.0 ? vec4(c.rgb / c.a, c.a) : vec4(0.0);
+        if (c.a == 0.0) discard;  // no 3D here: REPLACE leaves the target as it is
+        c = vec4(c.rgb / c.a, c.a);
     }
     out_color = c;
 }
@@ -1171,27 +1173,41 @@ void main() {
 
 
 class _SceneImages:
-    """The images a scene renders through, for one target size; a pipeline owner.
+    """The images a scene renders through, for one target; a pipeline owner.
+
+    The images are at least the target's size, grown in ``_TARGET_STEP`` steps like the
+    window's target; a scene draws into their bottom-left corner through the viewport.
 
     Attributes:
-        size: The target's size in pixels.
+        size: The images' size in pixels.
         colour: The multisampled ``rgba8unorm`` colour image the scene draws into.
         depth: The multisampled depth image.
         resolved: The single-sample image ``colour`` is resolved into.
         pipelines: The draw pipeline of each scene kind.
         last_used: The frame number this was last rendered in.
+        oversized_frames: Consecutive frames the images were over twice the area needed.
     """
 
-    __slots__ = ("_key", "colour", "depth", "last_used", "pipelines", "resolved", "size")
+    __slots__ = (
+        "_key",
+        "colour",
+        "depth",
+        "last_used",
+        "oversized_frames",
+        "pipelines",
+        "resolved",
+        "size",
+    )
 
-    def __init__(self, ctx, size: tuple[int, int]) -> None:
+    def __init__(self, ctx, size: tuple[int, int], samples: int) -> None:
         self._key = next_owner_key()
         self.size = size
-        self.colour = ctx.image(size, "rgba8unorm", samples=SCENE_SAMPLES)
-        self.depth = ctx.image(size, "depth24plus", samples=SCENE_SAMPLES)
+        self.colour = ctx.image(size, "rgba8unorm", samples=samples)
+        self.depth = ctx.image(size, "depth24plus", samples=samples)
         self.resolved = ctx.image(size, "rgba8unorm")
         self.pipelines = {}
         self.last_used = _state.frame_num
+        self.oversized_frames = 0
 
 
 class _SceneBlock:
@@ -1271,9 +1287,10 @@ class Renderer2D:
         self.matrix = IDENTITY
         self.matrix3d = IDENTITY4
         # The open ``with camera:`` block, or None; and the scene images made on the first
-        # 3D draw (by pixel size), with each kind's vertex buffer (see "Scenes (3D)").
+        # 3D draw (one set per target), with each kind's vertex buffer (see "Scenes (3D)").
         self._scene = None
         self._scene_images = {}
+        self._scene_samples = min(SCENE_SAMPLES, ctx.info["max_samples"])
         self._scene_buffers = {}
         self._warned_unended_fbo = False
         self._warned_unended_shader = False
@@ -2645,6 +2662,7 @@ class Renderer2D:
                 uniforms={"kiln_view_projection": IDENTITY4, "kiln_base": 0},
                 framebuffer=[images.colour, images.depth],
                 viewport=(0, 0, *images.size),
+                blend=_BLEND[Blend.ALPHA],  # premultiplied over, in draw order
                 topology="triangles",
                 cull_face="back",
                 depth={"func": "less", "write": True},
@@ -2659,11 +2677,9 @@ class Renderer2D:
         Returns:
             The draw calls issued.
         """
-        size = self.pixel_size if target is None or target is self._screen else target.size
-        images = self._scene_images.get(size)
-        if images is None:
-            images = self._scene_images[size] = _SceneImages(self.ctx, size)
-        images.last_used = _state.frame_num
+        window = target is None or target is self._screen
+        size = self.pixel_size if window else target.size
+        images = self._scene_images_for(None if window else target, size)
         images.colour.clear_value = (0.0, 0.0, 0.0, 0.0)
         images.colour.clear()
         images.depth.clear_value = 1.0
@@ -2680,11 +2696,42 @@ class Renderer2D:
                 uniforms["kiln_view_projection"].cast("f")[:] = array("f", view_projection)
                 uniforms["kiln_base"].cast("i")[0] = first
                 pipeline.instance_count = count
+                pipeline.viewport = (0, 0, *size)
                 pipeline.render()
                 draws += 1
-        images.colour.blit(images.resolved)
+        images.colour.blit(images.resolved, size=size, crop=(0, 0, *size))
         self.pipelines.get(_SCENE_COMPOSITE, blend, target, images)[0].render()
         return draws + 1
+
+    def _scene_images_for(self, key, size: tuple[int, int]) -> _SceneImages:
+        """Returns the scene images of the target ``key`` (None: the window) fit for ``size``.
+
+        One set per target, grown in ``_TARGET_STEP`` steps like the window's target, and
+        shrunk after ``_SHRINK_AFTER_FRAMES`` frames over twice the area needed; a replaced
+        set is released with its pipelines.
+        """
+        w, h = _round_up(size[0]), _round_up(size[1])
+        images = self._scene_images.get(key)
+        if images is not None:
+            cw, ch = images.size
+            if size[0] <= cw and size[1] <= ch:
+                over = cw * ch > 2 * w * h
+                images.oversized_frames = images.oversized_frames + 1 if over else 0
+                if images.oversized_frames < _SHRINK_AFTER_FRAMES:
+                    images.last_used = _state.frame_num
+                    return images
+            else:
+                w, h = max(w, cw), max(h, ch)  # never narrow a side
+            self._release_scene_images(images)
+        images = self._scene_images[key] = _SceneImages(self.ctx, (w, h), self._scene_samples)
+        return images
+
+    def _release_scene_images(self, images: _SceneImages) -> None:
+        """Releases ``images``, their pipelines and the composite pipelines that read them."""
+        self.pipelines.release_owner(images)
+        self._release_scene_pipelines(images)
+        for image in (images.colour, images.depth, images.resolved):
+            self.ctx.release(image)
 
     def _release_scene_pipelines(self, images: _SceneImages) -> None:
         for pipeline in images.pipelines.values():
@@ -2694,13 +2741,10 @@ class Renderer2D:
     def _sweep_scene_images(self) -> None:
         """Releases the scene images no scene has used for ``_SHRINK_AFTER_FRAMES`` frames."""
         stale = _state.frame_num - _SHRINK_AFTER_FRAMES
-        for size, images in list(self._scene_images.items()):
+        for key, images in list(self._scene_images.items()):
             if images.last_used < stale:
-                del self._scene_images[size]
-                self.pipelines.release_owner(images)
-                self._release_scene_pipelines(images)
-                for image in (images.colour, images.depth, images.resolved):
-                    self.ctx.release(image)
+                del self._scene_images[key]
+                self._release_scene_images(images)
 
     # --- Mesh batch ------------------------------------------------------------
 
