@@ -2896,7 +2896,7 @@ class Renderer2D:
         """The open block's records for the current light: a change of light starts a new part."""
         block = self._scene
         light = self.style.light
-        if light is not block.light:
+        if light != block.light:
             if block.kinds:
                 block.parts.append((block.light, block.kinds))
                 block.kinds = {}

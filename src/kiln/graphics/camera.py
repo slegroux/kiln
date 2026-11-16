@@ -231,7 +231,8 @@ class Camera:
             distance * (math.cos(angle) * s + math.sin(angle) * u)
             for s, u in zip(side, up, strict=True)
         ]
-        self._position = tuple(t + o for t, o in zip(self._target, offset, strict=True))  # pyright: ignore[reportAttributeAccessIssue]
+        tx, ty, tz = self._target
+        self._position = (tx + offset[0], ty + offset[1], tz + offset[2])
 
     def _dolly(self, factor: float) -> None:
         """Scales the distance to ``target`` by ``factor``, within ``near`` and ``far``."""
@@ -240,7 +241,12 @@ class Camera:
         if distance == 0.0:
             return
         scale = max(self._near, min(self._far, distance * factor)) / distance
-        self._position = tuple(t + o * scale for t, o in zip(self._target, offset, strict=True))  # pyright: ignore[reportAttributeAccessIssue]
+        tx, ty, tz = self._target
+        self._position = (
+            tx + offset[0] * scale,
+            ty + offset[1] * scale,
+            tz + offset[2] * scale,
+        )
 
     def world_to_screen(self, x: float, y: float, z: float) -> tuple[float, float] | None:
         """Returns where the world point (x, y, z) appears, to put a label beside it.

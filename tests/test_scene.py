@@ -1538,3 +1538,13 @@ def test_points_and_wireframes_draw_in_a_camera_unshaded_without_normals():
     col, row = project((0, -50, 0))  # the middle of the bottom edge
     assert pixels[int(row) - 1 : int(row) + 2, int(col), 1].sum() >= 240  # a hairline, anti-aliased
     assert pixels[H // 2 + 3, W // 2 - 3, :3].tolist() == [0, 0, 0]  # the inside stays empty
+
+
+def test_bulk_3d_line_with_no_alpha_does_not_hide_what_is_drawn_behind_it_later():
+    def draw():
+        kiln.stroke(255, 255, 255, 0, width=60)
+        with kiln.Camera():
+            kiln.line(-80, 0, 100, 80, 0, 100)
+            place(cube(z=-100), BLUE)
+
+    assert tuple(render(draw)[H // 2, W // 2, :3]) == (0, 0, 255)
