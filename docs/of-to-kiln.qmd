@@ -189,10 +189,10 @@ fails if a Kiln name here does not exist. The [API reference](reference/index.qm
 | oF | Kiln | Notes |
 |---|---|---|
 | `ofPushMatrix`, `ofPopMatrix` | `kiln.transform` | `with kiln.transform():`. |
-| `ofTranslate`, `ofScale` | `kiln.translate`, `kiln.scale` | `z` accepted and ignored; `scale(s)` scales both axes. |
-| `ofRotateDeg`, `ofRotateRad`, `ofRotateZDeg`, `ofRotateZRad` | `kiln.rotate` | Radians: `rotate(math.radians(d))`. Positive is clockwise on screen, as in oF. |
-| `ofLoadIdentityMatrix`, `ofLoadMatrix`, `ofMultMatrix` | `kiln.reset_matrix`, `kiln.apply_matrix` | Take a 3x3 or 2x3 array-like. |
-| `ofGetCurrentMatrix(OF_MATRIX_MODELVIEW)` | `kiln.current_matrix` | A 3x3 numpy array, not a `glm::mat4`. |
+| `ofTranslate`, `ofScale` | `kiln.translate`, `kiln.scale` | Inside `with camera:` they move and scale in 3D (see the 3D table); outside it `z` is accepted and ignored, and `scale(s)` scales both axes. |
+| `ofRotateDeg`, `ofRotateRad`, `ofRotateZDeg`, `ofRotateZRad` | `kiln.rotate` | Radians: `rotate(math.radians(d))`. Positive is clockwise on screen, as in oF. `ofRotateRad(angle, x, y, z)` is `rotate(angle, axis=(x, y, z))`, inside `with camera:`. |
+| `ofLoadIdentityMatrix`, `ofLoadMatrix`, `ofMultMatrix` | `kiln.reset_matrix`, `kiln.apply_matrix` | Take a 3x3 or 2x3 array-like; a 4x4 inside `with camera:`. |
+| `ofGetCurrentMatrix(OF_MATRIX_MODELVIEW)` | `kiln.current_matrix` | A 3x3 numpy array, not a `glm::mat4`; a 4x4 numpy array inside `with camera:`. |
 
 ### Blending
 
@@ -261,6 +261,19 @@ fails if a Kiln name here does not exist. The [API reference](reference/index.qm
 | `ofVideoPlayer` | `kiln.Video` | Needs the video extra (`pip install "kiln-gl[video]"`, macOS 14 or later); see [Video and webcam](tutorials/video.qmd). Plays on Kiln's clock and needs no `update` call; a slow `draw` skips frames instead of slowing the video. `play`, `pause`, `stop`, `time` (set it to seek), `speed`, `loop`, `pixels`, `texture`, `draw`. No sound track. |
 | `ofVideoGrabber` | `kiln.Webcam` | Opens the camera by name (`Webcam.list_devices()`) on a worker thread, so the sketch never waits. Same `pixels`, `texture`, `draw` and `new_frame` as `Video`. |
 
+### 3D
+
+| oF | Kiln | Notes |
+|---|---|---|
+| `ofCamera`, `ofCamera::begin`, `end` | `kiln.Camera` | `with cam:` draws through it: `Camera(position=, target=, up=, fov=, near=, far=)`, y up, right-handed, in the same points as 2D, with the origin in the middle of the window. It nests like every `with` block, and depth testing is on inside it, so there is no `ofEnableDepthTest`. |
+| `ofEasyCam` | `kiln.Camera` | `Camera(orbit=True)`: drag the left button to orbit the target, scroll to dolly. No pan. |
+| `ofCamera::worldToScreen` | `kiln.Camera.world_to_screen` | Points from the top-left, y down, or `None` behind the camera; `screenToWorld` is not there. |
+| `ofDrawBox`, `ofDrawSphere`, `ofDrawPlane`, `ofDrawCylinder` | `kiln.box`, `kiln.sphere`, `kiln.plane`, `kiln.cylinder` | Centred on the origin, moved by the transform; `sphere(r, detail=24)` takes a radius. They take `fill`, or the texture bound with `with image.texture:`. Only inside `with camera:`. |
+| `ofBoxPrimitive`, `ofSpherePrimitive` | `kiln.boxes`, `kiln.spheres` | Many at once from `(n, 3)` numpy arrays, one draw call: `boxes(xyz, size, color=None)`. There is no primitive object. |
+| `ofDrawLine(x1, y1, z1, x2, y2, z2)` | `kiln.line`, `kiln.lines` | Six numbers, or two `(n, 3)` arrays, inside `with camera:`; `stroke(width=)` is points on screen at any distance. |
+| `ofLight`, `ofEnableLighting`, `ofDisableLighting` | `kiln.light` | One directional light, on by default inside a camera: `light(x, y, z, color=, ambient=)`, and `light(None)` for flat colour. |
+| `ofMesh::draw` in a 3D scene | `kiln.Mesh.draw`, `kiln.Vbo.draw` | Inside `with camera:` they take the 3D transform and the light, and draw from both sides. A mesh without normals is flat-shaded. |
+
 ### Offscreen drawing
 
 | oF | Kiln | Notes |
@@ -275,7 +288,7 @@ fails if a Kiln name here does not exist. The [API reference](reference/index.qm
 
 | oF | Kiln | Notes |
 |---|---|---|
-| `ofMesh`, `ofPrimitiveMode` | `kiln.Mesh`, `kiln.PrimitiveMode` | `Mesh(vertices=, colors=, tex_coords=, indices=, mode=, normals=, attributes=)` builds one from numpy arrays in a single call. `TRIANGLES`, `TRIANGLE_STRIP`, `TRIANGLE_FAN`, `LINES`, `LINE_STRIP`, `LINE_LOOP`, `POINTS`, with oF's values. Kiln's drawing is 2D: z is stored and reaches raw shaders only. |
+| `ofMesh`, `ofPrimitiveMode` | `kiln.Mesh`, `kiln.PrimitiveMode` | `Mesh(vertices=, colors=, tex_coords=, indices=, mode=, normals=, attributes=)` builds one from numpy arrays in a single call. `TRIANGLES`, `TRIANGLE_STRIP`, `TRIANGLE_FAN`, `LINES`, `LINE_STRIP`, `LINE_LOOP`, `POINTS`, with oF's values. Outside `with camera:` Kiln's drawing is 2D: z is stored and reaches raw shaders only. |
 | `ofMesh::addVertex`, `addColor`, `addTexCoord`, `addIndex`, `addNormal` | `kiln.Mesh.add_vertex`, `kiln.Mesh.add_color`, `kiln.Mesh.add_tex_coord`, `kiln.Mesh.add_index`, `kiln.Mesh.add_normal` | `add_color` takes a `Color` or an (r, g, b[, a]) tuple, 0-255. |
 | `ofMesh::addVertices`, `addColors`, `addTexCoords`, `addIndices`, `addNormals` | `kiln.Mesh.add_vertices`, `kiln.Mesh.add_colors`, `kiln.Mesh.add_tex_coords`, `kiln.Mesh.add_indices`, `kiln.Mesh.add_normals` | Take numpy arrays. |
 | `ofMesh::getVertices`, `getColors`, `getTexCoords`, `getIndices`, `getNormals` | `kiln.Mesh.vertices`, `kiln.Mesh.colors`, `kiln.Mesh.tex_coords`, `kiln.Mesh.indices`, `kiln.Mesh.normals` | Numpy arrays: (n, 3), (n, 4) in 0-255, (n, 2), flat, (n, 3). Assign to replace the data; oF clears and re-adds. |
@@ -428,8 +441,8 @@ Kiln follows oF's defaults and semantics. These are the places where it does not
 - **`kiln.map`, `kiln.random` and `kiln.exit`** share names with a builtin or stdlib function.
   They shadow it only if you `from kiln import *` or `from kiln import map`.
 - **`with kiln.transform():` and `with kiln.style():` always restore what they saved**, even
-  when they raise, so there is no unbalanced push or pop. `translate`, `vertex` and
-  `curve_vertex` take a `z` and ignore it: Kiln is 2D.
+  when they raise, so there is no unbalanced push or pop. Outside `with camera:`, `translate`,
+  `vertex` and `curve_vertex` take a `z` and ignore it: drawing is 2D there.
 
 ### Shaders
 
@@ -486,12 +499,28 @@ Kiln follows oF's defaults and semantics. These are the places where it does not
 - **Panels keep their own input.** A `Gui` draws itself after `draw` and keeps the clicks, drags,
   scrolls and typing that land on it: see [How panels and your mouse code coexist](tutorials/gui.qmd#how-panels-and-your-mouse-code-coexist).
 
+### 3D drawing
+
+- **A camera is a block, and each block is a layer.** `with cam:` replaces `begin` and `end`.
+  Two blocks never hide each other: the later one draws over the earlier, and depth sorting
+  is among the shapes inside one block. Anything drawn after the block, text and a GUI
+  included, is 2D and lands on top; 2D shapes and text can't be drawn inside a camera.
+- **One light, no shadows, and MSAA always on.** Shapes are lit by the one directional light
+  and anti-aliased by 4x multisampling. Transparent shapes blend in draw order, so draw them
+  last, back to front.
+- **No scene graph.** There is no `ofNode` and no parent and child; the transform stack,
+  `with kiln.transform():`, places one shape inside another's frame. Shapes are drawn with
+  calls, not made as objects.
+- **Y is up in 3D** (the camera looks down -z from +z), where 2D y points down, and
+  `rotate(angle, axis=)` turns counterclockwise looking down the axis toward the origin.
+
 ## Not yet implemented
 
-Kiln draws in 2D. These openFrameworks features do not exist yet:
+Outside `with camera:` Kiln draws in 2D, and inside it only a core of 3D exists. These
+openFrameworks features do not exist yet:
 
 - `ofPolyline` as an object (custom shapes take its curves) and `ofRectangle`'s methods (`kiln.Rect` is a named tuple)
-- 3D drawing, cameras and lights; the adjacency and patch primitive modes
+- Scene nodes (`ofNode` and parent and child transforms), more than one light, point and spot lights, shadows, `ofMaterial` and anything past colour and texture, picking, `screenToWorld`, 3D primitive objects (`of3dPrimitive`), and 2D shapes and text placed in 3D space; the adjacency and patch primitive modes
 - Streaming a sound file from disk (`Sample` loads a file whole), addons, and touch events
 - Mipmaps on an Fbo's texture; `RGBA16F` textures and Fbos are stored as 32-bit floats
 - `ofTrueTypeFont`'s contours, string meshes and full character set
