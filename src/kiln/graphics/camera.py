@@ -71,6 +71,10 @@ class Camera:
 
     Hidden surfaces are removed by a depth test, and edges are anti-aliased
     with 4x multisampling. One directional light shades the shapes (``kiln.light``).
+    Each ``with camera:`` block is a layer: the depth test works inside a block only, so a
+    later block draws over an earlier one wherever it has pixels, whatever the distances,
+    the same camera or not, and with or without 2D drawn between them. To hide one shape
+    behind another, draw both in the same block.
 
     With ``orbit`` on, the mouse moves the camera, with no code in the sketch: dragging with
     the left button turns ``position`` around ``target``, and the scroll wheel moves it toward

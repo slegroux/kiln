@@ -229,16 +229,74 @@ def test_a_later_block_with_another_camera_draws_over_the_depths_of_the_first():
     assert tuple(pixels[H // 2, W // 2, :3]) == (0, 0, 255)
 
 
-def test_the_same_camera_in_two_blocks_keeps_depth_across_them():
+def test_a_later_block_draws_over_an_earlier_one_with_the_same_camera():
     camera = kiln.Camera()
 
     def draw():
         with camera:
-            place(cube(z=100), RED)
+            place(cube(z=100), RED)  # nearer, in the first block
         with camera:
-            place(cube(z=-100), BLUE)
+            place(cube(z=-100), BLUE)  # farther, in the second: a layer over the first
 
-    assert tuple(render(draw)[H // 2, W // 2, :3]) == (255, 0, 0)
+    assert tuple(render(draw)[H // 2, W // 2, :3]) == (0, 0, 255)
+
+
+def test_a_2d_draw_between_two_blocks_changes_nothing_at_the_boxes():
+    camera = kiln.Camera()
+
+    def draw(between):
+        def inner():
+            with camera:
+                place(cube(z=100), RED)
+            if between:
+                kiln.fill(0, 255, 0)
+                kiln.rect(0, 0, 5, 5)  # in a corner, away from the boxes
+            with camera:
+                place(cube(z=-100), BLUE)
+
+        return inner
+
+    plain, split = render(draw(False)), render(draw(True))
+    assert tuple(split[H // 2, W // 2, :3]) == (0, 0, 255)
+    assert np.array_equal(plain[20:], split[20:])  # the same picture below the 2D rect
+
+
+def test_a_later_block_fully_covers_a_nearer_shape_of_an_earlier_one_edges_included():
+    camera = kiln.Camera()
+
+    def draw():
+        with camera:
+            place(cube(z=100, size=100), RED)
+        with camera:
+            place(cube(z=-300, size=600), BLUE)  # wider on screen than the red box
+
+    def red_only():
+        with camera:
+            place(cube(z=100, size=100), RED)
+
+    pixels = render(draw)
+    left, right, top, bottom = red_box_extent(render(red_only))
+    inside = pixels[top - 2 : bottom + 3, left - 2 : right + 3, :3]
+    assert np.all(inside[..., 0] == 0)  # not a trace of red, at the red box's edges either
+    assert np.all(inside[..., 2] == 255)
+
+
+def test_a_later_blocks_edge_blends_over_the_earlier_block_by_its_coverage():
+    camera = kiln.Camera()
+
+    def draw():
+        with camera:
+            place(cube(z=100, size=300), RED)  # fills the middle of the view
+        with camera:
+            place(cube(z=-100, size=60), BLUE)  # far behind, yet over it, with edges inside red
+
+    pixels = render(draw)[..., :3].astype(int)
+    col, row = project((0, 0, -70))
+    window = pixels[int(row) - 25 : int(row) + 25, int(col) - 25 : int(col) + 25]
+    # over premultiplied: result = coverage * blue + (1 - coverage) * red, so r + b stays 255
+    assert np.abs(window[..., 0] + window[..., 2] - 255).max() <= 2
+    assert window[..., 1].max() == 0
+    assert ((window[..., 0] > 20) & (window[..., 2] > 20)).any()  # anti-aliased edge pixels
 
 
 def test_alpha_composites_over_the_2d_under_it():
@@ -1548,3 +1606,97 @@ def test_bulk_3d_line_with_no_alpha_does_not_hide_what_is_drawn_behind_it_later(
             place(cube(z=-100), BLUE)
 
     assert tuple(render(draw)[H // 2, W // 2, :3]) == (0, 0, 255)
+
+
+# --- Meshes and Vbos draw two-sided in a camera ----------------------------------------------
+
+
+def quad(indices, normals=True) -> kiln.Mesh:
+    mesh = kiln.Mesh()
+    mesh.vertices = [(-0.5, -0.5, 0), (0.5, -0.5, 0), (0.5, 0.5, 0), (-0.5, 0.5, 0)]
+    if normals:
+        mesh.normals = [(0, 0, 1)] * 4
+    mesh.indices = indices
+    return mesh
+
+
+CLOCKWISE = [0, 2, 1, 0, 3, 2]  # seen from +z, the triangles go clockwise
+
+
+def test_a_triangle_listed_clockwise_draws_inside_a_camera():
+    mesh = quad(CLOCKWISE)
+
+    def draw():
+        kiln.tint(255, 0, 0)
+        with kiln.Camera():
+            kiln.scale(200)
+            mesh.draw()
+            kiln.translate(0, 0, -1)
+            kiln.tint(0, 0, 255)
+            kiln.scale(0.5)
+            kiln.Vbo(mesh).draw()  # behind, drawn after: the depth test hides it
+
+    assert tuple(render(draw)[H // 2, W // 2, :3]) == (255, 0, 0)
+
+
+@pytest.mark.parametrize("mirrored", [False, True])
+def test_a_mesh_seen_from_behind_shows_the_numpy_lambert_value_of_the_flipped_normal(mirrored):
+    eye = np.array([0.0, 0.0, -600.0])
+    to_light = unit((0.4, 0.3, -1.0))
+    base = (180, 90, 30)
+    mesh = quad([0, 1, 2, 0, 2, 3])  # counterclockwise from +z, normals +z: we see its back
+
+    def draw():
+        kiln.light(*(-to_light), ambient=0.15)
+        kiln.tint(*base)
+        with kiln.Camera(position=tuple(eye)):
+            kiln.scale(-200 if mirrored else 200, 200, 200)
+            mesh.draw()
+
+    got = _render(draw)[H // 2, W // 2, :3].astype(np.float64)
+    want = numpy_lit(base, (0, 0, -1), to_light, eye=eye)  # the normal flipped toward the viewer
+    assert np.abs(got - want).max() <= 2
+    assert want[0] > numpy_lit(base, (0, 0, 1), to_light, eye=eye)[0] + 20  # not the unflipped one
+
+
+@pytest.mark.parametrize("from_behind", [False, True])
+@pytest.mark.parametrize("mirrored", [False, True])
+def test_a_flat_shaded_mesh_is_lit_by_its_normal_facing_the_viewer_mirrored_or_not(
+    mirrored, from_behind
+):
+    mesh = quad([0, 1, 2, 0, 2, 3], normals=False)
+    turn = math.radians(25)
+    eye = np.array([0.0, 0.0, -600.0 if from_behind else 600.0])
+    to_light = unit((0.4, 0.3, -1.0 if from_behind else 1.0))
+
+    def draw():
+        kiln.light(*(-to_light), ambient=0.15)
+        kiln.tint(180, 90, 30)
+        with kiln.Camera(position=tuple(eye)):
+            kiln.rotate(turn, (0, 1, 0))
+            kiln.scale(-200 if mirrored else 200, 200, 200)
+            mesh.draw()
+
+    got = _render(draw)[H // 2, W // 2, :3].astype(np.float64)
+    toward_viewer = np.array([math.sin(turn), 0.0, math.cos(turn)]) * (-1 if from_behind else 1)
+    want = numpy_lit((180, 90, 30), toward_viewer, to_light, eye=eye)
+    assert np.abs(got - want).max() <= 2
+    assert want[0] > numpy_lit((180, 90, 30), -toward_viewer, to_light, eye=eye)[0] + 10
+
+
+@pytest.mark.parametrize("use_mesh", [True, False])
+def test_a_textured_vbo_or_mesh_without_uvs_ignores_the_bound_texture_in_a_camera(use_mesh):
+    mesh = quad([0, 1, 2, 0, 2, 3], normals=False)
+    image = np.zeros((4, 4, 4), np.uint8)
+    image[...] = (0, 255, 0, 255)  # green everywhere, texel (0, 0) included
+
+    def draw():
+        texture = kiln.Texture()
+        texture.filter = kiln.TextureFilter.NEAREST
+        texture.upload(image)
+        kiln.tint(255, 0, 0)
+        with texture, kiln.Camera():
+            kiln.scale(200)
+            (mesh if use_mesh else kiln.Vbo(mesh)).draw()
+
+    assert tuple(render(draw)[H // 2, W // 2, :3]) == (255, 0, 0)  # the tint, not tint x green

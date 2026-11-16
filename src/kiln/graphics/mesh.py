@@ -521,12 +521,13 @@ class Mesh:
         Inside ``with camera:`` the mesh draws in 3D, as ``Vbo(mesh).draw()`` would: at the
         current 3D transform, depth-tested and anti-aliased with the other 3D shapes, tinted
         by ``tint`` (times its vertex colours), textured by a bound texture through its
-        texture coordinates (the first texel without them) and lit by ``kiln.light`` with its
-        normals. A mesh without normals is shaded flat, each triangle by its own normal
-        (lines and points are not shaded). Triangles wound counterclockwise face out, and
-        back faces are culled. Lines and points are as the GPU draws them (hairlines, and
-        squares ``stroke(width=)`` across), and ``wireframe=True`` draws the triangles'
-        edges as such lines.
+        texture coordinates (a mesh without them ignores the texture, as in 2D) and lit by
+        ``kiln.light`` with its normals. A mesh without normals is shaded flat, each triangle by
+        its own normal (lines and points are not shaded). Both sides of a triangle draw,
+        whatever its winding; a back face is lit by the flipped normal (a flat-shaded one by
+        its own normal, which faces the viewer). Lines and points are as the GPU draws them
+        (hairlines, and squares ``stroke(width=)`` across), and ``wireframe=True`` draws the
+        triangles' edges as such lines.
 
         ``wireframe=True`` strokes the edges of the triangles instead:
         each edge once, ``stroke(width=)`` points wide

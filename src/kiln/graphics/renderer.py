@@ -226,9 +226,10 @@ Inside ``with camera:`` a Vbo draw (a Mesh's goes through a Vbo made at the draw
 ``_SceneVbo`` run to the block, in ``_scene_vbo_draw``: one record (the 3D matrix and the tint)
 and one draw call that reads the Vbo's own buffers through ``scene.vert`` / ``scene.frag``
 (``_SCENE_VBO``, the scene program compiled with ``KILN_VBO`` for its vertex colour input).
-A Vbo without normals is shaded flat (the fragment shader derives the triangle's normal), one
-without uvs reads texel (0, 0), a mesh's v runs down (``kiln_v_up`` 0). A raw program draws
-into the scene's own images, depth-tested (``_SCENE_RAW``, ``_SceneRaw``), with the camera's
+A Vbo without normals is shaded flat (the fragment shader derives the triangle's normal, facing
+the viewer), one without uvs ignores the bound texture, a mesh's v runs down (``kiln_v_up`` 0).
+Both sides of a triangle draw (no culling), a back face lit by the flipped normal. A raw program
+draws into the scene's own images, depth-tested (``_SCENE_RAW``, ``_SceneRaw``), with the camera's
 real ``modelViewProjectionMatrix``, ``modelViewMatrix`` and ``projectionMatrix``.
 
 Materials (user shaders)
@@ -356,16 +357,18 @@ Scenes (3D)
 20-float record each (16 floats of model matrix, then the straight RGBA colour, the SDF
 record's size), by kind and texture. ``end_scene`` appends them to the records array, one run
 per (kind, texture), and adds a ``SCENE`` segment ``[SCENE, blend, 0, 1, target, None, blocks]``
-whose ``blocks`` are ``(view-projection matrix, eye, light, runs)``; a draw made under another
-light than the one before it (``style.light``) starts a new block of the same camera. A
+whose ``blocks`` are ``(view-projection matrix, eye, light, runs, continues)``, ``continues`` true
+for the parts of a block after its first and for the rest of a block a flush cut; a draw made
+under another light than the one before it (``style.light``) starts a new part of the block. A
 ``SCENE`` segment directly after
 one with the same target and blend mode joins it (one pass, resolve and composite for both).
 ``end_frame`` renders a ``SCENE`` segment in four steps: clear the pooled 4x multisampled
 colour and depth images of the target (grown in steps like the window's target, drawn
 into through the viewport), draw each block's runs with the depth test
-on (one instanced draw per kind, clearing depth where a block's camera differs from the
-one before), resolve the colour by a blit, and composite the result onto the target as
-one premultiplied quad in the segment's blend mode. The draw pipelines are in the pipeline
+on (one instanced draw per kind, clearing depth at the start of every block: a block is a
+layer over the ones before it, the same camera or not), resolve the colour by a blit, and
+composite the result onto the target as one premultiplied quad in the segment's blend mode. The
+draw pipelines are in the pipeline
 cache, keyed by the scene images, the primitive and the texture's pooled image (a primitive
 under a ``with texture:`` samples it by its uvs). 3D lines (``scene_line_block``) are runs of
 the same kind of record, drawn by their own pipeline: one instanced draw of six vertices per
@@ -2812,6 +2815,7 @@ class Renderer2D:
         block.kinds = {}
         entries = []
         instances = self.instances
+        continues = block.resumed  # only the rest of a block cut by a flush keeps its depths
         for light, kinds in parts:
             if not kinds:
                 continue
@@ -2819,7 +2823,8 @@ class Renderer2D:
             for (kind, texture), records in kinds.items():
                 runs.append((kind, texture, self._sdf_len(), len(records) // 20))
                 instances.extend(records)
-            entries.append((block.view_projection, block.eye, light, runs, block.resumed))
+            entries.append((block.view_projection, block.eye, light, runs, continues))
+            continues = True  # a change of light splits one block: its parts share the depths
         if not entries:
             return
         target = self.current_target
@@ -2847,7 +2852,7 @@ class Renderer2D:
         """Adds one instance of the primitive ``kind`` to the open ``with camera:`` block.
 
         It is lit by the current style's light (``style.light``): a draw made under another
-        light than the one before it starts a new block of the same camera.
+        light than the one before it starts a new part of the block.
 
         Args:
             kind: A ``primitives3d`` kind, such as ``primitives3d.BOX``.
@@ -2925,7 +2930,8 @@ class Renderer2D:
         """Adds a draw of ``vbo``'s buffers to the open block, at the current 3D matrix.
 
         Lit by the style's light with the Vbo's normals (flat normals without them), tinted by
-        ``tint``, and textured by ``texture`` through the uvs. Back faces are culled.
+        ``tint``, and textured by ``texture`` through the uvs (a Vbo without uvs ignores it).
+        Both sides of a triangle draw, as a plane's do (see ``_build_scene_vbo``).
 
         Raises:
             ValueError: ``texture`` is the texture of the Fbo being drawn into.
@@ -3030,14 +3036,18 @@ class Renderer2D:
             uniforms={
                 **_SCENE_UNIFORMS,
                 "kiln_v_up": 0,  # a mesh's v = 0 is the top row
-                "kiln_textured": int(slot is not None),
+                # a back face is lit by the flipped normal, as a plane's is (a mirroring model
+                # winds its front side the other way); flat normals face the viewer already
+                "kiln_two_sided": 1,
+                "kiln_mirrored": int(draw.mirrored),
+                "kiln_textured": int(slot is not None and "tex_coords" in buffers),
                 "kiln_premultiplied": int(slot is not None and slot.premultiplied),
             },
             framebuffer=[images.colour, images.depth],
             viewport=(0, 0, *images.size),
             blend=_BLEND[Blend.ALPHA],  # premultiplied over, in draw order
             topology=binding.mode,  # a PrimitiveMode value is zengl's name
-            cull_face="front" if draw.mirrored else "back",
+            cull_face="none",  # both sides draw: the winding of a mesh is the user's business
             depth={"func": "less", "write": True},
             vertex_buffers=vertex_buffers,
             **kwargs,
@@ -3248,12 +3258,10 @@ class Renderer2D:
             images.depth.clear()
         images.rendered = True
         draws = 0
-        previous = None
         cache = self.pipelines
-        for view_projection, eye, light, runs, _resumed in blocks:
-            if previous is not None and view_projection != previous:
-                images.depth.clear()  # another camera: the depths of the one before mean nothing
-            previous = view_projection
+        for index, (view_projection, eye, light, runs, continues) in enumerate(blocks):
+            if index and not continues:
+                images.depth.clear()  # a new block draws over the ones before it
             for kind, texture, first, count in runs:
                 if type(kind) is _SceneRaw:
                     self._render_scene_raw(kind, images, target, size)
