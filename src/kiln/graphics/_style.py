@@ -1,6 +1,8 @@
 """Drawing style: fill, stroke, tint, blend mode and custom-shape settings."""
 
+import math
 from dataclasses import dataclass, field
+from typing import NamedTuple
 
 from kiln._modes import BlendValue, Mode, RectModeValue, WindingValue
 from kiln.color import ColorLike
@@ -88,6 +90,31 @@ class Winding(Mode):
 _RGBA = tuple[float, float, float, float]
 
 
+class Light(NamedTuple):
+    """The directional light of 3D shapes (``kiln.light`` makes one).
+
+    Attributes:
+        direction: The unit vector the light travels along, in world space.
+        color: The light's colour as three floats in [0, 1].
+        ambient: How much of its colour reaches a surface facing away from it, in [0, 1].
+    """
+
+    direction: tuple[float, float, float]
+    color: tuple[float, float, float]
+    ambient: float
+
+
+def _default_light() -> Light:
+    # From the upper front left: a box seen from the front shows its top brightest, its front
+    # next and its left side darkest, so its three faces are told apart.
+    x, y, z = 0.4, -0.8, -0.6
+    n = math.sqrt(x * x + y * y + z * z)
+    return Light((x / n, y / n, z / n), (1.0, 1.0, 1.0), 0.15)
+
+
+DEFAULT_LIGHT = _default_light()
+
+
 @dataclass(slots=True)
 class Style:
     """The current drawing style.
@@ -116,6 +143,8 @@ class Style:
         rect_mode: Whether rectangle coordinates are the corner or the centre.
         winding: The winding rule that fills custom shapes.
         curve_resolution: Points per curve_vertex stretch and per bezier (>= 1).
+        light: The light of 3D shapes, or None for flat colours. A light is on by default;
+            ``kiln.light`` sets it.
 
     See also: ``style``, ``current_style``, ``Blend``.
     """
@@ -134,6 +163,7 @@ class Style:
     rect_mode: RectMode | RectModeValue = RectMode.CORNER
     winding: Winding | WindingValue = Winding.ODD
     curve_resolution: int = 20
+    light: Light | None = DEFAULT_LIGHT
     # The colours as four floats in [0, 1] (or None), the form the draw records hold, kept by
     # fill/stroke/tint and style() so the hot path never converts from 0-255.
     _fill_rgba: _RGBA | None = field(
@@ -160,6 +190,7 @@ class Style:
         style.rect_mode = self.rect_mode
         style.winding = self.winding
         style.curve_resolution = self.curve_resolution
+        style.light = self.light
         style._fill_rgba = self._fill_rgba
         style._stroke_rgba = self._stroke_rgba
         style._tint_rgba = self._tint_rgba
