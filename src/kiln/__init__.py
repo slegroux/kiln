@@ -88,6 +88,7 @@ from kiln.graphics import (
     bezier,
     bezier_vertex,
     blend,
+    box,
     circle,
     circles,
     clear,
@@ -124,6 +125,7 @@ from kiln.graphics import (
     winding,
 )
 from kiln.graphics._style import Blend, RectMode, Style, Winding
+from kiln.graphics.camera import Camera
 from kiln.graphics.fbo import Fbo
 from kiln.graphics.image import Image, save_screen
 from kiln.graphics.mesh import Mesh, PrimitiveMode
@@ -158,6 +160,7 @@ __all__ = [
     "App",
     "Blend",
     "BufferUsage",
+    "Camera",
     "Color",
     "DropInfo",
     "Fbo",
@@ -190,6 +193,7 @@ __all__ = [
     "bezier",
     "bezier_vertex",
     "blend",
+    "box",
     "call_soon",
     "circle",
     "circles",

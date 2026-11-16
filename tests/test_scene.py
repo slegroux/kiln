@@ -1,0 +1,271 @@
+"""``with camera:`` scenes: depth order, projection, MSAA, layering with 2D, costing nothing unused.
+
+Pixel expectations come from a numpy projection written here, never from Kiln's own output.
+"""
+
+import math
+from functools import partial
+
+import numpy as np
+import pytest
+from _sketch import DrawSketch, render, render_app
+
+import kiln
+from kiln import _state
+from kiln.graphics import matrix3d as m3
+from kiln.graphics.primitives3d import BOX
+from kiln.graphics.renderer import SCENE, SDF
+
+pytestmark = pytest.mark.gpu
+
+W, H = 160, 120
+FOV = 60.0
+render = partial(render, size=(W, H), sketch=DrawSketch)
+render_app = partial(render_app, size=(W, H), sketch=DrawSketch)
+
+RED = (1.0, 0.0, 0.0, 1.0)
+BLUE = (0.0, 0.0, 1.0, 1.0)
+
+
+def cube(x=0.0, y=0.0, z=0.0, size=100.0, rotation=None):
+    """The model matrix of an axis-aligned (or turned) box of ``size`` centred at (x, y, z)."""
+    m = m3.then_translate(m3.IDENTITY4, x, y, z)
+    if rotation is not None:
+        m = m3.then_rotate(m, *rotation)
+    return m3.then_scale(m, size, size, size)
+
+
+def place(model, rgba):
+    """Draws a box with an explicit model matrix (what item 3's transforms will build)."""
+    _state.renderer.scene_draw(BOX, model, rgba)
+
+
+def project(point, eye=(0.0, 0.0, 600.0)):
+    """The (column, row) of a world point on screen, row 0 at the top, by the pinhole formula."""
+    x, y, z = (p - e for p, e in zip(point, eye, strict=True))
+    depth = -z  # the camera looks down -z
+    t = math.tan(math.radians(FOV) / 2)
+    ndc_x = x / (depth * t * W / H)
+    ndc_y = y / (depth * t)
+    return ((ndc_x + 1) / 2 * W, (1 - ndc_y) / 2 * H)
+
+
+def red_box_extent(pixels, threshold=127):
+    """The (min column, max column, min row, max row) of the pixels that are mostly red."""
+    rows, cols = np.nonzero((pixels[..., 0] > threshold) & (pixels[..., 2] < 64))
+    return cols.min(), cols.max(), rows.min(), rows.max()
+
+
+def test_nearer_box_wins_whichever_is_drawn_first():
+    def scene(first, second):
+        def draw():
+            with kiln.Camera():
+                place(*first)
+                place(*second)
+
+        return render(draw)
+
+    near = (cube(z=100), RED)
+    far = (cube(z=-100), BLUE)
+    for pixels in (scene(near, far), scene(far, near)):
+        assert tuple(pixels[H // 2, W // 2, :3]) == (255, 0, 0)
+
+
+def test_box_corner_lands_where_the_numpy_projection_says():
+    def draw():
+        kiln.fill(255, 0, 0)
+        with kiln.Camera():
+            kiln.box(100)
+
+    pixels = render(draw)
+    left, right, top, bottom = red_box_extent(pixels)
+    # the front face (z = +50) is the silhouette; a pixel counts when over half covered,
+    # so the bounds sit within a pixel of the face's edges
+    (x0, y0), (x1, y1) = project((-50, 50, 50)), project((50, -50, 50))
+    assert left == pytest.approx(x0, abs=1)
+    assert right == pytest.approx(x1 - 1, abs=1)
+    assert top == pytest.approx(y0, abs=1)
+    assert bottom == pytest.approx(y1 - 1, abs=1)
+
+
+def test_box_takes_width_height_and_depth():
+    def draw():
+        kiln.fill(255, 0, 0)
+        with kiln.Camera():
+            kiln.box(60, 30)
+
+    left, right, top, bottom = red_box_extent(render(draw))
+    (x0, y0), (x1, y1) = project((-30, 15, 30)), project((30, -15, 30))  # depth defaults to w
+    assert (left, top) == (pytest.approx(x0, abs=1), pytest.approx(y0, abs=1))
+    assert (right, bottom) == (pytest.approx(x1 - 1, abs=1), pytest.approx(y1 - 1, abs=1))
+
+
+def test_2d_drawn_after_the_block_covers_the_box():
+    def draw():
+        kiln.fill(255, 0, 0)
+        with kiln.Camera():
+            kiln.box(100)
+        kiln.fill(0, 255, 0)
+        kiln.rect(W // 2 - 5, H // 2 - 5, 10, 10)
+
+    pixels = render(draw)
+    assert tuple(pixels[H // 2, W // 2, :3]) == (0, 255, 0)
+    assert tuple(pixels[H // 2, W // 2 - 7, :3]) == (255, 0, 0)  # the box shows around it
+
+
+def test_edges_hold_intermediate_values_from_multisampling():
+    def draw():
+        with kiln.Camera():
+            place(cube(size=100, rotation=(math.radians(10), (0, 0, 1))), RED)
+
+    red = render(draw)[..., 0].astype(int)
+    edge = red[(red > 20) & (red < 235)]
+    assert len(edge) >= 20
+    assert len(np.unique(edge // 16)) >= 3  # several coverage levels, not a hard 0/255 step
+
+
+def test_an_empty_block_changes_no_pixel_and_makes_no_images():
+    def background():
+        kiln.fill(200, 100, 50)
+        kiln.rect(10, 10, 80, 60)
+
+    def with_empty_block():
+        background()
+        with kiln.Camera():
+            pass
+
+    plain = render(background)
+    pixels, app = render_app(with_empty_block)
+    assert np.array_equal(pixels, plain)
+    assert not app.renderer._scene_images
+
+
+def test_the_2d_matrix_is_the_same_before_and_after_a_scene():
+    seen = []
+
+    def draw():
+        kiln.translate(12, 34)
+        kiln.rotate(0.3)
+        before = kiln.current_matrix()
+        with kiln.Camera():
+            kiln.translate(5, 5)  # item 3 will move this to the 3D matrix; the 2D one is restored
+            kiln.box(10)
+        seen.append((before, kiln.current_matrix()))
+
+    render(draw)
+    before, after = seen[0]
+    assert np.array_equal(before, after)
+
+
+def test_a_sketch_without_a_camera_makes_no_scene_images_and_draws_as_before():
+    seen = {}
+
+    def draw():
+        kiln.fill(255, 0, 0)
+        kiln.rect(10, 10, 50, 50)
+        r = _state.renderer
+        seen["batches"] = [segment[0] for segment in r.segments]
+        seen["pipelines"] = len(r.pipelines)
+
+    _, app = render_app(draw)
+    assert seen["batches"] == [SDF]
+    assert not app.renderer._scene_images
+    assert not app.renderer._scene_buffers
+    assert app.renderer.draw_calls == 1
+    assert {key[0] for key in app.renderer.pipelines.keys()} == {SDF}
+
+
+def test_adjacent_blocks_share_one_pass_unless_2d_comes_between():
+    seen = {}
+
+    def draw():
+        r = _state.renderer
+        with kiln.Camera():
+            kiln.box(20)
+        with kiln.Camera():
+            kiln.box(20)
+        seen["adjacent"] = [(s[0], len(s[6])) for s in r.segments]
+        kiln.rect(0, 0, 5, 5)
+        with kiln.Camera():
+            kiln.box(20)
+        seen["split"] = [s[0] for s in r.segments]
+
+    render(draw)
+    assert seen["adjacent"] == [(SCENE, 2)]
+    assert seen["split"] == [SCENE, SDF, SCENE]
+
+
+def test_a_later_block_with_another_camera_draws_over_the_depths_of_the_first():
+    def draw():
+        with kiln.Camera(position=(0, 0, 600)):
+            place(cube(size=100), RED)  # very near this camera
+        with kiln.Camera(position=(0, 0, 3000)):
+            place(cube(size=1000), BLUE)  # a far shape in the second view
+
+    pixels = render(draw)
+    assert tuple(pixels[H // 2, W // 2, :3]) == (0, 0, 255)
+
+
+def test_the_same_camera_in_two_blocks_keeps_depth_across_them():
+    camera = kiln.Camera()
+
+    def draw():
+        with camera:
+            place(cube(z=100), RED)
+        with camera:
+            place(cube(z=-100), BLUE)
+
+    assert tuple(render(draw)[H // 2, W // 2, :3]) == (255, 0, 0)
+
+
+def test_alpha_composites_over_the_2d_under_it():
+    def draw():
+        kiln.fill(0, 0, 255)
+        kiln.rect(0, 0, W, H)
+        kiln.fill(255, 0, 0, 128)
+        with kiln.Camera():
+            kiln.box(100)
+
+    r, g, b = (int(c) for c in render(draw)[H // 2, W // 2, :3])
+    assert (r, g) == (pytest.approx(128, abs=2), 0)
+    assert b == pytest.approx(127, abs=2)
+
+
+def test_box_outside_a_camera_names_the_block():
+    def draw():
+        kiln.box(10)
+
+    with pytest.raises(RuntimeError, match="with camera:"):
+        render(draw)
+
+
+def test_a_2d_shape_inside_a_camera_says_to_draw_it_after():
+    def draw():
+        with kiln.Camera():
+            kiln.circle(0, 0, 10)
+
+    with pytest.raises(RuntimeError, match="2D shapes draw after `with camera:`, not inside it"):
+        render(draw)
+
+
+def test_camera_blocks_do_not_nest():
+    def draw():
+        with kiln.Camera():
+            with kiln.Camera():
+                pass
+
+    with pytest.raises(RuntimeError, match="can't nest"):
+        render(draw)
+
+
+def test_camera_properties_validate():
+    camera = kiln.Camera(position=[1, 2, 3])
+    assert camera.position == (1.0, 2.0, 3.0)
+    camera.target = (4, 5, 6)
+    assert camera.target == (4.0, 5.0, 6.0)
+    with pytest.raises(ValueError, match="three"):
+        camera.position = (1, 2)
+    with pytest.raises(ValueError, match="fov"):
+        camera.fov = 200
+    with pytest.raises(ValueError, match="near < far"):
+        kiln.Camera(near=10, far=5)

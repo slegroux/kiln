@@ -17,6 +17,7 @@ import numpy as np
 from kiln import _state
 from kiln.color import ColorLike, to_rgba255
 from kiln.graphics import matrix as _m
+from kiln.graphics import matrix3d as _m3
 from kiln.graphics._cutout import cutout
 from kiln.graphics._shape import (
     bezier,
@@ -39,6 +40,7 @@ from kiln.graphics._style import (
     Winding,
 )
 from kiln.graphics.bulk import circles, ellipses, images, lines, rects
+from kiln.graphics.primitives3d import BOX
 from kiln.graphics.renderer import (
     _INV255,
     _PACK,
@@ -639,6 +641,30 @@ def scale(x: float, y: float | None = None) -> None:
     r.matrix = _m.then_scale(r.matrix, x, x if y is None else y)
 
 
+def box(w: float, h: float | None = None, d: float | None = None) -> None:
+    """Draws a box centred on the origin, in the current fill colour.
+
+    Valid only inside ``with camera:`` (see ``kiln.Camera``). The box is flat
+    coloured, anti-aliased and hidden behind nearer shapes.
+
+    Args:
+        w: Width (along x), and the height and depth too when they are omitted.
+        h: Height (along y); None means ``w``.
+        d: Depth (along z); None means ``w``.
+
+    Raises:
+        RuntimeError: Not inside ``with camera:``.
+    """
+    r = _state.renderer
+    if r._scene is None:
+        raise RuntimeError("kiln.box() draws inside `with camera:`; open a block with a Camera")
+    f = r.style._fill_rgba
+    if f is None:
+        return
+    model = _m3.then_scale(r.matrix3d, w, w if h is None else h, w if d is None else d)
+    r.scene_draw(BOX, model, f)
+
+
 def reset_matrix(m: np.ndarray | Sequence[Sequence[float]] | None = None) -> None:
     """Resets the transform to identity, or replaces it with ``m``.
 
@@ -1022,6 +1048,7 @@ __all__ = [
     "bezier",
     "bezier_vertex",
     "blend",
+    "box",
     "circle",
     "circles",
     "clear",
