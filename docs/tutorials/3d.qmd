@@ -1,0 +1,484 @@
+---
+title: "3D"
+---
+
+```{python}
+#| echo: false
+import sys
+import math
+
+sys.path.insert(0, "..")
+from _render import clip, compact_video, still
+compact_video("3d", frames=60, fps=30)  # videos as light files next to the page
+```
+
+Everything so far has been flat. Open a `with cam:` block, with a
+[`kiln.Camera`](../reference/3d.qmd#kiln.Camera), and the shapes you draw inside it have
+depth: boxes, spheres, planes and cylinders, lit by a light, hidden behind each other where
+they should be, with smooth edges. The same block takes your own meshes, thousands of
+shapes from numpy arrays in one call, and lines in space. Text, images and the GUI stay
+2D, and you draw them after the block, over the scene.
+
+This page covers what 3D drawing is, and what it is not: there is one light, no shadows and
+no physics. Kiln draws the shapes you place; if a simulator moves them, hand their positions
+over as arrays.
+
+## A camera and a box
+
+Make the camera once, in `setup` or at the top of the file, and draw through it every frame:
+
+```{python}
+import kiln
+
+cam = kiln.Camera(position=(250, 180, 400))
+
+def draw():
+    kiln.background(20)
+    with cam:
+        kiln.fill(255, 107, 82)
+        kiln.box(120)
+
+still(draw)
+```
+
+Space is **right-handed, with y up**: x points right, y up and z toward you. (2D has y
+pointing down; in 3D it points up, the way a camera's world does.) Units are the same points
+as in 2D, and the origin is in the middle of the window, not the corner. The default
+camera, `kiln.Camera()`, stands at (0, 0, 600) and looks at the origin, so x and y match the
+window's right and up and a shape there is seen from the front: a box looks like a square
+until you move the camera. `position` is where it stands, `target` is the point it looks at,
+`up` says which way is up on screen, and `fov` is the vertical field of view in degrees.
+Move any of them between frames, `cam.position = (x, y, z)`, and the view follows.
+
+`box(w, h, d)` takes a width, height and depth, or one number for a cube. It is centred on
+the origin, and it takes `fill` as its colour, as every 2D shape does.
+
+3D shapes work only inside the block. Called outside it, `kiln.box` raises a
+`RuntimeError` that names `with cam:`.
+
+## Moving and turning things
+
+`translate`, `rotate` and `scale` work as they do in [Transforms](transforms.qmd), now
+with a third axis. Inside a camera block, `translate(x, y, z)` moves along all three,
+`scale(s)` scales all three (`scale(x, y, z)` stretches each), and
+`rotate(angle, axis=(x, y, z))` turns about any axis through the origin, by an angle in
+radians. A positive angle turns counterclockwise as you look down the axis toward the
+origin. Without `axis`, `rotate` turns about z, as it does in 2D.
+
+Each move works in the axes the previous ones left, and `with kiln.transform():` saves the
+transform and restores it at the end of the block, so each shape moves on its own:
+
+```{python}
+import math
+import kiln
+
+cam = kiln.Camera(position=(250, 180, 400))
+
+def draw():
+    kiln.background(20)
+    with cam:
+        for i in range(8):
+            with kiln.transform():
+                kiln.rotate(i * math.tau / 8, axis=(0, 1, 0))  # swing round the y axis
+                kiln.translate(150, 0, 0)                       # then out along its x
+                kiln.rotate(math.radians(35 * i), axis=(1, 1, 0))
+                kiln.scale(1, 1 + i / 4, 1)                     # taller and taller
+                kiln.fill(80 + i * 22, 120, 255 - i * 22)
+                kiln.box(46)
+
+still(draw)
+```
+
+Turn one shape over time and it is a clip. The axis does not have to be a unit vector, but it
+cannot be zero:
+
+```{python}
+import math
+import kiln
+
+cam = kiln.Camera(position=(250, 180, 400))
+
+class Turning(kiln.App):
+    def draw(self):
+        kiln.background(20)
+        with cam:
+            kiln.rotate(kiln.clock.time * 1.5, axis=(0.3, 1, 0.2))
+            kiln.fill(255, 107, 82)
+            kiln.box(140, 90, 60)
+
+clip(Turning())
+```
+
+## The light
+
+A light is on by default inside a camera block. It shines from the upper left in front, so a
+box seen from the front shows its top brightest, then its front, then its left side. A
+surface facing the light shows its own colour, one turned away shows a darker share of it, and
+the shiny spot where a surface mirrors the light toward you gets a faint highlight.
+
+`light(x, y, z)` sets the direction the light *travels*. `light(0, -1, 0)` shines straight
+down, and the viewer is at positive z, so a light with a positive z shines toward the
+camera and lights the back of things. The light lives in world space, so it does not turn
+with the camera. `color` tints the light and `ambient` (0 to 1, 0.15 by default) is how much
+of it reaches a surface that faces away. And `light(None)` switches it off: shapes show
+their flat fill colour.
+
+```{python}
+import kiln
+
+cam = kiln.Camera(position=(250, 180, 400))
+
+def draw():
+    kiln.background(20)
+    with cam:
+        kiln.fill(255, 107, 82)
+        with kiln.transform():
+            kiln.translate(-170, 0, 0)
+            kiln.sphere(60)                        # the default light
+        with kiln.style():                         # the style restores the light afterwards
+            kiln.light(-1, -0.2, -1, color="gold", ambient=0.05)
+            kiln.sphere(60)                        # from the right, in gold, dark where it faces away
+            kiln.light(None)
+            kiln.translate(170, 0, 0)
+            kiln.sphere(60)                        # no light: a flat disc of fill
+
+still(draw)
+```
+
+The light is part of the style, like `fill`: shapes drawn after the call use it, and
+`with kiln.style():` puts the one from before back.
+
+## Spheres, planes, cylinders and textures
+
+Four shapes, each centred on the origin and lit like the box:
+
+| Call | Shape |
+|---|---|
+| `box(w, h, d)` | a box |
+| `sphere(r, detail=24)` | a sphere of radius `r`; `detail` is the number of segments around it |
+| `plane(w, h)` | a flat rectangle in the plane z = 0, facing +z, lit on whichever side you see |
+| `cylinder(r, h, detail=24)` | a cylinder of radius `r` along y |
+
+A plane is how you make a floor: turn it flat with `rotate(-math.pi / 2, axis=(1, 0, 0))`.
+
+A texture wraps them. Bind one the way a [Mesh](meshes.qmd) does, with `with image.texture:`
+or `with fbo.texture:`, and draw the shape inside: each box face shows the picture, a sphere
+wraps it around, a plane carries it flat. The texture is multiplied by `tint`, as in 2D (so
+`tint(255)` leaves it as it is, and a darker tint dims it), and the light still shades it.
+
+```{python}
+import math
+import kiln
+
+cam = kiln.Camera(position=(260, 190, 420))
+
+class Textured(kiln.App):
+    def setup(self):
+        self.plate = kiln.Image("../assets/images/haeckel-siphonophorae-59.jpg")
+
+    def draw(self):
+        kiln.background(20)
+        with cam:
+            with kiln.transform():                     # a floor
+                kiln.translate(0, -90, 0)
+                kiln.rotate(-math.pi / 2, axis=(1, 0, 0))
+                kiln.fill(52, 60, 88)
+                kiln.plane(700)
+            kiln.tint(255)
+            with kiln.transform():
+                kiln.translate(-110, 0, 0)
+                kiln.rotate(0.6, axis=(0, 1, 0))
+                with self.plate.texture:
+                    kiln.box(100, 140, 40)              # the picture on every face
+            with kiln.transform():
+                kiln.translate(110, -10, 0)
+                kiln.rotate(-0.9, axis=(0, 1, 0))
+                with self.plate.texture:
+                    kiln.sphere(70)                     # wrapped round, top row at the pole
+            kiln.fill(255, 190, 90)
+            with kiln.transform():
+                kiln.translate(0, -50, 150)
+                kiln.cylinder(30, 80)
+
+still(Textured())
+```
+
+An Fbo works the same way, so you can paint a texture with 2D calls, `with fbo:`, and wrap
+it round a 3D shape the next moment. `examples/29_3d.py` does.
+
+## Thousands of shapes
+
+Each `box()` or `sphere()` call costs Python time: it multiplies a 4×4 matrix for the shape's
+place. On a laptop that is about three microseconds, so 5,000 boxes each in its own
+`with kiln.transform():` take about 15 ms, nearly a whole frame at 60 fps. For a swarm, give
+Kiln the numbers instead, as with [`circles` and `rects`](performance.qmd):
+
+- `boxes(xyz, size, color=None)`: `xyz` is an `(n, 3)` array of centres. `size` is one
+  number for cubes of that side, or `(n,)` for a cube each, or `(n, 3)` for a width, height
+  and depth each.
+- `spheres(xyz, r, color=None, detail=24)`: `r` is one radius, or `(n,)` for a radius each.
+  `detail` is the same for every sphere in a call, and 24 is smooth but costs about 1,100
+  triangles each, so lower it for a swarm of small ones: `detail=8` is enough for a sphere a
+  few points across.
+
+`color` is `None` for the current fill, one colour, or an `(n, 3)` or `(n, 4)` array with a
+colour each, 0 to 255 as in `fill`. A call is **one draw call** whatever `n` is, in the
+current 3D transform, light and texture. The same 5,000 boxes in `boxes` take half a
+millisecond of Python. This is 6,000 spheres on three spiral arms, hue running along each:
+
+```{python}
+import math
+import numpy as np
+import kiln
+
+cam = kiln.Camera(position=(230, 300, 450))
+rng = np.random.default_rng(1)
+n = 6000
+arm = rng.integers(0, 3, n)                     # which arm a star is on
+reach = rng.uniform(0, 1, n) ** 0.6             # how far out
+angle = arm * math.tau / 3 + reach * 5.0
+radius = 40 + 230 * reach
+stars = np.stack([radius * np.cos(angle),
+                  18 * rng.normal(size=n) * (1 - reach),
+                  radius * np.sin(angle)], axis=1)
+hue = (arm / 3 + reach * 0.25) % 1
+color = np.array([tuple(kiln.Color.from_hsb(h * 255, 140, 255)) for h in hue])
+size = rng.uniform(1.5, 4.5, n)
+
+def draw():
+    kiln.background(9, 11, 20)
+    with cam:
+        kiln.spheres(stars, size, color, detail=8)   # 6,000 spheres, one call
+
+still(draw)
+```
+
+A 3D transform before the call moves, turns or scales the whole set, so `rotate(t,
+axis=(0, 1, 0))` before `spheres` turns the galaxy. Every call draws the arrays you give it:
+the positions are yours to move, with numpy or an `agents` population, between frames.
+
+## Lines in space
+
+Inside a camera `line` takes six numbers, `line(x1, y1, z1, x2, y2, z2)`, and `lines(p1, p2,
+color=None)` takes two `(n, 3)` arrays, one call for all of them. A 3D line is as wide on
+screen as you ask, in points, with `stroke(width=)` and the stroke colour, however far away
+it is or however it is moved: a line in the distance gets shorter, not thinner. It is not
+lit. A 4-number `line` inside the camera, or a 6-number one outside, raises an error that
+says why. Here is a helix, one `lines` call, with a hue along its length:
+
+```{python}
+import math
+import numpy as np
+import kiln
+
+cam = kiln.Camera(position=(300, 160, 420))
+s = np.linspace(0, 1, 300)
+helix = np.stack([130 * np.cos(s * 8 * math.pi), -120 + 240 * s, 130 * np.sin(s * 8 * math.pi)], axis=1)
+ramp = np.array([tuple(kiln.Color.from_hsb(x * 255, 130, 255)) for x in s[:-1]])
+
+def draw():
+    kiln.background(20)
+    with cam:
+        kiln.stroke(255, width=3)
+        kiln.lines(helix[:-1], helix[1:], ramp)          # 299 segments, one call
+        kiln.stroke(90, width=1)
+        kiln.line(-200, -120, 0, 200, -120, 0)            # a floor line, to look at
+        kiln.line(0, -120, -200, 0, -120, 200)
+
+still(draw)
+```
+
+A line drawn into the scene is hidden by what is nearer, like everything else, and joins
+the picture with smooth edges.
+
+## Your own mesh
+
+A [`kiln.Mesh`](meshes.qmd) inside a camera is lit and depth-tested like the primitives:
+`mesh.draw()` takes the current 3D transform, the light, `tint` and a bound texture. Give it
+`vertices` as `(n, 3)` points, `normals` that say which way each vertex faces, and `indices`
+for the triangles:
+
+```{python}
+import numpy as np
+import kiln
+
+# A wave: a grid of points on the surface y = 22 * sin(x / 18) * cos(z / 18).
+n = 60
+x = np.linspace(-150, 150, n)
+gx, gz = np.meshgrid(x, x, indexing="ij")
+gy = 22 * np.sin(gx / 18) * np.cos(gz / 18)
+vertices = np.stack([gx, gy, gz], axis=-1).reshape(-1, 3)
+
+# The surface's slope gives each normal: (-dy/dx, 1, -dy/dz), normalised.
+dydx = 22 / 18 * np.cos(gx / 18) * np.cos(gz / 18)
+dydz = -22 / 18 * np.sin(gx / 18) * np.sin(gz / 18)
+normals = np.stack([-dydx, np.ones_like(gy), -dydz], axis=-1).reshape(-1, 3)
+normals /= np.linalg.norm(normals, axis=1, keepdims=True)
+
+# Two triangles per grid cell, wound counterclockwise as seen from above.
+i, j = np.meshgrid(np.arange(n - 1), np.arange(n - 1), indexing="ij")
+a, b, c, d = (i * n + j).ravel(), (i * n + j + 1).ravel(), ((i + 1) * n + j + 1).ravel(), ((i + 1) * n + j).ravel()
+indices = np.concatenate([np.stack([a, b, c], axis=1), np.stack([a, c, d], axis=1)]).ravel()
+
+wave = kiln.Mesh(vertices=vertices, normals=normals, indices=indices,
+                 mode=kiln.PrimitiveMode.TRIANGLES)
+cam = kiln.Camera(position=(260, 200, 330))
+
+def draw():
+    kiln.background(20)
+    with cam:
+        kiln.tint(90, 170, 255)
+        wave.draw()
+
+still(draw)
+```
+
+A mesh with no `normals` is drawn flat: every triangle takes its own shade, from the way it
+faces you. Inside a camera, a mesh and a `Vbo` draw from both sides, as a `plane` does, so
+the order you list a triangle's corners in never makes it vanish. `tex_coords` and a bound
+texture work as they do in 2D (`v = 0` is the picture's top row). `reset_matrix` and
+`apply_matrix` act on the 3D transform in a camera block, with 4×4 matrices; `current_matrix()`
+returns the 4×4 matrix as a numpy array.
+
+A [raw shader](raw-shaders.qmd) inside a camera gets the camera's real
+`modelViewProjectionMatrix`, and it is depth-tested against the boxes and meshes around it,
+so your own vertex shader can draw 3D too.
+
+## Orbiting, and labels at 3D points
+
+`kiln.Camera(orbit=True)` lets the mouse move the camera: **drag** with the left button to
+turn it round `target` and **scroll** to move closer or away. There is nothing else to
+write. A drag of one point turns the view by 0.01 radians, and one scroll step multiplies
+the distance by 0.9. The camera stops a degree short of straight up and down, so the view
+never flips, and a drag that begins on a `kiln.Gui` panel belongs to the panel. With `orbit`
+off, which is the default, the camera listens for nothing.
+
+The still below scripts a drag across the window, with the `events` argument of `still`,
+and shows the view it ends on:
+
+```{python}
+import kiln
+from kiln.testing import MousePress, MouseMove
+
+cam = kiln.Camera(position=(0, 120, 420), orbit=True)
+
+def draw():
+    kiln.background(20)
+    with cam:
+        for k, x in enumerate((-110, 0, 110)):
+            with kiln.transform():
+                kiln.translate(x, 0, 0)
+                kiln.fill(255 - 80 * k, 107 + 60 * k, 82 + 80 * k)
+                (kiln.box, kiln.sphere, kiln.cylinder)[k](*((70,), (45,), (35, 70))[k])
+
+drag = [(1, MousePress(x=100, y=150))] + [(1 + i, MouseMove(100 + 8 * i, 150)) for i in range(1, 11)]
+still(draw, frames=14, events=drag)     # 80 points to the right: the scene turned by 0.8 radians
+```
+
+Text is 2D, so a label for a 3D thing is drawn *after* the block, at the screen position
+`cam.world_to_screen(x, y, z)` gives for the world point. It returns the position in the
+units 2D drawing uses (points from the top-left corner, y down), or `None` when the point
+is behind the camera. A point off the edge of the view still has a position, off the edge:
+
+```{python}
+import kiln
+
+cam = kiln.Camera(position=(240, 170, 360))
+labelled = [("the box", (0, -40, 40)), ("the sphere", (150, -40, 0)), ("the cylinder", (-150, -50, 0))]
+
+def draw():
+    kiln.background(20)
+    with cam:
+        kiln.fill(255, 107, 82)
+        kiln.box(80)
+        with kiln.transform():
+            kiln.translate(150, 0, 0)
+            kiln.sphere(40)
+        with kiln.transform():
+            kiln.translate(-150, 0, 0)
+            kiln.cylinder(30, 100)
+    kiln.fill(255)
+    for name, point in labelled:                # drawn over the scene, in 2D
+        at = cam.world_to_screen(*point)
+        if at is not None:
+            kiln.text(name, at[0] - 4 * len(name), at[1] + 14)
+
+still(draw)
+```
+
+Where a sketch also holds a `Webcam`, call the 3D camera `cam`, as here, and the other one
+`webcam`.
+
+## Layers: 2D under and over, and scenes in an Fbo
+
+Each `with cam:` block is a **layer**. Whatever you draw in 2D *before* a block is under
+the 3D, and whatever you draw after is over it. A block never hides, and is never hidden by,
+another block: the later block draws over the earlier one, and depth sorting happens only
+among the shapes inside one block. So you can keep a sky in one block and the foreground in
+another and know which wins, without thinking about depth between them.
+
+A camera also works inside `with fbo:`. The scene is drawn into the Fbo, at the Fbo's
+aspect, and you show the Fbo like any other, here as a small monitor in the corner of a 2D
+picture:
+
+```{python}
+import math
+import kiln
+
+class Monitor(kiln.App):
+    def setup(self):
+        self.monitor = kiln.Fbo(240, 160)
+        self.cam = kiln.Camera(position=(0, 70, 200))        # the scene's camera
+        self.main = kiln.Camera(position=(200, 150, 330))    # the big view
+
+    def draw(self):
+        t = kiln.clock.time
+        with self.monitor:                                    # 3D into an Fbo
+            kiln.clear(20, 26, 48)
+            with self.cam:
+                kiln.rotate(t, axis=(0, 1, 0))
+                kiln.fill(255, 170, 60)
+                kiln.box(110)
+
+        kiln.background(14, 16, 28)
+        kiln.fill(40, 50, 90)                                 # 2D under the 3D
+        kiln.rect(0, 190, 400, 110)
+        with self.main:
+            kiln.rotate(-t * 0.5, axis=(0, 1, 0))
+            kiln.fill(255, 107, 82)
+            kiln.sphere(60)
+        kiln.stroke(255, width=2)
+        kiln.fill(None)
+        kiln.rect(12, 12, 124, 84)                            # 2D over the 3D
+        kiln.stroke(None)
+        self.monitor.draw(14, 14, 120, 80)
+
+still(Monitor(), frames=20)
+```
+
+Note that `with fbo:` must be outside the camera block, as above; a camera block cannot
+hold an Fbo block.
+
+## What 3D does not do
+
+Kiln draws 3D shapes. It is not a game engine, and these limits are on purpose:
+
+- **One light**, a directional one, and no shadows. Shapes do not shade each other.
+- **Materials are colour and texture.** No metal, roughness or normal maps. A custom
+  `Shader` still works through a raw shader.
+- **Transparent shapes blend in the order you draw them**, against what is already drawn.
+  Draw them last, back to front, or a nearer one hides what is behind it.
+- **2D shapes and text cannot be drawn inside a camera.** `circle` and `text` inside a block
+  raise an error that says to draw them after it; use `world_to_screen` for labels.
+- **No scene graph.** The transform stack is how you put one shape inside another's
+  frame; there is no parent and child.
+- **No physics, no picking, no model loading beyond Meshes.** If a simulator moves the
+  bodies, give Kiln their positions as arrays, one `boxes` or `spheres` call a frame.
+
+## Try this
+
+`examples/29_3d.py` puts all of it in one window: lit shapes, a painted texture, a mesh,
+6,000 spheres, a helix and labels, and you drag to orbit. To start your own, copy the
+two-line camera at the top of this page, then try the pieces in turn: `rotate` a box about an
+odd axis, `light(0, -1, 0)` for noon, a `boxes` city whose heights come from `noise`, or a
+`spheres` swarm moved by an [agent population](agents.qmd).

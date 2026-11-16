@@ -99,6 +99,13 @@ THEMES = {
             "Play a movie file and draw the live camera like a picture: playback controls, shaders and Fbos, and the frame as a numpy array.",
         ),
     ],
+    "3D": [
+        Tutorial(
+            "3d",
+            "3D",
+            "A `kiln.Camera` and `with cam:`: lit boxes, spheres, planes and cylinders; textures, your own meshes, thousands of shapes in one call, 3D lines, orbiting with the mouse, labels at 3D points, and layering with 2D.",
+        ),
+    ],
     "GPU": [
         Tutorial(
             "shaders",
@@ -257,6 +264,7 @@ THEMES = {
 THEME_BLURBS = {
     "Drawing": "You can draw any 2D picture you can describe, still or moving, and give it grain with noise.",
     "Pictures and video": "You can bring in a picture, a movie or the camera, work on its pixels and draw into buffers of your own.",
+    "3D": "You can draw lit 3D shapes through a camera, thousands at a time, and put 2D text and a GUI over them.",
     "GPU": "You can colour anything with your own GLSL, draw thousands of copies in one call and run a simulation on the GPU.",
     "Interaction": "You can make a sketch answer the mouse and keyboard and tune it from a panel while it runs.",
     "Sound": "You can play synths and drums from a sketch, sequence and shape them, drive them from MIDI and draw what you hear.",
