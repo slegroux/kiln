@@ -557,7 +557,7 @@ class _Transform:
     lose the first saved transform), and a stack would cost every block a list.
     """
 
-    __slots__ = ("_renderer", "_matrix")
+    __slots__ = ("_renderer", "_matrix", "_matrix3d")
 
     def __init__(self) -> None:
         self._renderer = None
@@ -570,12 +570,14 @@ class _Transform:
             )
         r = self._renderer = _state.renderer
         self._matrix = r.matrix
+        self._matrix3d = r.matrix3d
         return self
 
     def __exit__(self, *exc) -> None:
         r, self._renderer = self._renderer, None
         if r is not None:  # always, after __enter__
             r.matrix = self._matrix
+            r.matrix3d = self._matrix3d
 
 
 def transform() -> AbstractContextManager:
@@ -590,6 +592,9 @@ def transform() -> AbstractContextManager:
             kiln.rotate(angle)
             kiln.rect(-10, -10, 20, 20)
 
+    The same block saves the 3D transform inside ``with camera:``, and the 2D
+    one around it.
+
     The transform is reset to identity at the start of every frame. A scope
     that spans methods (entered in ``update``, left in ``draw``) goes through
     ``contextlib.ExitStack``.
@@ -603,42 +608,83 @@ def transform() -> AbstractContextManager:
 def translate(x: float, y: float, z: float = 0.0) -> None:
     """Moves the origin of the coordinate system.
 
+    Inside ``with camera:`` the move is in 3D. Outside it the sketch is 2D and
+    ``z`` is accepted and ignored.
+
     Args:
         x: Offset along x, in the current (possibly rotated or scaled) axes.
         y: Offset along y.
-        z: Accepted and ignored: Kiln is 2D.
+        z: Offset along z (toward the viewer for the default camera); ignored outside
+            ``with camera:``.
     """
     r = _state.renderer
-    r.matrix = _m.then_translate(r.matrix, x, y)
+    if r._scene is None:
+        r.matrix = _m.then_translate(r.matrix, x, y)
+    else:
+        r.matrix3d = _m3.then_translate(r.matrix3d, x, y, z)
 
 
-def rotate(radians: float) -> None:
+def rotate(angle: float, axis: Sequence[float] = (0.0, 0.0, 1.0)) -> None:
     """Rotates the coordinate system around the origin, in radians.
 
-    A positive angle turns clockwise on screen, because y points down:
-    after ``rotate(math.radians(90))`` a circle drawn at (50, 0) lands at (0, 50),
-    below the origin. To rotate around a point, ``translate`` there first.
+    Outside ``with camera:`` the rotation is about z. A positive angle turns
+    clockwise on screen, because y points down: after ``rotate(math.radians(90))``
+    a circle drawn at (50, 0) lands at (0, 50), below the origin. To rotate around
+    a point, ``translate`` there first.
+
+    Inside ``with camera:`` the rotation is about ``axis`` through the origin, and a
+    positive angle turns counterclockwise looking down the axis toward the origin
+    (y points up in 3D).
 
     Args:
-        radians: Angle in radians (``math.radians`` converts degrees).
+        angle: Angle in radians (``math.radians`` converts degrees).
+        axis: The axis to turn about, any length but zero; only z is allowed outside
+            ``with camera:``.
+
+    Raises:
+        ValueError: ``axis`` has no length.
+        RuntimeError: ``axis`` is not along z outside ``with camera:``.
     """
     r = _state.renderer
-    r.matrix = _m.then_rotate(r.matrix, radians)
+    if r._scene is not None:
+        r.matrix3d = _m3.then_rotate(r.matrix3d, angle, axis)
+        return
+    x, y, z = axis
+    if x == 0 and y == 0 and z != 0:
+        r.matrix = _m.then_rotate(r.matrix, angle if z > 0 else -angle)
+    elif x == 0 and y == 0:
+        raise ValueError("The rotation axis has no length")
+    else:
+        raise RuntimeError(
+            "kiln.rotate(axis=) turns about x or y only inside `with camera:`; "
+            "outside it the sketch is 2D and turns about z"
+        )
 
 
-def scale(x: float, y: float | None = None) -> None:
+def scale(x: float, y: float | None = None, z: float | None = None) -> None:
     """Scales the coordinate system around the origin.
 
     Outline and line widths do not scale: ``stroke(width=)`` is in points on
     screen whatever the transform, including a non-uniform scale or a shear,
     so every edge of a stretched shape keeps the same thickness.
 
+    Inside ``with camera:`` the scale is in 3D, and a negative factor mirrors
+    (shapes still draw with their front side out). Outside it the sketch is 2D
+    and ``z`` is accepted and ignored.
+
     Args:
-        x: Scale along x (and along y when ``y`` is omitted).
+        x: Scale along x (and along y and z when they are omitted).
         y: Scale along y; None means uniform.
+        z: Scale along z; None means uniform when ``y`` is omitted and no scaling
+            (1) when ``y`` is given. Ignored outside ``with camera:``.
     """
     r = _state.renderer
-    r.matrix = _m.then_scale(r.matrix, x, x if y is None else y)
+    sy = x if y is None else y
+    if r._scene is None:
+        r.matrix = _m.then_scale(r.matrix, x, sy)
+    else:
+        sz = (x if y is None else 1.0) if z is None else z
+        r.matrix3d = _m3.then_scale(r.matrix3d, x, sy, sz)
 
 
 def box(w: float, h: float | None = None, d: float | None = None) -> None:

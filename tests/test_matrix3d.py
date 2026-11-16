@@ -118,3 +118,28 @@ def test_perspective_maps_the_frustum_edges_to_the_clip_cube():
             clip = apply(p, (x, y, z))
             ndc = clip[:3] / clip[3]
             assert np.allclose(ndc, (math.copysign(1, x), math.copysign(1, y), ndc_z))
+
+
+def test_composed_transforms_match_numpy_on_random_chains():
+    rng = np.random.default_rng(3)
+    for _ in range(1000):
+        m = m3.IDENTITY4
+        expected = np.eye(4)
+        for _ in range(int(rng.integers(1, 7))):
+            op = int(rng.integers(3))
+            if op == 0:
+                t = rng.uniform(-100, 100, 3)
+                m = m3.then_translate(m, *map(float, t))
+                step = np.eye(4)
+                step[:3, 3] = t
+            elif op == 1:
+                angle, axis = rng.uniform(-math.pi, math.pi), rng.normal(size=3)
+                m = m3.then_rotate(m, float(angle), tuple(map(float, axis)))
+                step = np.eye(4)
+                step[:3, :3] = rodrigues(angle, axis)
+            else:
+                s = rng.uniform(-3, 3, 3)
+                m = m3.then_scale(m, *map(float, s))
+                step = np.diag([*s, 1.0])
+            expected = expected @ step
+        np.testing.assert_allclose(mat(m), expected, atol=1e-9)

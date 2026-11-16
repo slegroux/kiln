@@ -388,3 +388,177 @@ def test_scene_samples_stay_within_what_the_context_allows():
 def test_camera_rejects_a_degenerate_lens_naming_the_value(kwargs, named):
     with pytest.raises(ValueError, match=named):
         kiln.Camera(**kwargs)
+
+
+def test_translate_rotate_and_scale_act_in_3d_inside_a_camera():
+    def draw():
+        kiln.fill(255, 0, 0)
+        with kiln.Camera():
+            kiln.translate(40, -10, 80)
+            kiln.rotate(0.5, axis=(0, 1, 0))
+            kiln.scale(1, 1, 1)
+            kiln.box(60)
+
+    pixels = render(draw)
+    # the numpy chain: translate @ rotate_y @ box corners, then the pinhole projection
+    c, s = math.cos(0.5), math.sin(0.5)
+    rotation = np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])
+    corners = np.array([(x, y, z) for x in (-30, 30) for y in (-30, 30) for z in (-30, 30)])
+    world = corners @ rotation.T + (40, -10, 80)
+    cols, rows = zip(*(project(p) for p in world), strict=True)
+    left, right, top, bottom = red_box_extent(pixels)
+    assert left == pytest.approx(min(cols), abs=1)
+    assert right == pytest.approx(max(cols) - 1, abs=1)
+    assert top == pytest.approx(min(rows), abs=1)
+    assert bottom == pytest.approx(max(rows) - 1, abs=1)
+
+
+def test_scale_takes_z_and_a_lone_x_scales_all_three_axes():
+    seen = []
+
+    def draw():
+        with kiln.Camera():
+            kiln.scale(2)
+            seen.append(_state.renderer.matrix3d)
+            kiln.scale(1, 3)
+            seen.append(_state.renderer.matrix3d)
+            kiln.scale(1, 1, 5)
+            seen.append(_state.renderer.matrix3d)
+
+    render(draw)
+    assert [m[0::5][:3] for m in seen] == [(2, 2, 2), (2, 6, 2), (2, 6, 10)]
+
+
+def test_a_nested_transform_block_restores_the_3d_matrix_exactly():
+    seen = []
+
+    def draw():
+        r = _state.renderer
+        with kiln.Camera():
+            kiln.translate(1, 2, 3)
+            outer = r.matrix3d
+            with kiln.transform():
+                kiln.rotate(0.7, axis=(1, 1, 0))
+                inner = r.matrix3d
+                with kiln.transform():
+                    kiln.scale(2, 3, 4)
+                    kiln.translate(0, 0, 9)
+                seen.append(r.matrix3d == inner)
+            seen.append(r.matrix3d == outer)
+
+    render(draw)
+    assert seen == [True, True]
+
+
+def test_transform_blocks_and_camera_blocks_leave_both_matrices_right_in_either_nesting():
+    seen = []
+
+    def draw():
+        r = _state.renderer
+        kiln.translate(12, 34)
+        before2d = r.matrix
+        with kiln.transform():  # a transform outside, a camera inside
+            kiln.rotate(0.3)
+            with kiln.Camera():
+                kiln.translate(0, 0, 50)
+                kiln.box(10)
+        seen.append(r.matrix == before2d)
+        with kiln.Camera():  # a camera outside, a transform inside
+            kiln.translate(5, 5, 5)
+            before3d = r.matrix3d
+            with kiln.transform():
+                kiln.translate(1, 1, 1)
+                kiln.rotate(0.2)
+            seen.append(r.matrix3d == before3d)
+            seen.append(r.matrix == before2d)
+        seen.append(r.matrix == before2d)
+
+    render(draw)
+    assert seen == [True, True, True, True]
+
+
+def test_the_2d_matrix_ignores_3d_transforms_inside_a_scene():
+    seen = []
+
+    def draw():
+        kiln.translate(12, 34)
+        kiln.rotate(0.3)
+        before = kiln.current_matrix()
+        with kiln.Camera():
+            kiln.translate(5, 5, 5)
+            kiln.rotate(1.0, axis=(1, 0, 0))
+            kiln.scale(2, 2, 2)
+            kiln.box(10)
+            seen.append(kiln.current_matrix())
+        seen.append(kiln.current_matrix())
+        seen.append(before)
+
+    render(draw)
+    assert all(np.array_equal(m, seen[2]) for m in seen)
+
+
+def test_2d_transforms_outside_a_camera_accept_z_and_a_z_axis():
+    seen = []
+
+    def draw():
+        kiln.translate(10, 20, 99)
+        seen.append(kiln.current_matrix())
+        kiln.reset_matrix()
+        kiln.scale(2, 3, 4)
+        seen.append(kiln.current_matrix())
+        kiln.reset_matrix()
+        kiln.rotate(0.4, axis=(0, 0, 1))
+        seen.append(kiln.current_matrix())
+        kiln.reset_matrix()
+        kiln.rotate(0.4, axis=(0, 0, -2))
+        seen.append(kiln.current_matrix())
+
+    render(draw)
+    c, s = math.cos(0.4), math.sin(0.4)
+    assert np.allclose(seen[0], [[1, 0, 10], [0, 1, 20], [0, 0, 1]])
+    assert np.allclose(seen[1], [[2, 0, 0], [0, 3, 0], [0, 0, 1]])
+    assert np.allclose(seen[2], [[c, -s, 0], [s, c, 0], [0, 0, 1]])
+    assert np.allclose(seen[3], [[c, s, 0], [-s, c, 0], [0, 0, 1]])
+
+
+def test_rotating_about_x_or_y_outside_a_camera_names_the_block():
+    def draw():
+        with pytest.raises(RuntimeError, match="with camera"):
+            kiln.rotate(1.0, axis=(1, 0, 0))
+        with pytest.raises(ValueError, match="no length"):
+            kiln.rotate(1.0, axis=(0, 0, 0))
+
+    render(draw)
+
+
+@pytest.mark.parametrize("sign", [(-1, 1, 1), (1, -1, 1), (1, 1, -1), (-1, -1, -1)])
+def test_a_mirrored_box_draws_like_the_unmirrored_one(sign):
+    def draw(*flip):
+        def draw():
+            kiln.fill(255, 0, 0)
+            with kiln.Camera():
+                kiln.translate(20, 10, 30)
+                kiln.scale(*flip)
+                kiln.box(80, 50, 40)
+
+        return render(draw)
+
+    mirrored = draw(*sign)
+    plain = draw(1, 1, 1)
+    assert plain[..., 0].max() == 255
+    assert np.abs(mirrored.astype(int) - plain.astype(int)).max() <= 1
+
+
+def test_a_mirrored_box_hides_what_is_inside_it():
+    # A flat box looks the same from its inside faces, so only an object inside it tells
+    # whether the front faces were the ones drawn: a blue box in the middle must stay hidden.
+    def draw():
+        with kiln.Camera():
+            kiln.fill(0, 0, 255)
+            kiln.box(20)
+            kiln.fill(255, 0, 0)
+            kiln.scale(-1, 1, 1)
+            kiln.box(160)
+
+    pixels = render(draw)
+    assert tuple(pixels[H // 2, W // 2, :3]) == (255, 0, 0)

@@ -1210,6 +1210,11 @@ class _SceneImages:
         self.oversized_frames = 0
 
 
+# Added to a scene kind whose model matrix mirrors (negative determinant): its own draw, culling
+# the other side. The kinds are small ints, so this bit is free.
+_MIRRORED = 1 << 8
+
+
 class _SceneBlock:
     """The draws of one ``with camera:`` block, while it is open.
 
@@ -2630,7 +2635,8 @@ class Renderer2D:
 
         Args:
             kind: A ``primitives3d`` kind, such as ``primitives3d.BOX``.
-            model: The 4x4 matrix from the unit shape to world space.
+            model: The 4x4 matrix from the unit shape to world space. A mirroring one
+                (negative determinant) still shows the shape's outside.
             rgba: The straight RGBA fill, four floats in [0, 1].
 
         Raises:
@@ -2639,6 +2645,12 @@ class Renderer2D:
         block = self._scene
         if block is None:
             raise RuntimeError("3D shapes draw inside `with camera:`; draw them in its block")
+        if (
+            (model[0] * model[5] - model[1] * model[4]) * model[10]
+            + (model[2] * model[4] - model[0] * model[6]) * model[9]
+            + (model[1] * model[6] - model[2] * model[5]) * model[8]
+        ) < 0.0:  # a mirrored model turns triangles inside out: cull the other side
+            kind |= _MIRRORED
         records = block.kinds.get(kind)
         if records is None:
             records = block.kinds[kind] = array("f")
@@ -2648,11 +2660,12 @@ class Renderer2D:
         """Returns ``images``' draw pipeline for ``kind``, built on first use."""
         pipeline = images.pipelines.get(kind)
         if pipeline is None:
-            buffer = self._scene_buffers.get(kind)
+            shape = kind & ~_MIRRORED
+            buffer = self._scene_buffers.get(shape)
             if buffer is None:
-                vertices = primitives3d.GEOMETRY[kind]()
+                vertices = primitives3d.GEOMETRY[shape]()
                 buffer = (self.ctx.buffer(vertices.tobytes()), len(vertices))
-                self._scene_buffers[kind] = buffer
+                self._scene_buffers[shape] = buffer
             pipeline = images.pipelines[kind] = self.ctx.pipeline(
                 vertex_shader=self._scene_vert,
                 fragment_shader=self._scene_frag,
@@ -2664,7 +2677,7 @@ class Renderer2D:
                 viewport=(0, 0, *images.size),
                 blend=_BLEND[Blend.ALPHA],  # premultiplied over, in draw order
                 topology="triangles",
-                cull_face="back",
+                cull_face="front" if kind & _MIRRORED else "back",
                 depth={"func": "less", "write": True},
                 vertex_buffers=zengl.bind(buffer[0], "3f 3f 2f", 0, 1, 2),
                 vertex_count=buffer[1],
