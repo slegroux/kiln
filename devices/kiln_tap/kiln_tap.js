@@ -10,8 +10,11 @@
 //   /kiln/scene <index:int> <name:str>                      when a clip of this track starts: the
 //                                                           scene (row) it is in; and at load
 //
-// Every device whose track has a clip in a launched scene sends that scene, so Kiln hears it
-// several times: the same index again changes nothing there.
+//   /kiln/beat  <beat:float> <tempo:float> <playing:int>   when Live starts or stops, and every second:
+//                                                           the song position in beats, the tempo, 1 or 0
+//
+// Every device whose track has a clip in a launched scene sends that scene, and every device sends
+// the beat, so Kiln hears each several times: the same values again change nothing there.
 //
 // `kiln.live.Set` reads them. The track number comes from Live: a track is its index, a
 // return track is 128 + its index, the master track is 255. Nothing here smooths or
@@ -67,6 +70,26 @@ function refresh() {
     var c = parseInt(parent.get("color"), 10);
     if (c >= 0) rgb = [((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255];
     outlet(0, "/kiln/track", track, name, rgb[0], rgb[1], rgb[2]);
+    beat();
+}
+
+// Where Live is: the song position, the tempo, and whether it is playing.
+function beat() {
+    var song = new LiveAPI(null, "live_set");
+    if (!song || !song.path) return;
+    var at = Number(song.get("current_song_time"));
+    var tempo = Number(song.get("tempo"));
+    if (!(tempo > 0) || !(at >= 0)) return;
+    outlet(0, "/kiln/beat", at, tempo, Number(song.get("is_playing")) ? 1 : 0);
+}
+
+// Play and stop reach Kiln at once, not at the next second.
+function watchTransport() {
+    var api = new LiveAPI(function (args) {
+        if (String(args[0]) === "is_playing") beat();
+    }, "live_set");
+    api.property = "is_playing";
+    watchers.push(api);
 }
 
 // Live's callback hands over [property, value]; the property may arrive as a String object, which
@@ -113,6 +136,7 @@ function init() {
         watch("mute");
         watch("muted_via_solo");
         if (track < 128) watchScene();
+        watchTransport();
     }
     if (refreshTask === null) {
         refreshTask = new Task(refresh, this);
