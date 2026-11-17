@@ -161,8 +161,8 @@ Polling works too: `kiln.mouse.x`, `kiln.mouse.y`, `kiln.mouse.previous_x`,
 Everything in a sketch runs on one thread, so a worker, a network listener or a
 model cannot change the sketch's state or call Kiln functions directly. Hand it a
 call instead: `kiln.call_soon(fn, *args)` is safe from any thread, and Kiln runs
-`fn(*args)` on the main thread at the start of the next frame, before the frame's
-input events and `update`, in the order the calls were queued. An exception in a call
+`fn(*args)` on the main thread at the start of the next frame, after the mouse and
+keyboard callbacks and before scripted events and `update`, in the order the calls were queued. An exception in a call
 ends the run, as one in `update` does. A worker hands over a result with
 `kiln.call_soon(self.results.append, result)`.
 

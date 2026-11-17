@@ -26,11 +26,14 @@ Addresses match exactly, there is no pattern matching, and only UDP is used.
 
 A receiver's thread decodes each packet and queues its messages; ``kiln.call_soon`` lands
 them in the receiver's mailbox at the start of the frame, with the other calls from other
-threads, before input events and ``update``. No message arrives while ``update`` or
-``draw`` runs. A flood cannot stall a frame: a frame lands at most ``osc.DRAIN`` messages
-per receiver, a receiver waits on at most ``osc.MAILBOX`` and, past that, drops the oldest
-and counts them in ``dropped``. A packet that is not valid OSC is dropped and counted in
-``malformed``; it never raises. Receivers and senders close when the sketch ends.
+threads, after the window's own mouse and keyboard callbacks and before scripted events and
+``update``. No message arrives while ``update`` or ``draw`` runs. A flood cannot stall a
+frame: a frame lands at most ``osc.DRAIN`` messages per receiver, and a receiver holds at
+most ``2 * osc.MAILBOX`` waiting (see ``OscReceiver``); past that it drops the oldest and
+counts them in ``dropped``. A packet that is not valid OSC is dropped and counted in
+``malformed``; it never raises. Only the argument types ``i``, ``f``, ``s`` and ``b`` are
+read: a packet with any other type tag, or with no type tag string, is dropped whole. Receivers
+and senders close when the sketch ends.
 """
 
 import socket
@@ -348,8 +351,9 @@ class OscReceiver:
     """Listens for OSC on a UDP port and keeps the messages waiting for the sketch.
 
     Opening binds the port and starts listening at once. Messages wait in the mailbox, which
-    changes only at the start of a frame (before input events and ``update``), so a sketch
-    reads them in ``update`` and sees the same ones all through the frame::
+    changes only at the start of a frame (after the window's mouse and keyboard callbacks,
+    before scripted events and ``update``), so a sketch reads them in ``update`` and sees the
+    same ones all through the frame::
 
         osc = kiln.OscReceiver(7400)
         ...
@@ -363,10 +367,17 @@ class OscReceiver:
     the port.
 
     Messages need a running sketch (or ``kiln.testing.drain_calls()`` in a test) to reach
-    the mailbox. A frame lands at most ``kiln.osc.DRAIN`` (1024) messages and each side of the
-    turn waits on at most ``kiln.osc.MAILBOX`` (4096); past that the oldest are dropped
-    and counted in ``dropped``, so a flood costs the sketch a bounded amount of time per frame
-    and the latest messages win.
+    the mailbox. A frame lands at most ``kiln.osc.DRAIN`` (1024) messages, so a flood costs
+    the sketch a bounded amount of time per frame. Up to ``kiln.osc.MAILBOX`` (4096) decoded
+    messages wait for a frame and up to 4096 more wait in the mailbox for the sketch to read
+    them, so a receiver holds at most 8192; past either limit the oldest are dropped and
+    counted in ``dropped``, and the latest messages win. At the usual rates (about 16 messages
+    a frame) nothing waits. Under a flood that stays above 1024 messages a frame, messages
+    arrive some frames late: a full queue of 4096 takes four frames to land.
+
+    Only the argument types ``i``, ``f``, ``s`` and ``b`` are read. A packet with any other
+    type tag (``T``, ``F``, ``N``, ``d``, ``h`` ...), or with no type tag string, is dropped
+    whole, a bundle with it, and counted in ``malformed``.
 
     Attributes:
         port: The port it listens on (the real one when 0 was asked for).
