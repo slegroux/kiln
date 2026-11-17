@@ -135,6 +135,7 @@ from kiln.graphics.camera import Camera
 from kiln.graphics.fbo import Fbo
 from kiln.graphics.image import Image, save_screen
 from kiln.graphics.mesh import Mesh, PrimitiveMode
+from kiln.graphics.post import Bloom, Trails
 from kiln.graphics.shader import Shader, ShaderError
 from kiln.graphics.texture import Texture, TextureFilter, TextureFormat, TextureWrap
 from kiln.graphics.truetype import Font, Rect
@@ -165,6 +166,7 @@ from kiln.video import Video, Webcam
 __all__ = [
     "App",
     "Blend",
+    "Bloom",
     "BufferUsage",
     "Camera",
     "Color",
@@ -190,6 +192,7 @@ __all__ = [
     "TextureFilter",
     "TextureFormat",
     "TextureWrap",
+    "Trails",
     "Vbo",
     "Video",
     "Webcam",
