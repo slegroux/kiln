@@ -45,6 +45,10 @@ frames::
         for note in track.notes:            # empty on most frames
             spawn(track, note.pitch, note.velocity)
 
+To react to a note, loop over ``track.notes``. ``onset`` is a decaying pulse to draw with: in a
+note's own frame it reads between about 0.77 and 1.0 (meter packets that arrive after the note
+in the same ``update`` decay it), so a threshold on ``onset`` misses notes.
+
 ``Set.scene``, ``Set.scene_name`` and ``Set.scene_changed`` give the scene last launched
 (``/kiln/scene``: the Set's scene row, and its name): ``scene_changed`` is true for the
 ``update`` that took a scene message, even one for the scene already playing (a relaunch), and
@@ -227,12 +231,18 @@ class Track:
             flux and ``live.FLUX_DELTA`` allow, at any level: soft attacks read weak, a dense
             mix has only its strongest hits found, and none is found within 5 packets (80 ms)
             of another. For a track that sends notes, a note makes it jump to 1 and it falls
-            the same way, and no hit is found in its bands (see the module's notes).
+            the same way, and no hit is found in its bands (see the module's notes). Draw with
+            ``onset``; to react to a note, loop over ``notes``: in a note's own frame ``onset``
+            reads between about 0.77 and 1.0 (meter packets arriving after the note in the same
+            update decay it), so a threshold on it misses notes.
         pitch: The MIDI pitch (0 to 127) of the track's last note; ``None`` until it sends one.
             A track with a ``pitch`` finds its onsets in its notes, not in its bands.
         velocity: The last note's velocity, 1/127 to 1; 0 until the track sends a note.
         notes: A tuple of the ``Note`` the track sent in the last ``Set.update``, in order;
-            empty when there were none.
+            empty when there were none. To react to a note, loop over this: ``onset`` is a
+            pulse to draw with, and in a note's own frame it reads between about 0.77 and 1.0
+            (meter packets arriving after the note in the same update decay it), so a
+            threshold on ``onset`` misses notes.
         centroid: 0 to 1: where the energy sits along the bands, 0 for the lowest and 1 for
             the highest, weighted by the smoothed bands; 0 when the track is silent.
         present: ``False`` until the track's first meter, and again when no meter arrived for
@@ -480,7 +490,7 @@ class Set:
         beat: The song position in beats from ``/kiln/beat``; 0 until one arrives.
         playing: Whether Live is playing, from ``/kiln/beat``; ``False`` until one arrives.
         scene: The index of the scene last launched, from ``/kiln/scene``; ``None`` until one
-            arrives.
+            arrives. When two scene messages arrive in one ``update``, only the last is kept.
         scene_name: That scene's name; ``""`` until one arrives.
         scene_changed: ``True`` if the last ``update`` took a scene message (even for the scene
             already playing), ``False`` otherwise.
@@ -653,6 +663,8 @@ class Set:
                     track._reset()
                 elif track._quiet > STALL:
                     track._fade(dt)
+            elif not track._present:  # a note can pulse a track no meter reaches: let it fall
+                track._onset *= math.exp(-dt / ONSET_DECAY)
 
     def _incoming(self, now: float):
         # Where this frame's messages come from: the socket, the replayed file, or nowhere.

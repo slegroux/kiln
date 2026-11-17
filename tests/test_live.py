@@ -1007,10 +1007,7 @@ def test_the_end_of_a_run_closes_a_recording_and_a_replay(tmp_path):
 # --- notes and scenes
 
 NOTES_FILE = Path(__file__).parent / "data" / "notes.jsonl"
-SONG_FILE = Path(
-    "/Users/slegroux/Workspace/omc-worktrees/feat/otherside-otherside-desert-visuals"
-    "/tests/fixtures/song.jsonl"
-)
+SONG_FILE = Path(__file__).parent / "data" / "song_excerpt.jsonl"
 
 
 def file_lines(path):
@@ -1109,6 +1106,26 @@ def test_a_note_is_not_lost_when_frames_come_slower_than_notes(lset):
     assert [n.pitch for n in seen] == list(range(60, 76))
 
 
+def test_a_note_on_a_track_without_meters_fades_instead_of_holding_its_onset(lset):
+    lset._apply(OscMessage("/kiln/note", 7, 60, 100))  # a track no meter ever reaches
+    for _ in range(180):  # 3 s
+        lset.update(DT)
+    never = lset.tracks[0]
+    assert not never.present and never.onset < 0.01
+
+    run(lset, [meter(0, 0.0)])  # a track that leaves, then gets a note while absent
+    gone = next(t for t in lset.tracks if t.index == 0)
+    for _ in range(130):
+        lset.update(DT)
+    assert not gone.present
+    lset._apply(OscMessage("/kiln/note", 0, 60, 100))
+    for _ in range(300):  # 5 s
+        lset.update(DT)
+    lset._apply(meter(0, 0.0))
+    lset.update(DT)
+    assert gone.present and gone.notes == () and gone.onset < 0.01
+
+
 def test_a_noted_track_keeps_its_note_onsets_after_it_leaves_and_returns(lset):
     run(lset, [meter(0, 0.0), OscMessage("/kiln/note", 0, 60, 100)])
     track = lset.tracks[0]
@@ -1175,23 +1192,28 @@ def test_meta_stays_ignored_and_counted(lset):
     assert lset.ignored == 1 and lset.tracks == []
 
 
-@pytest.mark.skipif(not SONG_FILE.exists(), reason="song.jsonl lives in the otherside worktree")
-def test_the_real_song_replays_with_all_its_notes_and_scenes_in_order():
+def test_a_real_song_excerpt_replays_with_all_its_notes_and_scenes_in_order():
+    """``data/song_excerpt.jsonl`` is the first 31 s of a recording of a real song's stream.
+
+    It is the ``/kiln/meta`` line, the 18 ``/kiln/track`` lines and every line from time 0 up to
+    the third ``/kiln/scene``: 388 notes and two scenes, the first named with non-ASCII ``·``.
+    """
     lines = file_lines(SONG_FILE)
     scenes = [(a[0], a[1]) for _, address, a in lines if address == "/kiln/scene"]
     total = sum(address == "/kiln/note" for _, address, _ in lines)
-    assert (total, len(scenes)) == (2583, 11)
+    assert (total, len(scenes)) == (388, 2)
+    assert scenes[0] == (1, "Intro · dusk, pumpjacks · 8 bars")
     notes = 0
     changes = []
     with Set.replay(SONG_FILE) as r:
-        for _ in range(round(175 * 60)):  # the song is 170 s
+        for _ in range(round(32 * 60)):  # the excerpt is 31 s
             r.update(DT)
             notes += sum(len(t.notes) for t in r.tracks)
             if r.scene_changed:
                 changes.append((r.scene, r.scene_name))
         assert r.ignored == 1  # /kiln/meta
         assert any(t.pitch is not None for t in r.tracks)
-    assert notes == 2583
+    assert notes == total
     assert changes == [(i, name[:64]) for i, name in scenes]
 
 
