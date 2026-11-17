@@ -72,8 +72,10 @@ def pytest_sessionfinish(session, exitstatus):
     """Fails a run that passed but named a test over the limit (only in "fail" mode).
 
     When the guard is the only thing failing the run (every test passed, nothing collected wrongly,
-    no interrupt), the over-limit node ids are also written, one a line, to the file named by
-    ``KILN_SLOW_REPORT_IDS``: the gate reads pytest's own verdict there, not the log's text.
+    no interrupt, ``session.testsfailed`` 0), the over-limit node ids are also written, one a line,
+    to the file named by ``KILN_SLOW_REPORT_IDS``. The gate does not take that file on trust: it
+    forgives the step only when the step's log agrees (no failed test, no error, and the ids are
+    the ``SLOW-REPORT FAIL`` lines).
     """
     if _mode() != "fail" or hasattr(session.config, "workerinput"):  # workers: controller reports
         return
@@ -81,7 +83,7 @@ def pytest_sessionfinish(session, exitstatus):
     if over and session.exitstatus == pytest.ExitCode.OK:
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
         ids_file = os.environ.get("KILN_SLOW_REPORT_IDS")
-        if ids_file:
+        if ids_file and not getattr(session, "testsfailed", 0):
             with open(ids_file, "w") as out:
                 out.writelines(f"{nodeid}\n" for _, nodeid in over)
 

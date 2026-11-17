@@ -331,6 +331,23 @@ gate_fail() {  # text, status description: report the failure that stops the gat
   exit 1
 }
 
+guard_only() {  # log, ids: 0 when the creep guard alone failed the step, by the step's own log
+  # The ids file is the guard's claim; the log must agree, or the step fails: pytest's last line
+  # counts no failed and no errored test, no FAILED or ERROR line is in it, and every id in the
+  # file is a SLOW-REPORT FAIL line of the log (a made-up or stale id is never forgiven).
+  local log=$1 ids=$2 summary named id
+  [[ -s $ids ]] || return 1
+  summary=$(grep -E ' in [0-9.]+s( \(|$)' "$log" | tail -n 1 || true)
+  [[ -n $summary ]] || return 1
+  ! print -r -- "$summary" | grep -Eq '(^|, )[0-9]+ (failed|errors?)\b' || return 1
+  ! grep -Eq '^(FAILED|ERROR) ' "$log" || return 1
+  named=$(sed -n 's/^SLOW-REPORT FAIL \(.*\) [0-9.]* s$/\1/p' "$log")
+  [[ -n $named ]] || return 1
+  for id in ${(f)"$(<$ids)"}; do
+    print -r -- "$named" | grep -qxF -- "$id" || return 1
+  done
+}
+
 step() {  # [-5] [-g] name, command...: runs one step, quietly, logging to $logs/<name>.log (--plan: lists it)
   local rc5=0 guard=0
   while [[ $1 == -5 || $1 == -g ]]; do
@@ -348,7 +365,7 @@ step() {  # [-5] [-g] name, command...: runs one step, quietly, logging to $logs
     return 0
   fi
   [[ ! -e $run_tmp/stopping ]] || exit 143  # the gate is stopping: start nothing more
-  local log="$logs/$name.log" start=$SECONDS ok=1 rc=0 spid slow warn msg note="" ids=""
+  local log="$logs/$name.log" start=$SECONDS ok=1 rc=0 spid slow warn failed msg note="" ids=""
   if (( guard )); then ids="$run_tmp/creep.$name"; set -- env KILN_SLOW_REPORT_IDS="$ids" "$@"; fi
   # The step is a process group of its own (perl's setpgrp, then exec: same pid), so a gate that
   # stops kills all of it, and it is a background job so a signal reaches this shell while it waits.
@@ -362,9 +379,9 @@ step() {  # [-5] [-g] name, command...: runs one step, quietly, logging to $logs
   cur_spid=""
   [[ ! -e $run_tmp/stopping ]] || exit 143
   if (( rc != 0 && !(rc5 && rc == 5) )); then ok=0; fi
-  if (( ! ok && guard && rc == 1 )) && [[ -s $ids ]]; then
-    # pytest itself says every test passed and only the guard failed the run: the files of its
-    # tests run again alone (creep-recheck)
+  if (( ! ok && guard && rc == 1 )) && guard_only "$log" "$ids"; then
+    # pytest itself says every test passed and only the guard failed the run (its ids file, and
+    # the log agreeing): the files of its tests run again alone (creep-recheck)
     cat "$ids" >>"$run_tmp/creep.ids"
     ok=1
     note="; slow-limit test(s) timed again alone after the chains"
@@ -383,6 +400,8 @@ step() {  # [-5] [-g] name, command...: runs one step, quietly, logging to $logs
     emit "$msg"
   else
     msg="FAIL  $name ($(( SECONDS - start )) s): see $log"
+    failed=$(grep -E '^(FAILED|ERROR) ' "$log" | head -n 20 || true)
+    [[ -z $failed ]] || msg+=$'\n'$failed
     [[ -z $slow ]] || msg+=$'\n'$slow
     msg+=$'\n'"$(tail -n 25 "$log" | sed 's/^/      /')"
     gate_fail "$msg" "$name failed on this Mac"

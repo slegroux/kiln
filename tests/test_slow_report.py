@@ -22,7 +22,15 @@ def test_a_test_is_named_by_how_far_over_it_is():
     assert [nodeid for _, nodeid in allowed] == [allowed_id]
 
 
+@pytest.fixture(autouse=True)
+def _no_inherited_ids_file(monkeypatch):
+    """The gate runs this file with its own ``KILN_SLOW_REPORT_IDS`` set: no case here may write
+    to it (a made-up id in it would read as a real over-the-limit test)."""
+    monkeypatch.delenv("KILN_SLOW_REPORT_IDS", raising=False)
+
+
 def _finish(monkeypatch, switch, seconds):
+    monkeypatch.delenv("KILN_SLOW_REPORT_IDS", raising=False)  # whatever the caller set
     if switch is None:
         monkeypatch.delenv("KILN_SLOW_REPORT", raising=False)
     else:
@@ -91,4 +99,27 @@ def test_no_ids_file_without_a_name_for_it_and_none_for_a_run_with_nothing_over(
     assert _finish_with(monkeypatch, pytest.ExitCode.OK, OVER, None) == 1
     ids = tmp_path / "ids"
     assert _finish_with(monkeypatch, pytest.ExitCode.OK, NEAR, ids) == 0
+    assert not ids.exists()
+
+
+def test_a_case_that_fails_the_guard_leaves_the_ids_file_the_gate_gave_this_run_untouched(
+    monkeypatch, tmp_path
+):
+    gate_ids = tmp_path / "gate-ids"
+    monkeypatch.setenv("KILN_SLOW_REPORT_IDS", str(gate_ids))  # as the gate sets it, per step
+    assert _finish(monkeypatch, "fail", OVER) == 1
+    assert not gate_ids.exists()
+
+
+def test_a_session_with_a_failed_test_is_not_the_guards_to_claim_whatever_its_status(
+    monkeypatch, tmp_path
+):
+    ids = tmp_path / "ids"
+    monkeypatch.setenv("KILN_SLOW_REPORT", "fail")
+    monkeypatch.setenv("KILN_SLOW_REPORT_IDS", str(ids))
+    monkeypatch.setattr(_slow_report, "_seconds", OVER)
+    session = SimpleNamespace(
+        config=SimpleNamespace(), exitstatus=pytest.ExitCode.OK, testsfailed=1
+    )
+    _slow_report.pytest_sessionfinish(session, session.exitstatus)
     assert not ids.exists()
