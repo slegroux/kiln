@@ -945,3 +945,40 @@ def test_a_direct_test_uses_the_changed_module_itself_not_through_another_units_
         "tests/test_more.py"
         not in ci_scope.classify(g2, ["src/kiln/pkg/helper.py"], "direct").direct
     )
+
+
+@pytest.mark.parametrize(
+    "decorator",
+    [
+        '@pytest.mark.parametrize("f", ["a.py", "b.py"], ids=["one", "two"])',
+        '@pytest.mark.parametrize("f", ["a.py", "b.py"], indirect=True)',
+        '@pytest.mark.parametrize("f", ["a.py", pytest.param("b.py", id="b")])',
+        '@pytest.mark.parametrize("f", [*EXAMPLES, "a.py"])',
+        '@pytest.mark.parametrize("f", ["a.py", "a.py"])',  # pytest suffixes a repeated id
+        '@pytest.mark.parametrize("f", ["a.py", "é.py"])',  # pytest escapes a non-ASCII id
+        '@pytest.mark.parametrize("f", ["a.py", ""])',
+        '@pytest.mark.parametrize("f, c", [("a.py", "A"), ("b.py",)])',  # a row of the wrong width
+        '@pytest.mark.parametrize("f", [("a.py", "A"), ("b.py", "B")])',  # one name, tuple values
+    ],
+)
+def test_a_parametrize_whose_ids_the_syntax_does_not_give_selects_the_whole_function(decorator):
+    # a guessed id that pytest does not collect empties an xdist run (exit 5): the whole function
+    # is always a valid node id
+    text = (
+        f"import pytest\n\n{decorator}\ndef test_example_runs_120_frames_and_exits(f):\n    pass\n"
+    )
+    smoke, _ = ci_scope._example_tests(ci_scope.ast.parse(text), text, {"a.py"})
+    assert smoke == {"a.py": [f"{EXAMPLES_TEST}::test_example_runs_120_frames_and_exits"]}
+
+
+def test_a_parametrize_of_plain_constants_gives_the_id_pytest_makes():
+    text = (
+        "import pytest\n\n"
+        '@pytest.mark.parametrize("f, n", [("a.py", 1), ("b c.py", 22)])\n'
+        "def test_example_runs_120_frames_and_exits(f, n):\n    pass\n"
+    )
+    smoke, _ = ci_scope._example_tests(ci_scope.ast.parse(text), text, {"a.py", "b c.py"})
+    assert smoke["a.py"] == [f"{EXAMPLES_TEST}::test_example_runs_120_frames_and_exits[a.py-1]"]
+    assert smoke["b c.py"] == [
+        f"{EXAMPLES_TEST}::test_example_runs_120_frames_and_exits[b c.py-22]"
+    ]

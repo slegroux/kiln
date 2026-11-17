@@ -642,9 +642,15 @@ def _names(path: str, text: str, globs: list[str]) -> bool:
     return any(fnmatch.fnmatch(path, g) or fnmatch.fnmatch(path, "*/" + g) for g in globs)
 
 
+_PLAIN_ID = re.compile(r"[\x20-\x7e]+")  # pytest keeps printable ASCII in an id as it is
+
+
 def _param_ids(func: ast.FunctionDef) -> list[tuple[str, set[str]]] | None:
     """The pytest ids of a function with one ``parametrize`` of constants, each with the strings
-    in its values; ``[("", ...)]`` for none; None when the ids are not plain constants."""
+    in its values; ``[("", ...)]`` for none; None when the ids cannot be known from the syntax
+    alone (any keyword such as ``ids=`` or ``indirect=``, a value that is not a plain printable
+    string or int, a row of the wrong width, two rows with one id): the caller then selects the
+    whole function, which is always a valid node id."""
     marks = [
         d
         for d in func.decorator_list
@@ -652,20 +658,38 @@ def _param_ids(func: ast.FunctionDef) -> list[tuple[str, set[str]]] | None:
     ]
     if not marks:
         return [("", {n.value for n in ast.walk(func) if _is_str(n)})]
+    call = marks[0]
     if (
         len(marks) > 1
-        or len(marks[0].args) < 2
-        or not isinstance(marks[0].args[1], (ast.List, ast.Tuple))
+        or call.keywords
+        or len(call.args) != 2
+        or not isinstance(call.args[1], (ast.List, ast.Tuple))
+        or not _is_str(call.args[0])
     ):
         return None
+    width = len([n for n in call.args[0].value.split(",") if n.strip()])  # type: ignore[attr-defined]
     out: list[tuple[str, set[str]]] = []
-    for item in marks[0].args[1].elts:
-        values = item.elts if isinstance(item, ast.Tuple) else [item]
-        if not all(isinstance(v, ast.Constant) for v in values):
+    for item in call.args[1].elts:
+        if width == 1:
+            values = [item]
+        elif isinstance(item, (ast.Tuple, ast.List)) and len(item.elts) == width:
+            values = item.elts
+        else:
+            return None
+        if not all(
+            isinstance(v, ast.Constant)
+            and (
+                (isinstance(v.value, str) and _PLAIN_ID.fullmatch(v.value))
+                or (isinstance(v.value, int) and not isinstance(v.value, bool))
+            )
+            for v in values
+        ):
             return None
         out.append(
             ("-".join(str(v.value) for v in values), {v.value for v in values if _is_str(v)})  # type: ignore[attr-defined]
         )
+    if len({ident for ident, _ in out}) != len(out):
+        return None
     return out
 
 

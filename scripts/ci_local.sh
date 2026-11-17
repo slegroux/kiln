@@ -331,6 +331,22 @@ gate_fail() {  # text, status description: report the failure that stops the gat
   exit 1
 }
 
+run_group() {  # log, command...: the command as a process group of its own, output to the log; its status in grc
+  # (perl's setpgrp, then exec: same pid), so a gate that stops kills all of it; a background job
+  # so a signal reaches this shell while it waits; stdin /dev/null: a process outside the
+  # terminal's group must not read the terminal.
+  local log=$1 spid
+  shift
+  perl -e 'setpgrp(0, 0); exec @ARGV' -- "$@" >"$log" 2>&1 </dev/null &
+  spid=$!
+  cur_spid=$spid  # a signal that reaches the chain before the line below still finds the step
+  : >"$run_tmp/pg.$spid"
+  grc=0
+  wait $spid || grc=$?
+  rm -f "$run_tmp/pg.$spid"
+  cur_spid=""
+}
+
 guard_only() {  # log, ids: 0 when the creep guard alone failed the step, by the step's own log
   # The ids file is the guard's claim; the log must agree, or the step fails: pytest's last line
   # counts no failed and no errored test, no FAILED or ERROR line is in it, and every id in the
@@ -351,11 +367,14 @@ guard_only() {  # log, ids: 0 when the creep guard alone failed the step, by the
 step() {  # [-5] [-g] name, command...: runs one step, quietly, logging to $logs/<name>.log (--plan: lists it)
   local rc5=0 guard=0
   while [[ $1 == -5 || $1 == -g ]]; do
-    # -5: pytest's exit 5 (nothing collected) is a pass: a file list whose tests the mark expression drops
+    # -5: pytest's exit 5 (nothing collected) is a pass, when collecting the same selection again
+    #     serially (no -n) confirms it is empty: a file list whose tests the mark expression drops.
+    #     A bad node id or path (exit 4 there) or a selection that does collect fails the step
     # -g: the creep guard's FAIL (a test over 1.5 s) is a wall-clock check: while chains share the
     #     machine it only counts after the chains, when the files of the named tests run again
     #     alone. Only when pytest says the guard was the step's only failure (the ids file the
-    #     guard writes, KILN_SLOW_REPORT_IDS, and exit status 1): any other failure fails the step
+    #     guard writes, KILN_SLOW_REPORT_IDS, exit status 1, and the log agreeing: guard_only):
+    #     any other failure fails the step
     if [[ $1 == -5 ]]; then rc5=1; else guard=1; fi
     shift
   done
@@ -365,20 +384,37 @@ step() {  # [-5] [-g] name, command...: runs one step, quietly, logging to $logs
     return 0
   fi
   [[ ! -e $run_tmp/stopping ]] || exit 143  # the gate is stopping: start nothing more
-  local log="$logs/$name.log" start=$SECONDS ok=1 rc=0 spid slow warn failed msg note="" ids=""
+  local log="$logs/$name.log" start=$SECONDS ok=1 rc=0 slow warn failed why="" msg note="" ids=""
   if (( guard )); then ids="$run_tmp/creep.$name"; set -- env KILN_SLOW_REPORT_IDS="$ids" "$@"; fi
-  # The step is a process group of its own (perl's setpgrp, then exec: same pid), so a gate that
-  # stops kills all of it, and it is a background job so a signal reaches this shell while it waits.
-  # Its stdin is /dev/null: a process outside the terminal's group must not read the terminal.
-  perl -e 'setpgrp(0, 0); exec @ARGV' -- "$@" >"$log" 2>&1 </dev/null &
-  spid=$!
-  cur_spid=$spid  # a signal that reaches the chain before the line below still finds the step
-  : >"$run_tmp/pg.$spid"
-  wait $spid || rc=$?
-  rm -f "$run_tmp/pg.$spid"
-  cur_spid=""
+  run_group "$log" "$@"
+  rc=$grc
   [[ ! -e $run_tmp/stopping ]] || exit 143
   if (( rc != 0 && !(rc5 && rc == 5) )); then ok=0; fi
+  if (( ok && rc == 5 )); then
+    # Exit 5 is "nothing selected" only when it is: under xdist one wrong node id or missing path
+    # empties the whole run with exit 5 too. The same arguments are collected once more, serially
+    # (no -n): exit 4 is a selection pytest cannot collect (a bad id or path: the step fails and
+    # names it), exit 5 confirms an empty selection, and a collection that finds tests fails.
+    local -a probe=()
+    local arg skipnext=0 crc
+    for arg in "$@"; do
+      if (( skipnext )); then skipnext=0; continue; fi
+      case $arg in
+        -n|--dist) skipnext=1 ;;
+        --durations=*|-q) ;;
+        *) probe+=$arg ;;
+      esac
+    done
+    run_group "$log.collect" "${probe[@]}" --collect-only -q
+    crc=$grc
+    [[ ! -e $run_tmp/stopping ]] || exit 143
+    case $crc in
+      5) ;;
+      0) ok=0; why="the run collected no test, but collecting the same selection serially finds: $(tail -n 1 "$log.collect")" ;;
+      *) ok=0; why="the selection cannot be collected (pytest exit $crc: a wrong node id or path?)"
+         why+=$'\n'"$(grep -E '^ERROR' "$log.collect" | head -n 10 || true)" ;;
+    esac
+  fi
   if (( ! ok && guard && rc == 1 )) && guard_only "$log" "$ids"; then
     # pytest itself says every test passed and only the guard failed the run (its ids file, and
     # the log agreeing): the files of its tests run again alone (creep-recheck)
@@ -392,7 +428,7 @@ step() {  # [-5] [-g] name, command...: runs one step, quietly, logging to $logs
   # here, where a long failure tail would hide them.
   slow=$(grep -h '^SLOW-REPORT FAIL ' "$log" | sed 's/^SLOW-REPORT FAIL /SLOW  test: /' || true)
   if (( ok )); then
-    if (( rc && !guard )); then note=", no test selected"; fi
+    if (( rc && !guard )); then note=", nothing selected"; fi
     msg="ok    $name ($(( SECONDS - start )) s$note)"
     if (( guard )) && [[ -n $note && $note == ";"* ]]; then msg+=$'\n'"${slow//SLOW  test:/WARN  over the slow limit while the chains ran:}"; fi
     warn=$(grep -h '^SLOW-REPORT WARN ' "$log" | sed 's/^SLOW-REPORT WARN /WARN  slow test: /' || true)
@@ -400,6 +436,8 @@ step() {  # [-5] [-g] name, command...: runs one step, quietly, logging to $logs
     emit "$msg"
   else
     msg="FAIL  $name ($(( SECONDS - start )) s): see $log"
+    if (( rc == 5 && !rc5 )); then why="no test was selected, and this step must run at least one"; fi
+    [[ -z $why ]] || msg+=$'\n'$why
     failed=$(grep -E '^(FAILED|ERROR) ' "$log" | head -n 20 || true)
     [[ -z $failed ]] || msg+=$'\n'$failed
     [[ -z $slow ]] || msg+=$'\n'$slow
