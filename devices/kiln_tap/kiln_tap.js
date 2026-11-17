@@ -10,6 +10,10 @@
 //   /kiln/scene <index:int> <name:str>                      when a clip of this track starts: the
 //                                                           scene (row) it is in; and at load
 //
+//   /kiln/queued <index:int> <beats:float>                  when a clip of this track is triggered and
+//                                                           waiting for the launch quantization: the
+//                                                           scene (row) it is in, and the beats until
+//                                                           it starts
 //   /kiln/beat  <beat:float> <tempo:float> <playing:int>   when Live starts or stops, and every second:
 //                                                           the song position in beats, the tempo, 1 or 0
 //
@@ -130,12 +134,48 @@ function watchScene() {
     }
 }
 
+// Beats in one step of Live's launch quantization (Song.clip_trigger_quantization), in quarter notes:
+// none, 8 bars, 4, 2, 1 bar, 1/2, 1/2T, 1/4, 1/4T, 1/8, 1/8T, 1/16, 1/16T, 1/32. A bar is the
+// signature's numerator times 4 over its denominator.
+function quantumBeats(song) {
+    var q = Number(song.get("clip_trigger_quantization"));
+    var bar = 4 * Number(song.get("signature_numerator")) / Number(song.get("signature_denominator"));
+    var steps = [0, 8 * bar, 4 * bar, 2 * bar, bar, 2, 4 / 3, 1, 2 / 3, 0.5, 1 / 3, 0.25, 1 / 6, 0.125];
+    return q >= 0 && q < steps.length ? steps[q] : 0;
+}
+
+// A scene on its way: a clip of this track has been triggered and waits for the launch quantization.
+// Kiln hears which row, and how many beats until it starts, so the picture can arrive with the sound.
+function watchQueued() {
+    try {
+        var api = new LiveAPI(function (args) {
+            if (String(args[0]) !== "fired_slot_index") return;
+            var slot = Number(args[1]);
+            if (!(slot >= 0)) return;  // -1 nothing fired, -2 a stop
+            var song = new LiveAPI(null, "live_set");
+            var step = quantumBeats(song);
+            var wait = 0;
+            if (step > 0 && Number(song.get("is_playing"))) {
+                var at = Number(song.get("current_song_time"));
+                wait = Math.ceil(at / step - 1e-6) * step - at;
+                if (wait < 0) wait = 0;
+            }
+            outlet(0, "/kiln/queued", slot, wait);
+        }, "this_device canonical_parent");
+        api.property = "fired_slot_index";
+        watchers.push(api);
+    } catch (e) {
+        // return tracks and the master track have no clip slots
+    }
+}
+
 function init() {
     refresh();
     if (watchers.length === 0 && track >= 0 && track !== 255) {
         watch("mute");
         watch("muted_via_solo");
         if (track < 128) watchScene();
+        if (track < 128) watchQueued();
         watchTransport();
     }
     if (refreshTask === null) {
