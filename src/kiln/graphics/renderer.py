@@ -3089,7 +3089,7 @@ class Renderer2D:
         target = self.current_target
         if target is not None:
             self._used.add(target)
-            target = target._slot
+            target = target._draw  # its canvas when it has effects (see "Post effects")
         else:
             target = self._window_slot
         blend = self.style.blend

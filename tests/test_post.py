@@ -1700,3 +1700,32 @@ def test_a_bloom_of_strength_zero_runs_no_pass_and_changes_nothing(monkeypatch):
     plain = render()
     assert np.array_equal(render([kiln.Bloom(strength=0)]), plain)
     assert passes == []
+
+
+def test_a_3d_scene_drawn_in_an_fbo_with_effects_is_in_its_result():
+    # A `with camera:` block inside `with fbo:` draws into the Fbo's canvas, the image its
+    # effects read. Drawn into the shown image instead, the effects' result would cover it.
+    centres = {}
+
+    def scene(effects):
+        class Sketch(kiln.App):
+            def setup(self):
+                self.cam = kiln.Camera(position=(0, 0, 400), target=(0, 0, 0))
+                self.fbo = kiln.Fbo(64, 64)
+                self.fbo.fx = effects
+
+            def draw(self):
+                with self.fbo:
+                    kiln.background(0, 0, 0)
+                    with self.cam:
+                        kiln.light(None)
+                        kiln.fill(255, 255, 255)
+                        kiln.sphere(60)
+                centres[bool(effects)] = self.fbo.read()[32, 32, :3].astype(int)
+
+        render_frames(Sketch(), frames=2, size=(64, 64))
+
+    scene([])
+    scene([kiln.Trails(0.9)])
+    assert centres[False].min() > 200
+    assert np.abs(centres[True] - centres[False]).max() <= 2
