@@ -13,12 +13,15 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 ### Added
 
 - A Live Set in a sketch: `kiln.live.Set(port=7400)` listens for the OSC that a device on each
-  Ableton track sends (`/kiln/track` with a name and colour, `/kiln/meter` with a level and 8
-  frequency bands at 60 Hz, `/kiln/beat` with the position, tempo and play state), and
+  Ableton track sends (`/kiln/track` with a name and colour, `/kiln/meter` with a level and 24
+  log-spaced frequency bands, each the peak over the packet interval, at 60 Hz, `/kiln/beat` with the position, tempo and play state), and
   `set.update(kiln.dt)` in `update` takes what arrived. `set.tracks` lists a `kiln.live.Track`
   for every track that has sent anything, in track order, each with a `name`, a `color`, a
   smoothed `level` and `bands`, the `centroid` of the energy, an `onset` that jumps to the
-  strength of a hit found in the rise of the bands and falls from there, and `present`, which
+  strength of a hit and falls from there (found in the log-compressed bands with log-filtered
+  spectral flux, a max filter over neighbouring bands and an adaptive threshold, so the same
+  pattern 10 or 20 dB quieter gives the same hits and a pad's tremolo or vibrato gives none),
+  and `present`, which
   turns `False` after 2 s without a meter and `True` again, on the same `Track`, when it
   returns. Messages with an unknown address or arguments that do not fit are ignored and
   counted in `set.ignored`. The packets are the clock: a stream gives the same tracks to the
