@@ -20,6 +20,8 @@ from kiln.osc import OscMessage, OscSender
 
 DT = 1 / 60
 PACKET = 1 / live.PACKET_RATE
+N = live.NBANDS
+CENTRE = np.arange(N)
 
 
 @pytest.fixture(autouse=True)
@@ -36,8 +38,8 @@ def lset():
 
 
 def meter(track, bands, level=None):
-    """The /kiln/meter message for 8 band values."""
-    bands = [float(b) for b in bands]
+    """The /kiln/meter message for a track: one value, or all ``live.NBANDS`` bands."""
+    bands = [float(b) for b in np.broadcast_to(bands, N)]
     return OscMessage("/kiln/meter", track, max(bands) if level is None else level, *bands)
 
 
@@ -49,53 +51,88 @@ def run(lset, messages, per_frame=1):
         lset.update(DT)
 
 
-def synth(shape, seconds, track=0, floor=0.02, seed=0, lead=1.0):
-    """Meter messages: ``lead`` seconds of silence, then ``shape(t)`` (8 bands) over a floor.
+def peak_held(shape, n, sub=12):
+    """What the device sends for packet ``n``: the largest value in the interval since the last."""
+    times = (n - 1) * PACKET + np.arange(1, sub + 1) / sub * PACKET
+    return np.max([shape(t) for t in times], axis=0)
 
-    The floor is uniform noise in 0..floor on every band. Returns the messages, and the packet
-    index where the shape starts.
+
+def synth(shape, seconds, track=0, floor=0.005, seed=0, lead=1.0, gain=1.0, hold=True):
+    """Meter messages: ``lead`` seconds of silence, then ``shape(t)`` (24 bands) over a floor.
+
+    ``shape`` is the band amplitudes at time ``t`` and the packets hold the peak over their
+    interval, as the device's do (``hold=False`` samples at the packet instead). The floor is
+    uniform noise in 0..floor on every band (0.005 is -46 dB, under ``live.NOISE_FLOOR``) and
+    ``gain`` scales all of it, noise too, as attenuating the audio would. Returns the messages
+    and the packet index where the shape starts.
     """
     rng = np.random.default_rng(seed)
     start = round(lead * live.PACKET_RATE)
     out = []
     for n in range(start + round(seconds * live.PACKET_RATE)):
-        bands = np.zeros(8) if n < start else np.asarray(shape((n - start) * PACKET))
-        out.append(meter(track, np.clip(bands + rng.uniform(0, floor, 8), 0, 1)))
+        if n < start:
+            bands = np.zeros(N)
+        else:
+            bands = peak_held(shape, n - start) if hold else shape((n - start) * PACKET)
+        out.append(meter(track, np.clip((bands + rng.uniform(0, floor, N)) * gain, 0, 1)))
     return out, start
+
+
+def bands_at(indices, values):
+    bands = np.zeros(N)
+    bands[list(indices)] = values
+    return bands
 
 
 def kick(t):
     # A low burst every half second, 100 ms decay.
-    bands = np.zeros(8)
-    bands[0] = 0.95 * math.exp(-(t % 0.5) / 0.1)
-    bands[1] = 0.3 * bands[0]
-    return bands
+    e = math.exp(-(t % 0.5) / 0.1)
+    return bands_at([1, 2, 3, 4], [0.95 * e, 0.8 * e, 0.4 * e, 0.2 * e])
 
 
 def hats(t):
     # 16ths at 120 BPM (every 125 ms) on the high bands, alternately loud and soft.
-    bands = np.zeros(8)
     velocity = 0.8 if int(t / 0.125 + 1e-9) % 2 == 0 else 0.5
-    bands[6] = velocity * math.exp(-(t % 0.125) / 0.03)
-    bands[7] = 0.8 * bands[6]
-    return bands
+    e = velocity * math.exp(-(t % 0.125) / 0.03)
+    return bands_at(range(17, 23), [e * w for w in (0.6, 0.8, 1.0, 0.9, 0.7, 0.4)])
 
 
 def tone(t):
-    return np.array([0.3, 0.5, 0.4, 0.2, 0.1, 0.05, 0.02, 0.01])
+    return 0.4 * np.exp(-CENTRE / 8.0)
 
 
 def silence(t):
-    return np.zeros(8)
+    return np.zeros(N)
 
 
 def ringing(t):
     # A hit a second, with a tail that decays over 400 ms and swells 6 times a second by 30 %.
     ph = t % 1.0
-    bands = np.zeros(8)
-    bands[2] = 0.9 * math.exp(-ph / 0.4) * (0.7 + 0.3 * math.cos(2 * math.pi * 6 * ph))
-    bands[3] = 0.5 * bands[2]
-    return bands
+    e = math.exp(-ph / 0.4) * (0.7 + 0.3 * math.cos(2 * math.pi * 6 * ph))
+    return bands_at([6, 7, 8], [0.9 * e, 0.6 * e, 0.3 * e])
+
+
+def tremolo(t):
+    # A pad whose level swings 6 times a second, down by 30 %.
+    swing = 1 - 0.3 * (0.5 - 0.5 * math.cos(2 * math.pi * 6 * t))
+    return 0.35 * swing * np.exp(-(((CENTRE - 10) / 5.0) ** 2))
+
+
+def vibrato(t):
+    # A pad whose pitch swings 6 times a second, over one band either way.
+    centre = 10 + 1.5 * math.sin(2 * math.pi * 6 * t)
+    return 0.35 * np.exp(-(((CENTRE - centre) / 1.5) ** 2))
+
+
+def click(t):
+    # One 3 ms click, between two packets (0.4 s is a packet instant, 0.4167 the next).
+    return bands_at([3, 4, 5], [0.9, 0.7, 0.5]) if 0.405 <= t < 0.408 else np.zeros(N)
+
+
+def soft_attack(t):
+    # A rise over four packets.
+    step = min(max((t - 0.3) / (4 * PACKET), 0.0), 1.0)
+    return bands_at([2, 3], [0.8 * step, 0.6 * step])
 
 
 def hits(messages, track=0):
@@ -120,7 +157,7 @@ def test_six_tracks_appear_in_index_order_with_names_and_colours(lset):
     assert lset.tracks == []
     for i in order:
         lset._apply(OscMessage("/kiln/track", i, names[i], *colors[i]))
-        lset._apply(meter(i, [0.1 * (i + 1)] * 8))
+        lset._apply(meter(i, 0.1 * (i + 1)))
     lset.update(DT)
     tracks = lset.tracks
     assert [t.index for t in tracks] == [0, 1, 2, 3, 4, 5]
@@ -132,7 +169,7 @@ def test_six_tracks_appear_in_index_order_with_names_and_colours(lset):
 
 
 def test_a_track_known_only_by_its_meter_has_a_default_name_and_a_neutral_colour(lset):
-    lset._apply(meter(7, [0.2] * 8))
+    lset._apply(meter(7, 0.2))
     (track,) = lset.tracks
     assert track.name == "track 7"
     assert track.color == live._NEUTRAL and all(0 <= c <= 1 for c in track.color)
@@ -150,7 +187,7 @@ def test_beat_sets_tempo_beat_and_playing(lset):
 
 
 def test_a_track_reads_back_read_only(lset):
-    lset._apply(meter(0, [0.5] * 8))
+    lset._apply(meter(0, 0.5))
     track = lset.tracks[0]
     with pytest.raises(AttributeError):
         track.level = 1.0  # type: ignore[misc]
@@ -168,20 +205,20 @@ def test_kiln_live_resolves_lazily():
 
 
 def test_a_track_silent_for_two_seconds_leaves_and_returns_as_the_same_object(lset):
-    stream = [m for n in range(60) for m in (meter(0, [0.6] * 8), meter(1, [0.4] * 8))]
+    stream = [m for n in range(60) for m in (meter(0, 0.6), meter(1, 0.4))]
     run(lset, stream, per_frame=2)
     a, b = lset.tracks
     assert a.present and b.present and a.level > 0.5
     for _ in range(int(live.PRESENT_TIMEOUT / DT) - 3):  # track 1 goes on, track 0 stops
-        lset._apply(meter(1, [0.4] * 8))
+        lset._apply(meter(1, 0.4))
         lset.update(DT)
     assert a.present  # not yet two seconds
     for _ in range(6):
-        lset._apply(meter(1, [0.4] * 8))
+        lset._apply(meter(1, 0.4))
         lset.update(DT)
     assert not a.present and b.present
     assert (a.level, a.onset, a.centroid) == (0.0, 0.0, 0.0) and not a.bands.any()
-    lset._apply(meter(0, [0.7] * 8))
+    lset._apply(meter(0, 0.7))
     lset.update(DT)
     assert a.present and lset.tracks[0] is a
     assert a.level == pytest.approx(0.7)  # starts from what it is now, not a rise from zero
@@ -189,7 +226,7 @@ def test_a_track_silent_for_two_seconds_leaves_and_returns_as_the_same_object(ls
 
 
 def test_a_stalled_track_fades_before_it_leaves(lset):
-    run(lset, [meter(0, [0.8] * 8)] * 30)
+    run(lset, [meter(0, 0.8)] * 30)
     track = lset.tracks[0]
     steady = track.level
     for _ in range(round(1.0 / DT)):  # one second of nothing
@@ -199,7 +236,7 @@ def test_a_stalled_track_fades_before_it_leaves(lset):
 
 
 def test_a_track_message_alone_does_not_keep_a_silent_track_present(lset):
-    lset._apply(meter(0, [0.5] * 8))
+    lset._apply(meter(0, 0.5))
     for _ in range(round(2.5 / DT)):
         lset._apply(OscMessage("/kiln/track", 0, "a", 0.1, 0.2, 0.3))
         lset.update(DT)
@@ -210,21 +247,21 @@ def test_a_track_message_alone_does_not_keep_a_silent_track_present(lset):
 
 
 def test_level_and_bands_rise_in_the_documented_time_and_fall_slower(lset):
-    run(lset, [meter(0, [0.0] * 8)] * 60)
+    run(lset, [meter(0, 0.0)] * 60)
     track = lset.tracks[0]
     up = 0
     while track.level < 0.9 * 0.8:
-        run(lset, [meter(0, [0.8] * 8)])
+        run(lset, [meter(0, 0.8)])
         up += 1
         assert up < 30
     assert up * PACKET <= 2.303 * live.LEVEL_ATTACK + PACKET  # 90 % in 2.3 time constants
     assert up * PACKET >= 2.303 * live.LEVEL_ATTACK - PACKET
     assert track.bands == pytest.approx(track.level)  # a flat spectrum smooths like the level
-    run(lset, [meter(0, [0.8] * 8)] * 120)
+    run(lset, [meter(0, 0.8)] * 120)
     assert track.level == pytest.approx(0.8, abs=1e-3)
     down = 0
     while track.level > 0.1 * 0.8:
-        run(lset, [meter(0, [0.0] * 8)])
+        run(lset, [meter(0, 0.0)])
         down += 1
         assert down < 120
     assert down * PACKET <= 2.303 * live.LEVEL_RELEASE + PACKET
@@ -233,29 +270,38 @@ def test_level_and_bands_rise_in_the_documented_time_and_fall_slower(lset):
 
 
 def test_the_centroid_is_where_the_energy_sits(lset):
-    low = np.zeros(8)
-    low[0] = 0.8
-    high = np.zeros(8)
-    high[7] = 0.8
-    mid = np.zeros(8)
-    mid[3], mid[4] = 0.5, 0.5
+    low = bands_at([0], [0.8])
+    high = bands_at([N - 1], [0.8])
+    mid = bands_at([11, 12], [0.5, 0.5])
     run(lset, [meter(i, b) for _ in range(120) for i, b in enumerate((low, mid, high))], 3)
     a, b, c = lset.tracks
     assert a.centroid == pytest.approx(0.0, abs=1e-6)
-    assert b.centroid == pytest.approx(0.5)
+    assert b.centroid == pytest.approx(0.5)  # between bands 11 and 12 of 0..23
     assert c.centroid == pytest.approx(1.0)
-    run(lset, [meter(0, [0.0] * 8)] * 120)
+    run(lset, [meter(0, 0.0)] * 120)
     assert a.centroid == 0.0 and a.present  # silent
 
 
+def test_bands_are_24_long_and_in_amplitude(lset):
+    lset._apply(meter(0, np.linspace(0.0, 1.0, N)))
+    assert lset.tracks[0].bands.shape == (N,) == (24,) and live.NBANDS == 24
+    assert list(lset.tracks[0].bands) == pytest.approx(list(np.linspace(0.0, 1.0, N)))
+
+
 # --- onsets
+
+
+def near(found, expected, slack=1):
+    return len(found) == len(expected) and all(
+        abs(f - e) <= slack for f, e in zip(found, expected, strict=True)
+    )
 
 
 @pytest.mark.parametrize("seed", range(3))
 def test_one_onset_per_kick_and_none_between(seed):
     messages, start = synth(kick, 10, seed=seed)
     found = hits(messages)
-    assert found == [start + 30 * k for k in range(20)]  # at the packet of each hit, 20 in all
+    assert near(found, [start + 30 * k for k in range(20)])  # at the packet of each hit
 
 
 def test_an_onset_jumps_to_the_strength_and_falls_between_hits():
@@ -276,15 +322,16 @@ def test_an_onset_jumps_to_the_strength_and_falls_between_hits():
 def test_one_onset_per_hat_hit_on_a_busy_pattern(seed):
     messages, start = synth(hats, 10, seed=seed)
     found = hits(messages)
-    expected = [start + round(k * 7.5) for k in range(80)]
-    assert len(found) == 80
-    assert all(abs(f - e) <= 1 for f, e in zip(found, expected, strict=True))
+    assert near(found, [start + round(k * 7.5) for k in range(80)])
     assert min(b - a for a, b in zip(found, found[1:], strict=False)) > live._HOLD  # refractory
 
 
-@pytest.mark.parametrize("shape", [tone, silence])
-@pytest.mark.parametrize("floor", [0.02, 0.04])
+@pytest.mark.parametrize(
+    ("shape", "floor"),
+    [(tone, 0.005), (tone, 0.01), (tone, 0.04), (silence, 0.005), (silence, 0.01)],
+)
 def test_no_onsets_on_a_steady_tone_or_on_silence(shape, floor):
+    # A noise floor is silence up to live.NOISE_FLOOR; under a tone, noise well above it is too.
     for seed in range(3):
         assert hits(synth(shape, 10, floor=floor, seed=seed, lead=0)[0]) == []
 
@@ -292,28 +339,64 @@ def test_no_onsets_on_a_steady_tone_or_on_silence(shape, floor):
 @pytest.mark.parametrize("seed", range(3))
 def test_a_ringing_tail_does_not_trigger_twice(seed):
     messages, start = synth(ringing, 10, seed=seed)
-    assert hits(messages) == [start + 60 * k for k in range(10)]
+    assert near(hits(messages), [start + 60 * k for k in range(10)])
 
 
-def test_a_soft_attack_is_found_once_and_its_strength_follows_the_rise():
-    ramp = [[0.0] * 8] * 90
-    ramp += [[step, 0, 0, 0, 0, 0, 0, 0] for step in (0.2, 0.4, 0.6, 0.8)]
-    ramp += [[0.8, 0, 0, 0, 0, 0, 0, 0]] * 30
+@pytest.mark.parametrize("gain", [0.316, 0.1])  # -10 dB and -20 dB
+@pytest.mark.parametrize("shape", [kick, hats])
+def test_the_same_pattern_quieter_gives_the_same_hits(shape, gain):
+    for seed in range(3):
+        loud = hits(synth(shape, 10, seed=seed)[0])
+        quiet = hits(synth(shape, 10, seed=seed, gain=gain)[0])
+        assert len(loud) == (20 if shape is kick else 80)
+        assert quiet == loud  # the very packets, not just as many
+
+
+def test_a_quieter_hit_is_weaker_but_still_a_hit():
+    strengths = []
+    for gain in (1.0, 0.316, 0.1):
+        messages, start = synth(kick, 2, gain=gain)
+        with Set(0) as s:
+            peak = 0.0
+            for m in messages:
+                run(s, [m])
+                peak = max(peak, s.tracks[0].onset)
+        strengths.append(peak)
+    assert strengths[0] > strengths[1] > strengths[2] > 0.3
+
+
+def test_a_pad_with_a_tremolo_gives_no_hits():
+    for seed in range(3):
+        assert hits(synth(tremolo, 10, seed=seed, lead=0)[0]) == []
+        assert hits(synth(tremolo, 10, seed=seed, lead=0, gain=0.1)[0]) == []
+
+
+def test_a_pad_with_a_vibrato_gives_no_hits_because_of_the_max_filter():
+    assert hits(synth(vibrato, 10, lead=0)[0]) == []
+
+
+def test_a_3_ms_click_between_two_packets_is_found_when_the_stream_is_peak_held():
+    held, start = synth(click, 1.5, lead=1.0)
+    assert hits(held) == [start + 25]  # the packet at 0.4167 s holds the click's peak
+    sampled, _ = synth(click, 1.5, lead=1.0, hold=False)
+    assert hits(sampled) == []  # sampled at the instant, it falls between the packets
+
+
+def test_a_soft_attack_is_found_once_and_reads_weaker_than_a_hit():
+    messages, start = synth(soft_attack, 2)
     with Set(0) as s:
         series = []
-        for b in ramp:
-            run(s, [meter(0, b)])
+        for m in messages:
+            run(s, [m])
             series.append(s.tracks[0].onset)
         assert s.tracks[0]._hits == 1  # one hit, though four packets rise
-        assert series[90] == 0.0 and series[91] > 0  # found at the second step
-        # The strength follows the rise but reads weak: the true step is 0.8.
-        assert 0.35 < max(series) < 0.8
+    assert 0.3 < max(series) < 0.9  # weak: the log makes the first packet carry most of the rise
 
 
 def test_a_hit_does_not_need_one_packet_per_frame():
     messages, start = synth(kick, 4)
     with Set(0) as s:
-        run(s, messages, per_frame=5)  # 12 ms frames' worth: several packets in a frame
+        run(s, messages, per_frame=5)  # several packets in a frame
         assert s.tracks[0]._hits == 8
 
 
@@ -321,13 +404,14 @@ def test_a_hit_does_not_need_one_packet_per_frame():
 
 
 def test_unknown_and_malformed_messages_are_ignored_and_counted(lset):
-    good = [0.2] * 8
+    good = [0.2] * N
     bad = [
         OscMessage("/other/thing", 1, 2.0),
         OscMessage("/kiln"),
         OscMessage("/kiln/meter"),
-        OscMessage("/kiln/meter", 0, *good),  # a band missing
+        OscMessage("/kiln/meter", 0, 0.5, *good[1:]),  # a band missing
         OscMessage("/kiln/meter", 0, 0.5, *good, 0.1),  # a band too many
+        OscMessage("/kiln/meter", 0, 0.5, *[0.2] * 8),  # the 8 bands of an older device
         OscMessage("/kiln/meter", "0", 0.5, *good),
         OscMessage("/kiln/meter", 0.0, 0.5, *good),  # a float track
         OscMessage("/kiln/meter", True, 0.5, *good),
@@ -335,11 +419,11 @@ def test_unknown_and_malformed_messages_are_ignored_and_counted(lset):
         OscMessage("/kiln/meter", live.MAX_TRACK + 1, 0.5, *good),
         OscMessage("/kiln/meter", 10**9, 0.5, *good),
         OscMessage("/kiln/meter", 0, "loud", *good),
-        OscMessage("/kiln/meter", 0, 0.5, *good[:7], "x"),
-        OscMessage("/kiln/meter", 0, 0.5, *good[:7], b"x"),
+        OscMessage("/kiln/meter", 0, 0.5, *good[:-1], "x"),
+        OscMessage("/kiln/meter", 0, 0.5, *good[:-1], b"x"),
         OscMessage("/kiln/meter", 0, float("nan"), *good),
-        OscMessage("/kiln/meter", 0, 0.5, *good[:7], float("inf")),
-        OscMessage("/kiln/meter", 0, 0.5, *good[:7], float("-inf")),
+        OscMessage("/kiln/meter", 0, 0.5, *good[:-1], float("inf")),
+        OscMessage("/kiln/meter", 0, 0.5, *good[:-1], float("-inf")),
         OscMessage("/kiln/track", 0, "a", 0.1, 0.2),
         OscMessage("/kiln/track", 0, 5, 0.1, 0.2, 0.3),  # a name that is not a string
         OscMessage("/kiln/track", -2, "a", 0.1, 0.2, 0.3),
@@ -360,17 +444,17 @@ def test_unknown_and_malformed_messages_are_ignored_and_counted(lset):
     assert lset.ignored == len(bad)
     assert lset.tracks == []  # nothing a bad message said made a track
     assert (lset.tempo, lset.beat, lset.playing) == (120.0, 0.0, False)
-    lset._apply(meter(0, good))
+    lset._apply(meter(0, 0.2))
     assert lset.ignored == len(bad) and len(lset.tracks) == 1
     with pytest.raises(AttributeError):
         lset.ignored = 0  # type: ignore[misc]
 
 
 def test_values_outside_zero_to_one_are_clamped_not_ignored(lset):
-    lset._apply(OscMessage("/kiln/meter", 0, 2.5, -1.0, 7.0, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5))
+    lset._apply(OscMessage("/kiln/meter", 0, 2.5, -1.0, 7.0, *[0.5] * (N - 2)))
     lset._apply(OscMessage("/kiln/track", 0, "x", 3.0, -3.0, 0.5))
     track = lset.tracks[0]
-    assert track.level == 1.0 and list(track.bands) == [0.0, 1.0] + [0.5] * 6
+    assert track.level == 1.0 and list(track.bands) == [0.0, 1.0] + [0.5] * (N - 2)
     assert track.color == (1.0, 0.0, 0.5)
     assert lset.ignored == 0
 
@@ -380,7 +464,7 @@ def test_a_flood_of_garbage_never_raises_and_a_long_name_is_cut(lset):
     junk = [1, -1, 0.5, "x", b"y", float("nan"), 10**12, 2**31 - 1]
     for _ in range(2000):
         address = rng.choice(["/kiln/meter", "/kiln/track", "/kiln/beat", "/x"])
-        lset._apply(OscMessage(address, *(rng.choice(junk) for _ in range(rng.randint(0, 11)))))
+        lset._apply(OscMessage(address, *(rng.choice(junk) for _ in range(rng.randint(0, 30)))))
     lset.update(DT)
     lset._apply(OscMessage("/kiln/track", 4, "n" * 5000, 0, 0, 0))
     (track,) = (t for t in lset.tracks if t.index == 4)
@@ -467,7 +551,7 @@ def test_a_stream_through_osc_sender_reaches_the_tracks():
             out.send_message("/kiln/track", i, f"track-{i}", 0.25, 0.5, 0.75)
         for _ in range(30):
             for i in range(3):
-                out.send_message("/kiln/meter", i, 0.5, *([0.5] * 8))
+                out.send_message("/kiln/meter", i, 0.5, *([0.5] * N))
         out.send_message("/kiln/other", 1)
         out.send_message("/kiln/beat", 8.0, 140.0, 1)
 
@@ -491,7 +575,7 @@ def test_sixteen_tracks_cost_a_frame_little():
     rng = np.random.default_rng(0)
     frames = [
         [
-            meter(i, np.clip(0.3 * abs(math.sin(f / 7 + i)) + rng.uniform(0, 0.1, 8), 0, 1))
+            meter(i, np.clip(0.3 * abs(math.sin(f / 7 + i)) + rng.uniform(0, 0.1, N), 0, 1))
             for i in range(16)
         ]
         for f in range(60)
@@ -506,4 +590,4 @@ def test_sixteen_tracks_cost_a_frame_little():
             s.update(DT)
         per_frame = (time.perf_counter() - start) / len(frames)
     assert len(s.tracks) == 16
-    assert per_frame < 0.005, f"{per_frame * 1000:.2f} ms a frame for 16 tracks"
+    assert per_frame < 0.005, f"{per_frame * 1000:.2f} ms a frame for 16 tracks of {N} bands"

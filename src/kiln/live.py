@@ -17,14 +17,19 @@ is, where in the spectrum, and when it hits::
 The device sends at about 60 Hz (the values are 0 to 1, colours too)::
 
     /kiln/track  <track:int> <name:str> <r:float> <g:float> <b:float>   on load, change, each 1 s
-    /kiln/meter  <track:int> <level:float> <b0 .. b7:float>             60 Hz; 8 bands, low to high
+    /kiln/meter  <track:int> <level:float> <b0 .. b23:float>            60 Hz; 24 bands, low to high
     /kiln/beat   <beat:float> <tempo:float> <playing:int>               from one device
 
+The 24 bands are log-spaced (about 40 Hz to 16 kHz; Kiln does not need the edges), each the
+linear amplitude, 0 to 1. **Each value is the peak over the packet interval**: the largest
+the band reached since the last packet, so that an attack falling between two packets is not
+lost. That is the device's job, and Kiln's onset detection relies on it.
+
 An address that is none of these, and a message whose arguments do not fit (the wrong count
-or types, a track below 0 or above ``live.MAX_TRACK``, a NaN or infinite value, a ``playing``
-that is not 0 or 1, a tempo outside 0 to 1000) is ignored and counted in ``Set.ignored``;
-nothing raises. A value in a meter or a colour outside 0 to 1 is clamped. A float argument
-may arrive as an int, since some senders write 1 for 1.0.
+or types, a meter that is not 24 bands, a track below 0 or above ``live.MAX_TRACK``, a NaN
+or infinite value, a ``playing`` that is not 0 or 1, a tempo outside 0 to 1000) is ignored
+and counted in ``Set.ignored``; nothing raises. A value in a meter or a colour outside 0 to
+1 is clamped. A float argument may arrive as an int, since some senders write 1 for 1.0.
 
 **The packets are the clock.** Everything computed from the meters (smoothing, onsets, the
 fall of a pulse) advances by packets, each standing for ``1 / live.PACKET_RATE`` of a second,
@@ -39,37 +44,46 @@ module reads a clock.
 The constants, in seconds unless said otherwise (not options; a recorded stream is replayed
 with the same ones it was played with):
 
+- ``NBANDS`` 24: the bands in a meter.
 - ``PACKET_RATE`` 60: meters per second, per track.
 - ``LEVEL_ATTACK`` 0.02 and ``LEVEL_RELEASE`` 0.15: the time constants of ``level`` and
   ``bands`` when they rise and when they fall. A step reaches 90 % in 2.3 times the constant:
   46 ms up and 345 ms down.
 - ``ONSET_DECAY`` 0.12: the time constant of ``onset``'s fall, so a hit has fallen to 10 %
   after 276 ms.
-- ``ONSET_REFRACTORY`` 0.085: the quiet after a hit (5 packets), in which none is detected.
-- ``FLUX_MIN`` 0.25, ``FLUX_K`` 4, ``FLUX_RING`` 0.15 and ``FLUX_FULL`` 1: see the onsets,
-  below.
+- ``ONSET_REFRACTORY`` 0.085: the quiet after a hit (5 packets), in which none is found.
+- ``GAMMA`` 100 and ``NOISE_FLOOR`` 0.01: a band ``x`` counts as ``log(1 + GAMMA * x)``, minus
+  the value of the floor, and not below 0. The floor, 0.01, is -40 dB; ``GAMMA`` is chosen
+  so that the log spans those 40 dB (a band at the floor is 0.69, at full scale 4.6).
+- ``FLUX_MEAN`` 0.75, ``FLUX_DELTA`` 1.5 and ``FLUX_FULL`` 12: see the onsets, below.
 - ``STALL`` 0.25 and ``PRESENT_TIMEOUT`` 2, in seconds of ``dt``.
 - ``MAX_TRACK`` 255: the highest track index.
 
-**Onsets.** Kiln finds them from the 8 bands; the device sends no flag. For each packet the
-flux is the sum, over the bands, of how far a band is above the larger of its two previous
-values (so a steady tone, noise and a tremolo give none, and a hit gives its whole rise).
-The flux of this packet and the last, taken together, is a hit when it passes an adaptive
-threshold, the larger of ``FLUX_MIN`` and ``FLUX_K`` times the median of that flux over the
-last second (the median, so that hits, which are rare, do not raise it, while a noisy floor
-or a wash of sound does), and when no hit was found in the last ``ONSET_REFRACTORY``.
-``onset`` then jumps to the flux (at most 1: ``FLUX_FULL`` is a full hit) unless it is
-higher already, follows the flux up while it keeps rising through the quiet, and falls from
-there. After a hit the threshold also starts at that hit's flux and falls to its normal
-value with a time constant of ``FLUX_RING``, so the swell of a ringing tail is not a second
-hit. The limits: soft attacks spread over several packets are found at their first packet
-and read weak, a tail that swells back faster than about 8 times a second by a third of
-its level is counted again, and dense material (a wash of cymbals) raises the median until
-only strong hits pass.
+**Onsets.** Kiln finds them from the bands; the device sends no flag. The recipe is the
+log-filtered spectral flux of Boeck, Krebs and Schedl (2012), with the max filter of
+SuperFlux (Boeck and Widmer, 2013). Each packet's bands are compressed to
+``log(1 + GAMMA * band)`` less the noise floor. The flux is the sum, over the bands, of how
+far a band is above the *largest* of the previous packet's three bands around it (itself and
+its two neighbours), and not below zero. A rise in a band of a pad, from a tremolo or from a
+vibrato that moves energy to the next band, is then no flux, while a hit, which rises in
+every band at once, keeps its whole rise. A hit is a flux above ``FLUX_DELTA`` more than its
+mean over the last ``FLUX_MEAN`` seconds, when none was found in the last
+``ONSET_REFRACTORY``. ``onset`` then jumps to the flux divided by ``FLUX_FULL`` (at most 1)
+unless it is higher already, follows the flux up while it keeps rising through the quiet,
+and falls from there.
+
+The log makes the decision independent of level: the same pattern 10 dB or 20 dB quieter
+gives the same hits, with a flux 0.66 and 0.35 times as large (the strength of a hit follows
+its loudness in dB, not its amplitude). Only the noise floor is absolute, and the limits are
+its: a pattern within about 20 dB of the floor (below -30 dB at full scale) is partly found
+and then lost, and a broadband noise above -40 dB in every band, with nothing playing, makes
+false hits. Soft attacks are found at their first packet and read weak; a tremolo or a
+vibrato of a moderate depth gives none (the max filter is what stops the vibrato), but a
+tremolo that dips to 30 % of its level and back is found; and in a dense mix only a hit that
+rises well above the rest is found. A hit within 85 ms of another is lost.
 """
 
 import math
-from bisect import bisect_left, insort
 from collections import deque
 
 import numpy as np
@@ -78,34 +92,36 @@ from kiln.osc import OscMessage, OscReceiver
 
 __all__ = ["Set", "Track"]
 
+NBANDS = 24
 PACKET_RATE = 60.0
 LEVEL_ATTACK = 0.02
 LEVEL_RELEASE = 0.15
 ONSET_DECAY = 0.12
 ONSET_REFRACTORY = 0.085
-FLUX_MIN = 0.25
-FLUX_K = 4.0
-FLUX_RING = 0.15
-FLUX_FULL = 1.0
+GAMMA = 100.0
+NOISE_FLOOR = 0.01
+FLUX_MEAN = 0.75
+FLUX_DELTA = 1.5
+FLUX_FULL = 12.0
 STALL = 0.25
 PRESENT_TIMEOUT = 2.0
 MAX_TRACK = 255
 
-_BANDS = 8
-_FLUX_WINDOW = 60  # packets (a second) the threshold looks back over
+_MEAN_PACKETS = round(FLUX_MEAN * PACKET_RATE)  # packets the threshold's mean looks back over
 _CENTROID_FLOOR = 0.01  # bands summing to less than this are silence
 _NAME_LENGTH = 64
 _MAX_TEMPO = 1000.0
 _NEUTRAL = (0.6, 0.6, 0.6)
+_NUMBERS = {int, float}  # the types an OSC number arrives as (a bool or a str is not one)
+_LOG_FLOOR = math.log1p(GAMMA * NOISE_FLOOR)
 
-# Per packet: the share of the way a smoothed value goes to a new one, and the factors the
-# onset and the statistics keep.
+# Per packet: the share of the way a smoothed value goes to a new one, and the factor the
+# onset keeps.
 _ATTACK = 1.0 - math.exp(-1.0 / (PACKET_RATE * LEVEL_ATTACK))
 _RELEASE = 1.0 - math.exp(-1.0 / (PACKET_RATE * LEVEL_RELEASE))
 _ONSET_KEEP = math.exp(-1.0 / (PACKET_RATE * ONSET_DECAY))
 _HOLD = round(ONSET_REFRACTORY * PACKET_RATE)
-_RING_KEEP = math.exp(-1.0 / (PACKET_RATE * FLUX_RING))
-_WEIGHTS = np.arange(_BANDS) / (_BANDS - 1)
+_WEIGHTS = np.arange(NBANDS) / (NBANDS - 1)
 
 
 class Track:
@@ -122,15 +138,15 @@ class Track:
             the device sends one.
         level: The loudness, 0 to 1, smoothed: it rises with a time constant of 20 ms and
             falls with 150 ms (90 % of a step in 46 ms up, 345 ms down).
-        bands: The 8 frequency bands, low to high, 0 to 1, smoothed like ``level``: a
-            read-only ``numpy`` array of 8 floats.
+        bands: The 24 frequency bands, low to high, 0 to 1 (linear amplitude), smoothed like
+            ``level``: a read-only ``numpy`` array of 24 floats.
         onset: 0 to 1: a hit found in the bands makes it jump to the hit's strength, and it
             falls from there with a time constant of 120 ms, so a sketch can sense a pulse.
-            A hit is found when the bands rise by more than the track's recent flux and a
-            fall from the last hit allow: soft attacks read weak, a dense mix has only its
-            strongest hits found, and none is found within 85 ms of another.
-        centroid: 0 to 1: where the energy sits in the bands, 0 for the lowest and 1 for the
-            highest, weighted by the smoothed bands; 0 when the track is silent.
+            A hit is found when the log-compressed bands rise by more than the track's recent
+            flux and ``live.FLUX_DELTA`` allow, at any level: soft attacks read weak, a dense
+            mix has only its strongest hits found, and none is found within 85 ms of another.
+        centroid: 0 to 1: where the energy sits along the bands, 0 for the lowest and 1 for
+            the highest, weighted by the smoothed bands; 0 when the track is silent.
         present: ``False`` when no meter arrived for 2 s (of the ``dt`` given to
             ``Set.update``), ``True`` again at the next meter.
 
@@ -138,9 +154,9 @@ class Track:
     """
 
     __slots__ = (
-        "_index", "_name", "_color", "_level", "_sb", "_bands", "_view", "_onset", "_present",
-        "_got", "_quiet", "_seeded", "_p1", "_p2", "_flux", "_recent", "_sorted", "_ring", "_hold",
-        "_hits",
+        "_index", "_name", "_color", "_level", "_bands", "_view", "_onset", "_present",
+        "_got", "_quiet", "_seeded", "_prev", "_pad", "_flux", "_recent", "_sum", "_hold",
+        "_hits", "_last",
     )  # fmt: skip
 
     def __init__(self, index: int) -> None:
@@ -150,24 +166,24 @@ class Track:
         self._present = True
         self._got = False  # a meter arrived since the last update
         self._quiet = 0.0  # seconds of dt since the last meter
-        self._bands = np.zeros(_BANDS)
+        self._bands = np.zeros(NBANDS)
         self._view = self._bands.view()
         self._view.flags.writeable = False
+        self._prev = np.zeros(NBANDS)  # the last packet's log bands, max-filtered over 3 bands
+        self._pad = np.zeros(NBANDS + 2)  # the log bands between two zeros, for that filter
         self._hits = 0  # onsets found, for the tests
+        self._last = 0.0  # the last packet's flux, for the tests
         self._reset()
 
     def _reset(self) -> None:
         # Back to silence; the next meter starts the analysis afresh.
         self._level = 0.0
-        self._sb = [0.0] * _BANDS
         self._bands[:] = 0.0
         self._onset = 0.0
         self._seeded = False
-        self._p1 = self._p2 = self._sb
-        self._flux = 0.0  # the last packet's flux
-        self._recent: deque = deque([0.0] * _FLUX_WINDOW)  # the last second's two-packet flux
-        self._sorted = [0.0] * _FLUX_WINDOW  # the same, in order
-        self._ring = 0.0  # the threshold a hit leaves behind, falling
+        self._flux = 0.0
+        self._recent: deque = deque([0.0] * _MEAN_PACKETS)  # the last flux values
+        self._sum = 0.0  # and their sum
         self._hold = 0  # packets left in the quiet after a hit
 
     @property
@@ -205,71 +221,69 @@ class Track:
     def present(self) -> bool:
         return self._present
 
-    def _meter(self, v: list[float]) -> None:
-        # One packet: v is the level then the 8 bands, all clamped to 0..1.
+    def _log_bands(self, x: np.ndarray) -> np.ndarray:
+        # The packet's bands, log-compressed, with the noise floor taken out.
+        log = np.log1p(x * GAMMA)
+        log -= _LOG_FLOOR
+        np.maximum(log, 0.0, out=log)
+        return log
+
+    def _remember(self, log: np.ndarray) -> None:
+        # The log bands, max-filtered over each band and its two neighbours, for the next packet.
+        pad = self._pad
+        pad[1:-1] = log
+        np.maximum(pad[:-2], pad[1:-1], out=self._prev)
+        np.maximum(self._prev, pad[2:], out=self._prev)
+
+    def _meter(self, v: np.ndarray) -> None:
+        # One packet: v is the level then the bands, clamped to 0..1.
         self._got = True
         if not self._present:  # back after a silence: a fresh start
             self._present = True
             self._reset()
-        bands = v[1:]
+        x = v[1:]
+        log = self._log_bands(x)
         if not self._seeded:  # the first packet is what the track is, not a rise
             self._seeded = True
-            self._level = v[0]
-            self._sb = list(bands)
-            self._p1 = self._p2 = bands
-            self._bands[:] = bands
+            self._level = float(v[0])
+            self._bands[:] = x
+            self._remember(log)
             return
         level = self._level
-        self._level = level + (v[0] - level) * (_ATTACK if v[0] > level else _RELEASE)
-        sb, p1, p2 = self._sb, self._p1, self._p2
-        flux = 0.0
-        for i in range(_BANDS):
-            x = bands[i]
-            s = sb[i]
-            sb[i] = s + (x - s) * (_ATTACK if x > s else _RELEASE)
-            a = p1[i]
-            b = p2[i]
-            rise = x - (a if a > b else b)
-            if rise > 0.0:
-                flux += rise
-        self._bands[:] = sb
-        self._p2 = p1
-        self._p1 = bands
-        window = flux + self._flux
-        self._flux = flux
-        ordered = self._sorted
-        threshold = FLUX_K * ordered[_FLUX_WINDOW // 2]  # the median
-        if threshold < FLUX_MIN:
-            threshold = FLUX_MIN
-        ring = self._ring * _RING_KEEP
-        if threshold < ring:
-            threshold = ring
-        del ordered[bisect_left(ordered, self._recent.popleft())]
-        insort(ordered, window)
-        self._recent.append(window)
+        new = float(v[0])
+        self._level = level + (new - level) * (_ATTACK if new > level else _RELEASE)
+        bands = self._bands
+        step = x - bands
+        bands += np.maximum(step * _ATTACK, step * _RELEASE)
+        rise = log - self._prev
+        np.maximum(rise, 0.0, out=rise)
+        flux = float(rise.sum())
+        self._remember(log)
+        self._last = flux
+        recent = self._recent
+        self._sum += flux - recent.popleft()
+        recent.append(flux)
+        threshold = self._sum / _MEAN_PACKETS + FLUX_DELTA
         onset = self._onset * _ONSET_KEEP
-        strength = window / FLUX_FULL
+        strength = flux / FLUX_FULL
         if strength > 1.0:
             strength = 1.0
         if self._hold:  # the quiet after a hit: none is found, but a rise still going counts
             self._hold -= 1
             if strength > onset:
                 onset = strength
-        elif window > threshold:
+        elif flux > threshold:
             if strength > onset:
                 onset = strength
             self._hold = _HOLD
-            ring = window
             self._hits += 1
-        self._ring = ring
         self._onset = onset
 
     def _fade(self, dt: float) -> None:
         # No meter for a while: level, bands and onset fall at the release rate.
         keep = math.exp(-dt / LEVEL_RELEASE)
         self._level *= keep
-        self._sb = [s * keep for s in self._sb]
-        self._bands[:] = self._sb
+        self._bands *= keep
         self._onset *= keep
 
 
@@ -415,12 +429,17 @@ class Set:
         return track
 
     def _meter(self, args: tuple) -> bool:
-        if len(args) != 2 + _BANDS or not _is_index(args[0]):
+        if len(args) != 2 + NBANDS or not _is_index(args[0]):
             return False
-        values = _unit(args[1:])
-        if values is None:
+        values = args[1:]
+        if not set(map(type, values)) <= _NUMBERS:
             return False
-        self._track(args[0])._meter(values)
+        v = np.array(values, dtype=np.float64)
+        if not np.isfinite(v).all():
+            return False
+        np.maximum(v, 0.0, out=v)
+        np.minimum(v, 1.0, out=v)
+        self._track(args[0])._meter(v)
         return True
 
     def _track_info(self, args: tuple) -> bool:
