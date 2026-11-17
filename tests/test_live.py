@@ -5,9 +5,11 @@ faint noise floor) and go in through ``Set._apply``, the path a recording will u
 one end-to-end test over a real ``OscSender`` on loopback.
 """
 
+import json
 import math
 import random
 import time
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -125,7 +127,7 @@ def vibrato(t):
 
 
 def click(t):
-    # One 3 ms click, between two packets (0.4 s is a packet instant, 0.4167 the next).
+    # One 3 ms click, between two packets (0.4 s is a packet instant, 0.416 the next).
     return bands_at([3, 4, 5], [0.9, 0.7, 0.5]) if 0.405 <= t < 0.408 else np.zeros(N)
 
 
@@ -235,12 +237,18 @@ def test_a_stalled_track_fades_before_it_leaves(lset):
     assert track.bands.max() < 0.05 * steady
 
 
-def test_a_track_message_alone_does_not_keep_a_silent_track_present(lset):
-    lset._apply(meter(0, 0.5))
+def test_a_track_known_only_from_its_track_message_is_listed_but_not_present(lset):
     for _ in range(round(2.5 / DT)):
         lset._apply(OscMessage("/kiln/track", 0, "a", 0.1, 0.2, 0.3))
         lset.update(DT)
-    assert not lset.tracks[0].present
+    (track,) = lset.tracks
+    assert track.name == "a" and not track.present
+    lset._apply(meter(0, 0.5))
+    assert track.present and lset.tracks == [track]  # its first meter makes it present
+    for _ in range(round(2.5 / DT)):  # and track messages alone do not keep it so
+        lset._apply(OscMessage("/kiln/track", 0, "a", 0.1, 0.2, 0.3))
+        lset.update(DT)
+    assert not track.present
 
 
 # --- smoothing
@@ -291,6 +299,11 @@ def test_bands_are_24_long_and_in_amplitude(lset):
 # --- onsets
 
 
+def packet_of(period, k):
+    """The packet that holds the k-th event of a pattern repeating every ``period`` seconds."""
+    return math.ceil(k * period / PACKET - 1e-6)
+
+
 def near(found, expected, slack=1):
     return len(found) == len(expected) and all(
         abs(f - e) <= slack for f, e in zip(found, expected, strict=True)
@@ -301,7 +314,7 @@ def near(found, expected, slack=1):
 def test_one_onset_per_kick_and_none_between(seed):
     messages, start = synth(kick, 10, seed=seed)
     found = hits(messages)
-    assert near(found, [start + 30 * k for k in range(20)])  # at the packet of each hit
+    assert near(found, [start + packet_of(0.5, k) for k in range(20)])  # the packet of each hit
 
 
 def test_an_onset_jumps_to_the_strength_and_falls_between_hits():
@@ -312,17 +325,18 @@ def test_an_onset_jumps_to_the_strength_and_falls_between_hits():
             run(s, [m])
             series.append(s.tracks[0].onset)
     assert max(series[:start]) == 0.0
-    assert series[start + 29] < 0.1  # between hits, nearly gone: a pulse, not a level
-    assert series[start + 30] > 0.8  # and then the jump, in one packet
-    assert series[start + 32] < series[start + 31] < series[start + 30] + 1e-12
-    assert series[start + 30 + 24] < 0.1  # 400 ms later
+    hit = start + packet_of(0.5, 1)
+    assert series[hit - 1] < 0.1  # between hits, nearly gone: a pulse, not a level
+    assert series[hit] > 0.8  # and then the jump, in one packet
+    assert series[hit + 2] < series[hit + 1] < series[hit] + 1e-12
+    assert series[hit + 25] < 0.1  # 400 ms later
 
 
 @pytest.mark.parametrize("seed", range(3))
 def test_one_onset_per_hat_hit_on_a_busy_pattern(seed):
     messages, start = synth(hats, 10, seed=seed)
     found = hits(messages)
-    assert near(found, [start + round(k * 7.5) for k in range(80)])
+    assert near(found, [start + packet_of(0.125, k) for k in range(80)])
     assert min(b - a for a, b in zip(found, found[1:], strict=False)) > live._HOLD  # refractory
 
 
@@ -339,7 +353,7 @@ def test_no_onsets_on_a_steady_tone_or_on_silence(shape, floor):
 @pytest.mark.parametrize("seed", range(3))
 def test_a_ringing_tail_does_not_trigger_twice(seed):
     messages, start = synth(ringing, 10, seed=seed)
-    assert near(hits(messages), [start + 60 * k for k in range(10)])
+    assert near(hits(messages), [start + packet_of(1.0, k) for k in range(10)])
 
 
 @pytest.mark.parametrize("gain", [0.316, 0.1])  # -10 dB and -20 dB
@@ -377,7 +391,7 @@ def test_a_pad_with_a_vibrato_gives_no_hits_because_of_the_max_filter():
 
 def test_a_3_ms_click_between_two_packets_is_found_when_the_stream_is_peak_held():
     held, start = synth(click, 1.5, lead=1.0)
-    assert hits(held) == [start + 25]  # the packet at 0.4167 s holds the click's peak
+    assert hits(held) == [start + 26]  # the packet at 0.416 s holds the click's peak
     sampled, _ = synth(click, 1.5, lead=1.0, hold=False)
     assert hits(sampled) == []  # sampled at the instant, it falls between the packets
 
@@ -390,7 +404,7 @@ def test_a_soft_attack_is_found_once_and_reads_weaker_than_a_hit():
             run(s, [m])
             series.append(s.tracks[0].onset)
         assert s.tracks[0]._hits == 1  # one hit, though four packets rise
-    assert 0.3 < max(series) < 0.9  # weak: the log makes the first packet carry most of the rise
+    assert 0.15 < max(series) < 0.5  # weak: the log makes one packet carry most of the rise
 
 
 def test_a_hit_does_not_need_one_packet_per_frame():
@@ -398,6 +412,90 @@ def test_a_hit_does_not_need_one_packet_per_frame():
     with Set(0) as s:
         run(s, messages, per_frame=5)  # several packets in a frame
         assert s.tracks[0]._hits == 8
+
+
+def test_packets_come_at_the_rate_the_device_sends():
+    assert live.PACKET_RATE == 62.5 and PACKET == 0.016  # peakamp~ every 16 ms
+    assert live._HOLD == 5 and live._MEAN_PACKETS == 47  # 85 ms and 0.75 s, in packets
+
+
+def crescendo(seconds):
+    # Every band rises together from 0 to 0.8 over the given time, then stays.
+    def shape(t):
+        return np.full(N, 0.8 * min(t / seconds, 1.0))
+
+    return shape
+
+
+@pytest.mark.parametrize("seconds", [0.25, 3.0])
+def test_a_crescendo_is_one_hit_not_several(seconds):
+    for seed in range(3):
+        messages, start = synth(crescendo(seconds), seconds + 2, seed=seed)
+        assert len(hits(messages)) == 1
+
+
+def two_stage(t):
+    # A hit that arrives in two packets: a small first stage, then the full one, 16 ms later.
+    return (
+        bands_at(range(N), 0.05)
+        if 0.5 <= t < 0.516
+        else (bands_at(range(N), 0.9) if 0.516 <= t < 0.6 else np.zeros(N))
+    )
+
+
+def test_a_flux_that_stays_high_for_two_packets_is_one_hit_by_the_refractory(monkeypatch):
+    messages, start = synth(two_stage, 1.5)
+    with Set(0) as s:
+        run(s, messages)
+        track = s.tracks[0]
+        assert track._hits == 1
+    # Without the refractory the second, larger stage (a local maximum) is a hit of its own:
+    # this test has teeth.
+    monkeypatch.setattr(live, "_HOLD", 0)
+    with Set(0) as s:
+        run(s, messages)
+        assert s.tracks[0]._hits == 2
+
+
+# --- a real recording
+
+
+def real_clip():
+    """A recording from the device: track 2, a kick every 0.5 s and a hat 0.25 s after each.
+
+    It is 3.7 s of the music part of a Live recording and the silence before it, as the Kiln
+    Tap device sent them over OSC BEFORE its per-band gain calibration (so the bands read low
+    next to what the calibrated device sends). Returns the messages, the number of recorded
+    silent packets at the start, and the packets where the level jumps by more than 0.04
+    (the hits as the data itself shows them, found without the detector).
+    """
+    data = json.loads((Path(__file__).parent / "fixtures" / "phase2_kick_hat.json").read_text())
+    packets = data["packets"]
+    messages = [OscMessage("/kiln/meter", 2, *p) for p in packets]
+    levels = [p[0] for p in packets]
+    truth = [i for i in range(1, len(levels)) if levels[i] - levels[i - 1] > 0.04]
+    return messages, data["silence"], truth
+
+
+def test_a_real_kick_and_hat_recording_gives_a_hit_for_each_and_none_in_silence():
+    messages, silence_packets, truth = real_clip()
+    assert len(truth) == 12 and len(messages) == 231 and silence_packets == 44
+    found = hits(messages, track=2)
+    assert len(found) == 12, found
+    assert near(found, truth, slack=2)
+    assert (
+        min(found) >= silence_packets
+    )  # none in the recorded silence (the first music packet is one)
+    assert hits(messages[:silence_packets], track=2) == []
+
+
+def test_the_real_recording_gives_the_same_hits_in_any_frames():
+    messages, _, _ = real_clip()
+    reference = hits(messages, track=2)
+    for per_frame in (2, 5, 231):
+        with Set(0) as s:
+            run(s, messages, per_frame=per_frame)
+            assert s.tracks[0]._hits == len(reference)
 
 
 # --- malformed and unknown messages
@@ -457,6 +555,17 @@ def test_values_outside_zero_to_one_are_clamped_not_ignored(lset):
     assert track.level == 1.0 and list(track.bands) == [0.0, 1.0] + [0.5] * (N - 2)
     assert track.color == (1.0, 0.0, 0.5)
     assert lset.ignored == 0
+
+
+def test_ints_too_large_for_a_float_are_ignored_and_counted(lset):
+    huge = 10**400  # a JSON recording can hold one; an OSC int is 32 bits
+    lset._apply(OscMessage("/kiln/meter", 0, huge, *[0.2] * N))
+    lset._apply(OscMessage("/kiln/meter", 0, 0.5, huge, *[0.2] * (N - 1)))
+    lset._apply(OscMessage("/kiln/track", 0, "a", huge, 0.2, 0.3))
+    lset._apply(OscMessage("/kiln/beat", huge, 120.0, 1))
+    lset._apply(OscMessage("/kiln/beat", 1.0, huge, 1))
+    lset._apply(OscMessage("/kiln/meter", 0, 0.5, 1e308, 1e308, *[0.2] * (N - 2)))  # sum to inf
+    assert lset.ignored == 6 and lset.tracks == []
 
 
 def test_a_flood_of_garbage_never_raises_and_a_long_name_is_cut(lset):
