@@ -673,6 +673,7 @@ print("survived")
 """
 
 
+@pytest.mark.gpu_timing
 @pytest.mark.slow
 def test_wrap_a_worker_thread_steps_water_beside_an_agent_class_on_all_cores(tmp_path):
     import subprocess
@@ -712,6 +713,7 @@ print("stepped")
 """
 
 
+@pytest.mark.gpu_timing
 @pytest.mark.slow
 def test_wrap_a_debug_step_steps_a_large_fluid_without_deadlock(tmp_path):
     import subprocess
