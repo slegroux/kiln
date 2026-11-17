@@ -12,6 +12,19 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 
 ### Added
 
+- OSC in and out: `kiln.OscReceiver(port)` listens on a UDP port and `kiln.OscSender(host, port)`
+  sends, with no dependency (the OSC 1.0 codec is in `kiln.osc`, `encode` and `decode`): ints,
+  32-bit floats, strings and blobs, and bundles of messages and bundles. A receiver's thread
+  decodes each packet and hands its messages to `kiln.call_soon`, so they land in its mailbox at
+  the start of a frame, after the window's mouse and keyboard callbacks and before scripted
+  events and `update`, in the order they were sent:
+  `for message in receiver:` reads them (`message.address`, `message.args`), or
+  `has_waiting_messages()` and `get_next_message()`. A flood cannot stall a frame: at most 1024
+  messages land per frame and a receiver holds at most 8192 waiting (4096 decoded, 4096 unread),
+  past which the oldest are dropped and counted in `receiver.dropped`; a packet that is not OSC,
+  or has a type tag other than `i`, `f`, `s` and `b`, is counted in `receiver.malformed`. A
+  receiver listens on `127.0.0.1` unless asked for `"0.0.0.0"`; receivers and senders close
+  when the sketch ends. The OSC tutorial and `examples/15_osc.py` teach it.
 - 3D: `kiln.Camera` and `with cam:`. Inside the block `kiln.box`, `sphere`, `plane` and
   `cylinder` draw lit, depth-sorted, anti-aliased shapes (4x multisampling), under one
   directional light that is on by default (`kiln.light(x, y, z, color=, ambient=)`, and
@@ -30,6 +43,32 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   from both sides, as `plane` does. A sketch without a camera makes no 3D images or pipelines and
   draws as before. There is one light, no shadows and no 2D shapes inside a camera; transparent
   shapes blend in draw order. The 3D tutorial and `examples/29_3d.py` teach it.
+- Post effects: `kiln.window.fx = [kiln.Bloom()]` runs the finished frame through a list of
+  effects, in order, between the sketch's canvas and the window. `kiln.Bloom(threshold, radius,
+  strength)` is the first: the part of the frame brighter than `threshold` is blurred by `radius`
+  points (a Gaussian, so the look is the same on a Retina display) and added back at `strength`.
+  `save_screen`, `render_frames` and the frames given to `on_frame` have the effects applied;
+  the Gui panels draw after them and are not processed; `Image.grab_screen` reads the frame
+  without them. With `fx` empty, the default, nothing is allocated and nothing is drawn
+  differently.
+- Motion trails: `kiln.window.fx = [kiln.Trails(0.9)]` keeps what moved as a fading copy, with the
+  automatic background left on. Each frame the last output is faded by `decay` towards the
+  background colour and the frame is kept where it differs from the background more than the
+  faded history does (the brighter on black, the darker on white), so light drawn additively
+  every frame does not pile up (on a float Fbo, values above 1 stay above 1). The background
+  itself is never trailed: one that changes is the new colour at once, and a static picture keeps every pixel the window stores. `decay` is per frame. A trail reaches the background exactly,
+  `fx = []` or taking `Trails` out of the list starts clean, and its place in the list decides
+  whether a later `Bloom` glows the trails or the trails fade the glow.
+- Effects on an Fbo: `fbo.fx = [kiln.Bloom(), kiln.Trails()]`, the same list as `kiln.window.fx`
+  with the same checks. At the end of each `with fbo:` block the effects run over what the Fbo
+  holds, and `draw`, `texture` and `read` show the result while the Fbo keeps its own pixels
+  underneath, so the next block draws on them and not on the glow. `Trails` steps once per
+  block (`fbo.clear()` is not one, and a block that raises is not either), so one block per frame is
+  the cheap way to use it. Inside its own block `fbo.read()` returns what was drawn so far, without
+  the effects. One effect can sit in the window's list and in Fbos' lists, each with its own history.
+  An Fbo with no `fx` makes nothing and draws as before.
+  `examples/40_post.py`: four hundred fireflies on black, with keys `b` and `t` to switch the glow and
+  the trails; the Post effects reference page and the Offscreen drawing tutorial teach the list.
 
 - `SoundStream.stats`: a frozen `StreamStats` of what the audio thread counted, `underruns`,
   `steals`, `budget_fades`, `queue_dropped` and `buffers`, to tell a dropout from a note that

@@ -82,8 +82,10 @@ def save_screen(path: str | PathLike) -> bool:
 
     Draws made so far this frame are rendered first. The file has the
     framebuffer's pixels, so at a pixel ratio of 2 it is twice the window's
-    size in points. Inside ``with fbo:`` it saves the Fbo instead
-    (its pixels, float values clipped to 0-1). The format comes from the
+    size in points. With ``window.fx`` set, it is the frame with the effects
+    applied, as shown. Inside ``with fbo:`` it saves the Fbo instead
+    (its pixels, float values clipped to 0-1), as drawn so far and without the
+    Fbo's own ``fx``, which run when the block ends. The format comes from the
     extension.
 
     Over a transparent background (``clear(0)``) the file has straight
@@ -279,7 +281,9 @@ class Image:
         back at ``(x, y, w, h)`` therefore covers what was grabbed, at any pixel
         ratio. The rectangle is clipped to the window. Over a transparent
         background the pixels are straight alpha, as ``save_screen``
-        saves them.
+        saves them. It grabs the canvas without the effects of ``window.fx``,
+        so drawing the grab back does not apply them twice (``save_screen``
+        has them).
 
         Inside ``with fbo:`` it grabs from the Fbo instead, in the
         Fbo's units (one per pixel), so the image is exactly ``w`` x ``h``;

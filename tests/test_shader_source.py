@@ -111,7 +111,10 @@ def test_every_uniform_of_kilns_shaders_is_a_reserved_kiln_name():
                 found.setdefault(name.split("[")[0].strip(), path.name)
     assert found
     assert {n: where for n, where in found.items() if not n.startswith("kiln_")} == {}
-    assert set(found) <= set(_reserved_names())
+    # The post effects' shaders never join a material's program, so their names aren't reserved.
+    joined = {n for n, where in found.items() if not where.startswith("post_")}
+    assert joined <= set(_reserved_names())
+    assert joined < set(found)  # the post shaders are still read
 
 
 def test_the_vbo_variant_links_a_material_exactly_as_the_textured_mesh_one():

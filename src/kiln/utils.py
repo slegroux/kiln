@@ -41,10 +41,11 @@ def call_soon(fn: Callable[..., object], *args: object) -> None:
     always runs on the main thread, so it may change the sketch's state and call
     Kiln functions without a lock.
 
-    The frame loop runs the queue right after it polls the window's events,
-    before the frame's scripted and input events and before ``update``, so the
-    order in a frame is: calls from other threads, input events, ``update``,
-    ``draw``. Calls run in the order they were queued (the order each thread
+    The frame loop runs the queue right after it polls the window's events (the
+    mouse and keyboard callbacks run inside that poll, so real input has already
+    arrived), before the frame's scripted events and before ``update``, so the
+    order in a frame is: input callbacks, calls from other threads, scripted
+    events, ``update``, ``draw``. Calls run in the order they were queued (the order each thread
     queued them in, when several threads queue at once). A call queued by a
     call that is running waits for the next frame, so a call that re-queues
     itself cannot hold a frame up. An exception in a call propagates out of the
@@ -408,6 +409,36 @@ class Window:
     @exit_on_escape.setter
     def exit_on_escape(self, quits: bool) -> None:
         _state.escape_quits = bool(quits)
+
+    @property
+    def fx(self) -> list:
+        """The post effects of the finished frame, in order (a copy: assign a list to change them).
+
+        Empty by default, and then they cost nothing:
+
+            kiln.window.fx = [kiln.Trails(0.9), kiln.Bloom()]
+
+        Each effect reads the frame the one before it left, so the order in the list is the
+        order applied: here the tails are made first and the glow follows them. ``[kiln.Bloom(),
+        kiln.Trails(0.9)]`` instead keeps each head crisp. The same effect object can be in
+        this list and in the lists of Fbos, each with its own history.
+
+        The Gui's panels draw after the effects and are not processed. ``save_screen``,
+        ``read_pixels`` and the frames ``render_frames`` returns have the effects applied;
+        ``Image.grab_screen`` reads the frame without them. The canvas keeps its own pixels,
+        so with ``auto_clear`` off each frame draws on the last one's art, not on its glow.
+
+        Raises:
+            TypeError: The value is not a list of effects.
+            ValueError: An effect appears twice in the list.
+        """
+        return _window("kiln.window.fx").renderer.fx
+
+    @fx.setter
+    def fx(self, effects: object) -> None:
+        from kiln.graphics.post import check_effects
+
+        _window("kiln.window.fx").renderer.set_fx(check_effects(effects))
 
     def __repr__(self) -> str:
         if _state.window is None:

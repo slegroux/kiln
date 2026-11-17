@@ -351,6 +351,48 @@ sketch with no panel never makes it and never pays the copy. Reads
 see the sketch's canvas, without panels; ``read_pixels(overlay=True)`` reads
 what was shown.
 
+Post effects (kiln.window.fx)
+-----------------------------
+
+``fx`` is the list of effects (``post.Bloom``) that process the window's finished frame.
+With it empty, the default, nothing below exists: no ``PostChain``, no images, no pipelines,
+no pass, and every path reads ``target`` as before. With effects, ``PostChain.run`` renders
+them in order over the target's ``pixel_size`` corner into images of its own, and the last
+one is the frame: ``_frame_image`` returns it (or ``target``) to ``present``, to
+``begin_overlay``, which copies it into the presentation image so the Gui's panels draw
+over the processed frame and are not themselves processed, and to ``read_pixels``, so
+``save_screen`` and a recorder get the frame as shown. The target is never written by the
+chain: with the automatic background off it keeps the sketch's own pixels, and the next
+frame draws on them, not on the glow. ``read_region`` (so ``grab_screen``) also reads the
+target, unprocessed, so a sketch that grabs the screen and draws it back does not apply
+the effects twice.
+
+The result is rendered when first needed after the target changed (``_post_valid``): once
+for a frame that is read, presented and given a Gui copy. Setting ``fx`` to an empty list,
+or replacing the target (it only grows, in steps), releases the chain; the next non-empty
+run builds it again.
+
+A stateful effect (``Trails``) also reads what it made on earlier frames, so the result is
+stale at every frame even if nothing was drawn (``begin_frame`` makes it so when
+``_post_stateful``; ``present`` counts the frame in ``_post_step`` but leaves the result, so a
+read after the frame and before the next one is the frame as presented, not a second step. A
+read after a draw made in between, in ``update``, is the next step, and the next frame
+runs that step again from the same history). ``PostChain.run`` moves its history on
+only when the step it is given differs from the last, so a second run in the same frame (a
+mid-frame read, a changed setting) starts from the same history. The chain fades towards the
+colour the window was last cleared to (``_window_clear``). A change of the window's pixel
+size, or taking the effect out of ``fx``, drops the history.
+
+An Fbo has the same list (``fbo.fx``), with nothing made while it is empty: the Fbo draws into
+its own image as ever. With effects it has a second image of the same size and format, the
+canvas, which its segments target (``Fbo._draw``; ``Fbo._slot`` stays the image that is shown
+and sampled, and the feedback checks compare it). The end of every ``with fbo:`` block queues a
+``POST`` pseudo-segment ``[POST, (fbo, step), 0, 1, canvas, None, None]``, so the effects run
+in order with the draws around it: ``PostChain.run`` reads the canvas and its result is copied
+into ``_slot``. The canvas keeps the Fbo's own pixels, ``draw``, ``texture`` and ``read`` show
+the result, and a stateful effect steps once per block, not per frame (``Fbo.clear`` is not
+a block). Emptying the list copies the canvas back into ``_slot`` and releases the canvas and
+the chain.
 Scenes (3D)
 -----------
 
@@ -395,6 +437,15 @@ where every mode stores a premultiplied value as an Fbo does. A pixel with alpha
 never changed. The presentation image has its own note, ``_overlay_composited_over``,
 copied from the window's when the overlay begins and dropped by an overlay draw on the
 same terms, so ``read_pixels(overlay=True)`` stays right and the canvas keeps its own.
+With effects on (``fx``, see "Post effects") the glow is added to the stored premultiplied
+pixel as a premultiplied layer, colour and alpha both (alpha ``min(1, a + glow)``, the glow's
+coverage taken as its brightest channel), so every stored pixel stays valid, colour not above
+alpha. A window cleared to transparent black therefore still reads back as straight alpha: a
+halo pixel comes back as the glow's colour (its hue and saturation, the brightest channel
+full) at alpha equal to that channel, not as clamped white. Over any other non-opaque clear
+the stored value is that clear plus the draws plus the glow, and no correction fits the sum,
+so the frame reads back as stored (the clear's colour included), where the same frame
+without effects reads back corrected; an opaque clear reads as stored either way.
 The correction is a numpy pass over the frame, about 70 ms at 1920 by 1080, paid per
 read over a background that is not opaque.
 """
@@ -417,6 +468,7 @@ from kiln.graphics._style import Blend, Style
 from kiln.graphics.matrix import IDENTITY
 from kiln.graphics.matrix3d import IDENTITY4, Matrix4, multiply
 from kiln.graphics.pipeline_cache import PipelineCache, next_owner_key
+from kiln.graphics.post import Bloom, PostChain, Trails
 
 if TYPE_CHECKING:
     from kiln.graphics.shader import Shader
@@ -444,6 +496,7 @@ _SCENE_DRAW = 12  # a scene's primitive draw pipeline (never a segment's batch)
 _SCENE_LINES = 13  # a scene's line draw pipeline (never a segment's batch)
 _SCENE_RAW = 14  # a raw program's pipeline into a scene's images (never a segment's batch)
 _SCENE_VBO = 15  # a Vbo's draw pipeline into a scene's images (never a segment's batch)
+POST = 16  # an Fbo's effects step; its blend slot holds (fbo, step), see "Post effects"
 # The batches that run materials (see "Materials"), and how ShaderError names
 # them. Each one's fragment shader includes "kiln_material" and "kiln_shade",
 # and Shader compiles a material for every kind listed here: all but VBO
@@ -1496,6 +1549,17 @@ class Renderer2D:
         # The window segments' target key: None, or the presentation image in the overlay.
         self._window_slot = None
         self.overlay_shown = False
+        # Post effects (see "Post effects"): the window's fx list; the chain that runs it,
+        # made on the first run of a non-empty list; whether its result is current.
+        self._fx: list[Bloom | Trails] = []
+        self._post: PostChain | None = None
+        self._post_stateful = False  # whether some effect in fx is stateful (Trails)
+        self._post_step = 0  # the frame number a stateful effect steps by; see present
+        self._window_clear = DEFAULT_BACKGROUND  # the colour the window was last cleared to
+        self.post_collected: list[PostChain] = []  # chains of collected Fbos, freed at begin_frame
+        self._post_image = None
+        self._post_valid = False
+        self._post_key: tuple = ()  # the effects' values the result was made with
         # Window size in points and framebuffer size in pixels: set by resize, below.
         self.size: tuple[int, int] = (0, 0)
         self.pixel_size: tuple[int, int] = (0, 0)
@@ -1522,6 +1586,7 @@ class Renderer2D:
             VBO: self._vbo_len,
             RAW: self._vbo_len,
             CLEAR: _one,  # a CLEAR segment always counts 1 (first is 0)
+            POST: _one,
             SCENE: _one,  # so does a SCENE segment
         }
         self._includes = {
@@ -1621,7 +1686,10 @@ class Renderer2D:
         if self.target is not None and self.pixel_size == pixel_size and self.size == size:
             return
         self.size = size
+        self._post_valid = False
         if self.pixel_size != pixel_size:
+            if self._post is not None and self._post_stateful:
+                self._post.forget([])  # a history of another size is not a trail
             self.pixel_size = pixel_size
             self._clear_pending = True
             self._clear_color = None
@@ -1640,6 +1708,7 @@ class Renderer2D:
         """Replaces the target with a ``size`` image, keeping the frame drawn so far."""
         old = self.target
         self.release_overlay()  # the next overlay makes its image at the new size
+        self._release_post()  # its images are this target's size, and it reads this target
         self.target = self.ctx.image(size, "rgba8unorm")
         if old is not None and not self._clear_pending:
             w, h = self.pixel_size
@@ -2261,7 +2330,7 @@ class Renderer2D:
                 storage.read_gens.add(texture.gens)
         if target is not None:
             used.add(target)
-            target = target._slot  # the Fbo's image owns the pipelines that draw into it
+            target = target._draw  # the Fbo's image owns the pipelines that draw into it
         else:
             target = self._window_slot  # None, or the presentation image in the overlay
         if shader is not None:
@@ -2362,7 +2431,7 @@ class Renderer2D:
                 segments.pop()
         if target is not None:
             self._used.add(target)
-            target = target._slot
+            target = target._draw
             # An Fbo holds premultiplied colour, as blending stores it.
             r, g, b, a = color
             color = (r * a, g * a, b * a, a)
@@ -2379,7 +2448,7 @@ class Renderer2D:
         target = self.current_target
         if target is None:
             self._composited_over = None  # every alpha is 255 now: nothing to undo
-        self.pipelines.get(_OPAQUE, None, None if target is None else target._slot)[0].render()
+        self.pipelines.get(_OPAQUE, None, None if target is None else target._draw)[0].render()
         self.draw_calls += 1
 
     def flush(self) -> None:
@@ -2436,11 +2505,13 @@ class Renderer2D:
         self.matrix = IDENTITY
         self.open_batch = None
 
-    def end_target(self, fbo) -> None:
+    def end_target(self, fbo, post: bool = True) -> None:
         """Ends ``begin_target(fbo)``: restores the previous target, matrix and style.
 
         Args:
             fbo: The Fbo being drawn into.
+            post: Whether the end of the block runs the Fbo's effects (``Fbo.clear`` ends its
+                own short block without).
 
         Raises:
             RuntimeError: ``fbo`` is not the Fbo being drawn into.
@@ -2453,7 +2524,7 @@ class Renderer2D:
                 if stack
                 else "with fbo: the Fbo is not being drawn into (the frame's end ended it?)"
             )
-        self._pop_targets(1)
+        self._pop_targets(1, post)
 
     def unwind_target(self, fbo) -> None:
         """Ends ``fbo`` and every Fbo entered in it, quietly (``with fbo:`` exiting on an error).
@@ -2466,13 +2537,19 @@ class Renderer2D:
         stack = self.target_stack
         for i in range(len(stack) - 1, -1, -1):
             if stack[i][0] is fbo:
-                self._pop_targets(len(stack) - i)
+                self._pop_targets(len(stack) - i, post=False)  # the block did not complete
                 return
 
-    def _pop_targets(self, n: int) -> None:
-        """Ends the ``n`` Fbos entered last, restoring the target, matrix and style from before."""
+    def _pop_targets(self, n: int, post: bool = True) -> None:
+        """Ends the ``n`` Fbos entered last, restoring the target, matrix and style from before.
+
+        With ``post`` each one with effects queues them to run (see "Post effects").
+        """
         stack = self.target_stack
         entry = stack[-n]
+        for i in range(len(stack) - 1, len(stack) - n - 1, -1):  # innermost first
+            if post and stack[i][0]._fx:
+                self.queue_fbo_post(stack[i][0])
         del stack[-n:]
         _, self.current_target, self.matrix, style = entry
         self.open_batch = None
@@ -2498,6 +2575,165 @@ class Renderer2D:
         if self.segments:
             self.flush()
 
+    # --- Post effects (kiln.window.fx) -----------------------------------------------
+
+    @property
+    def fx(self) -> list:
+        """The window's effects, in order (a copy); see "Post effects"."""
+        return list(self._fx)
+
+    def set_fx(self, effects: list) -> None:
+        """Sets the window's effects. An empty list releases the chain's images and pipelines.
+
+        Args:
+            effects: A checked list (``post.check_effects``).
+        """
+        self._fx = effects
+        self._post_valid = False
+        self._post_stateful = any(e.stateful for e in effects)
+        if not effects:
+            self._release_post()
+        elif self._post is not None:
+            self._post.forget(effects)  # an effect taken out leaves nothing behind
+
+    def _release_post(self) -> None:
+        post = self._post
+        if post is not None:
+            self._post = None
+            post.release()
+        self._post_image = None
+        self._post_valid = False
+
+    def _frame_image(self):
+        """The window's finished frame so far: the target, or the effects' result over it.
+
+        The effects run when they are first needed after the target changed or an effect's
+        values did, and once for the reads and the presentation that follow.
+        """
+        if not self._fx:
+            return self.target
+        post = self._post
+        if post is None:
+            post = self._post = PostChain(self.ctx, _FULLSCREEN_VERT, self.target)
+        key = tuple(e.settings for e in self._fx)
+        if not self._post_valid or key != self._post_key:
+            ratio = self.pixel_size[0] / self.size[0]
+            self._post_image = post.run(
+                self._fx, self.pixel_size, ratio, self._post_step, self._window_clear
+            )
+            self._post_key = key
+            self._post_valid = True
+        return self._post_image
+
+    # --- Post effects on an Fbo (fbo.fx) -----------------------------------------------
+
+    def attach_fbo_post(self, fbo) -> None:
+        """Gives an allocated Fbo with effects its drawing image and its chain.
+
+        The Fbo's own image keeps what is shown (``fbo.draw``, ``texture``, ``read``); draws go
+        to a second image of the same size and format, the canvas, which starts as a copy of
+        what the Fbo holds. The chain reads the canvas.
+
+        Args:
+            fbo: An allocated Fbo of this renderer whose ``_fx`` is not empty and that has no
+                canvas yet.
+        """
+        self.flush_if_used(fbo)  # the draws already made go to the image they were made for
+        slot = fbo._slot
+        canvas, _ = self.textures.acquire(
+            fbo.width, fbo.height, slot.format, slot.sampler, exact=True
+        )
+        slot.image.blit(canvas.image)
+        fbo._canvas = fbo._draw = canvas
+        fbo._post = PostChain(self.ctx, _FULLSCREEN_VERT, canvas.image)
+        fbo._post_step = 0
+        self.open_batch = None
+
+    def detach_fbo_post(self, fbo) -> None:
+        """Ends an Fbo's effects: its own pixels (the canvas) become what the Fbo holds.
+
+        Args:
+            fbo: An allocated Fbo of this renderer with a canvas, whose ``_fx`` is now empty.
+        """
+        self.flush_if_used(fbo)
+        fbo._canvas.image.blit(fbo._slot.image)
+        self.release_fbo_post(fbo)
+
+    def release_fbo_post(self, fbo) -> None:
+        """Releases an Fbo's canvas and chain, if it has them; the Fbo draws into its own image.
+
+        Args:
+            fbo: An Fbo of this renderer.
+        """
+        canvas, post = fbo._canvas, fbo._post
+        fbo._canvas = fbo._post = None
+        fbo._draw = fbo._slot
+        self.open_batch = None
+        if post is not None:
+            post.release()
+        if canvas is not None:
+            self.textures.release(canvas)
+
+    def set_fbo_fx(self, fbo, effects: list) -> None:
+        """Sets an allocated Fbo's effects; the result is made with the next render.
+
+        Args:
+            fbo: An allocated Fbo of this renderer, not being drawn into.
+            effects: A checked list (``post.check_effects``).
+        """
+        had = bool(fbo._fx)
+        self.flush_if_used(fbo)
+        fbo._fx = effects
+        if not effects:
+            if had:
+                self.detach_fbo_post(fbo)
+            return
+        if had:
+            fbo._post.forget(effects)
+        else:
+            self.attach_fbo_post(fbo)
+        self.queue_fbo_post(fbo, step=False)
+
+    def queue_fbo_post(self, fbo, step: bool = True) -> None:
+        """Queues the Fbo's effects to run on its canvas, in order with the draws around it.
+
+        Args:
+            fbo: An Fbo with effects.
+            step: Whether this moves a stateful effect on a frame: True for a block of drawing
+                (or an upload) that ended, False when only the effects changed.
+        """
+        if step:
+            fbo._post_step += 1
+        segments = self.segments
+        if segments:
+            self._close_segment()
+            if segments[-1][3] == 0:
+                segments.pop()
+        self._used.add(fbo)
+        segments.append([POST, (fbo, fbo._post_step), 0, 1, fbo._draw, None, None])
+        self.open_batch = None
+        self.open_texture = None
+
+    def _run_fbo_post(self, fbo, step: int) -> None:
+        """Runs an Fbo's effects over its canvas and copies the result into the image it shows."""
+        post = fbo._post
+        if post is None or not fbo._fx:  # released or emptied since it was queued
+            return
+        result = post.run(fbo._fx, (fbo.width, fbo.height), 1.0, step, (0.0, 0.0, 0.0, 0.0))
+        result.blit(fbo._slot.image)
+
+    def _frame_composited_over(self, image) -> tuple[int, int, int, int] | None:
+        """The ``_composited_over`` note that holds for ``image``, the target or its result.
+
+        Effects keep premultiplied colour valid, so a clear of transparent black still
+        reads back as straight alpha; for any other clear the result is the clear, the
+        draws and the glow added, and reads back as stored.
+        """
+        over = self._composited_over
+        if image is self.target or over == (0, 0, 0, 0):
+            return over
+        return None
+
     # --- Overlay (kiln.Gui) ---------------------------------------------------------
 
     def begin_overlay(self) -> None:
@@ -2517,8 +2753,9 @@ class Renderer2D:
         if screen is None:
             screen = self._screen = _ScreenSlot(self.ctx.image(self.target.size, "rgba8unorm"))
         w, h = self.pixel_size
-        self.target.blit(screen.image, offset=(0, 0), size=(w, h), crop=(0, 0, w, h))
-        self._overlay_composited_over = self._composited_over
+        frame = self._frame_image()  # the canvas, or the effects' result: panels draw over it
+        frame.blit(screen.image, offset=(0, 0), size=(w, h), crop=(0, 0, w, h))
+        self._overlay_composited_over = self._frame_composited_over(frame)
         self._overlay_saved = (
             self.current_target,
             self.current_shader,
@@ -2578,6 +2815,9 @@ class Renderer2D:
         self.textures.drain()
         self.vbos.drain()
         self.pipelines.drain()
+        if self.post_collected:
+            while self.post_collected:
+                self.post_collected.pop().release()
         if self.streaming:
             now = _state.frame_num
             for texture in list(self.streaming):
@@ -2591,6 +2831,8 @@ class Renderer2D:
                 )
             self.current_shader = None
         self._shrink_if_oversized()
+        if self._post_stateful:  # a frame is stale for a stateful effect even if nothing is drawn
+            self._post_valid = False
         if self._scene_images:
             self._sweep_scene_images()
         self.draw_calls = 0
@@ -2624,6 +2866,8 @@ class Renderer2D:
 
     def _render_segments(self) -> None:
         """The frame's pending clear, then each segment in order (see ``end_frame``)."""
+        if self._fx and self._window_slot is None and (self._clear_pending or self.segments):
+            self._post_valid = False  # the window's target is about to change
         if self._clear_pending:
             color = self.bg_color if self._clear_color is None else self._clear_color
             self.target.clear_value = color
@@ -2643,6 +2887,8 @@ class Renderer2D:
     def _note_window_clear(self, color: tuple[float, float, float, float]) -> None:
         """Records the window's clear for ``read_pixels`` (see "Reading the window")."""
         r, g, b, a = (round(min(max(c, 0.0), 1.0) * 255) for c in color)
+        # As the 8-bit target holds it, so the effects see the untouched pixels equal to it.
+        self._window_clear = (r * _INV255, g * _INV255, b * _INV255, a * _INV255)
         self._composited_over = None if a == 255 else (r, g, b, a)
 
     def _draw_segments(self) -> None:
@@ -2660,6 +2906,9 @@ class Renderer2D:
                     self._note_window_clear(blend)
                 continue
             if count == 0:
+                continue
+            if batch == POST:  # an Fbo's effects step; blend holds (fbo, step)
+                self._run_fbo_post(*blend)
                 continue
             if blend != Blend.ALPHA:
                 # REPLACE writes straight colour; the other modes undo only over (0, 0, 0, 0).
@@ -2840,7 +3089,7 @@ class Renderer2D:
         target = self.current_target
         if target is not None:
             self._used.add(target)
-            target = target._slot
+            target = target._draw  # its canvas when it has effects (see "Post effects")
         else:
             target = self._window_slot
         blend = self.style.blend
@@ -3530,14 +3779,14 @@ class Renderer2D:
     def present(self, framebuffer_size: tuple[int, int]) -> None:
         """Blits the frame (the ``pixel_size`` corner) to the window's framebuffer.
 
-        The frame is the target, or the presentation image when this frame
-        drew an overlay (see "Overlay").
+        The frame is the target (or the effects' result, see "Post effects"), or the
+        presentation image when this frame drew an overlay (see "Overlay").
 
         Args:
             framebuffer_size: The window's framebuffer size in pixels.
         """
         fb_size = tuple(framebuffer_size)
-        image = self._screen.image if self.overlay_shown else self.target
+        image = self._screen.image if self.overlay_shown else self._frame_image()
         if fb_size == self.pixel_size == image.size:
             image.blit()
         else:
@@ -3546,11 +3795,16 @@ class Renderer2D:
                 crop=(0, 0, *self.pixel_size),
                 filter=fb_size != self.pixel_size,
             )
+        if self._post_stateful:  # the frame is over; the result stays for reads until the next
+            self._post_step += 1
 
     def read_region(self, x: float, y: float, w: float, h: float) -> np.ndarray:
         """Returns a rectangle of the current target drawn so far: the window, or the open Fbo.
 
-        From the window it reads the sketch's canvas, without the Gui panels.
+        From the window it reads the sketch's canvas, without the Gui panels and without
+        the effects of ``window.fx`` (``read_pixels`` and ``save_screen`` have them). From an
+        open Fbo it reads what has been drawn so far, without that Fbo's ``fx``, which run
+        when its block ends.
 
         Draws made so far are rendered first. The rectangle is in drawing
         units: window points, or the Fbo's pixels inside ``with fbo:``. It is
@@ -3586,7 +3840,7 @@ class Renderer2D:
             kx, ky = pw / self.size[0], ph / self.size[1]
         else:
             # An Fbo: one unit is one pixel, and the rows are stored bottom first too.
-            image, pw, ph, where = fbo._slot.image, fbo.width, fbo.height, "Fbo"
+            image, pw, ph, where = fbo._draw.image, fbo.width, fbo.height, "Fbo"
             kx = ky = 1.0
         x0, y0 = max(round(x * kx), 0), max(round(y * ky), 0)
         x1, y1 = min(round((x + w) * kx), pw), min(round((y + h) * ky), ph)
@@ -3606,7 +3860,9 @@ class Renderer2D:
 
         Args:
             overlay: Read the frame as shown, Gui panels included, when this
-                frame drew them. False reads the sketch's canvas, without them.
+                frame drew them. False reads the sketch's canvas, without them
+                but with the effects of ``window.fx`` applied. Read after a frame was
+                shown and before the next begins, it is that frame as shown.
 
         Over a window background that is not opaque (``clear(0)``, a transparent
         ``background``), blending stores each edge pixel's colour times its
@@ -3622,6 +3878,12 @@ class Renderer2D:
         reads back as stored. To capture a transparent image of such a frame,
         draw it into an Fbo. With ``overlay=True`` the same holds for the Gui's draws.
 
+        With ``window.fx`` set, the glow is added as premultiplied colour and alpha, so
+        over a transparent black background the halo reads back as the glow's colour (its
+        hue, brightest channel full) at partial alpha, not clamped white. Over any other
+        background that is not opaque the frame reads back as stored, glow included, with
+        no straight-alpha correction (the same frame without ``fx`` has one).
+
         Over a background that is not opaque this costs a pass over the whole
         frame on the CPU: about 70 ms at 1920 by 1080 (measured with
         ``timeit``, on a Mac). A sketch that reads every frame (``on_frame``,
@@ -3632,7 +3894,8 @@ class Renderer2D:
             An (h, w, 4) uint8 RGBA array of ``pixel_size``, top row first.
         """
         w, h = self.pixel_size
-        image = self._screen.image if overlay and self.overlay_shown else self.target
+        shown = overlay and self.overlay_shown
+        image = self._screen.image if shown else self._frame_image()
         flipped = self._flipped
         if flipped is None or flipped.size != (w, h):
             if flipped is not None:
@@ -3643,7 +3906,7 @@ class Renderer2D:
         image.blit(flipped, offset=(0, 0), size=(w, -h), crop=(0, 0, w, h))
         pixels = np.empty((h, w, 4), np.uint8)
         flipped.read(size=(w, h), offset=(0, 0), into=pixels)
-        over = self._overlay_composited_over if image is not self.target else self._composited_over
+        over = self._overlay_composited_over if shown else self._frame_composited_over(image)
         if over is not None:
             return composited_to_straight_rgba8(pixels, over)
         return pixels

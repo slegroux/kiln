@@ -30,7 +30,7 @@ from quartodoc.autosummary import Builder
 GROUPS = {
     "Start here": ["app", "events"],
     "Drawing": ["drawing", "style", "transforms", "3d", "custom-shapes", "text", "math"],
-    "Images and GPU": ["images-and-textures", "video", "mesh-and-vbo", "shader"],
+    "Images and GPU": ["images-and-textures", "video", "mesh-and-vbo", "shader", "post"],
     "Agents": [
         "agents",
         "steering",
@@ -41,7 +41,7 @@ GROUPS = {
         "messages-and-minds",
     ],
     "Sound": ["sound", "drums", "effects", "midi"],
-    "Tools": ["gui", "notebook", "testing"],
+    "Tools": ["gui", "osc", "notebook", "testing"],
 }
 
 # The one hand-written reference page: first in the sidebar, after the index.

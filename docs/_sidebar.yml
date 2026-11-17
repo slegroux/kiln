@@ -30,6 +30,8 @@ website:
       text: Mesh and Vbo
     - href: reference/shader.qmd
       text: Shader
+    - href: reference/post.qmd
+      text: Post effects
     - href: reference/agents.qmd
       text: Agent class
     - href: reference/steering.qmd
@@ -52,6 +54,8 @@ website:
       text: Effects and master
     - href: reference/midi.qmd
       text: MIDI
+    - href: reference/osc.qmd
+      text: OSC
     - href: reference/gui.qmd
       text: GUI
     - href: reference/notebook.qmd

@@ -269,6 +269,7 @@ def test_example_runs_120_frames_and_exits(filename):
         ("27_paths.py", "Paths"),
         ("28_flow_field.py", "FlowFieldExample"),
         ("29_3d.py", "Stage"),
+        ("40_post.py", "Post"),
         ("abyss.py", "Abyss"),
         ("pilgrim.py", "Pilgrim"),
     ],
@@ -838,6 +839,17 @@ def test_breathing_hears_the_nearest_eight_and_passes_their_voices_on(pinned_clo
 
 
 @pytest.mark.gpu
+def test_osc_example_draws_the_circles_where_the_messages_put_them():
+    module = load_example("15_osc.py")
+    app = module.OscExample()
+    pixels = render_frames(app, frames=60, size=(module.W, module.H))
+    assert not_blank(pixels)
+    assert app.received > 0  # the sender's messages came back through the receiver
+    assert all((x, y) != (module.W / 2, module.H / 2) for x, y, _, _ in app.circles)  # moved
+    assert app.receiver.closed and app.sender.closed  # both closed when the sketch ended
+
+
+@pytest.mark.gpu
 @pytest.mark.gpu_heavy
 def test_logo_draws_the_ember():
     module = load_example("logo.py")
@@ -1179,6 +1191,9 @@ def test_showcase_names_every_public_api():
         "light": "the one light: the 3D tutorial and examples/29_3d.py",
         "images": "one image drawn many times: examples/37_sprites.py",
         "cutout": "a scanned plate cut into figures: examples/37_sprites.py",
+        # Effects on the whole frame would glow and trail every panel: an example of their own.
+        "Bloom": "the frame's glow: examples/40_post.py",
+        "Trails": "the frame's trails: examples/40_post.py",
     }
     missing = [name for name in names if name != "run" and name not in used | sound | {*elsewhere}]
     assert missing == []

@@ -87,6 +87,8 @@ website:
             href: tutorials/interaction.qmd
           - text: "GUI"
             href: tutorials/gui.qmd
+          - text: "OSC"
+            href: tutorials/osc.qmd
           - text: "---"
           - text: "Sound"
           - text: "Sound"
@@ -444,6 +446,22 @@ quartodoc:
           contents:
             - Shader
             - ShaderError
+    - title: Post effects
+      desc: Glow and motion trails on the whole frame or on an Fbo, set as one list of effects.
+      contents:
+        - kind: page
+          path: post
+          summary:
+            name: Post effects
+            desc: |
+              Glow and motion trails on the whole frame or on an Fbo, set as one list of effects.
+              Taught in: [Offscreen drawing](../tutorials/offscreen.qmd#post-effects)
+          contents:
+            - name: utils.Window.fx
+              package: kiln
+            - Fbo.fx
+            - Bloom
+            - Trails
     - title: Agent class
       desc: An agent class with a per-agent step, its population and its senses.
       contents:
@@ -714,6 +732,25 @@ quartodoc:
             - name: midi.inputs
               package: kiln
             - name: midi.outputs
+              package: kiln
+    - title: OSC
+      desc: Messages to and from music software and other programs, over UDP.
+      contents:
+        - kind: page
+          path: osc
+          summary:
+            name: OSC
+            desc: |
+              Messages to and from music software and other programs, over UDP.
+              Taught in: [OSC](../tutorials/osc.qmd)
+          contents:
+            - OscReceiver
+            - OscMessage
+            - OscBundle
+            - OscSender
+            - name: osc.encode
+              package: kiln
+            - name: osc.decode
               package: kiln
     - title: GUI
       desc: Control panels drawn by Kiln on top of the sketch, and the Parameters their controls edit.

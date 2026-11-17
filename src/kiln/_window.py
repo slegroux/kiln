@@ -536,7 +536,9 @@ class GlfwWindow:
                 if glfw.window_should_close(self._handle):
                     break
                 if _state.inbox:
-                    _state.drain_inbox()  # kiln.call_soon: before input events and update
+                    # kiln.call_soon: after the input callbacks (run in poll_events), before
+                    # the scripted events and update
+                    _state.drain_inbox()
                 framebuffer_size = self.framebuffer_size
                 # GLFW on macOS keeps the framebuffer size of a minimised
                 # window, so the iconified attribute is the test that works there.
