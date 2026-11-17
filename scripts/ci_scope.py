@@ -4,6 +4,7 @@
     python3 scripts/ci_scope.py --base <sha> --head <sha> [--repo <checkout>]
     python3 scripts/ci_scope.py --paths-from - [--repo <checkout>]   # paths on stdin, one per line
     python3 scripts/ci_scope.py ... --files <step>                   # only that step's test files
+    python3 scripts/ci_scope.py ... --tier direct                    # see "The direct tier"
 
 ``--repo`` is a checkout of the head commit (default: the repo this script is in): the
 dependency facts are read from its files. Stdlib only (Python 3.9 and later), no kiln import,
@@ -18,6 +19,7 @@ Output, one fact per line, words separated by single spaces (in zsh: ``${(f)"$(.
     run   <step> all <reason>           # the step runs with no file restriction
     run   <step> files <reason>         # it runs on just the ``file`` lines below
     run   <step> mark <reason>          # (gpu-heavy only) the mark stays in the gate's expression
+    run   docs reference <reason>       # (direct tier only) the API reference alone
     skip  <step> <reason>
     file  <step> <path>                 # a test file of a ``files`` step (a plain repo path)
 
@@ -36,6 +38,34 @@ module's "What is not scoped" below):
     full-audio     files with audio tests
     agents-slow    tests/test_agents_class*.py files with slow tests
     docs           the docs block (install, reference, render, site, freeze, media, gallery)
+    perf           (direct tier only) the windowless timing tests
+
+The direct tier (``--tier direct``, the gate's default; ``--full`` is the affected tier above).
+Its selection is a subset of the affected one for every input, and it leaves the rest of the gate
+as it is: the "everything" answers (the gate files, ``conftest.py``, ``pyproject.toml``,
+``uv.lock``, an empty diff, a path no rule names, a file this Python cannot read, a deleted
+module) are everything here too. What differs:
+
+* A test file *directly* tests a changed module when it uses it itself: it imports it by name,
+  uses a name that ``kiln/__init__`` or a subpackage ``__init__`` re-exports from it, names it in a
+  ``"kiln.x.y"`` string, asks for a conftest fixture that does, imports a test helper that does,
+  or (for a data file under ``src/kiln/<pkg>/``) names the file, or uses the module that loads it.
+  It does not when it only reaches the module through another unit's imports (no window edge:
+  a window test does not directly test the renderer for opening a window). Inside the module's
+  own unit, a module that imports it counts as the module (``kiln.graphics.circle`` draws
+  through the renderer: a test that calls it exercises it). The root ``kiln`` is a use only for a
+  name it defines or serves itself, not for the names it re-exports.
+* A core module's change selects the test files that directly test it (the names it defines,
+  or imports of it) instead of everything, and every example's runs-and-exits check.
+* ``OTHER_SUBJECT`` (the example, notebook and docs tests) is selected only by a change to its own
+  subject, never by a kiln module: a docs helper selects the tests that name it, a docs page its
+  still-frame test, an example the tests that name it and its one-run test in
+  tests/test_examples.py (``SMOKE_TEST``: ``test_example_runs_120_frames_and_exits[09_gui.py]``,
+  ...; an example with none gets the first test there that names it). Every example the change
+  reaches (the affected tier's reach) has its smoke test run.
+* A changed test file always selects itself; a change under ``src/kiln`` and no docs file builds
+  the API reference only (``run docs reference``), an example change builds no docs.
+* ``--files`` and the ``file`` lines name node ids where a step runs only some tests of a file.
 
 What is not scoped: the windowless test steps (about 100 s, run side by side) are also what
 catches a module that no longer imports, since ``import kiln`` loads the graphics, gui, video and
@@ -77,6 +107,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import fnmatch
 import re
 import subprocess
 import sys
@@ -94,6 +125,8 @@ UNIT_ALIAS = {"_midi_fake": "midi", "_notebook_ipc": "notebook"}
 WINDOW_MODULES = ("kiln._window", "kiln.app", "kiln._state")  # what a gpu test opens
 
 STEPS = ("full-gpu-slow", "gpu-heavy", "full-audio", "agents-slow", "docs")
+DIRECT_STEPS = (*STEPS, "perf")  # the direct tier also scopes the windowless timing tests
+TIERS = ("affected", "direct")
 
 EVERYTHING = (
     r"tests/conftest\.py",
@@ -116,6 +149,20 @@ GENERATED_DOCS = r"docs/(_freeze|_site|\.quarto)/.*"  # build output no test rea
 # tests/test_ci_scope.py compares with this one), so a node id never names a page it lacks.
 STILL_TEST = "tests/test_docs_still_frames.py"
 STILL_FUNCTION = "test_one_frame_stills_draw_their_second_frame_the_same"
+# The direct tier leaves these test files to a change that is their own subject (a docs page or
+# helper, an example, the notebook code): a change to a kiln module selects them only in the
+# affected tier, whatever they use of it.
+OTHER_SUBJECT = (
+    r"tests/test_examples\.py",
+    r"tests/test_notebook\.py",
+    r"tests/test_docs_[^/]*\.py",
+)
+# The runs-and-exits check of an example: a test in this file whose name says so (the pages' own
+# naming: ``test_example_runs_120_frames_and_exits[09_gui.py]``, ``test_example_draws_120_frames``,
+# ``test_protagonist_runs_120_frames_without_a_mind``). tests/test_ci_scope.py checks every example
+# the file smoke-tests is found here, and the ids against what pytest collects.
+EXAMPLES_TEST = "tests/test_examples.py"
+SMOKE_TEST = re.compile(r"test_\w*120_frames\w*")
 STILL_PAGE = re.compile(r"(?<![\w.])still\((?![^\n]*\b(frames|events)=)")
 STILL_PAGE_PATHS = (r"docs/[^/]+\.qmd", r"docs/tutorials/[^/]+\.qmd")
 
@@ -196,20 +243,22 @@ class Tree:
     reexports: dict[str, dict[str, tuple[str, str]]]  # package -> bound name -> (module, name)
     facades: set[str]
 
-    def resolve(self, module: str, name: str, depth: int = 0) -> set[str]:
+    def resolve(self, module: str, name: str, depth: int = 0, own: bool = False) -> set[str]:
         """The nodes using ``module.name`` depends on (the defining module, and the packages
-        it passed through)."""
+        it passed through). ``own`` (the direct tier): the root ``kiln`` is a use only for a name
+        it defines or serves itself, not one it re-exports, which would make every ``kiln.circle``
+        a use of ``kiln/__init__.py``."""
         if f"{module}.{name}" in self.modules:
             return {f"{module}.{name}"}
         found = self.reexports.get(module, {}).get(name)
         if found is None or depth > 8:
             return {module}
         target, original = found
-        out = {module}
+        out = set() if own and module == PKG else {module}
         if target == module:
             return out
         if target in self.reexports or any(m.startswith(target + ".") for m in self.modules):
-            out |= self.resolve(target, original, depth + 1)
+            out |= self.resolve(target, original, depth + 1, own)
         else:
             out.add(target)
         return out
@@ -289,18 +338,24 @@ def read_tree(repo: Path, bad: list[str]) -> tuple[Tree, dict[str, Facts]]:
 
 
 def uses(
-    facts: Facts, tr: Tree, module: str | None = None, is_pkg: bool = False, strings: bool = True
+    facts: Facts,
+    tr: Tree,
+    module: str | None = None,
+    is_pkg: bool = False,
+    strings: bool = True,
+    own: bool = False,
 ) -> set[str]:
     """The kiln modules the code behind ``facts`` uses (import, attribute, and with ``strings`` a
     dotted ``"kiln.x.y"`` string: a test's importorskip or monkeypatch target; in the package a
     module's name in a string is a lookup, not a use). A string ``"kiln.x."`` ending in a dot is
-    the front of a name built at run time: it uses every module under it."""
+    the front of a name built at run time: it uses every module under it. ``own``: see
+    ``Tree.resolve``; a bare ``import kiln`` is then no use of the root module either."""
     out: set[str] = set()
     env: dict[str, str] = {}  # a name bound to a kiln module or package
     for node in facts.imports:
         if isinstance(node, ast.Import):
             for alias in node.names:
-                if alias.name in tr.modules:
+                if alias.name in tr.modules and not (own and alias.name == PKG):
                     out.add(alias.name)
                 if alias.name == PKG or alias.name.startswith(PKG + "."):
                     env[alias.asname or alias.name.split(".")[0]] = (
@@ -311,7 +366,7 @@ def uses(
             if base not in tr.modules:
                 continue
             for alias in node.names:
-                out.update(tr.resolve(base, alias.name))
+                out.update(tr.resolve(base, alias.name, own=own))
                 if f"{base}.{alias.name}" in tr.modules:
                     env[alias.asname or alias.name] = f"{base}.{alias.name}"
     for text in facts.strings:
@@ -321,7 +376,7 @@ def uses(
         if re.fullmatch(rf"{PKG}(\.\w+)+\.", text):
             out.update(m for m in tr.modules if m.startswith(text))
         elif strings and re.fullmatch(rf"{PKG}(\.\w+)+", text):
-            _walk(PKG, text.split(".")[1:], tr, out)
+            _walk(PKG, text.split(".")[1:], tr, out, own)
     for node in facts.attrs:
         chain: list[str] = []
         cur: ast.expr = node
@@ -329,15 +384,15 @@ def uses(
             chain.append(cur.attr)
             cur = cur.value
         if isinstance(cur, ast.Name) and cur.id in env:
-            _walk(env[cur.id], chain[::-1], tr, out)
+            _walk(env[cur.id], chain[::-1], tr, out, own)
     return out
 
 
-def _walk(module: str, attrs: list[str], tr: Tree, out: set[str]) -> None:
+def _walk(module: str, attrs: list[str], tr: Tree, out: set[str], own: bool = False) -> None:
     for attr in attrs:
         if module not in tr.modules:
             return
-        out.update(tr.resolve(module, attr))
+        out.update(tr.resolve(module, attr, own=own))
         if f"{module}.{attr}" not in tr.modules:
             return
         module = f"{module}.{attr}"
@@ -347,22 +402,22 @@ _QMD_FROM = re.compile(r"^\s*from\s+(kiln[\w.]*)\s+import\s+(\([^)]*\)|[^\n]*)",
 _QMD_ATTR = re.compile(r"\bkiln((?:\.[A-Za-z_]\w*)+)")
 
 
-def uses_in_text(text: str, tr: Tree) -> set[str]:
+def uses_in_text(text: str, tr: Tree, own: bool = False) -> set[str]:
     """The same, for a page's prose and code (a regex scan: it may over-select, never under)."""
     out: set[str] = set()
     for base, names in _QMD_FROM.findall(text):
         for name in re.findall(r"[A-Za-z_]\w*", names):
             if base in tr.modules:
-                out.update(tr.resolve(base, name))
+                out.update(tr.resolve(base, name, own=own))
     for chain in _QMD_ATTR.findall(text):
-        _walk(PKG, chain.strip(".").split("."), tr, out)
+        _walk(PKG, chain.strip(".").split("."), tr, out, own)
     return out
 
 
 # --- the graph -----------------------------------------------------------------------------------
 
 
-def _fixtures(tree: ast.Module, tr: Tree) -> dict[str, set[str]]:
+def _fixtures(tree: ast.Module, tr: Tree, own: bool = False) -> dict[str, set[str]]:
     """Each non-autouse fixture in conftest.py -> the kiln modules its body uses."""
     out: dict[str, set[str]] = {}
     for node in tree.body:
@@ -370,7 +425,7 @@ def _fixtures(tree: ast.Module, tr: Tree) -> dict[str, set[str]]:
             continue
         marks = [ast.unparse(d) for d in node.decorator_list]
         if any("fixture" in m for m in marks) and not any("autouse" in m for m in marks):
-            out[node.name] = uses(scan(node), tr)
+            out[node.name] = uses(scan(node), tr, own=own)
     return out
 
 
@@ -389,6 +444,12 @@ class Graph:
     unparsed: list[str] = field(default_factory=list)  # files this parser cannot read: see _parse
     texts: dict[str, str] = field(default_factory=dict)  # test file -> its source text
     docs_readers: set[str] = field(default_factory=set)  # tests that read files under docs/
+    # The direct tier's facts (see "The direct tier" in the module docstring):
+    direct: dict[str, set[str]] = field(default_factory=dict)  # test -> kiln modules it uses itself
+    names: dict[str, set[str]] = field(default_factory=dict)  # test -> foreign files it names
+    module_strings: dict[str, set[str]] = field(default_factory=dict)  # module -> its strings
+    smoke: dict[str, list[str]] = field(default_factory=dict)  # example file -> its smoke ids
+    first_test: dict[str, str] = field(default_factory=dict)  # example file -> first test naming it
 
     def units_using(self) -> dict[str, set[str]]:
         out: dict[str, set[str]] = defaultdict(set)
@@ -408,6 +469,7 @@ def build(repo: Path) -> Graph:
         is_pkg = tr.modules[name].endswith("__init__.py")
         raw[name] = {d for d in uses(found, tr, name, is_pkg, strings=False) if d != name}
     g = Graph(tr, unparsed=bad)
+    g.module_strings = {name: found.strings for name, found in module_facts.items()}
     g.core = set(DECLARED_CORE)
     importers: dict[str, set[str]] = defaultdict(set)
     for name, deps in raw.items():
@@ -463,9 +525,11 @@ def build(repo: Path) -> Graph:
 
     # The tests.
     fixtures: dict[str, set[str]] = {}
+    fixtures_own: dict[str, set[str]] = {}
     conftest = repo / "tests" / "conftest.py"
     if conftest.is_file() and (ctree := _parse(conftest, repo, bad)):
         fixtures = _fixtures(ctree, tr)
+        fixtures_own = _fixtures(ctree, tr, own=True)
     texts: dict[str, str] = {}
     test_facts: dict[str, Facts] = {}
     helpers = {p.stem: str(p.relative_to(repo)) for p in (repo / "tests").glob("*.py")}
@@ -479,18 +543,25 @@ def build(repo: Path) -> Graph:
         texts[rel] = path.read_text(encoding="utf-8", errors="replace")
         g.marks[rel] = found.marks
     by_name = {Path(p).name: p for p in foreign if not p.startswith(("docs/", "examples/"))}
+    own_deps: dict[str, set[str]] = {}  # what each test file itself uses (the direct tier)
     for rel, found in test_facts.items():
         deps = uses(found, tr)
+        mine = uses(found, tr, own=True)
         for text in found.strings:  # a snippet a test runs in a subprocess
             if "kiln" in text and "import " in text:
                 try:
-                    deps |= uses(scan(ast.parse(text)), tr)
+                    snippet = scan(ast.parse(text))
+                    deps |= uses(snippet, tr)
+                    mine |= uses(snippet, tr, own=True)
                 except (SyntaxError, ValueError, RecursionError):  # newer syntax: read it as text
                     deps |= uses_in_text(text, tr)
+                    mine |= uses_in_text(text, tr, own=True)
         names = found.args | found.strings
         for fixture, fdeps in fixtures.items():
             if fixture in names:
                 deps |= fdeps
+                mine |= fixtures_own[fixture]
+        own_deps[rel] = mine
         for node in found.imports:  # `from _class_helpers import x`, `import test_agents`
             mods = [node.module] if isinstance(node, ast.ImportFrom) and not node.level else []
             mods += [a.name for a in node.names] if isinstance(node, ast.Import) else []
@@ -509,12 +580,35 @@ def build(repo: Path) -> Graph:
         if "gpu" in g.marks[rel]:
             deps |= window
         add(rel, deps)
+    helper_own: dict[str, set[str]] = {}
     for rel in helpers.values():
         if rel not in g.deps:
             tree = _parse(repo / rel, repo, bad)
             # conftest's autouse fixtures import sound lazily and act only when it is loaded:
             # they are not a use by every test that imports a helper from it
-            add(rel, uses(scan(tree), tr) if tree and rel != "tests/conftest.py" else set())
+            plain = tree is not None and rel != "tests/conftest.py"
+            add(rel, uses(scan(tree), tr) if plain else set())
+            helper_own[rel] = uses(scan(tree), tr, own=True) if plain else set()
+        else:
+            helper_own[rel] = own_deps.get(rel, set())
+
+    # The direct tier's facts: what a test file itself uses (no window edge; a helper module it
+    # imports counts as its own code), and which examples, docs and scripts it names.
+    for rel, found in test_facts.items():
+        mine = set(own_deps[rel])
+        for node in found.imports:
+            mods = [node.module] if isinstance(node, ast.ImportFrom) and not node.level else []
+            mods += [a.name for a in node.names] if isinstance(node, ast.Import) else []
+            for mod in mods:
+                helper = helpers.get(mod.split(".")[0]) if mod else None
+                if helper and helper != rel:
+                    mine |= helper_own.get(helper, set())
+        g.direct[rel] = mine
+        globs = [c for c in found.strings if "*" in c]
+        g.names[rel] = {p for p in foreign if _names(p, texts[rel], globs)}
+    examples = {Path(p).name for p in foreign if p.startswith("examples/")}
+    if (etest := repo / EXAMPLES_TEST).is_file() and (etree := _parse(etest, repo, bad)):
+        g.smoke, g.first_test = _example_tests(etree, etest.read_text("utf-8", "replace"), examples)
 
     g.texts = texts
     # pytest collects nested test directories; the graph reads only the top of tests/
@@ -532,6 +626,79 @@ def build(repo: Path) -> Graph:
     return g
 
 
+def _names(path: str, text: str, globs: list[str]) -> bool:
+    """Whether a test file's text names a file under docs, examples, bench or scripts: its file
+    name, a docs helper's module name (``import _render``), or a glob a test lists it with."""
+    base = path.rpartition("/")[2]
+    if base in text:
+        return True
+    if path.startswith("docs/") and base.endswith(".py"):
+        if re.search(rf"(?<![\w.]){re.escape(base[:-3])}\b", text):
+            return True
+    return any(fnmatch.fnmatch(path, g) or fnmatch.fnmatch(path, "*/" + g) for g in globs)
+
+
+def _param_ids(func: ast.FunctionDef) -> list[tuple[str, set[str]]] | None:
+    """The pytest ids of a function with one ``parametrize`` of constants, each with the strings
+    in its values; ``[("", ...)]`` for none; None when the ids are not plain constants."""
+    marks = [
+        d
+        for d in func.decorator_list
+        if isinstance(d, ast.Call) and ast.unparse(d.func).endswith("mark.parametrize")
+    ]
+    if not marks:
+        return [("", {n.value for n in ast.walk(func) if _is_str(n)})]
+    if (
+        len(marks) > 1
+        or len(marks[0].args) < 2
+        or not isinstance(marks[0].args[1], (ast.List, ast.Tuple))
+    ):
+        return None
+    out: list[tuple[str, set[str]]] = []
+    for item in marks[0].args[1].elts:
+        values = item.elts if isinstance(item, ast.Tuple) else [item]
+        if not all(isinstance(v, ast.Constant) for v in values):
+            return None
+        out.append(
+            ("-".join(str(v.value) for v in values), {v.value for v in values if _is_str(v)})  # type: ignore[attr-defined]
+        )
+    return out
+
+
+def _is_str(node: ast.AST) -> bool:
+    return isinstance(node, ast.Constant) and isinstance(node.value, str)
+
+
+def _example_tests(
+    tree: ast.Module, text: str, examples: set[str]
+) -> tuple[dict[str, list[str]], dict[str, str]]:
+    """In tests/test_examples.py: each example's runs-and-exits node ids (the tests named by
+    SMOKE_TEST, with the ids their parametrize gives: one id per example the values name), and
+    the first test function that names the example at all (the check of an example that has no
+    runs-and-exits test, when the example itself is what changed)."""
+    smoke: dict[str, list[str]] = {}
+    first: dict[str, str] = {}
+    lines = text.splitlines()
+    for func in tree.body:
+        if not isinstance(func, ast.FunctionDef) or not func.name.startswith("test_"):
+            continue
+        start = min([d.lineno for d in func.decorator_list] + [func.lineno])
+        source = "\n".join(lines[start - 1 : func.end_lineno])
+        for name in sorted(examples):
+            if name in source:
+                first.setdefault(name, func.name)
+        if not SMOKE_TEST.fullmatch(func.name):
+            continue
+        ids = _param_ids(func)
+        for ident, strings in (
+            ids if ids is not None else [("", {n for n in examples if n in source})]
+        ):
+            node = f"{EXAMPLES_TEST}::{func.name}" + (f"[{ident}]" if ident and ids else "")
+            for name in sorted(strings & examples):
+                smoke.setdefault(name, []).append(node)
+    return smoke, first
+
+
 # --- the selection -------------------------------------------------------------------------------
 
 
@@ -543,6 +710,16 @@ class Scope:
     docs: str | None = None
     pages: set[str] = field(default_factory=set)  # changed docs/**/*.qmd pages
     note: int = 0
+    # The direct tier (classify(..., tier="direct")): the test files that use a changed unit
+    # themselves, always a subset of ``tests``; what the docs chain runs on; the examples
+    # whose runs-and-exits check runs, and the ones that changed.
+    tier: str = "affected"
+    direct: set[str] = field(default_factory=set)
+    docs_own: str | None = None  # a docs file (not src/ or an example) changed: the whole chain
+    docs_api: str | None = None  # src/kiln changed: the API reference alone
+    core: set[str] = field(default_factory=set)  # core modules changed (direct tier only)
+    examples: set[str] = field(default_factory=set)  # example files whose smoke test runs
+    changed_examples: set[str] = field(default_factory=set)
 
 
 def _reach(g: Graph, start: set[str]) -> set[str]:
@@ -556,8 +733,11 @@ def _reach(g: Graph, start: set[str]) -> set[str]:
     return seen
 
 
-def classify(g: Graph, paths: list[str]) -> Scope:
-    sc = Scope(note=len(paths))
+def classify(g: Graph, paths: list[str], tier: str = "affected") -> Scope:
+    """What the changed paths select. ``tier`` "affected": every test the change can reach
+    through the graph. "direct": also ``Scope.direct``, the test files that use the changed
+    unit themselves (and a core module's change selects those, not everything)."""
+    sc = Scope(note=len(paths), tier=tier)
     if g.unparsed:
         sc.everything = f"{g.unparsed[0]} cannot be parsed here ({len(g.unparsed)} such files)"
         return sc
@@ -567,41 +747,57 @@ def classify(g: Graph, paths: list[str]) -> Scope:
         )
         return sc
     start: set[str] = set()
+    mods: set[str] = set()  # kiln modules that changed (non-core), for the direct tier
+    named: set[str] = set()  # test files a changed docs, example or script path names
     for path in paths:
         if any(re.fullmatch(p, path) for p in EVERYTHING):
             sc.everything = f"{path} is shared by every test"
         elif path.startswith("src/kiln/") or path == "src/kiln":
-            _source(g, path, sc, start)
+            _source(g, path, sc, start, mods, named)
         elif re.fullmatch(r"tests/test_[^/]+\.py", path):
             if path in g.deps:
                 start.add(path)
+                named.add(path)
             if path in DOCS_CHAIN_TESTS:
                 sc.docs = sc.docs or f"{path} changed"
+                sc.docs_own = sc.docs_own or f"{path} changed"
         elif path.startswith("docs/"):
             sc.docs = sc.docs or f"{path} changed"
+            sc.docs_own = sc.docs_own or f"{path} changed"
             if path.endswith(".py"):
                 if path in g.deps:
                     start.add(path)
+                    named |= _named(g, path)
                 else:  # a deleted or renamed helper: what used it is gone from the graph
                     sc.everything = f"{path} is not in the checkout (deleted or renamed)"
             elif path.endswith(".qmd") and path in g.deps:
                 sc.pages.add(path)
             elif not re.fullmatch(GENERATED_DOCS, path):
                 # a data file (images, styles, yaml) or a page that is gone: the tests that name it
-                start |= _docs_readers_of(g, path)
+                readers = _docs_readers_of(g, path)
+                start |= readers
+                named |= readers
         elif path.startswith("examples/"):
             if path in g.deps:
                 start.add(path)
+                sc.changed_examples.add(path.rpartition("/")[2])
             else:  # a deleted or non-python file: any example may use it
                 start |= {p for p in g.deps if p.startswith("examples/")}
+                sc.changed_examples |= {
+                    p.rpartition("/")[2] for p in g.deps if p.startswith("examples/")
+                }
+            named |= _named(g, path) - {EXAMPLES_TEST}  # its one-run test is picked in steps()
             sc.docs = sc.docs or f"{path} changed"
         elif re.fullmatch(DOCS_SCRIPT, path):
             sc.docs = sc.docs or f"{path} changed"
+            sc.docs_own = sc.docs_own or f"{path} changed"
             if path in g.deps:
                 start.add(path)
+                named |= _named(g, path)
         elif path.startswith(("bench/", "scripts/")):
             if path in g.deps:
                 start.add(path)
+                named |= _named(g, path)
             else:
                 sc.everything = f"{path} is not in the checkout (deleted?) and no rule names it"
         elif re.fullmatch(INERT, path):
@@ -613,7 +809,55 @@ def classify(g: Graph, paths: list[str]) -> Scope:
     sc.groups = {
         g.groups[n] for n in reached if n in g.groups and n not in g.marks and n not in g.core
     }
+    if tier == "direct" and not sc.everything:
+        _direct(g, sc, reached, mods, named)
     return sc
+
+
+def _named(g: Graph, path: str) -> set[str]:
+    """The test files that name a file under docs, examples, bench or scripts."""
+    if path in g.groups:  # a file the graph has a node for
+        return {t for t, names in g.names.items() if path in names}
+    base = path.rpartition("/")[2]  # a file the graph has no node for (a picture, a data file)
+    return {t for t, text in g.texts.items() if base in text}
+
+
+def _unit_closure(g: Graph, mods: set[str]) -> set[str]:
+    """The modules and the modules of the same unit that use them (the renderer, and the
+    ``kiln.graphics`` functions that draw through it): a test that uses those exercises the
+    changed module, though it does not name it."""
+    seen = set(mods)
+    todo = list(mods)
+    while todo:
+        module = todo.pop()
+        for user in g.rdeps.get(module, ()):
+            if (
+                user in g.tree.modules
+                and user not in seen
+                and user not in g.core
+                and _unit(user) == _unit(module)
+            ):
+                seen.add(user)
+                todo.append(user)
+    return seen
+
+
+def _direct(g: Graph, sc: Scope, reached: set[str], mods: set[str], named: set[str]) -> None:
+    """Fill the direct tier's fields: see "The direct tier" in the module docstring."""
+    used = _unit_closure(g, mods) | sc.core
+    by_use = {
+        t
+        for t, own in g.direct.items()
+        if own & used and not any(re.fullmatch(p, t) for p in OTHER_SUBJECT)
+    }
+    sc.direct = by_use | named
+    if not sc.core:  # a core change's affected tier is everything: nothing to narrow it to
+        sc.direct &= sc.tests
+    sc.direct = {t for t in sc.direct if t in g.marks}
+    ex = {p.rpartition("/")[2] for p in reached if p.startswith("examples/")}
+    sc.examples = (
+        {p.rpartition("/")[2] for p in g.deps if p.startswith("examples/")} if sc.core else ex
+    )
 
 
 def _docs_readers_of(g: Graph, path: str) -> set[str]:
@@ -626,16 +870,22 @@ def _docs_readers_of(g: Graph, path: str) -> set[str]:
     return {t for t in g.docs_readers if any(n in g.texts[t] for n in needles if n != "docs")}
 
 
-def _source(g: Graph, path: str, sc: Scope, start: set[str]) -> None:
+def _source(
+    g: Graph, path: str, sc: Scope, start: set[str], mods: set[str], named: set[str]
+) -> None:
     sc.docs = sc.docs or f"{path} changed (the API reference is built from src/kiln)"
+    sc.docs_api = sc.docs_api or f"{path} changed (the API reference is built from src/kiln)"
     by_path = {p: m for m, p in g.tree.modules.items()}
     if path in by_path:
         module = by_path[path]
-        if module in g.core:
+        if module in g.core and sc.tier == "direct":
+            sc.core.add(module)
+        elif module in g.core:
             users = sorted(g.units_using().get(module, ())) or ["the window code"]
             sc.everything = f"{module} is core (used by {', '.join(users)})"
         else:
             start.add(module)
+            mods.add(module)
         return
     if path.endswith(".py"):
         sc.everything = f"{path} is not a module of this checkout (deleted or renamed) and unnamed"
@@ -647,51 +897,99 @@ def _source(g: Graph, path: str, sc: Scope, start: set[str]) -> None:
     }
     if not members:
         sc.everything = f"no rule names {path}"
-    else:
-        start |= members - g.core
-        if members & g.core:
+        return
+    start |= members - g.core
+    if members & g.core:
+        if sc.tier == "direct":
+            sc.core |= members & g.core
+        else:
             sc.everything = f"{path} belongs to a package with core modules"
+    # the direct tier: the modules that name the file (a loader), else the package's modules;
+    # and the tests that name it
+    base = path.rpartition("/")[2]
+    stem = re.escape(base.rpartition(".")[0] or base)
+    loaders = {
+        m
+        for m in members - g.core
+        if any(base in t or re.search(rf"\b{stem}\b", t) for t in g.module_strings.get(m, ()))
+    }
+    mods |= loaders or (members - g.core)
+    named |= _named(g, path)
 
 
 def steps(g: Graph | None, sc: Scope) -> list[tuple[str, str, str, list[str]]]:
-    """(step, "all"|"files"|"skip", reason, files) for each scoped step."""
+    """(step, "all"|"files"|"mark"|"reference"|"skip", reason, files) for each scoped step: the
+    affected tier's five, and the direct tier's six (``perf``, and a docs ``reference`` kind)."""
+    direct = sc.tier == "direct"
     if sc.everything or g is None:
-        return [(s, "all", sc.everything or "", []) for s in STEPS]
+        return [(s, "all", sc.everything or "", []) for s in (DIRECT_STEPS if direct else STEPS)]
+    tests = sc.direct if direct else sc.tests
 
     def pick(marks: set[str], pattern: str = "") -> list[str]:
         return sorted(
-            t for t in sc.tests if g.marks[t] & marks and (not pattern or re.match(pattern, t))
+            t for t in tests if g.marks[t] & marks and (not pattern or re.match(pattern, t))
         )
 
     # A changed page with a one-frame still gets its own still-frame test (and the heavy mark
     # that test carries), unless the whole test file is already selected.
     pages = sorted(p for p in sc.pages if p in g.still_pages)
     nodes = (
-        []
-        if STILL_TEST in sc.tests
-        else [f"{STILL_TEST}::{STILL_FUNCTION}[{p[5:]}]" for p in pages]
+        [] if STILL_TEST in tests else [f"{STILL_TEST}::{STILL_FUNCTION}[{p[5:]}]" for p in pages]
+    )
+    if direct and EXAMPLES_TEST not in tests:
+        # each example the change reaches (all of them for a core module) runs once and exits;
+        # one that changed and has no such test gets the first test that names it
+        for name in sorted(sc.examples | sc.changed_examples):
+            if name in g.smoke:
+                nodes += g.smoke[name]
+            elif name in sc.changed_examples and name in g.first_test:
+                nodes.append(f"{EXAMPLES_TEST}::{g.first_test[name]}")
+    nodes = sorted(set(nodes))
+    how = "directly uses the change" if direct else "uses the change"
+    how2 = "directly uses the change" if direct else "uses it"
+    one_run = (
+        "a changed page or example has a one-run test"
+        if direct
+        else "a changed page has a still-frame test"
     )
 
     rows: list[tuple[str, str, str, list[str]]] = []
     for step, marks, pattern, why in (
-        ("full-gpu-slow", {"gpu", "slow"}, "", "a gpu or slow test uses the change"),
-        ("gpu-heavy", {"gpu_heavy"}, "", "a gpu_heavy test uses the change"),
-        ("full-audio", {"audio"}, "", "an audio test uses the change"),
-        ("agents-slow", {"slow"}, r"tests/test_agents_class", "a slow agent-class test uses it"),
+        ("full-gpu-slow", {"gpu", "slow"}, "", f"a gpu or slow test {how}"),
+        ("gpu-heavy", {"gpu_heavy"}, "", f"a gpu_heavy test {how}"),
+        ("full-audio", {"audio"}, "", f"an audio test {how}"),
+        ("agents-slow", {"slow"}, r"tests/test_agents_class", f"a slow agent-class test {how2}"),
     ):
         files = pick(marks, pattern)
         if nodes and step == "full-gpu-slow":
-            why = why if files else "a changed page has a still-frame test"
+            why = why if files else one_run
             files = sorted({*files, *nodes})
         if nodes and step == "gpu-heavy" and not files:
-            rows.append((step, "mark", "a changed page has a still-frame test", []))
+            rows.append((step, "mark", one_run, []))
         elif files:
             kind = "mark" if step == "gpu-heavy" else "files"
             rows.append((step, kind, why, [] if kind == "mark" else files))
         else:
             rows.append((step, "skip", f"no {step} test uses the changed paths", []))
+    if not direct:
+        rows.append(
+            ("docs", "all", sc.docs, [])
+            if sc.docs
+            else ("docs", "skip", "no path feeds the docs", [])
+        )
+        return rows
+    files = pick({"perf"})
     rows.append(
-        ("docs", "all", sc.docs, []) if sc.docs else ("docs", "skip", "no path feeds the docs", [])
+        ("docs", "all", sc.docs_own, [])
+        if sc.docs_own
+        else ("docs", "reference", sc.docs_api, [])
+        if sc.docs_api
+        else ("docs", "skip", "no docs file or src/kiln path changed", [])
+    )
+    rows.append(
+        ("perf", "files", f"a perf test {how}", files)
+        if files
+        else ("perf", "skip", "no perf test uses the changed paths", [])
     )
     return rows
 
@@ -711,25 +1009,26 @@ def render(g: Graph | None, sc: Scope, only: str | None = None) -> list[str]:
     return lines
 
 
-def static_everything(paths: list[str]) -> str | None:
-    """Why the paths select everything without reading the tree, if they do."""
+def static_everything(paths: list[str], tier: str = "affected") -> str | None:
+    """Why the paths select everything without reading the tree, if they do. A core module is
+    everything only in the affected tier: the direct tier reads the tree to find who uses it."""
     if not paths:
         return "no changed paths: a gate run on a commit that matches main checks everything"
     for path in paths:
         if any(re.fullmatch(p, path) for p in EVERYTHING):
             return f"{path} is shared by every test"
-        if path in DECLARED_CORE_PATHS:
+        if path in DECLARED_CORE_PATHS and tier == "affected":
             return f"{path} is core (every test uses it)"
     return None
 
 
-def select(repo: Path, paths: list[str]) -> tuple[Graph | None, Scope]:
+def select(repo: Path, paths: list[str], tier: str = "affected") -> tuple[Graph | None, Scope]:
     """The graph (None when the paths select everything whatever it says) and the scope."""
-    why = static_everything(paths)
+    why = static_everything(paths, tier)
     if why:
-        return None, Scope(everything=why, note=len(paths))
+        return None, Scope(everything=why, note=len(paths), tier=tier)
     g = build(repo)
-    return g, classify(g, paths)
+    return g, classify(g, paths, tier)
 
 
 # --- command line --------------------------------------------------------------------------------
@@ -752,6 +1051,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--paths-from", metavar="-", help="read the changed paths from stdin")
     ap.add_argument("--repo", default=str(Path(__file__).resolve().parent.parent))
     ap.add_argument("--files", metavar="STEP", help="print only this step's test files")
+    ap.add_argument(
+        "--tier",
+        choices=TIERS,
+        default="affected",
+        help="affected: every test the change can reach; direct: only those that use it themselves",
+    )
     args = ap.parse_args(argv)
     repo = Path(args.repo)
     if args.paths_from:
@@ -760,7 +1065,7 @@ def main(argv: list[str] | None = None) -> int:
         paths = changed_paths(repo, args.base, args.head)
     else:
         ap.error("give --base and --head, or --paths-from -")
-    g, sc = select(repo, paths)
+    g, sc = select(repo, paths, args.tier)
     print("\n".join(render(g, sc, args.files)))
     return 0
 

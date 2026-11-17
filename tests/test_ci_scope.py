@@ -611,3 +611,320 @@ def test_a_getattr_that_only_raises_leaves_a_package_a_facade_and_one_that_loads
     for text, facade in ((raising, True), (loading, False)):
         root = make(tmp_path / str(facade), {**FAKE, "src/kiln/pkg/__init__.py": text})
         assert ("kiln.pkg" in ci_scope.build(root).tree.facades) is facade
+
+
+# --- the direct tier -----------------------------------------------------------------------------
+#
+# The default gate runs only the tests that directly test the change (``--tier direct``); --full
+# runs every test it can affect. The expected values are the rules in the module's "The direct
+# tier": hand-written, from what the tests below say they use.
+
+EXAMPLES_TEST = "tests/test_examples.py"
+SMOKE_IDS = [
+    f"{EXAMPLES_TEST}::test_example_draws_120_frames[26_chorus.py-Chorus]",
+    f"{EXAMPLES_TEST}::test_example_draws_120_frames[27_paths.py-Paths]",
+    f"{EXAMPLES_TEST}::test_example_draws_120_frames[28_flow_field.py-FlowFieldExample]",
+    f"{EXAMPLES_TEST}::test_example_draws_120_frames[29_3d.py-Stage]",
+    f"{EXAMPLES_TEST}::test_example_draws_120_frames[abyss.py-Abyss]",
+    f"{EXAMPLES_TEST}::test_example_draws_120_frames[pilgrim.py-Pilgrim]",
+    f"{EXAMPLES_TEST}::test_example_runs_120_frames_and_exits[09_gui.py]",
+    f"{EXAMPLES_TEST}::test_example_runs_120_frames_and_exits[showcase.py]",
+    f"{EXAMPLES_TEST}::test_protagonist_runs_120_frames_without_a_mind",
+]
+DIRECT_STEPS = (*STEPS, "perf")
+OTHER_SUBJECT_FILES = {
+    "tests/test_notebook.py",
+    "tests/test_docs_gallery.py",
+    "tests/test_docs_still_frames.py",
+    "tests/test_docs_render.py",
+    "tests/test_docs_showcase.py",
+    EXAMPLES_TEST,
+}
+
+
+def dscope(*paths):
+    return ci_scope.classify(GRAPH, list(paths), "direct")
+
+
+def drows(*paths):
+    """{step: (kind, files)} of the direct tier for the paths."""
+    return {step: (kind, files) for step, kind, _, files in ci_scope.steps(GRAPH, dscope(*paths))}
+
+
+def dfiles(*paths):
+    """Every test file or node id the direct tier names, over all its steps."""
+    return {f for _, files in drows(*paths).values() for f in files}
+
+
+def covered(affected_files, name):
+    """A direct selection (a file or a node id) is one the affected tier runs too."""
+    return name in affected_files or name.split("::")[0] in affected_files
+
+
+def test_a_renderer_change_runs_no_notebook_docs_or_behavioural_example_test_directly():
+    path = "src/kiln/graphics/renderer.py"
+    got = drows(path)
+    files = set(got["full-gpu-slow"][1])
+    # the tests that draw through the renderer (they call what draws through it, or import it)
+    assert {"tests/test_fbo.py", "tests/test_stroke.py", "tests/test_circle.py"} <= files
+    assert not files & OTHER_SUBJECT_FILES
+    assert not [f for f in files if f.startswith(EXAMPLES_TEST) and f not in SMOKE_IDS]
+    assert set(SMOKE_IDS) <= files  # every example the renderer reaches runs once and exits
+    assert got["gpu-heavy"][0] == "mark"  # the one-run tests carry gpu_heavy
+    assert got["docs"][0] == "reference"  # a src change builds the API reference alone
+    assert "tests/test_sound_realtime.py" not in files
+    assert scope(path).everything is None and dscope(path).everything is None
+    # the affected tier (--full) runs all of them
+    assert OTHER_SUBJECT_FILES & {"tests/test_notebook.py", EXAMPLES_TEST} <= scope(path).tests
+    assert {"tests/test_docs_still_frames.py", "tests/test_docs_gallery.py"} <= scope(path).tests
+
+
+def test_a_window_test_does_not_directly_test_a_gui_module_for_opening_a_window():
+    # tests/test_stroke.py opens a window, which draws the gui layer; it never names a gui module
+    assert "tests/test_stroke.py" in scope("src/kiln/gui/widgets.py").tests
+    assert "tests/test_stroke.py" not in dscope("src/kiln/gui/widgets.py").direct
+
+
+def test_a_sound_change_runs_the_audio_files_that_use_the_changed_module_and_not_the_others():
+    got = drows("src/kiln/sound/drums.py")
+    audio = set(got["full-audio"][1])
+    # test_agents_voices counts the drum voices; the sequencer and realtime tests never name drums
+    assert audio == {"tests/test_agents_voices.py"}
+    assert {"tests/test_sound_sequencer.py", "tests/test_sound_realtime.py"} - audio
+    assert audio < set(rows("src/kiln/sound/drums.py")["full-audio"][1])
+    assert got["agents-slow"] == ("skip", [])
+    assert got["docs"][0] == "reference"
+    # effects are used by every sound test that plays a note: all the audio files
+    eff = set(drows("src/kiln/sound/effects.py")["full-audio"][1])
+    assert {"tests/test_sound_realtime.py", "tests/test_sound_player.py"} <= eff
+
+
+def test_a_docs_page_change_runs_the_docs_chain_and_that_pages_still_frame_test_only():
+    got = drows("docs/tutorials/ecosystems.qmd", "docs/_freeze/tutorials/ecosystems/x.json")
+    assert got["docs"][0] == "all"
+    assert got["full-gpu-slow"] == ("files", [f"{STILL}[tutorials/ecosystems.qmd]"])
+    assert got["gpu-heavy"][0] == "mark"
+    for step in ("full-audio", "agents-slow", "perf"):
+        assert got[step] == ("skip", []), step
+    assert drows("docs/tutorials/ecosystems.qmd") == got  # the _freeze file adds nothing
+
+
+def test_a_docs_helper_change_runs_the_docs_chain_and_the_tests_that_name_the_helper():
+    got = drows("docs/_render.py")
+    assert got["docs"][0] == "all"
+    assert {"tests/test_docs_render_order.py", "tests/test_docs_still_frames.py"} <= set(
+        got["full-gpu-slow"][1]
+    )
+    assert "tests/test_stroke.py" not in got["full-gpu-slow"][1]
+
+
+def test_an_example_change_runs_its_tests_and_its_one_run_test_but_builds_no_docs():
+    got = drows("examples/09_gui.py")
+    assert got["full-gpu-slow"][1] == [
+        f"{EXAMPLES_TEST}::test_example_runs_120_frames_and_exits[09_gui.py]"
+    ]
+    assert got["docs"][0] == "skip"
+    # an example without a runs-and-exits test gets the first test that loads it
+    got = drows("examples/31_currents.py")
+    assert got["full-gpu-slow"][1] == [
+        f"{EXAMPLES_TEST}::test_currents_carry_the_motes_the_school_and_their_glaze"
+    ]
+    # and a test that names it only: test_meadow loads 23_ecosystem
+    assert "tests/test_meadow.py" in dscope("examples/23_ecosystem.py").direct
+    assert EXAMPLES_TEST in scope("examples/09_gui.py").tests  # --full runs the whole file
+
+
+def test_a_core_change_selects_the_tests_that_use_the_core_module_and_every_examples_one_run():
+    path = "src/kiln/_window.py"
+    assert scope(path).everything  # --full: everything
+    assert dscope(path).everything is None
+    assert ci_scope.static_everything([path]) and not ci_scope.static_everything([path], "direct")
+    got = drows(path)
+    files = set(got["full-gpu-slow"][1])
+    assert {"tests/test_window_alpha.py", "tests/test_resize.py"} <= files  # the window tests
+    assert set(SMOKE_IDS) <= files
+    assert "tests/test_stroke.py" not in files and "tests/test_fbo.py" not in files
+    assert got["docs"][0] == "reference"
+    # a core module named by its public names: kiln.Color and kiln.color are tests of color.py
+    assert {"tests/test_color.py", "tests/test_colour_model.py"} <= set(
+        drows("src/kiln/color.py")["full-gpu-slow"][1]
+    )
+
+
+def test_the_root_package_is_used_only_for_the_names_it_defines_or_serves():
+    # kiln.circle is graphics', not kiln/__init__'s: editing the hub does not select every drawing
+    # test; a name it serves lazily (kiln.Synth) is the hub's own
+    hub = dscope("src/kiln/__init__.py")
+    assert hub.everything is None and "tests/test_circle.py" not in hub.direct
+    served = [t for t, own in GRAPH.direct.items() if "kiln" in own]
+    assert served and "tests/test_circle.py" not in served
+
+
+def test_a_changed_test_file_selects_itself_in_the_direct_tier():
+    assert drows("tests/test_stroke.py")["full-gpu-slow"] == ("files", ["tests/test_stroke.py"])
+    got = drows("tests/test_sound_realtime.py")
+    assert got["full-audio"] == ("files", ["tests/test_sound_realtime.py"])
+    assert drows("tests/test_math.py")["full-gpu-slow"][0] == "skip"
+    perf = drows("tests/test_sound_budget.py")["perf"]  # a windowless file with perf tests
+    assert perf == ("files", ["tests/test_sound_budget.py"])
+    assert drows("tests/test_examples.py")["full-gpu-slow"][1] == [EXAMPLES_TEST]
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "scripts/ci_local.sh",
+        "scripts/ci_scope.py",
+        "tests/conftest.py",
+        "tests/_slow_report.py",
+        "pyproject.toml",
+        "uv.lock",
+        "something/new.txt",
+        "src/kiln/brand_new.py",
+    ],
+)
+def test_what_the_gate_cannot_place_is_everything_in_the_direct_tier_too(path):
+    sc = dscope(path)
+    assert sc.everything
+    assert {step: kind for step, kind, _, _ in ci_scope.steps(GRAPH, sc)} == dict.fromkeys(
+        DIRECT_STEPS, "all"
+    )
+    assert ci_scope.select(ROOT, [path], "direct")[1].everything
+    assert dscope().everything  # an empty diff
+
+
+def _every_input():
+    modules = sorted(p for p in GRAPH.tree.modules.values())
+    foreign = sorted(p for p in GRAPH.groups if p not in GRAPH.tree.modules.values())
+    return modules + foreign + [f"{t}" for t in GRAPH.tests]
+
+
+@pytest.mark.parametrize("path", _every_input())
+def test_the_direct_selection_is_a_subset_of_the_affected_one(path):
+    aff, direct = scope(path), dscope(path)
+    if aff.everything:
+        return  # everything contains it
+    aff_rows = {s: files for s, _, _, files in ci_scope.steps(GRAPH, aff)}
+    for step, kind, _, files in ci_scope.steps(GRAPH, direct):
+        if step == "perf":
+            continue  # the affected tier does not scope it: it runs whole
+        for name in files:
+            assert covered(aff_rows[step], name), (path, step, name)
+        if kind == "mark":
+            assert dict((s, k) for s, k, _, _ in ci_scope.steps(GRAPH, aff))[step] != "skip", step
+    assert direct.direct <= aff.tests
+
+
+def test_the_direct_tier_line_format_adds_the_reference_kind_and_node_ids(capsys, monkeypatch):
+    monkeypatch.setattr(ci_scope, "build", lambda repo: GRAPH)
+    monkeypatch.setattr(sys, "stdin", io.StringIO("examples/09_gui.py\nsrc/kiln/sound/drums.py\n"))
+    assert ci_scope.main(["--paths-from", "-", "--tier", "direct", "--repo", str(ROOT)]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert any(line.startswith("run   docs reference ") for line in lines)
+    assert f"file  full-gpu-slow {SMOKE_IDS[6]}" in lines
+    assert any(line.startswith("run   perf files ") for line in lines)
+    monkeypatch.setattr(sys, "stdin", io.StringIO("tests/test_stroke.py\n"))
+    ci_scope.main(["--paths-from", "-", "--repo", str(ROOT)])  # the default is the affected tier
+    lines = capsys.readouterr().out.splitlines()
+    assert not any(" perf" in line for line in lines)
+    assert any(line.startswith("skip  docs ") for line in lines)
+
+
+def test_every_example_is_named_by_a_test_and_the_one_run_tests_are_the_known_nine():
+    examples = sorted(p for p in GRAPH.groups if re.fullmatch(r"examples/[^/]*\.py", p))
+    assert examples
+    named = set().union(*GRAPH.names.values())
+    lonely = [
+        e
+        for e in examples
+        if e.rpartition("/")[2] not in GRAPH.smoke
+        and e.rpartition("/")[2] not in GRAPH.first_test
+        and e not in named
+    ]
+    assert not lonely, f"no test names {lonely}: a change to one would run nothing that uses it"
+    assert sorted(i for ids in GRAPH.smoke.values() for i in ids) == sorted(SMOKE_IDS)
+
+
+def test_the_smoke_ids_are_the_ones_the_parametrize_of_each_test_gives(tmp_path):
+    text = textwrap.dedent(
+        """
+        import pytest
+
+        @pytest.mark.parametrize("filename", ["a.py", "b.py"])
+        def test_example_runs_120_frames_and_exits(filename):
+            pass
+
+        @pytest.mark.parametrize("filename, cls", [("c.py", "C"), ("d.py", "D")])
+        def test_example_draws_120_frames(filename, cls):
+            pass
+
+        def test_wide_runs_120_frames_without_a_mind():
+            run("e.py")
+
+        def test_c_behaves():
+            load_example("c.py")
+
+        def test_other_example_runs():
+            load_example("f.py")
+        """
+    )
+    smoke, first = ci_scope._example_tests(
+        ci_scope.ast.parse(text), text, {"a.py", "b.py", "c.py", "d.py", "e.py", "f.py"}
+    )
+    prefix = f"{EXAMPLES_TEST}::"
+    assert smoke == {
+        "a.py": [prefix + "test_example_runs_120_frames_and_exits[a.py]"],
+        "b.py": [prefix + "test_example_runs_120_frames_and_exits[b.py]"],
+        "c.py": [prefix + "test_example_draws_120_frames[c.py-C]"],
+        "d.py": [prefix + "test_example_draws_120_frames[d.py-D]"],
+        "e.py": [prefix + "test_wide_runs_120_frames_without_a_mind"],
+    }
+    assert first["c.py"] == "test_example_draws_120_frames"  # the first test that names it
+    assert first["f.py"] == "test_other_example_runs" and "f.py" not in smoke
+
+
+def test_a_direct_test_uses_the_changed_module_itself_not_through_another_units_imports(tmp_path):
+    extra = {
+        "src/kiln/pkg/other.py": "from kiln import b\n\n\ndef more():\n    return b.b()\n",
+        "tests/test_gpu_thing.py": """
+            import pytest
+            import kiln
+            gpu = pytest.mark.gpu
+            @gpu
+            def test_it():
+                assert kiln.thing() == 1
+        """,
+    }
+    root = make(tmp_path, {**FAKE, **extra})
+    graph = ci_scope.build(root)
+    # b is used by a and c (other units) and by pkg.other
+    sc = ci_scope.classify(graph, ["src/kiln/b.py"], "direct")
+    assert sc.direct == {"tests/test_alias.py"}  # imports b by name
+    aff = ci_scope.classify(graph, ["src/kiln/b.py"])
+    assert {
+        "tests/test_alias.py",
+        "tests/test_a.py",
+        "tests/test_c.py",
+        "tests/test_more.py",
+    } <= aff.tests
+    assert sc.direct < aff.tests  # a and c reach it through another unit's imports
+    # inside a unit: mod imports helper, so a test that calls kiln.thing exercises helper
+    sc = ci_scope.classify(graph, ["src/kiln/pkg/helper.py"], "direct")
+    assert {"tests/test_attr.py", "tests/test_from.py", "tests/test_gpu_thing.py"} <= sc.direct
+    assert "tests/test_more.py" not in sc.direct  # pkg.other does not import helper
+    # a window test uses the window code only in the affected tier
+    window = {
+        "src/kiln/_window.py": "from kiln.pkg import helper\n",
+        "src/kiln/app.py": "import kiln\n",
+    }
+    root2 = make(tmp_path / "w", {**FAKE, **extra, **window})
+    g2 = ci_scope.build(root2)
+    assert "tests/test_gpu_thing.py" in ci_scope.classify(g2, ["src/kiln/pkg/helper.py"]).tests
+    assert (
+        "tests/test_gpu_thing.py"
+        in ci_scope.classify(g2, ["src/kiln/pkg/helper.py"], "direct").direct
+    )  # (it reaches helper itself, through mod: the unit's own import)
+    assert (
+        "tests/test_more.py"
+        not in ci_scope.classify(g2, ["src/kiln/pkg/helper.py"], "direct").direct
+    )
