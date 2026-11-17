@@ -39,15 +39,26 @@ note keeps band-derived onsets exactly as before. A note carries no duration and
 note-off, so ``onset`` is the pulse of the attack and ``level`` (from the meter) is how long it
 sounds. Several notes can arrive in one frame (a chord, sixteenths at a low frame rate):
 ``Track.notes`` holds every one of the last ``update``, in order, so none is lost between
-frames::
+frames, and says which pitch each had (``hits``, below, is the way to react to them)::
 
     for track in self.live.tracks:
         for note in track.notes:            # empty on most frames
             spawn(track, note.pitch, note.velocity)
 
-To react to a note, loop over ``track.notes``. ``onset`` is a decaying pulse to draw with: in a
-note's own frame it reads between about 0.77 and 1.0 (meter packets that arrive after the note
-in the same ``update`` decay it), so a threshold on ``onset`` misses notes.
+**Hits.** To react to a hit on any track, loop over ``track.hits``: one strength, 0 to 1, for
+each hit the last ``update`` took, in order, for a track whose hits are found in its bands and
+for one that sends notes (there each note-on is a hit, of the note's velocity), so none is lost
+between frames, however many fall in one and whatever the frame rate::
+
+    for track in self.live.tracks:
+        for strength in track.hits:         # empty on most frames
+            spawn(track, strength)
+
+``track.notes`` adds the pitch on a track that sends notes. ``onset`` is a decaying pulse to
+draw with, never a trigger: a hit found in the bands makes it jump to the hit's strength only
+unless it is higher already, and in a note's own frame it reads between about 0.77 and 1.0
+(meter packets that arrive after the note in the same ``update`` decay it), so a threshold on
+it, or a test for a jump, misses hits and counts others twice.
 
 ``Set.scene``, ``Set.scene_name`` and ``Set.scene_changed`` give the scene last launched
 (``/kiln/scene``: the Set's scene row, and its name): ``scene_changed`` is true for the
@@ -131,12 +142,13 @@ mean over the last ``FLUX_MEAN`` seconds and no smaller than the fluxes of the t
 before it (a local maximum, so that a crescendo that is linear in amplitude, whose flux stays
 high for many packets, is one hit and not several), when none was found in the last
 ``ONSET_REFRACTORY`` (5 packets: a hit 5 packets after another is lost, one 6 packets, 96 ms,
-after is found). ``onset`` then jumps to the flux divided by ``FLUX_FULL`` (at most 1) unless
-it is higher already, follows the flux up while it keeps rising through the quiet, and falls
-from there. The local-maximum test also counts the packets of the quiet: a hit that comes
-within three packets of a larger one that the quiet lost is lost too, so in a burst of three
-hits (a small one, a loud one 3 to 5 packets later, a third a few packets after that) the
-effective quiet stretches from 5 packets to up to 8, about 128 ms.
+after is found). The hit's strength is the flux divided by ``FLUX_FULL`` (at most 1): the entry
+``Track.hits`` gets for it. ``onset`` jumps to it unless it is higher already, follows the flux
+up while it keeps rising through the quiet, and falls from there. The local-maximum test
+also counts the packets of the quiet: a hit that comes within three packets of a larger one that
+the quiet lost is lost too, so in a burst of three hits (a small one, a loud one 3 to 5 packets
+later, a third a few packets after that) the effective quiet stretches from 5 packets to up
+to 8, about 128 ms.
 
 The log makes the decision largely independent of level: in the tests the same pattern 10 dB
 or 20 dB quieter gives the same hits, with a flux 0.66 and 0.35 times as large (the strength
@@ -232,17 +244,27 @@ class Track:
             mix has only its strongest hits found, and none is found within 5 packets (80 ms)
             of another. For a track that sends notes, a note makes it jump to 1 and it falls
             the same way, and no hit is found in its bands (see the module's notes). Draw with
-            ``onset``; to react to a note, loop over ``notes``: in a note's own frame ``onset``
-            reads between about 0.77 and 1.0 (meter packets arriving after the note in the same
-            update decay it), so a threshold on it misses notes.
+            ``onset``; to react to a hit, loop over ``hits``: ``onset`` does not show every
+            hit (it jumps only when a hit is stronger than what is left of the last one, and in
+            a note's own frame it reads between about 0.77 and 1.0 because meter packets
+            arriving after the note in the same update decay it), so a threshold on it or a
+            test for a jump misses hits and counts others twice, at a rate that depends on the
+            frame rate.
         pitch: The MIDI pitch (0 to 127) of the track's last note; ``None`` until it sends one.
             A track with a ``pitch`` finds its onsets in its notes, not in its bands.
         velocity: The last note's velocity, 1/127 to 1; 0 until the track sends a note.
+        hits: A tuple of floats, one for each hit the track had in the last ``Set.update``, in
+            order, each the hit's strength, 0 to 1; empty when there were none. To react to a
+            hit on any track, loop over this. For a track whose hits are found in its bands the
+            strength is the one ``onset`` jumps to at that hit (see the module's notes on
+            onsets), and two hits in one update are both here. For a track that sends notes
+            there is one for each note-on, equal to the note's velocity, so ``len(hits) ==
+            len(notes)``. It is a new tuple each update and nothing is carried over: a track
+            that goes quiet and returns starts with none.
         notes: A tuple of the ``Note`` the track sent in the last ``Set.update``, in order;
-            empty when there were none. To react to a note, loop over this: ``onset`` is a
-            pulse to draw with, and in a note's own frame it reads between about 0.77 and 1.0
-            (meter packets arriving after the note in the same update decay it), so a
-            threshold on ``onset`` misses notes.
+            empty when there were none. It adds the pitch to ``hits`` on a track that sends
+            notes (one note for each entry of ``hits``, in the same order). To react to a hit,
+            loop over ``hits``; ``onset`` is a pulse to draw with, not a trigger.
         centroid: 0 to 1: where the energy sits along the bands, 0 for the lowest and 1 for
             the highest, weighted by the smoothed bands; 0 when the track is silent.
         present: ``False`` until the track's first meter, and again when no meter arrived for
@@ -256,6 +278,7 @@ class Track:
         "_index", "_name", "_color", "_level", "_bands", "_view", "_onset", "_present",
         "_got", "_quiet", "_seeded", "_prev", "_pad", "_recent", "_sum", "_hold",
         "_hits", "_f1", "_f2", "_f3", "_noted", "_pitch", "_velocity", "_notes", "_fresh",
+        "_struck", "_found",
     )  # fmt: skip
 
     def __init__(self, index: int) -> None:
@@ -271,6 +294,8 @@ class Track:
         self._prev = np.zeros(NBANDS)  # the last packet's log bands, max-filtered over 3 bands
         self._pad = np.zeros(NBANDS + 2)  # the log bands between two zeros, for that filter
         self._hits = 0  # onsets found, for the tests
+        self._struck: tuple[float, ...] = ()  # the last update's hits
+        self._found: tuple[float, ...] = ()  # the next update's: found, not yet published
         self._noted = False  # a note arrived: onsets come from notes from now on
         self._pitch: int | None = None
         self._velocity = 0.0
@@ -324,6 +349,10 @@ class Track:
     @property
     def notes(self) -> tuple[Note, ...]:
         return self._notes
+
+    @property
+    def hits(self) -> tuple[float, ...]:
+        return self._struck
 
     @property
     def centroid(self) -> float:
@@ -393,6 +422,7 @@ class Track:
                 onset = strength
             self._hold = _HOLD
             self._hits += 1
+            self._found += (strength,)
         self._f3 = self._f2
         self._f2 = self._f1
         self._f1 = flux
@@ -653,6 +683,11 @@ class Set:
         for track in self._order:
             track._notes = track._fresh
             track._fresh = ()
+            # A noted track's hits are its notes (the band hits found before its first note go).
+            track._struck = (
+                tuple(n.velocity for n in track._notes) if track._noted else track._found
+            )
+            track._found = ()
             if track._got:
                 track._got = False
                 track._quiet = 0.0

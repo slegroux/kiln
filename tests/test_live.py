@@ -1138,6 +1138,180 @@ def test_a_noted_track_keeps_its_note_onsets_after_it_leaves_and_returns(lset):
     assert track.present and track._hits == 0 and track.onset < 0.01  # the bands find nothing
 
 
+# --- hits: what a sketch reacts to
+
+
+def meter_file(path, messages):
+    """A recording of packets, one every ``PACKET`` from the first."""
+    lines = [[round((n + 1) * PACKET, 4), m.address, list(m.args)] for n, m in enumerate(messages)]
+    return write_file(path, lines)
+
+
+def hits_of(path, dt, seconds):
+    """Every update's ``hits`` of track 0 and the detector's count, replaying at ``dt``."""
+    seen = []
+    with Set.replay(path) as r:
+        for _ in range(round(seconds / dt)):
+            r.update(dt)
+            seen.append(r.tracks[0].hits if r.tracks else ())
+        return seen, r.tracks[0]._hits
+
+
+def test_hits_total_the_detectors_count_at_any_update_rate(tmp_path):
+    messages, _ = synth(kick, 10)
+    path = meter_file(tmp_path / "kicks.jsonl", messages)
+    totals = []
+    for rate in (30, 60, 120):
+        seen, found = hits_of(path, 1 / rate, 12)
+        total = sum(len(h) for h in seen)
+        assert total == found == 20, rate  # one kick every half second for 10 s
+        assert all(0.0 < x <= 1.0 for h in seen for x in h)
+        totals.append(total)
+    assert totals == [20, 20, 20]
+
+
+def test_two_hits_in_one_update_are_both_in_hits_in_order(tmp_path):
+    messages, _ = synth(kick, 10)
+    path = meter_file(tmp_path / "kicks.jsonl", messages)
+    seen, found = hits_of(path, 1.0, 12)  # two kicks in each update
+    assert sum(len(h) for h in seen) == found == 20
+    assert max(map(len, seen)) == 2  # a frame that saw two kicks has both
+    assert all(len(h) <= 2 for h in seen)
+
+
+def test_a_hit_is_the_strength_onset_jumps_to_and_the_next_update_has_none():
+    messages, start = synth(kick, 3)
+    with Set(0) as s:
+        for n, m in enumerate(messages):
+            before = s._tracks[0]._hits if 0 in s._tracks else 0
+            run(s, [m])
+            track = s.tracks[0]
+            if track._hits > before:
+                assert track.hits == (track.onset,) and 0.8 < track.hits[0] <= 1.0, n
+            else:
+                assert track.hits == (), n
+        run(s, [meter(0, 0.0)])
+        assert s.tracks[0].hits == ()
+
+
+def test_a_softer_hit_has_a_smaller_strength():
+    def strengths(gain):
+        messages, _ = synth(kick, 2, gain=gain)
+        with Set(0) as s:
+            return [x for m in messages for x in (run(s, [m]), s.tracks[0].hits)[1]]
+
+    loud, soft = strengths(1.0), strengths(0.1)
+    assert len(loud) == len(soft) == 4
+    assert all(a > b for a, b in zip(loud, soft, strict=True))
+
+
+def test_a_steady_tone_and_silence_give_no_hits():
+    for shape in (tone, silence):
+        messages, _ = synth(shape, 5, lead=0)
+        with Set(0) as s:
+            for m in messages:
+                run(s, [m])
+                assert s.tracks[0].hits == ()
+            assert s.tracks[0]._hits == 0
+
+
+def test_hits_is_a_new_tuple_each_update_and_a_stream_that_stops_gives_none():
+    messages, start = synth(kick, 2)
+    found = hits(messages)[0]
+    with Set(0) as s:
+        run(s, messages[:found])
+        run(s, [messages[found]])
+        track = s.tracks[0]
+        first = track.hits
+        assert len(first) == 1 and isinstance(first, tuple)
+        for _ in range(130):  # Live stops: the track leaves
+            s.update(DT)
+            assert track.hits == ()
+        assert not track.present
+        run(s, [meter(0, 0.0)])
+        assert track.present and track.hits == ()  # and comes back with none carried over
+
+
+def test_a_note_track_has_a_hit_for_each_note_with_its_velocity(lset):
+    run(lset, [meter(0, 0.0)])
+    track = lset.tracks[0]
+    assert track.hits == ()
+    run(lset, [OscMessage("/kiln/note", 0, 60, 127), OscMessage("/kiln/note", 0, 67, 64)], 2)
+    assert track.hits == (1.0, 64 / 127) == tuple(n.velocity for n in track.notes)
+    run(lset, [OscMessage("/kiln/note", 0, 62, 30), meter(0, 0.0)], 2)
+    assert track.hits == (30 / 127,) and len(track.hits) == len(track.notes)
+    run(lset, [meter(0, 0.0)])
+    assert track.hits == () and track.notes == ()
+
+
+def test_the_band_hit_before_a_tracks_first_note_in_the_same_update_is_not_a_hit():
+    messages, _ = synth(kick, 2)
+    found = hits(messages)[0]
+    with Set(0) as s:
+        run(s, messages[:found])
+        s._apply(messages[found])
+        s._apply(OscMessage("/kiln/note", 0, 36, 100))
+        s.update(DT)
+        track = s.tracks[0]
+        assert track._hits == 1  # the bands found it, as the counter shows
+        assert track.hits == (100 / 127,) and len(track.hits) == len(track.notes)
+
+
+def test_cutting_a_stream_into_other_frames_gives_the_same_hits_in_total():
+    stream = mixed_stream()
+    n = len(stream)
+
+    def total(cuts):
+        with Set(0) as s:
+            counted = 0
+            for frame in frames_of(stream, cuts):
+                for m in frame:
+                    s._apply(m)
+                s.update(DT)
+                counted += sum(len(t.hits) for t in s.tracks)
+            return counted, sum(t._hits for t in s.tracks)
+
+    reference = total([round(n * i / 300) for i in range(1, 300)])
+    assert reference[0] == reference[1] > 0
+    for seed in (1, 2, 3):
+        assert total(sorted(random.Random(seed).sample(range(1, n - 1), 299))) == reference
+    assert total([n // 2]) == reference  # two frames, not 300
+
+
+def test_a_replay_gives_the_hits_of_the_live_run_update_for_update(tmp_path):
+    kicks, _ = synth(kick, 4, track=0, seed=1)
+    hat, _ = synth(hats, 4, track=1, seed=2)
+    stream = []
+    for n, (k, h) in enumerate(zip(kicks, hat, strict=True)):
+        stream += [k, h]
+        if n % 31 == 5:
+            stream.append(OscMessage("/kiln/note", 2, 40 + n % 7, 20 + n % 100))
+    # What the network delivers: 32-bit floats. A frame's messages are stamped with its end.
+    stream = [
+        OscMessage(
+            m.address, *(float(np.float32(a)) if isinstance(a, float) else a for a in m.args)
+        )
+        for m in stream
+    ]
+    live_hits, lines = [], []
+    with Set(0) as s:
+        for i in range(0, len(stream), 7):  # 7 messages an update
+            for m in stream[i : i + 7]:
+                s._apply(m)
+            s.update(DT)
+            live_hits.append([t.hits for t in s.tracks])
+            lines += [[round(s._time, 4), m.address, list(m.args)] for m in stream[i : i + 7]]
+    assert any(h for frame in live_hits for h in frame[:2]) and any(
+        len(f) > 2 and f[2] for f in live_hits
+    )
+    with Set.replay(write_file(tmp_path / "run.jsonl", lines)) as r:
+        replayed = []
+        for _ in live_hits:
+            r.update(DT)
+            replayed.append([t.hits for t in r.tracks])
+    assert replayed == live_hits
+
+
 def test_bad_notes_and_scenes_are_ignored_and_counted(lset):
     bad = [
         OscMessage("/kiln/note", 0, 60),

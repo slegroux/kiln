@@ -38,7 +38,11 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   `onset` jump to 1 and sets its `pitch` and `velocity`, and from its first note on the track
   finds no onsets in its bands (a track that never sends a note is unchanged); `track.notes`
   holds every `kiln.live.Note(pitch, velocity)` the last `update` took, so a chord or sixteenths
-  at a low frame rate lose none. `/kiln/scene <index> <name>` sets `set.scene` and
+  at a low frame rate lose none. To react to a hit on any track, loop over `track.hits`: a tuple
+  with the strength (0 to 1) of each hit the last `update` took, in order, for a track whose hits
+  are found in its bands (the strength `onset` jumps to) and for one that sends notes (one for
+  each note-on, its velocity); `onset` is a pulse to draw with, and a threshold on it or a test
+  for a jump misses ghost notes and counts fast patterns twice. `/kiln/scene <index> <name>` sets `set.scene` and
   `set.scene_name`, and `set.scene_changed` is true for the `update` that took it.
 - OSC in and out: `kiln.OscReceiver(port)` listens on a UDP port and `kiln.OscSender(host, port)`
   sends, with no dependency (the OSC 1.0 codec is in `kiln.osc`, `encode` and `decode`): ints,
