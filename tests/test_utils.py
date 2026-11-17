@@ -72,6 +72,7 @@ def test_exit_outside_an_app_raises():
         _ = kiln.window.width
 
 
+@pytest.mark.gpu_timing
 @pytest.mark.gpu
 def test_elapsed_time_and_reset():
     seen = {}
@@ -91,6 +92,7 @@ def test_elapsed_time_and_reset():
     assert seen["after_reset"] < 0.5
 
 
+@pytest.mark.gpu_timing
 @pytest.mark.gpu
 def test_frame_rate_and_last_frame_time_are_measured():
     seen = []
@@ -110,6 +112,7 @@ def test_frame_rate_and_last_frame_time_are_measured():
     assert 0.001 < last < 0.5
 
 
+@pytest.mark.gpu_timing
 @pytest.mark.gpu
 def test_set_frame_rate_limits_the_loop():
     class Slow(kiln.App):
@@ -121,6 +124,7 @@ def test_set_frame_rate_limits_the_loop():
     assert time.perf_counter() - start >= 0.45
 
 
+@pytest.mark.gpu_timing
 @pytest.mark.gpu
 def test_frame_rate_limit_resets_after_the_window_closes():
     kiln.clock.target_fps = 10
@@ -143,6 +147,7 @@ def test_window_setters_run_in_a_hidden_window():
     assert seen == [("hello", False)]
 
 
+@pytest.mark.gpu_timing
 @pytest.mark.gpu
 def test_frame_limiter_holds_the_mean_rate_without_drifting():
     stamps = []
@@ -159,6 +164,7 @@ def test_frame_limiter_holds_the_mean_rate_without_drifting():
     assert 51 < mean_fps < 69
 
 
+@pytest.mark.gpu_timing
 @pytest.mark.gpu
 def test_frame_rate_is_not_seeded_with_setup_time():
     rates = []

@@ -61,6 +61,7 @@ def snapshot():
     )
 
 
+@pytest.mark.gpu_timing
 @pytest.mark.gpu
 @pytest.mark.parametrize("fps", [30, 60, 144])
 def test_every_clock_reads_the_frame_number_over_fps(fps):

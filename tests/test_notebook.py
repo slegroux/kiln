@@ -135,6 +135,7 @@ def test_show_error_raises_the_workers_message_and_the_sketchs_frames():
     assert "notebook.py" not in text  # not the plumbing's
 
 
+@pytest.mark.gpu_timing
 @gpu
 def test_show_keyboard_interrupt_stops_the_wait_and_keeps_the_worker():
     warm()
@@ -306,6 +307,7 @@ def test_launch_params_go_both_ways_and_stop_leaves_no_process(live):
     window.stop()  # twice is fine
 
 
+@pytest.mark.gpu_timing
 @gpu
 def test_launch_gui_changes_come_back_to_params(live):
     window, error = live("Drifts")
@@ -316,6 +318,7 @@ def test_launch_gui_changes_come_back_to_params(live):
     assert window.params.level == 0.75
 
 
+@pytest.mark.gpu_timing
 @gpu
 def test_launch_a_window_that_closes_itself_is_not_alive(live):
     window, error = live("Quits")

@@ -733,6 +733,7 @@ def test_a_translucent_stroke_over_a_fill_has_no_seam(shape):
 # --- cost ---------------------------------------------------------------------------
 
 
+@pytest.mark.gpu_timing
 def test_10k_circles_with_a_stroke_cost_at_most_twice_as_much_to_build():
     """The Python side of 10k circle, fill + stroke against fill alone.
 

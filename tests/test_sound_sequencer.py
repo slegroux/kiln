@@ -693,6 +693,7 @@ def test_a_dropped_sequencer_plays_on_until_stopped_and_releases_its_notes():
     assert seq not in sequencer._running
 
 
+@pytest.mark.gpu_timing
 @pytest.mark.gpu
 def test_a_minimised_window_keeps_the_sequencer_ticking(monkeypatch):
     import glfw

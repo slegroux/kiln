@@ -37,6 +37,9 @@
 #   tests-3.11  install, warm-ups, collect, the `kiln_messages` tests (--full: the rest unchecked)
 #   docs        install, API reference, render, site and _freeze checks, media, gallery tests
 #   alone       perf-3.13, perf-3.11, build (the perf guards measure time), then --full's steps
+# --full's gpu and slow tests are two steps: full-gpu-pixel (the tests that only compare pixels or
+# values, on KILN_CI_GPU_WORKERS workers, default 3, --dist loadfile: one hidden window each), then
+# full-gpu-timing (the `gpu_timing` tests, which measure time: alone); full-audio follows, alone.
 # What they share, and why they don't collide: each chain has its own uv environment, and its
 # own numba cache; the two 3.13 chains start once lint-types has installed that environment; the
 # test steps that read docs/objects.json and docs/_sidebar.yml (quartodoc rewrites them) start
@@ -664,7 +667,7 @@ fi
 
 # What GitHub's runners can't do: windows, the audio device, the slow tests. This is the one
 # full-suite run a PR needs: with the steps above it covers every test, and the GL-free ones
-# don't run again. Serial: these open windows and measure time.
+# don't run again. The pixel tests run on a few workers; the steps that measure time run alone.
 if (( full )); then
   export UV_PYTHON=3.13 UV_PROJECT_ENVIRONMENT="$work/.venv-full" \
     NUMBA_CACHE_DIR="${KILN_CI_LOGS:-$HOME/.cache/kiln-ci}/numba-3.13"
@@ -679,11 +682,25 @@ if (( full )); then
   gpu_mark="(gpu or slow) and not audio"
   # Left out when the agents-slow step ran them, and when they aren't due (no agent changes).
   if (( tests )) || (( ! agents_slow )); then gpu_mark+=" and not agents_slow"; fi
-  if scoped full-gpu-slow; then
+  # One scope decision (full-gpu-slow), two steps: the tests that only compare pixels or values run
+  # side by side on KILN_CI_GPU_WORKERS workers (default 3, one hidden window each), then the
+  # `gpu_timing` tests (they measure time) run alone. An empty selection passes (step -5).
+  gpu_workers=${KILN_CI_GPU_WORKERS:-3}
+  for gpu_step in full-gpu-pixel full-gpu-timing; do
+    sc_kind[$gpu_step]=${sc_kind[full-gpu-slow]}
+    sc_reason[$gpu_step]=${sc_reason[full-gpu-slow]}
+    sc_files[$gpu_step]=${sc_files[full-gpu-slow]}
+  done
+  if scoped full-gpu-pixel; then
     gpu_files=(${(f)sc_files[full-gpu-slow]})
     if scoped gpu-heavy; then :; else gpu_mark+=" and not gpu_heavy"; fi
-    step -5 full-gpu-slow env KILN_BACKGROUND=1 KILN_TEST_TAILS=1 uv run --no-sync pytest -q -m "$gpu_mark" \
-      --durations=40 "${gpu_files[@]}"
+    step -5 full-gpu-pixel env KILN_BACKGROUND=1 KILN_TEST_TAILS=1 uv run --no-sync pytest -q \
+      -m "$gpu_mark and not gpu_timing" -n "$gpu_workers" --dist loadfile --durations=40 "${gpu_files[@]}"
+    scoped full-gpu-timing
+    step -5 full-gpu-timing env KILN_BACKGROUND=1 KILN_TEST_TAILS=1 uv run --no-sync pytest -q \
+      -m "$gpu_mark and gpu_timing" --durations=40 "${gpu_files[@]}"
+  else
+    scoped full-gpu-timing || true
   fi
   if scoped full-audio; then
     audio_files=(${(f)sc_files[full-audio]})
@@ -697,7 +714,7 @@ if (( full )); then
     skip full-long "the long forms of the trimmed tests; --all runs them"
   fi
 else
-  for name in full-install full-gpu-slow gpu-heavy full-audio full-long; do left_out $name "needs --full"; done
+  for name in full-install full-gpu-pixel full-gpu-timing gpu-heavy full-audio full-long; do left_out $name "needs --full"; done
 fi
 
 if (( plan )); then exit 0; fi

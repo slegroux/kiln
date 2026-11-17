@@ -343,6 +343,7 @@ class FakeDevice:
         pass
 
 
+@pytest.mark.gpu_timing
 @gpu
 def test_camera_through_kiln_webcam_a_fake_device_stirs_the_water(monkeypatch):
     pytest.importorskip("av")
