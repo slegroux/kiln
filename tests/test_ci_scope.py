@@ -9,6 +9,7 @@ second or more of parsing.
 
 import importlib.util
 import io
+import re
 import subprocess
 import sys
 import textwrap
@@ -455,3 +456,111 @@ def test_a_page_and_an_example_reach_the_tests_that_read_them(tmp_path):
     assert "tests/test_examples_like.py" in sc.tests
     sc, _ = fake_scope(tmp_path, "docs/page.qmd", extra=extra)
     assert sc.docs and not sc.tests  # Quarto re-executes a changed page: no window test
+
+
+# --- a file the table's parser cannot read, the docs chain's tests, docs data, nested tests ----
+
+
+@pytest.mark.parametrize(
+    "name, data",
+    [
+        ("tests/test_broken.py", b"def broken(:\n"),  # newer syntax than the table's Python reads
+        ("tests/test_latin.py", b"# caf\xe9\n"),  # not UTF-8
+        ("src/kiln/pkg/broken.py", b"class (:\n"),
+        ("examples/broken.py", b"x = =\n"),
+        ("docs/_broken.py", b"import\n"),
+        ("tests/_helper_broken.py", b"def (:\n"),
+    ],
+)
+def test_a_file_the_parser_cannot_read_selects_everything_and_is_named(tmp_path, name, data):
+    root = make(tmp_path, FAKE)
+    bad = root / name
+    bad.parent.mkdir(parents=True, exist_ok=True)
+    bad.write_bytes(data)
+    graph = ci_scope.build(root)
+    assert graph.unparsed == [name]  # named once
+    sc = ci_scope.classify(graph, ["src/kiln/b.py"])  # a change that alone selects three tests
+    assert sc.everything and name in sc.everything
+    assert {step: kind for step, kind, _, _ in ci_scope.steps(graph, sc)} == dict.fromkeys(
+        STEPS, "all"
+    )
+    sc = ci_scope.classify(graph, [name])  # even when the unreadable file is the change itself
+    assert sc.everything and name in sc.everything
+
+
+def test_a_snippet_in_a_test_that_the_parser_cannot_read_is_read_as_text(tmp_path):
+    extra = {
+        "tests/test_snip.py": """
+            import subprocess
+            def test_it():
+                subprocess.run(["python", "-c", "from kiln import b\\nb.b(:"])
+        """,
+    }
+    sc, _ = fake_scope(tmp_path, "src/kiln/b.py", extra=extra)
+    # the snippet does not parse (newer syntax than this Python reads, say): the text scan names it
+    assert "tests/test_snip.py" in sc.tests
+
+
+def test_the_repo_builds_a_graph_without_any_unreadable_file():
+    assert GRAPH.unparsed == []  # else every commit selects everything
+
+
+def test_a_change_to_a_docs_chain_test_runs_the_docs_step_and_no_other_scoped_step():
+    got = rows("tests/test_docs_gallery.py")
+    assert got["docs"][0] == "all"
+    for step in ("full-gpu-slow", "gpu-heavy", "full-audio", "agents-slow"):
+        assert got[step] == ("skip", []), step
+    assert scope("tests/test_docs_gallery.py").everything is None
+    # also when the test file is gone: the docs step's gallery run would name a missing file
+    assert scope("tests/test_docs_gone.py").docs is None
+
+
+def test_the_docs_chain_tests_are_the_ones_ci_local_runs_in_its_docs_gallery_step():
+    gate = (ROOT / "scripts" / "ci_local.sh").read_text()
+    (line,) = [ln for ln in gate.splitlines() if "step docs-gallery" in ln]
+    named = {w for w in line.split() if w.startswith("tests/")}
+    assert named == set(ci_scope.DOCS_CHAIN_TESTS)
+    ignored = {w[len("--ignore=") :] for w in re.findall(r"--ignore=\S+(?=\))", gate)}
+    assert ignored == named  # applied only inside `if (( docs_runs ))`: see the gate
+    assert "if (( docs_runs )); then\n  nogallery=(--ignore=" in gate
+
+
+def test_a_docs_data_file_selects_the_tests_that_name_it():
+    got = files_of("full-gpu-slow", "docs/assets/images/haeckel-siphonophorae-59.jpg")
+    assert "tests/test_cutout.py" in got  # reads that picture
+    assert scope("docs/assets/images/haeckel-siphonophorae-59.jpg").docs
+    folder = files_of("full-gpu-slow", "docs/assets/images/another-new-picture.jpg")
+    assert "tests/test_cutout.py" in folder or folder == set()  # never an error, never everything
+    assert scope("docs/assets/images/another-new-picture.jpg").everything is None
+    assert files_of("full-gpu-slow", "docs/_freeze/tutorials/x/figure-html/a.png") == set()
+    assert files_of("full-gpu-slow", "docs/brand-dark.scss") == set()  # no test names it
+
+
+def test_a_deleted_docs_helper_selects_everything_and_a_present_one_its_users():
+    assert scope("docs/_no_such_helper.py").everything
+    got = rows("docs/_render.py")
+    assert got["full-gpu-slow"][0] == "files" and scope("docs/_render.py").everything is None
+
+
+def test_a_docs_page_that_is_gone_selects_the_tests_that_name_it(tmp_path):
+    extra = {
+        "docs/keep.qmd": "text\n",
+        "tests/test_names_a_page.py": "DOCS = 'docs'\nPAGE = 'docs/gone.qmd'\n",
+        "tests/test_names_nothing.py": "DOCS = 'docs'\n",
+    }
+    sc, _ = fake_scope(tmp_path, "docs/gone.qmd", extra=extra)
+    assert sc.tests == {"tests/test_names_a_page.py"}
+    sc, _ = fake_scope(tmp_path, "docs/keep.qmd", extra=extra)
+    assert sc.tests == set() and sc.pages == {"docs/keep.qmd"}
+
+
+@pytest.mark.parametrize(
+    "path", ["tests/test_gpu/test_new.py", "tests/gpu/test_x.py", "tests/data/x.json"]
+)
+def test_a_path_in_a_nested_tests_folder_selects_everything(path):
+    assert scope(path).everything
+
+
+def test_a_test_file_in_a_nested_folder_of_the_tree_selects_everything(tmp_path):
+    sc, _ = fake_scope(tmp_path, "src/kiln/b.py", extra={"tests/sub/test_deep.py": "x = 1\n"})
+    assert sc.everything and "tests/sub/test_deep.py" in sc.everything

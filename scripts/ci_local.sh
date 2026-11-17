@@ -22,11 +22,14 @@
 # table, scripts/ci_scope.py (see "Scoped steps" in its docstring), decides the gpu/slow tests (all,
 # a list of test files, or none), the gpu_heavy ones, the audio tests, the slow agent-class tests
 # and the docs; lint, types, the windowless tests, the API map and the build always run. The gate
-# asks it once, below, and trusts the copy of ci_scope.py beside this script, not the commit's: the
-# parser and the table are then the same version, and a PR cannot edit the judge of its own diff
-# (its change to ci_scope.py or to this script selects everything by the table's own rule). The
-# commit's tree, read from git, is the table's facts. Anything short of a clear answer (a failure,
-# output it can't parse, an unknown diff, --all) runs everything, with a `note` line saying why.
+# asks it once, below, and runs the copy of ci_scope.py beside this script, in the checkout the
+# script was started from; the commit's tree, read from git, is the table's facts. That copy is only
+# the commit's own when nothing is edited: so a change to the files that define the gate (this
+# script, ci_scope.py, tests/conftest.py and tests/_*.py, pyproject.toml, uv.lock) runs everything
+# here, before the table is asked, and so does a gate whose scripts/ci_scope.py or scripts/ci_local.sh
+# differ from the commit's (uncommitted edits, or another commit checked out): a `note` line says so.
+# Anything else short of a clear answer (a failure, output it can't parse, a file the table's
+# Python cannot read, an unknown diff, --all) runs everything too, with a `note` line saying why.
 #
 # The windowless steps run side by side, in four chains, then the timing steps alone:
 #   lint-types  install 3.13, then ruff, format, pyright, the API map
@@ -46,17 +49,19 @@
 #
 # The test steps print a `WARN  slow test:` line for each test that isn't marked `slow` and took
 # over a second, unless tests/over_one_second.py allows it. In `tests-checked-3.13` (the logs that
-# allow-list was built from) a test over 1.5 s also fails the step, as a `SLOW  test:` line.
+# allow-list was built from) a test over 1.5 s also fails the step, as a `SLOW  test:` line, unless
+# that was the step's only failure (pytest says so itself, in the file named by KILN_SLOW_REPORT_IDS):
+# the files of those tests then run again, alone, as that step ran when the gate was serial.
 #
 #   scripts/ci_local.sh                  # check HEAD
 #   scripts/ci_local.sh 1a2b3c4          # check another commit
 #   scripts/ci_local.sh --full           # also the gpu, audio and slow tests: the one
 #                                        # full-suite run a PR needs (KILN_BACKGROUND=1). The
-#                                        # costly `gpu_heavy` tests run only when the commit
-#                                        # changes graphics paths against main; otherwise the
+#                                        # costly `gpu_heavy` tests run only when the scope table
+#                                        # finds one that uses a changed path; otherwise the
 #                                        # gpu smoke set (gpu and not gpu_heavy) stands in. The
 #                                        # slow agent-class tests (`agents_slow`) likewise run, as
-#                                        # their own parallel step, only when it changes agents code
+#                                        # their own parallel step, only when the table selects them
 #   scripts/ci_local.sh --all            # --full, and the slow agent-class tests and the gpu_heavy
 #                                        # tests even if no agent or graphics code changed, and the
 #                                        # long forms (`-m long`) of the tests the other steps run
@@ -136,6 +141,20 @@ fi
 # --no-renames: a rename changes both names, as ci_scope.py counts it
 changed=$(git -C "$root" diff --no-renames --name-only "$base" "$sha" || true)  # a variable, not a pipe
 
+# The files that define the gate and every test's environment select everything here, whatever the
+# table's own rules say (a bug in the table must not be able to narrow its own change); and so does
+# a gate that is not running the commit's own scripts: the table is then not the one under test.
+if [[ -z $unscoped ]]; then
+  for p in ${(f)changed}; do
+    if [[ $p == (scripts/ci_scope.py|scripts/ci_local.sh|tests/conftest.py|tests/_*|pyproject.toml|uv.lock) ]]; then
+      unscoped="$p defines the gate or every test's environment"; break
+    fi
+  done
+fi
+if [[ -z $unscoped ]] && ! git -C "$root" diff --quiet "$sha" -- scripts/ci_scope.py scripts/ci_local.sh 2>/dev/null; then
+  unscoped="the gate's own files (scripts/ci_scope.py, scripts/ci_local.sh) in $root are not the ones in commit $short"
+fi
+
 # What the changed paths select, asked of scripts/ci_scope.py once. The result is in sc_kind (per
 # step: all, files, mark or skip), sc_reason and sc_files (a list of test files or node ids, one per
 # line). Whatever is short of a clear answer sets `unscoped` (the reason) and every step runs.
@@ -153,7 +172,7 @@ read_scope() {
   [[ -x $py ]] || py=python3  # stdlib only: it runs before any environment exists
   tree=$(mktemp -d "${TMPDIR:-/tmp}/kiln-ci-scope.XXXXXX") || { scope_all "scoping failed: no temporary directory"; return 0; }
   # The facts are the commit's own files, read from git (a checkout may not exist yet, and --plan makes none).
-  if ! git -C "$root" archive "$sha" -- ':(glob)src/**/*.py' ':(glob)tests/*.py' \
+  if ! git -C "$root" archive "$sha" -- ':(glob)src/**/*.py' ':(glob)tests/**/*.py' \
       ':(glob)examples/**/*.py' bench scripts ':(glob)docs/**/*.qmd' ':(glob)docs/**/*.py' | tar -x -C "$tree"; then
     why="git archive of $short failed"
   elif [[ ! -f $root/scripts/ci_scope.py ]]; then
@@ -449,10 +468,12 @@ fi
 # With --full, 3.11 also runs the whole selection unchecked (as CI did), so per PR every GL-free
 # test still runs on 3.11 once, in the mode sketches run in.
 ci="not gpu and not audio and not slow"
-# The gallery tests read docs/_site, which the docs chain renders meanwhile: they would run or skip
-# by who is faster. They skipped here before (the tests ran before the render); the docs chain runs
-# them, in its docs-gallery step.
-nogallery=(--ignore=tests/test_docs_gallery.py)
+# The gallery tests read docs/_site: while the docs chain renders it they would run or skip by who is
+# faster. So when that chain runs (docs_runs, below) the windowless steps leave the file to its
+# docs-gallery step, which runs it once, after the render; when it does not (--skip-docs, or a commit
+# the table says no docs path reaches) nothing renders, there is no site in the clean checkout, and
+# the windowless steps run the file as they did before: its unit tests run, its page tests skip.
+nogallery=()
 workers_311=$(( (workers + 1) / 2 ))
 chain_lint() {
   use_py 3.13
@@ -581,6 +602,9 @@ if (( ! docs )); then
   left_out docs "--skip-docs"
 elif scoped docs; then
   docs_runs=1
+fi
+if (( docs_runs )); then
+  nogallery=(--ignore=tests/test_docs_gallery.py)
 fi
 if (( tests )); then
   export KILN_SLOW_REPORT=1  # the tests' creep guard: names any non-slow test over 1 s (reports only)

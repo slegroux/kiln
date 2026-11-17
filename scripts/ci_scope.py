@@ -99,6 +99,11 @@ EVERYTHING = (
 )
 INERT = r"(README|CONTRIBUTING|CHANGELOG|LICENSE|NOTICE|CLAUDE)[^/]*|\.gitignore|\.github/.*"
 DOCS_SCRIPT = r"scripts/(docs_|render_)[^/]*"
+# The test files the docs step's own pytest run (docs-gallery, in scripts/ci_local.sh) takes: they
+# read the rendered site, so the windowless steps leave them to that run when it happens, and
+# a change to one must run the docs step. tests/test_ci_scope.py compares this with the script.
+DOCS_CHAIN_TESTS = frozenset({"tests/test_docs_gallery.py"})
+GENERATED_DOCS = r"docs/(_freeze|_site|\.quarto)/.*"  # build output no test reads
 
 # tests/test_docs_still_frames.py is parametrized by page (ids like ``tutorials/ecosystems.qmd``):
 # the pages it takes are the ones this pattern finds (the test file's own PAGES rule, which
@@ -112,10 +117,14 @@ STILL_PAGE_PATHS = (r"docs/[^/]+\.qmd", r"docs/tutorials/[^/]+\.qmd")
 # --- reading the tree -------------------------------------------------------------------------
 
 
-def _parse(path: Path) -> ast.Module | None:
+def _parse(path: Path, repo: Path, bad: list[str]) -> ast.Module | None:
+    """The syntax tree of a file; one this parser cannot read is named in ``bad``. The table runs
+    under the system Python (3.9 on a Mac), the project on 3.11 and later: a test using ``match``
+    parses for the project and not here, and a file left out of the graph would select nothing."""
     try:
         return ast.parse(path.read_text(encoding="utf-8"))
-    except (SyntaxError, UnicodeDecodeError, OSError):
+    except (SyntaxError, ValueError, UnicodeError, OSError, RecursionError):
+        bad.append(str(path.relative_to(repo)))
         return None
 
 
@@ -233,7 +242,7 @@ def scan(tree: ast.AST) -> Facts:
     return facts
 
 
-def read_tree(repo: Path) -> tuple[Tree, dict[str, Facts]]:
+def read_tree(repo: Path, bad: list[str]) -> tuple[Tree, dict[str, Facts]]:
     modules: dict[str, str] = {}
     facts: dict[str, Facts] = {}
     reexports: dict[str, dict[str, tuple[str, str]]] = {}
@@ -241,7 +250,7 @@ def read_tree(repo: Path) -> tuple[Tree, dict[str, Facts]]:
     src = repo / "src"
     for path in sorted((src / PKG).rglob("*.py")):
         name = _module_name(path.relative_to(src))
-        tree = _parse(path)
+        tree = _parse(path, repo, bad)
         if tree is None:
             continue
         modules[name] = str(path.relative_to(repo))
@@ -360,6 +369,9 @@ class Graph:
     groups: dict[str, str] = field(default_factory=dict)  # node -> group name
     window: set[str] = field(default_factory=set)  # what a gpu test's window uses
     still_pages: set[str] = field(default_factory=set)  # pages under docs/ with a still-frame test
+    unparsed: list[str] = field(default_factory=list)  # files this parser cannot read: see _parse
+    texts: dict[str, str] = field(default_factory=dict)  # test file -> its source text
+    docs_readers: set[str] = field(default_factory=set)  # tests that read files under docs/
 
     def units_using(self) -> dict[str, set[str]]:
         out: dict[str, set[str]] = defaultdict(set)
@@ -372,12 +384,13 @@ class Graph:
 
 
 def build(repo: Path) -> Graph:
-    tr, module_facts = read_tree(repo)
+    bad: list[str] = []
+    tr, module_facts = read_tree(repo, bad)
     raw: dict[str, set[str]] = {}
     for name, found in module_facts.items():
         is_pkg = tr.modules[name].endswith("__init__.py")
         raw[name] = {d for d in uses(found, tr, name, is_pkg, strings=False) if d != name}
-    g = Graph(tr)
+    g = Graph(tr, unparsed=bad)
     g.core = set(DECLARED_CORE)
     importers: dict[str, set[str]] = defaultdict(set)
     for name, deps in raw.items():
@@ -413,11 +426,15 @@ def build(repo: Path) -> Graph:
                 continue
             rel = str(path.relative_to(repo))
             if path.suffix == ".py":
-                tree = _parse(path)
+                tree = _parse(path, repo, bad)
                 add(rel, uses(scan(tree), tr) if tree else set())
                 foreign[rel] = group
             elif path.suffix == ".qmd":
-                text = path.read_text(encoding="utf-8", errors="replace")
+                try:
+                    text = path.read_text(encoding="utf-8", errors="replace")
+                except OSError:  # gone since the listing: the tree is not the one we were given
+                    bad.append(rel)
+                    continue
                 add(rel, uses_in_text(text, tr))
                 foreign[rel] = group
                 if any(re.fullmatch(p, rel) for p in STILL_PAGE_PATHS) and STILL_PAGE.search(text):
@@ -430,14 +447,14 @@ def build(repo: Path) -> Graph:
     # The tests.
     fixtures: dict[str, set[str]] = {}
     conftest = repo / "tests" / "conftest.py"
-    if conftest.is_file() and (ctree := _parse(conftest)):
+    if conftest.is_file() and (ctree := _parse(conftest, repo, bad)):
         fixtures = _fixtures(ctree, tr)
     texts: dict[str, str] = {}
     test_facts: dict[str, Facts] = {}
     helpers = {p.stem: str(p.relative_to(repo)) for p in (repo / "tests").glob("*.py")}
     for path in sorted((repo / "tests").glob("test_*.py")):
         rel = str(path.relative_to(repo))
-        tree = _parse(path)
+        tree = _parse(path, repo, bad)
         if tree is None:
             continue
         g.tests.append(rel)
@@ -451,8 +468,8 @@ def build(repo: Path) -> Graph:
             if "kiln" in text and "import " in text:
                 try:
                     deps |= uses(scan(ast.parse(text)), tr)
-                except SyntaxError:
-                    pass
+                except (SyntaxError, ValueError, RecursionError):  # newer syntax: read it as text
+                    deps |= uses_in_text(text, tr)
         names = found.args | found.strings
         for fixture, fdeps in fixtures.items():
             if fixture in names:
@@ -469,22 +486,32 @@ def build(repo: Path) -> Graph:
         ):
             if re.search(pattern, text):
                 deps |= {p for p in foreign if p.startswith(top)}
+            if top == "docs/":
+                g.docs_readers.add(rel)
         deps |= {p for name, p in by_name.items() if name in text}
         if "gpu" in g.marks[rel]:
             deps |= window
         add(rel, deps)
     for rel in helpers.values():
         if rel not in g.deps:
-            tree = _parse(repo / rel)
+            tree = _parse(repo / rel, repo, bad)
             # conftest's autouse fixtures import sound lazily and act only when it is loaded:
             # they are not a use by every test that imports a helper from it
             add(rel, uses(scan(tree), tr) if tree and rel != "tests/conftest.py" else set())
 
+    g.texts = texts
+    # pytest collects nested test directories; the graph reads only the top of tests/
+    bad.extend(
+        str(p.relative_to(repo))
+        for p in sorted((repo / "tests").rglob("*.py"))
+        if p.parent != repo / "tests" and "__pycache__" not in p.parts
+    )
     for node, deps in g.deps.items():
         if node in tr.facades:
             continue  # a facade passes nothing on; editing it reaches its users (they name it)
         for dep in deps:
             g.rdeps[dep].add(node)
+    g.unparsed = sorted(set(bad))
     return g
 
 
@@ -514,6 +541,9 @@ def _reach(g: Graph, start: set[str]) -> set[str]:
 
 def classify(g: Graph, paths: list[str]) -> Scope:
     sc = Scope(note=len(paths))
+    if g.unparsed:
+        sc.everything = f"{g.unparsed[0]} cannot be parsed here ({len(g.unparsed)} such files)"
+        return sc
     if not paths:
         sc.everything = (
             "no changed paths: a gate run on a commit that matches main checks everything"
@@ -525,15 +555,23 @@ def classify(g: Graph, paths: list[str]) -> Scope:
             sc.everything = f"{path} is shared by every test"
         elif path.startswith("src/kiln/") or path == "src/kiln":
             _source(g, path, sc, start)
-        elif path.startswith("tests/test_") and path.endswith(".py"):
+        elif re.fullmatch(r"tests/test_[^/]+\.py", path):
             if path in g.deps:
                 start.add(path)
+            if path in DOCS_CHAIN_TESTS:
+                sc.docs = sc.docs or f"{path} changed"
         elif path.startswith("docs/"):
             sc.docs = sc.docs or f"{path} changed"
-            if path.endswith(".py") and path in g.deps:
-                start.add(path)
-            elif path.endswith(".qmd"):
+            if path.endswith(".py"):
+                if path in g.deps:
+                    start.add(path)
+                else:  # a deleted or renamed helper: what used it is gone from the graph
+                    sc.everything = f"{path} is not in the checkout (deleted or renamed)"
+            elif path.endswith(".qmd") and path in g.deps:
                 sc.pages.add(path)
+            elif not re.fullmatch(GENERATED_DOCS, path):
+                # a data file (images, styles, yaml) or a page that is gone: the tests that name it
+                start |= _docs_readers_of(g, path)
         elif path.startswith("examples/"):
             if path in g.deps:
                 start.add(path)
@@ -559,6 +597,20 @@ def classify(g: Graph, paths: list[str]) -> Scope:
         g.groups[n] for n in reached if n in g.groups and n not in g.marks and n not in g.core
     }
     return sc
+
+
+def _docs_readers_of(g: Graph, path: str) -> set[str]:
+    """The tests that read a docs file the graph has no node for: those whose text names it
+    (its path, its name, or for a data file a folder above it, as ``docs/assets/images`` or
+    as the quoted folder name in ``DOCS / "assets" / "images"``). A text search: it may select
+    more than reads the file, and misses a path built from pieces no test spells out."""
+    needles = [path, path.rsplit("/", 1)[-1]]
+    if not path.endswith(".qmd"):
+        parts = path.split("/")[:-1]
+        needles += ["/".join(parts[:i]) for i in range(2, len(parts) + 1)]
+        if len(parts) > 1:
+            needles += [f'"{parts[-1]}"', f"'{parts[-1]}'"]
+    return {t for t in g.docs_readers if any(n in g.texts[t] for n in needles)}
 
 
 def _source(g: Graph, path: str, sc: Scope, start: set[str]) -> None:
