@@ -5,9 +5,13 @@ Everything runs over 127.0.0.1 UDP with ephemeral ports. A running sketch drains
 ``kiln.testing.drain_calls()``. The one ``gpu`` test runs the real frame loop.
 """
 
+import errno
+import os
 import random
 import socket
 import struct
+import subprocess
+import sys
 import threading
 import time
 
@@ -260,10 +264,23 @@ def test_huge_type_tag_strings_leave_memory_bounded():
 # --- the receiver and the sender
 
 
-def test_exports_resolve_through_kiln_without_loading_osc_until_used():
+def test_exports_resolve_through_kiln():
     assert kiln.OscReceiver is OscReceiver and kiln.OscSender is OscSender
     assert kiln.OscMessage is OscMessage and kiln.OscBundle is OscBundle
-    assert {"OscReceiver", "OscSender", "OscMessage", "OscBundle"} <= set(dir(kiln))
+    assert kiln.osc is osc
+    assert {"OscReceiver", "OscSender", "OscMessage", "OscBundle", "osc"} <= set(dir(kiln))
+
+
+def test_import_kiln_does_not_load_osc_until_a_name_is_used():
+    code = (
+        "import sys, kiln\n"
+        "assert 'kiln.osc' not in sys.modules\n"
+        "assert 'OscReceiver' not in kiln.__all__ and 'OscReceiver' in dir(kiln)\n"
+        "assert kiln.osc.MAILBOX > 0 and 'kiln.osc' in sys.modules\n"  # kiln.osc resolves alone
+        "assert kiln.OscSender is kiln.osc.OscSender\n"
+    )
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
 
 
 def test_a_thousand_messages_arrive_in_order_and_only_at_the_drain():
@@ -437,9 +454,65 @@ def test_close_drops_what_waited_and_a_closed_receiver_takes_nothing_more():
     assert rx.has_waiting_messages()
     rx.close()
     assert not rx.has_waiting_messages()
+    assert rx.dropped == 1  # the message nobody read is counted
     tx.send_message("/b", 2)  # nobody listens: lost without an error
     kiln.testing.drain_calls()
     assert rx.get_next_message() is None and rx.received == 1
+
+
+def test_closed_host_and_port_are_read_only():
+    with OscReceiver(0) as rx, OscSender("127.0.0.1", rx.port) as tx:
+        for target, name in (
+            (rx, "closed"),
+            (rx, "host"),
+            (tx, "closed"),
+            (tx, "host"),
+            (tx, "port"),
+        ):
+            with pytest.raises(AttributeError):
+                setattr(target, name, 1)
+        assert not rx.closed and not tx.closed
+    assert rx.closed and tx.closed
+
+
+def test_a_bind_that_raises_anything_frees_its_socket():
+    def open_fds():
+        return len(os.listdir("/dev/fd"))
+
+    before = open_fds()
+    for _ in range(20):
+        with pytest.raises((OverflowError, OSError)):
+            OscReceiver(70_000)  # not a port: bind raises OverflowError, not OSError
+        with pytest.raises(OSError, match="cannot listen for OSC on 256.1.1.1"):
+            OscReceiver(0, host="256.1.1.1")
+    assert open_fds() <= before + 1  # a leak would add 40
+
+
+def test_the_receiver_thread_goes_on_after_a_network_error(monkeypatch):
+    real = socket.socket.recv_into
+    failures = []
+
+    def flaky(self, *args, **kwargs):
+        if len(failures) < 2:
+            failures.append(1)
+            raise OSError(errno.ENETDOWN, "network is down")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(socket.socket, "recv_into", flaky)
+    with OscReceiver(0) as rx, OscSender("127.0.0.1", rx.port) as tx:
+        wait_until(lambda: len(failures) == 2)
+        tx.send_message("/after", 1)
+        wait_until(lambda: rx.received == 1)
+        assert rx._thread.is_alive()
+
+
+def test_the_end_of_a_run_closes_many_receivers_without_waiting_for_each():
+    receivers = [OscReceiver(0) for _ in range(30)]
+    start = time.perf_counter()
+    _state.run_reset_hooks()
+    elapsed = time.perf_counter() - start
+    assert all(r.closed and not r._thread.is_alive() for r in receivers)
+    assert elapsed < 0.3, elapsed  # joined one after another it takes 30 x ~20 ms
 
 
 def test_the_end_of_a_run_closes_receivers_and_senders():

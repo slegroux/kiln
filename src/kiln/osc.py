@@ -39,6 +39,7 @@ and senders close when the sketch ends.
 import socket
 import struct
 import threading
+import time
 import warnings
 from collections import deque
 from numbers import Integral, Real
@@ -328,7 +329,11 @@ _open: set = set()
 def _close_all() -> None:
     """Closes every open receiver and sender; runs when a sketch ends."""
     failed = []
-    for port in tuple(_open):
+    ports = tuple(_open)
+    for port in ports:  # every receiver's thread is told first, so the joins overlap
+        if isinstance(port, OscReceiver):
+            port._closed = True
+    for port in ports:
         try:
             port.close()
         except Exception as error:  # the next ones still close; warned below
@@ -413,11 +418,15 @@ class OscReceiver:
             raise OSError(
                 error.errno, f"cannot listen for OSC on {host}:{port}: {error.strerror}"
             ) from error
+        except BaseException:  # an invalid port or host: not an OSError, still a socket to free
+            sock.close()
+            raise
         sock.settimeout(_POLL)
         self._socket = sock
-        self.host = host
+        self._host = host
         self._port = sock.getsockname()[1]
-        self.closed = False
+        self._closed = False  # told to stop (set first by the end of a run)
+        self._released = False  # close() has run
         self._incoming: deque = deque()  # decoded, waiting for the main thread's turn
         self._mailbox: deque = deque()  # landed: what the sketch reads
         self._pending = False  # one landing is queued in call_soon
@@ -432,6 +441,14 @@ class OscReceiver:
     @property
     def port(self) -> int:
         return self._port
+
+    @property
+    def host(self) -> str:
+        return self._host
+
+    @property
+    def closed(self) -> bool:
+        return self._closed
 
     @property
     def dropped(self) -> int:
@@ -450,13 +467,16 @@ class OscReceiver:
         sock = self._socket
         buffer = bytearray(_MAX_PACKET)
         view = memoryview(buffer)
-        while not self.closed:
+        while not self._closed:
             try:
                 size = sock.recv_into(buffer)
             except TimeoutError:
                 continue
-            except OSError:  # closed under it
-                return
+            except OSError:
+                if self._closed:  # closed under it
+                    return
+                time.sleep(0.05)  # an error of the network's: keep listening
+                continue
             try:
                 messages = _flatten(_decode(bytes(view[:size]), 0), [])
             except Exception:  # not OSC; whatever it was, the thread goes on
@@ -482,7 +502,7 @@ class OscReceiver:
     def _land(self) -> None:
         # The main thread, from the frame's call_soon queue: at most DRAIN messages move.
         self._pending = False  # first: a message posted from here on queues another landing
-        if self.closed:
+        if self._closed:
             return
         incoming, mailbox = self._incoming, self._mailbox
         for _ in range(min(len(incoming), DRAIN)):
@@ -526,15 +546,17 @@ class OscReceiver:
     def close(self) -> None:
         """Stops listening and frees the port; messages not yet read are dropped.
 
-        Closing twice does nothing.
+        The dropped messages are counted in ``dropped``. Closing twice does nothing.
         """
-        if self.closed:
+        if self._released:
             return
-        self.closed = True
+        self._released = True
+        self._closed = True
         _open.discard(self)
         if threading.current_thread() is not self._thread:
             self._thread.join(1.0)
         self._socket.close()
+        self._dropped_out += len(self._incoming) + len(self._mailbox)
         self._incoming.clear()
         self._mailbox.clear()
 
@@ -545,7 +567,7 @@ class OscReceiver:
         self.close()
 
     def __repr__(self) -> str:
-        return f"OscReceiver({self.port}, {self.host!r}{', closed' if self.closed else ''})"
+        return f"OscReceiver({self.port}, {self.host!r}{', closed' if self._closed else ''})"
 
 
 class OscSender:
@@ -581,10 +603,22 @@ class OscSender:
         """
         self._address = socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_DGRAM)[0][4]
         self._socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.host = host
-        self.port = port
-        self.closed = False
+        self._host = host
+        self._port = port
+        self._closed = False
         _register(self)
+
+    @property
+    def host(self) -> str:
+        return self._host
+
+    @property
+    def port(self) -> int:
+        return self._port
+
+    @property
+    def closed(self) -> bool:
+        return self._closed
 
     def send_message(
         self, address: str, *args: Real | str | bytes | bytearray | memoryview
@@ -600,7 +634,8 @@ class OscSender:
             ValueError: The address, an int, a float or a string cannot be encoded, or the
                 message is larger than one UDP packet (65,507 bytes).
             TypeError: An argument is of another type (a ``bool`` is not an int here).
-            OSError: The network refused the packet.
+            OSError: The network refused the packet. On macOS a datagram of more than 9,216
+                bytes is refused, so keep messages under that.
             RuntimeError: The sender is closed.
         """
         self._send(_encode_message(OscMessage(address, *args)))
@@ -614,7 +649,8 @@ class OscSender:
         Raises:
             ValueError: The bundle cannot be encoded or is larger than one UDP packet.
             TypeError: An argument is not an int, float, str or bytes.
-            OSError: The network refused the packet.
+            OSError: The network refused the packet. On macOS a datagram of more than 9,216
+                bytes is refused, so keep bundles under that.
             RuntimeError: The sender is closed.
         """
         if not isinstance(bundle, OscBundle):
@@ -622,7 +658,7 @@ class OscSender:
         self._send(_encode(bundle, 0))
 
     def _send(self, packet: bytes) -> None:
-        if self.closed:
+        if self._closed:
             raise RuntimeError("this OscSender is closed")
         if len(packet) > _MAX_PACKET:
             raise ValueError(
@@ -632,9 +668,9 @@ class OscSender:
 
     def close(self) -> None:
         """Releases the socket. Closing twice does nothing."""
-        if self.closed:
+        if self._closed:
             return
-        self.closed = True
+        self._closed = True
         _open.discard(self)
         self._socket.close()
 
@@ -645,4 +681,4 @@ class OscSender:
         self.close()
 
     def __repr__(self) -> str:
-        return f"OscSender({self.host!r}, {self.port}{', closed' if self.closed else ''})"
+        return f"OscSender({self.host!r}, {self.port}{', closed' if self._closed else ''})"
