@@ -479,15 +479,18 @@ def test_a_bind_that_raises_anything_frees_its_socket():
     def open_fds():
         return len(os.listdir("/dev/fd"))
 
-    before = open_fds()
     held = []  # the raised errors keep their frames, and so any socket a failed bind left, alive
+    for _ in range(2):  # the first lookup of a host can open a descriptor the resolver keeps
+        with pytest.raises(OSError):
+            OscReceiver(0, host="256.1.1.1")
+    before = open_fds()
     for _ in range(20):
         with pytest.raises((OverflowError, OSError)) as over:
             OscReceiver(70_000)  # not a port: bind raises OverflowError, not OSError
         with pytest.raises(OSError, match="cannot listen for OSC on 256.1.1.1") as bad:
             OscReceiver(0, host="256.1.1.1")
         held += [over.value, bad.value]
-    assert open_fds() <= before + 1  # a leak would add 40
+    assert open_fds() <= before + 2  # a leak would add 40
 
 
 def test_the_receiver_thread_goes_on_after_a_network_error(monkeypatch):
