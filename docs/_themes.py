@@ -149,6 +149,11 @@ THEMES = {
             "GUI",
             "`kiln.Gui`: sliders, toggles, buttons, colour pickers, XY pads, ranges, knobs, choices, text fields, monitors and folders that tune your sketch while it runs; presets, and how panels and your mouse code coexist.",
         ),
+        Tutorial(
+            "osc",
+            "OSC",
+            "Receive and send OSC messages, to let music software drive a sketch: a mailbox that lands before `update`, and a bounded queue for floods.",
+        ),
     ],
     "Sound": [
         Tutorial(

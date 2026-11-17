@@ -1,0 +1,145 @@
+---
+title: "OSC"
+---
+
+```{python}
+#| echo: false
+import sys
+sys.path.insert(0, "..")
+from _render import still
+```
+
+OSC is how music software talks to other programs: Ableton Live (through a Max for Live
+device), Max, SuperCollider, TouchOSC and a hundred more send a message such as
+`/kiln/meter 3 0.42` over UDP, and a Kiln sketch can read it, or send its own the other
+way. Nothing is installed: Kiln reads and writes OSC itself. Every class is on the
+[OSC](../reference/osc.qmd) reference page.
+
+A message is an address (`/kiln/meter`) and any number of arguments: ints, floats,
+strings and blobs (`bytes`). A bundle holds several messages, sent as one packet.
+
+## Receive
+
+An `OscReceiver` binds a UDP port and listens at once. Open it in `setup`, and read what has
+arrived in `update`:
+
+```{python}
+import kiln
+
+class Meter(kiln.App):
+    def setup(self):
+        self.osc = kiln.OscReceiver(0)        # 0: any free port; kiln.OscReceiver(7400) for a fixed one
+        self.level = 0.0
+
+    def update(self):
+        for message in self.osc:              # everything that is waiting, oldest first
+            if message.address == "/level":
+                self.level = message.args[0]
+
+    def draw(self):
+        kiln.background(14, 14, 22)
+        kiln.fill(255, 150, 70)
+        kiln.circle(100, 100, 10 + 70 * self.level)
+```
+
+`message.address` is the string and `message.args` a tuple of Python values. Addresses match
+exactly, so `if message.address == ...` is the whole routing: there is no pattern matching.
+`receiver.has_waiting_messages()` and `receiver.get_next_message()` do the same one message at
+a time (`get_next_message()` is `None` when nothing waits).
+
+## Send
+
+An `OscSender` sends to one host and port. Here the sketch's own receiver is the target, so
+the example needs no other program:
+
+```{python}
+import math
+
+class Driven(Meter):
+    def setup(self):
+        super().setup()
+        self.out = kiln.OscSender("127.0.0.1", self.osc.port)
+
+    def update(self):
+        super().update()                                  # reads what the earlier frames sent
+        self.out.send_message("/level", 0.5 + 0.5 * math.sin(kiln.clock.time * 4))
+
+still(Driven(), frames=45, size=(200, 200))
+```
+
+Floats travel as 32-bit numbers, so a value read back can differ from the one sent in the
+eighth digit. UDP has no connection: a message sent to a port nobody listens on is lost
+without an error. `send_message("/note", 60, 0.8, "piano")` takes any mix of arguments; one
+that OSC cannot carry (a `bool`, `None`, an int that needs more than 32 bits) raises.
+
+To send several messages as one packet, put them in an `OscBundle`:
+
+```{python}
+#| eval: false
+sender.send_bundle(kiln.OscBundle(
+    kiln.OscMessage("/note", 60, 0.8),
+    kiln.OscMessage("/note", 64, 0.7),
+))
+```
+
+A receiver takes a bundle apart and hands over its messages in order, as if they had come one
+by one; it does not wait for the bundle's timetag.
+
+## When messages arrive
+
+The receiver's thread decodes each packet and hands its messages to `kiln.call_soon`, so they
+land in the mailbox at the start of a frame, with every other call from another thread: before
+input events and before `update`. Nothing arrives while `update` or `draw` is running, so a
+sketch sees the same messages all through a frame, in the order they were sent. The order in a
+frame is: calls from other threads (OSC), input events, `update`, `draw`.
+
+In a test without a window, `kiln.testing.drain_calls()` is the start of a frame:
+
+```{python}
+import time
+
+with kiln.OscReceiver(0) as rx, kiln.OscSender("127.0.0.1", rx.port) as tx:
+    for i in range(3):
+        tx.send_message("/n", i, i / 4)
+    while rx.received < 3:                    # the thread has decoded them...
+        time.sleep(0.001)
+    print(rx.has_waiting_messages())          # ...but they land only at a frame's start
+    kiln.testing.drain_calls()
+    print(list(rx))
+```
+
+## Floods
+
+A sender can send faster than a sketch can use. Kiln keeps a frame's cost bounded however fast
+messages come in: a frame lands at most `kiln.osc.DRAIN` (1024) messages per receiver, and a
+receiver waits on at most `kiln.osc.MAILBOX` (4096) before it drops the oldest. Each message
+dropped is counted in `receiver.dropped`, so the newest messages always win and a sketch can
+tell it fell behind. A packet that is not valid OSC is dropped and counted in
+`receiver.malformed`; it never raises in your sketch. `receiver.received` counts the messages
+that arrived.
+
+For scale: a Max for Live device sending 16 tracks of 60 messages a second is about 1,000
+messages a second, which lands at 16 or 17 messages a frame and costs the frame microseconds.
+
+## Ports and the firewall
+
+A receiver listens on `"127.0.0.1"` by default: programs on the same computer reach it, and
+macOS shows no prompt. To take messages from another computer, listen on every network with
+`kiln.OscReceiver(7400, host="0.0.0.0")`: macOS then asks once whether the app may accept
+incoming connections, and a firewall can block the port. Sending to another computer may ask
+the same. The port is yours to pick (`7400` above), and opening one already in use raises
+an `OSError` that names it. Receivers and senders close when the sketch ends, or earlier with
+`close()` or a `with` block.
+
+## Example
+
+`examples/15_osc.py` is the loopback version of all this: each frame it sends one message per
+circle, and the circles are drawn where the messages that came back say. Run it with
+`uv run python examples/15_osc.py`.
+
+## Try this
+
+Drive a sketch from another program: open `kiln.OscReceiver(7400)` in your sketch, point
+any OSC sender (Max, SuperCollider, TouchOSC, Ableton Live through a Max for Live device) at
+`127.0.0.1` port 7400, send `/level` with a number from 0 to 1, and use it for the size of a
+circle, as above.

@@ -344,6 +344,21 @@ or *raw programs*, a whole vertex and fragment shader as in oF ([Raw shaders](tu
 | STK `Instrmnt`, `Instrmnt::noteOn`, `noteOff`, `controlChange` | `kiln.Instrument`, `kiln.Instrument.note_on`, `kiln.Instrument.note_off`, `kiln.Instrument.control_change` | The base class of every instrument: `note_on(freq, velocity=1.0)`, `note_off(freq=None, velocity=0.0)`. Controls have names, not MIDI numbers, and are attributes too. |
 | STK `Plucked` | `kiln.Pluck` | A synth pluck on the analog voice, with `decay` and `brightness` controls; polyphonic. Not a string model, so no `pick`. |
 
+### OSC
+
+Messages arrive through a mailbox that Kiln fills from a thread of its own and drains at the start of a frame, so a sketch reads them in `update` ([OSC](tutorials/osc.qmd)). Nothing is installed: the codec is part of Kiln.
+
+| oF | Kiln | Notes |
+|---|---|---|
+| `ofxOscReceiver`, `ofxOscReceiver::setup` | `kiln.OscReceiver`, `kiln.OscReceiver.port` | `OscReceiver(port, host="127.0.0.1")` binds and listens at once; port 0 takes a free one and `port` reads it back. Listening on `"0.0.0.0"` takes messages from other computers. Its `host` and `closed` are attributes. It closes when the sketch ends. |
+| `ofxOscReceiver::hasWaitingMessages`, `getNextMessage` | `kiln.OscReceiver.has_waiting_messages`, `kiln.OscReceiver.get_next_message` | `get_next_message()` returns the message, or `None` when none waits, where oF fills in a message passed in. `for message in receiver:` reads all that wait, oldest first. Messages land at the start of the frame, before input events and `update`, at most 1024 a frame. |
+| (none) | `kiln.OscReceiver.dropped`, `kiln.OscReceiver.malformed`, `kiln.OscReceiver.received`, `kiln.OscReceiver.close` | A bounded queue: past 4096 waiting messages the oldest are dropped and counted in `dropped`. A packet that is not valid OSC is dropped and counted in `malformed`. `received` counts the messages that arrived. `close()` frees the port. |
+| `ofxOscMessage`, `getAddress`, `getNumArgs`, `getArgAsInt`, `getArgAsFloat`, `getArgAsString`, `getArgAsBlob` | `kiln.OscMessage`, `kiln.OscMessage.address`, `kiln.OscMessage.args` | `args` is a tuple of Python values (`int`, `float`, `str`, `bytes`), so `message.args[0]` has no typed getter and `len(message.args)` is the argument count. `OscMessage("/a", 1, 0.5)` builds one. Addresses match exactly: there is no pattern matching. |
+| `ofxOscSender`, `ofxOscSender::setup`, `sendMessage` | `kiln.OscSender`, `kiln.OscSender.send_message` | `OscSender(host, port)` opens at once and `send_message("/a", 1, 0.5, "x")` takes the arguments directly, with no message object to fill. A `bool` or an int past 32 bits raises. |
+| `ofxOscBundle`, `ofxOscBundle::addMessage`, `sendBundle` | `kiln.OscBundle`, `kiln.OscBundle.elements`, `kiln.OscBundle.timetag`, `kiln.OscSender.send_bundle` | `OscBundle(*messages, timetag=osc.IMMEDIATELY)` holds messages and bundles; `send_bundle(bundle)` sends it as one packet. A receiver hands over a bundle's messages in order and does not wait for its timetag. |
+| (none) | `kiln.OscSender.close` | Its `host` and `port` attributes say where it sends; `close()` releases the socket, and so does the end of the sketch. |
+| (none) | `kiln.osc.encode`, `kiln.osc.decode` | The bytes of a message or bundle and back, for a sketch that sends through a socket of its own. |
+
 ### GUI
 
 Kiln's panel takes the place of the ofxGui addon ([GUI](tutorials/gui.qmd), [Sound controls](tutorials/sound-controls.qmd)).
