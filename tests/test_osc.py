@@ -234,6 +234,29 @@ def test_decode_only_ever_fails_with_a_value_error_on_damaged_packets():
             pass
 
 
+def test_huge_type_tag_strings_leave_memory_bounded():
+    """A packet of 65k ``i`` tags and no arguments must not pin memory in a decode cache."""
+    import tracemalloc
+
+    tags = "," + "i" * 65_000
+    packet = b"/x\x00\x00" + osc._string(tags)
+    assert len(packet) <= 65_507
+    with pytest.raises(ValueError, match="do not fit"):
+        osc.decode(packet)
+    tracemalloc.start()
+    try:
+        before = tracemalloc.get_traced_memory()[0]
+        for n in range(256):  # each a different tag string, as an attacker would send
+            tags = "," + "i" * (60_000 + n) + "f"
+            with pytest.raises(ValueError):
+                osc.decode(b"/x\x00\x00" + osc._string(tags))
+        grown = tracemalloc.get_traced_memory()[0] - before
+    finally:
+        tracemalloc.stop()
+    assert grown < 1_000_000, grown  # with a struct cache of 256 of these it was ~500 MB
+    assert not hasattr(osc, "_formats")
+
+
 # --- the receiver and the sender
 
 

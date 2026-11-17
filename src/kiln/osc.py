@@ -70,7 +70,6 @@ _BUNDLE = b"#bundle\x00"
 _INT = struct.Struct(">i")
 _FLOAT = struct.Struct(">f")
 _TIMETAG = struct.Struct(">Q")
-_formats: dict[str, struct.Struct | None] = {}  # type tags -> the struct of an all-numbers one
 
 
 class OscMessage:
@@ -226,18 +225,6 @@ def _read_string(data: bytes, pos: int) -> tuple[str, int]:
         raise ValueError("a string is not UTF-8") from None
 
 
-def _tag_format(tags: str) -> struct.Struct | None:
-    """The struct of a type tag string of ints and floats only, or None for any other."""
-    try:
-        return _formats[tags]
-    except KeyError:
-        pass
-    fmt = struct.Struct(">" + tags) if not tags.strip("if") else None
-    if len(_formats) < 256:  # a sender cannot grow the cache without end
-        _formats[tags] = fmt
-    return fmt
-
-
 def _decode_message(data: bytes) -> OscMessage:
     address, pos = _read_string(data, 0)
     if not address.startswith("/"):
@@ -248,11 +235,10 @@ def _decode_message(data: bytes) -> OscMessage:
     if not tags.startswith(","):
         raise ValueError("a message's type tags start with ','")
     tags = tags[1:]
-    fmt = _tag_format(tags)
-    if fmt is not None:
-        if pos + fmt.size != len(data):
+    if not tags.strip("if"):  # numbers only: one unpack (struct keeps its own small cache)
+        if pos + 4 * len(tags) != len(data):  # checked first: nothing is compiled for a lie
             raise ValueError("a message's arguments do not fit its type tags")
-        return OscMessage(address, *fmt.unpack_from(data, pos))
+        return OscMessage(address, *struct.unpack_from(">" + tags, data, pos))
     args: list = []
     for tag in tags:
         if tag == "i" or tag == "f":
