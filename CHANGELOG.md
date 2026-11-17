@@ -15,7 +15,7 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 - A Live Set in a sketch: `kiln.live.Set(port=7400)` listens for the OSC that a device on each
   Ableton track sends (`/kiln/track` with a name and colour, `/kiln/meter` with a level and 24
   log-spaced frequency bands, each the peak over the packet interval, 62.5 packets a second,
-  and `/kiln/beat` with the position, tempo and play state), and `set.update(kiln.dt)` in
+  and `/kiln/beat` with the position, tempo and play state), and `set.update(kiln.clock.dt)` in
   `update` takes what arrived. `set.tracks` lists a `kiln.live.Track` for every track that has
   sent anything, in track order, each with a `name`, a `color`, a smoothed `level` and `bands`,
   the `centroid` of the energy, an `onset` that jumps to the strength of a hit and falls from
