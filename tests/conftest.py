@@ -3,6 +3,7 @@
 import gc
 import importlib.util
 import os
+import re
 import sys
 import warnings
 from contextlib import contextmanager
@@ -256,7 +257,7 @@ def pytest_collection_modifyitems(config, items):
         ):
             item.add_marker(pytest.mark.agents_slow)
     for marker in ("sim", "network", "camera", "midi", "long"):
-        if marker in config.getoption("markexpr", ""):
+        if re.search(rf"\b{marker}\b", config.getoption("markexpr", "")):  # a whole word
             continue
         left_out = [item for item in items if item.get_closest_marker(marker)]
         if left_out:

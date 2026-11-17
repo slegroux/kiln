@@ -1585,7 +1585,11 @@ def test_2000_agents_heard_in_three_tiers_lose_no_buffer_under_draw(seconds):
     (10 s in the short form; the loop's cost shows within a second or two, a rare lost buffer
     takes the minute): 2,000 agents sensing, ticking a tree, steering and drawn every frame,
     heard as 8 voices, a bank of 256 partials and the crowd of everyone else, all breathing
-    by one rhythm. Not one buffer is lost, the frames keep 60 fps, and every tier sounds."""
+    by one rhythm. Not one buffer is lost, the frames keep 60 fps, and every tier sounds.
+
+    The 10 s short form checks pacing: it was shown to fail on frame time (a 30 ms sleep in
+    ``Voices.update``), not on a lost buffer. Buffer loss over a long run is the long form's job,
+    which the local CI runs under ``--all``."""
     import json
     import os
     import subprocess

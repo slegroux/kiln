@@ -45,6 +45,8 @@ The markers (`[tool.pytest.ini_options]` in `pyproject.toml`) select what runs:
 | `gpu_heavy` | the costly GPU tests (every-example renders, doc stills, texture churn) | `-m "gpu and not gpu_heavy"` is the smoke set |
 | `slow` | long churn, leak and randomised tests | deselect while iterating with `-m "not slow"` |
 | `sim` | seeded simulation runs of `kiln.agents`, 10k-20k steps each | skipped unless asked for: `uv run pytest -m sim` |
+| `long` | the long form of a test that also has a short form in the other steps | left out unless named: `uv run pytest -m long`; the local CI runs it under `--all` |
+| `agents_slow` | the slow agent-class tests (`tests/test_agents_class*.py`, set by `tests/conftest.py`) | the local CI's `agents-slow` step, when the commit changes what they use; or `--all` |
 | `perf` | timing-sensitive regression guards | run by default; `-m "not perf"` drops them |
 | `audio` | needs an audio output device | deselect with `-m "not audio"` |
 | `midi` | opens real MIDI ports | `uv run --extra midi pytest -m midi` |
@@ -70,7 +72,7 @@ lock can make it pass. It repeats what the three workflows checked, step for ste
 - ruff, pyright and the GL-free tests, type-checked on Python 3.13; on 3.11 every test is
   collected and the `kiln_messages` ones run unchecked;
 - the API-map checker (`scripts/check_api_map.py`), the Python version and the build;
-- the slow agent-class tests, when the commit changes agent code against main;
+- the slow agent-class tests, when the commit changes something they use;
 - the docs: the API reference built, every page rendered from its frozen output, the
   gallery tests. A page whose `.qmd` changed without a re-render fails it, naming the page,
   and so does a render that changes any `_freeze/` file.
@@ -86,10 +88,27 @@ scripts/ci_local.sh 1a2b3c4         # another commit
 ```
 
 `--full` adds everything CI never ran, the window, audio and slow tests, runs the whole
-selection on 3.11 unchecked, and is the one full-suite run a PR needs; the `gpu_heavy` tests run under it only when the commit changes
-graphics paths against main, and the slow agent-class tests only when it changes agents code. It prints one line per step, ends with `LOCAL CI PASSED <sha> in <N> s`,
+selection on 3.11 unchecked, and is the one full-suite run a PR needs; `--all` adds the
+rest (see the marker table: `long`, `agents_slow`, `gpu_heavy`).
+
+**Scoped by change.** The gate runs what the commit's changed paths (against `origin/main`)
+can affect. `scripts/ci_scope.py` holds the one table, built from the files' own imports: it
+says, for the window and slow tests, the audio tests, the slow agent-class tests, the
+`gpu_heavy` tests and the docs, whether each runs on everything, on a list of test files, or
+not at all. A change to a shared module (`conftest.py`, `pyproject.toml`, `uv.lock`, the core
+modules, the gate scripts) or to a path no rule names selects everything, as does `--all`, an
+unknown diff (no `origin/main`) or any trouble reading the table, with a `note` line saying why.
+A changed docs page with a one-frame still also runs its own still-frame test. Lint, types,
+the GL-free tests, the API map and the build always run. `--plan` shows what a commit would
+run, on how many files and why, without running anything.
+
+**Side by side.** The windowless steps run in four chains at once (lint and types, the 3.13
+tests, the 3.11 tests, the docs), then the timing guards and the build run alone, then the
+`--full` steps, which measure time, one at a time. The first failing step stops the others and
+is named with its log. It prints one line per step, ends with `LOCAL CI PASSED <sha> in <N> s`,
 and exits nonzero as soon as a step fails, naming the step and its log (under
-`~/.cache/kiln-ci/<sha>`).
+`~/.cache/kiln-ci/<sha>`). `KILN_CI_WORKERS` (default 6) sets the pytest workers of the 3.13
+chain; the 3.11 chain uses half.
 
 ## Benchmarks
 
