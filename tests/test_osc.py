@@ -378,10 +378,10 @@ def test_a_flood_lands_a_bounded_number_per_frame_and_counts_what_it_drops():
     rx = OscReceiver(0)
     tx = OscSender("127.0.0.1", rx.port)
     start = time.perf_counter()
-    for batch in range(10):  # 10,000 in one second, with no frame in between
+    for batch in range(10):  # 10,000 in half a second, with no frame in between
         for i in range(batch * 1000, (batch + 1) * 1000):
             tx.send_message("/flood", i)
-        time.sleep(max(0.0, start + (batch + 1) * 0.1 - time.perf_counter()))
+        time.sleep(max(0.0, start + (batch + 1) * 0.05 - time.perf_counter()))
     wait_until(lambda: rx.received == flood)
     assert rx.dropped == flood - osc.MAILBOX  # the thread kept the newest MAILBOX of them
     landed, drains = 0, []
@@ -480,11 +480,13 @@ def test_a_bind_that_raises_anything_frees_its_socket():
         return len(os.listdir("/dev/fd"))
 
     before = open_fds()
+    held = []  # the raised errors keep their frames, and so any socket a failed bind left, alive
     for _ in range(20):
-        with pytest.raises((OverflowError, OSError)):
+        with pytest.raises((OverflowError, OSError)) as over:
             OscReceiver(70_000)  # not a port: bind raises OverflowError, not OSError
-        with pytest.raises(OSError, match="cannot listen for OSC on 256.1.1.1"):
+        with pytest.raises(OSError, match="cannot listen for OSC on 256.1.1.1") as bad:
             OscReceiver(0, host="256.1.1.1")
+        held += [over.value, bad.value]
     assert open_fds() <= before + 1  # a leak would add 40
 
 

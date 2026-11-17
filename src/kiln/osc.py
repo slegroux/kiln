@@ -431,7 +431,7 @@ class OscReceiver:
         self._mailbox: deque = deque()  # landed: what the sketch reads
         self._pending = False  # one landing is queued in call_soon
         self._dropped_in = 0  # written by the receiver's thread only
-        self._dropped_out = 0  # written by the main thread only
+        self._dropped_out = 0  # written on the main thread (the landing, and close())
         self._malformed = 0
         self._received = 0
         _register(self)
@@ -553,12 +553,14 @@ class OscReceiver:
         self._released = True
         self._closed = True
         _open.discard(self)
-        if threading.current_thread() is not self._thread:
-            self._thread.join(1.0)
-        self._socket.close()
-        self._dropped_out += len(self._incoming) + len(self._mailbox)
-        self._incoming.clear()
-        self._mailbox.clear()
+        try:
+            if threading.current_thread() is not self._thread and self._thread.is_alive():
+                self._thread.join(1.0)
+        finally:  # the socket is freed and the waiting messages counted whatever the join did
+            self._socket.close()
+            self._dropped_out += len(self._incoming) + len(self._mailbox)
+            self._incoming.clear()
+            self._mailbox.clear()
 
     def __enter__(self) -> "OscReceiver":
         return self
