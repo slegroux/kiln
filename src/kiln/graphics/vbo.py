@@ -139,6 +139,10 @@ class Vbo:
     round dots; the GPU draws only these), and triangles are not
     anti-aliased, as for Mesh. Vertex colours are stored as 8 bits per channel.
 
+    Inside ``with camera:`` a Vbo draws in 3D: z is used, the normals light it (a Vbo
+    without them is shaded flat), both sides of a triangle show, and it is depth-tested
+    with the other 3D shapes. Materials (``with shader:``) don't apply there.
+
     Keywords given with a ``mesh`` override that mesh's arrays: ``Vbo(mesh,
     vertices=xy)`` takes the mesh's colours, texture coordinates and indices
     and the new vertices; ``mode`` overrides the mesh's mode too.
@@ -704,6 +708,14 @@ class Vbo:
         Under a raw shader (``Shader.load``) the program draws it, reading
         the Vbo's data through its attributes (see ``Shader``), once per
         instance when it has per-instance attributes.
+
+        Inside ``with camera:`` it draws in 3D at the current 3D transform, as ``Mesh.draw``
+        does (lit with the Vbo's normals, flat-shaded without them; both sides of a triangle draw,
+        whatever its winding, a back face lit by the flipped normal). A raw shader there gets
+        the camera's real matrices: ``modelViewProjectionMatrix`` and ``modelViewMatrix``
+        built from the camera and the 3D transform, and the camera's ``projectionMatrix``;
+        its draws are depth-tested with the other 3D shapes. ``instances`` still needs a raw
+        shader.
 
         Args:
             mode: How to read the vertices; the Vbo's own ``mode`` if omitted.

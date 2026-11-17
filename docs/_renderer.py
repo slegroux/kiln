@@ -29,7 +29,7 @@ from quartodoc.autosummary import Builder
 # must be listed here, or the build fails, so a new section cannot silently drop off the index.
 GROUPS = {
     "Start here": ["app", "events"],
-    "Drawing": ["drawing", "style", "transforms", "custom-shapes", "text", "math"],
+    "Drawing": ["drawing", "style", "transforms", "3d", "custom-shapes", "text", "math"],
     "Images and GPU": ["images-and-textures", "video", "mesh-and-vbo", "shader", "post"],
     "Agents": [
         "agents",

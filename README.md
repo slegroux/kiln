@@ -27,7 +27,8 @@
 Kiln is a creative-coding framework for Python on macOS. You subclass `kiln.App`, fill in
 `setup`, `update` and `draw`, and call functions like `kiln.fill` and `kiln.circle`; live
 state reads like data (`kiln.mouse.x`), scopes are `with` blocks, and each concept has one
-name ([conventions](https://github.com/slegroux/kiln/blob/main/docs/naming.qmd)). It draws in 2D and puts the GPU in reach: pictures,
+name ([conventions](https://github.com/slegroux/kiln/blob/main/docs/naming.qmd)). It draws in 2D, and in 3D through a camera (lit boxes, spheres, meshes and thousands of
+shapes in one call, with one light and no shadows), and puts the GPU in reach: pictures,
 video and the camera, offscreen buffers, shaders, meshes and instancing, text, GUI panels,
 sound and MIDI, and agents.
 

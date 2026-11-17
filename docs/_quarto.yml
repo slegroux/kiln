@@ -64,6 +64,10 @@ website:
           - text: "Video and webcam"
             href: tutorials/video.qmd
           - text: "---"
+          - text: "3D"
+          - text: "3D"
+            href: tutorials/3d.qmd
+          - text: "---"
           - text: "GPU"
           - text: "Shaders"
             href: tutorials/shaders.qmd
@@ -286,6 +290,25 @@ quartodoc:
             - reset_matrix
             - current_matrix
             - apply_matrix
+    - title: 3D
+      desc: A camera, lit boxes, spheres, planes and cylinders, and thousands of shapes in one call.
+      contents:
+        - kind: page
+          path: 3d
+          summary:
+            name: 3D
+            desc: |
+              A camera, lit boxes, spheres, planes and cylinders, and thousands of shapes in one call.
+              Taught in: [3D](../tutorials/3d.qmd) · [Transforms](../tutorials/transforms.qmd) · [Meshes](../tutorials/meshes.qmd)
+          contents:
+            - Camera
+            - box
+            - sphere
+            - plane
+            - cylinder
+            - boxes
+            - spheres
+            - light
     - title: Custom shapes
       desc: Polygons, holes, curves and beziers in a with shape() block.
       contents:

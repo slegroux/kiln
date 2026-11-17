@@ -268,6 +268,7 @@ def test_example_runs_120_frames_and_exits(filename):
         ("26_chorus.py", "Chorus"),
         ("27_paths.py", "Paths"),
         ("28_flow_field.py", "FlowFieldExample"),
+        ("29_3d.py", "Stage"),
         ("40_post.py", "Post"),
         ("abyss.py", "Abyss"),
         ("pilgrim.py", "Pilgrim"),
@@ -1168,6 +1169,15 @@ def test_showcase_names_every_public_api():
         "Webcam": "the camera: the video tutorial and examples/32_webcam.py",
         # Motion reads a Video or a Webcam, so it needs the extra as they do; the pool shows it.
         "Motion": "the camera's movement: the ripple-pool tutorial and examples/33_ripple_pool.py",
+        # 3D draws through a camera, in its own tutorial and example: the showcase's panels are 2D.
+        "Camera": "the 3D view: the 3D tutorial and examples/29_3d.py",
+        "box": "a lit box: the 3D tutorial and examples/29_3d.py",
+        "sphere": "a lit sphere: the 3D tutorial and examples/29_3d.py",
+        "plane": "a lit plane: the 3D tutorial and examples/29_3d.py",
+        "cylinder": "a lit cylinder: the 3D tutorial and examples/29_3d.py",
+        "boxes": "thousands of boxes in one call: the 3D tutorial and examples/29_3d.py",
+        "spheres": "thousands of spheres in one call: the 3D tutorial and examples/29_3d.py",
+        "light": "the one light: the 3D tutorial and examples/29_3d.py",
         "images": "one image drawn many times: examples/37_sprites.py",
         "cutout": "a scanned plate cut into figures: examples/37_sprites.py",
         # Effects on the whole frame would glow and trail every panel: an example of their own.

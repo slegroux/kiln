@@ -49,8 +49,10 @@ by line, lists the pitfalls, and ends with a table of the names you use most.
 - **The DOM and the web APIs.** No HTML elements and no `fetch`. `kiln.Gui` covers the
   sliders and buttons; `kiln.Video` and `kiln.Webcam` cover `createVideo` and
   `createCapture`; for the rest, Python's own libraries take the place of the web APIs.
-- **3D, and streaming sound.** Kiln draws in 2D: there is no WEBGL-style 3D scene, camera
-  or lighting yet. Sound is here: synths, drums, a sequencer, effects, MIDI and your
+- **Most of WEBGL, and streaming sound.** Kiln has the core of 3D drawing (a camera, lit
+  boxes, spheres, planes and cylinders, textures, meshes, thousands of shapes in one call; see
+  [3D](tutorials/3d.qmd)), but one light, no shadows, no `p5.Geometry` scene or materials such as
+  `specularMaterial`, and 2D shapes can't be drawn inside the 3D view. Sound is here: synths, drums, a sequencer, effects, MIDI and your
   microphone (see [Sound](tutorials/sound.qmd)). A sound file plays from memory through
   `kiln.Sample`, which loads WAV, FLAC and the other formats `soundfile` reads, about 87
   seconds of stereo at 48 kHz in all; nothing streams a long file from disk yet.
@@ -160,9 +162,11 @@ Most of these change a drawing without raising an error.
 - **No `preload` and no `await`.** `kiln.Image("photo.jpg")`, `kiln.Font` and
   `mesh = kiln.Mesh(); mesh.load(path)` read the file before the next line runs. Load in
   `setup`, or anywhere: there is no callback to wait for.
-- **WEBGL mode's centred origin.** Kiln's origin is always the top-left corner, with y down,
-  as in p5.js's default 2D mode. A sketch written for WEBGL around (0, 0) needs
-  `kiln.translate(kiln.window.width / 2, kiln.window.height / 2)` first.
+- **WEBGL mode's centred origin, and its y.** Outside a camera block Kiln's origin is the
+  top-left corner, with y down, as in p5.js's default 2D mode. Inside `with cam:` (see
+  [3D](tutorials/3d.qmd)) the origin is the middle of the window, as in WEBGL, but **y points
+  up** and z toward you, where WEBGL's y points down. A WEBGL sketch moved over needs its
+  y values and its `rotateX` and `rotateZ` angles flipped (`rotateY` is unchanged).
 - **`kiln.rotate` is always in radians.** Kiln has no `angleMode`: where a sketch uses
   `angleMode(DEGREES)`, convert with `math.radians` (`kiln.rotate(math.radians(45))`).
   Positive angles turn clockwise on screen in both.
@@ -243,6 +247,23 @@ the WebGL-only `createFramebuffer` and `buildGeometry`) have no Processing count
 | `rotate` | | `kiln.rotate` | Radians; there is no `angleMode`, so convert degrees with `math.radians`. |
 | `scale` | | `kiln.scale` | Line widths don't scale. |
 | `resetMatrix` | | `kiln.reset_matrix` | |
+
+### 3D (WEBGL)
+
+| p5.js | Processing | Kiln | Notes |
+|---|---|---|---|
+| `createCanvas(w, h, WEBGL)`, `createCamera`, `camera` | `camera` (P3D) | `kiln.Camera` | There is no 3D mode to switch on: make a camera, and draw through it with `with cam:`. `Camera(position=, target=, up=, fov=, near=, far=)`; the shapes below work only inside the block. |
+| `orbitControl` | PeasyCam (a library) | `kiln.Camera` | `kiln.Camera(orbit=True)`: drag the left button to turn the view, scroll to move closer. |
+| `perspective` | `perspective` | `kiln.Camera` | `fov` (degrees), `near` and `far` are the camera's arguments. There is no `ortho`. |
+| `box`, `sphere`, `plane`, `cylinder` | `box`, `sphere` | `kiln.box`, `kiln.sphere`, `kiln.plane`, `kiln.cylinder` | `box(w, h, d)`, `sphere(r)` (a radius, with `detail=` segments), `plane(w, h)`, `cylinder(r, h)`; all centred on the origin and filled with `kiln.fill`. `torus`, `cone` and `ellipsoid` are a `kiln.Mesh`. |
+| `rotateX`, `rotateY`, `rotateZ` | `rotateX`, `rotateY`, `rotateZ` | `kiln.rotate` | `kiln.rotate(angle, axis=(1, 0, 0))`, or any axis; one call, in radians. `translate(x, y, z)` and `scale(x, y, z)` take the third axis in the block. |
+| `ambientLight`, `directionalLight`, `lights` | `ambientLight`, `directionalLight`, `lights` | `kiln.light` | One light, on by default: `kiln.light(x, y, z, color=, ambient=)` is its direction, colour and ambient share. Point and spot lights are not there. |
+| `noLights` | `noLights` | `kiln.light` | `kiln.light(None)` draws flat colour. |
+| `texture` | `texture` | `kiln.Image.texture` | `with img.texture:` before `box`, `sphere` and the others; `fbo.texture` works the same way. |
+| `normalMaterial`, `ambientMaterial`, `specularMaterial`, `shininess` | `ambient`, `specular`, `shininess` | | No materials beyond colour and texture. |
+| `line(x1, y1, z1, x2, y2, z2)` | `line` | `kiln.line`, `kiln.lines` | Six numbers, or `kiln.lines(p1, p2)` with two (n, 3) arrays, inside the block. |
+| `beginShape`, `vertex(x, y, z)` | `beginShape`, `vertex` | `kiln.Mesh` | A mesh with `vertices`, `normals` and `indices`, drawn inside `with cam:`. |
+| `worldToScreen` | `screenX`, `screenY` | `kiln.Camera.world_to_screen` | The screen point of a world point, to put a label there. |
 
 ### Input
 

@@ -88,6 +88,11 @@ step_time: float | None = None
 # added): the sound hooks release notes (0), then stop sequencers (1), then clear the
 # master (2), so notes are released while the effects they ring through still stand.
 reset_hooks: list = []
+# Called as ``hook(event, dx, dy)`` for a mouse drag (``dx`` and ``dy``: how far it moved, in
+# points) or a scroll, on the main thread, right before the sketch sees it, and only when the
+# Gui layer did not take it. A 3D ``Camera`` with ``orbit`` on lives here; a hook that raises
+# propagates like a raising ``App.mouse_dragged``.
+mouse_hooks: list = []
 
 
 def _hook_name(hook) -> str:
@@ -131,6 +136,12 @@ def run_frame_hooks() -> None:
     global step_time
     step_time = None
     _run_hooks(frame_hooks, "frame", skip_kiln_frames=False)
+
+
+def run_mouse_hooks(event, dx: float, dy: float) -> None:
+    """Calls every ``mouse_hooks`` hook with a drag or scroll the Gui layer left alone."""
+    for hook in tuple(mouse_hooks):
+        hook(event, dx, dy)
 
 
 def run_step_hooks() -> None:

@@ -14,6 +14,8 @@ website:
       text: Colour and style
     - href: reference/transforms.qmd
       text: Transforms
+    - href: reference/3d.qmd
+      text: 3D
     - href: reference/custom-shapes.qmd
       text: Custom shapes
     - href: reference/text.qmd

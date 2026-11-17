@@ -62,15 +62,17 @@ with kiln.shape(close=True):
     for x, y in points:
         kiln.vertex(x, y)
 
-with fbo:                          # also: with shader:, with texture:, with image:
+with fbo:                          # also: with shader:, with texture:, with image:, with cam:
     kiln.background(0)
 ```
 
 ## 5. Shapes are nouns; plurals are the numpy bulk form
 
 Drawing functions are nouns: `circle`, `ellipse`, `rect`, `line`, `triangle`, `bezier`,
-`curve`, `text`. Their plurals (`circles`, `ellipses`, `rects`, `lines`) take numpy arrays
-and draw thousands in one call. On objects, `.draw()` is the only drawing verb, and variants
+`curve`, `text`, and in 3D `box`, `sphere`, `plane`, `cylinder`. Their plurals (`circles`,
+`ellipses`, `rects`, `lines`, `boxes`, `spheres`) take numpy arrays and draw thousands in one
+call. `line` and `lines` are the same names in 3D: inside `with cam:` they take points of three
+numbers. On objects, `.draw()` is the only drawing verb, and variants
 are keywords: `img.draw(x, y, w, h, source=...)`, `mesh.draw(wireframe=True)`,
 `vbo.draw(instances=n)`.
 
@@ -94,7 +96,7 @@ kiln.window.title = "Still orbiting"     # changed while it runs
 
 ## 8. Units: radians, seconds, points, 0–255
 
-`rotate(angle)` takes radians (`math.radians` converts), `clock.time` is in seconds, sizes
+`rotate(angle)` takes radians (`math.radians` converts; in 3D, `rotate(angle, axis=(x, y, z))`), `clock.time` is in seconds, sizes
 are in logical points, and colour channels run from 0 to 255.
 
 ## 9. Python-familiar names, words spelled out

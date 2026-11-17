@@ -12,6 +12,24 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 
 ### Added
 
+- 3D: `kiln.Camera` and `with cam:`. Inside the block `kiln.box`, `sphere`, `plane` and
+  `cylinder` draw lit, depth-sorted, anti-aliased shapes (4x multisampling), under one
+  directional light that is on by default (`kiln.light(x, y, z, color=, ambient=)`, and
+  `kiln.light(None)` for flat colour). `translate`, `rotate(angle, axis=(x, y, z))` and `scale`
+  work in three dimensions and `with kiln.transform():` saves them; a bound texture
+  (`with image.texture:`, or an Fbo's) wraps the shapes; `Mesh.draw` and `Vbo.draw` take the
+  transform and the light, and a raw shader gets the camera's model-view-projection matrix.
+  `kiln.boxes` and `kiln.spheres` draw thousands from numpy arrays in one call, and `kiln.line`
+  (six numbers) and `kiln.lines` (two (n, 3) arrays) draw lines in space, `stroke(width=)` points
+  wide on screen at any distance. `Camera(orbit=True)` lets the left-button drag orbit the view
+  and the scroll wheel dolly it, and `Camera.world_to_screen(x, y, z)` gives the screen point to
+  put a 2D label at. A camera also works inside `with fbo:`. Each `with cam:` block is a layer:
+  2D drawn before it is under, 2D drawn after is over, and a later block draws over an earlier
+  one, with depth sorting among the shapes of one block. Inside a camera `reset_matrix`,
+  `apply_matrix` and `current_matrix` take and return 4x4 matrices, and `Mesh` and `Vbo` draw
+  from both sides, as `plane` does. A sketch without a camera makes no 3D images or pipelines and
+  draws as before. There is one light, no shadows and no 2D shapes inside a camera; transparent
+  shapes blend in draw order. The 3D tutorial and `examples/29_3d.py` teach it.
 - Post effects: `kiln.window.fx = [kiln.Bloom()]` runs the finished frame through a list of
   effects, in order, between the sketch's canvas and the window. `kiln.Bloom(threshold, radius,
   strength)` is the first: the part of the frame brighter than `threshold` is blurred by `radius`
@@ -38,6 +56,7 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   An Fbo with no `fx` makes nothing and draws as before.
   `examples/40_post.py`: four hundred fireflies on black, with keys `b` and `t` to switch the glow and
   the trails; the Post effects reference page and the Offscreen drawing tutorial teach the list.
+
 - `SoundStream.stats`: a frozen `StreamStats` of what the audio thread counted, `underruns`,
   `steals`, `budget_fades`, `queue_dropped` and `buffers`, to tell a dropout from a note that
   never fired. `underruns` and `buffers` start again when the stream opens or starts; the rest
@@ -199,6 +218,10 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   other maps and for learning. Double-press SHIFT on the SFC-60 to make it send every control
   again after faders moved while Kiln was closed.
 ### Changed
+
+- Breaking: `rotate`'s first parameter is now called `angle`, not `radians`, because it also takes
+  an `axis=` inside a camera. Positional calls such as `kiln.rotate(0.5)` are unaffected; only a
+  keyword call, `kiln.rotate(radians=0.5)`, must change to `kiln.rotate(angle=0.5)`.
 
 - Short custom shapes (`with shape():` of up to 12 points, filled, with no stroke) are filled
   about three times faster: 1,000 five-vertex polygons take 4.4 ms to build where they took
