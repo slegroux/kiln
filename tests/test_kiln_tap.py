@@ -88,3 +88,13 @@ def test_the_script_calibrates_every_band_and_starts_itself():
     assert "clamp01(v * BAND_GAIN[i])" in script
     # a reloaded script has forgotten its track: the first level message finds it again
     assert re.search(r"function level\(v\) \{\s*if \(track < 0\) \{[^}]*init\(\);", script)
+
+
+def test_the_script_goes_silent_while_the_track_is_muted_or_muted_by_solo():
+    script = (DEVICE / "kiln_tap.js").read_text()
+    # Live may hand the property over as a String object, which never === the primitive: a plain
+    # `args[0] !== property` returned before the gate changed (found on the real Set, 2026-11-16)
+    assert "String(args[0]) !== property" in script
+    assert "args[0] !== property" not in script.replace("String(args[0]) !== property", "")
+    assert 'watch("mute")' in script and 'watch("muted_via_solo")' in script
+    assert "clamp01(v) * gate" in script and "bands[i] * gate" in script

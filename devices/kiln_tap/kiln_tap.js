@@ -4,7 +4,8 @@
 // 16 ms (peakamp~) and the whole signal's peak, and sends them here. This script tells
 // Kiln, over the udpsend next to it, what the track is and how loud it is:
 //
-//   /kiln/meter <track:int> <level:float> <b0..b23:float>   every 16 ms: linear 0..1, peak-held
+//   /kiln/meter <track:int> <level:float> <b0..b23:float>   every 16 ms: linear 0..1, peak-held;
+//                                                           all zero while the track is muted
 //   /kiln/track <track:int> <name:str> <r:float> <g:float> <b:float>   at load, and every second
 //
 // `kiln.live.Set` reads them. The track number comes from Live: a track is its index, a
@@ -31,6 +32,12 @@ var track = -1;
 var name = "";
 var rgb = [0.5, 0.5, 0.5];
 var refreshTask = null;
+// The tap sits in the device chain, before the mute button: a muted track would go on sending
+// its sound. The script watches the track's mute and "muted via solo" and sends silence then.
+var gate = 1;
+var muted = 0;
+var mutedBySolo = 0;
+var watchers = [];
 
 function clamp01(x) {
     if (!(x > 0)) return 0;  // also NaN
@@ -57,8 +64,30 @@ function refresh() {
     outlet(0, "/kiln/track", track, name, rgb[0], rgb[1], rgb[2]);
 }
 
+// Live's callback hands over [property, value]; the property may arrive as a String object, which
+// !== the primitive string, so it is compared through String() and the value through Number().
+function watch(property) {
+    try {
+        var api = new LiveAPI(function (args) {
+            if (String(args[0]) !== property) return;
+            var on = Number(args[1]) ? 1 : 0;
+            if (property === "mute") muted = on;
+            else mutedBySolo = on;
+            gate = muted || mutedBySolo ? 0 : 1;
+        }, "this_device canonical_parent");
+        api.property = property;
+        watchers.push(api);  // kept: a LiveAPI that is collected stops observing
+    } catch (e) {
+        // the master track has neither property
+    }
+}
+
 function init() {
     refresh();
+    if (watchers.length === 0 && track >= 0 && track !== 255) {
+        watch("mute");
+        watch("muted_via_solo");
+    }
     if (refreshTask === null) {
         refreshTask = new Task(refresh, this);
         refreshTask.interval = TRACK_EVERY_MS;
@@ -76,7 +105,7 @@ function level(v) {
         init();
         if (track < 0) return;
     }
-    var packet = [0, "/kiln/meter", track, clamp01(v)];
-    for (var i = 0; i < NBANDS; i++) packet.push(bands[i]);
+    var packet = [0, "/kiln/meter", track, clamp01(v) * gate];
+    for (var i = 0; i < NBANDS; i++) packet.push(bands[i] * gate);
     outlet.apply(this, packet);
 }
