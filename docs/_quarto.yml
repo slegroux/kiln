@@ -734,14 +734,14 @@ quartodoc:
             - name: midi.outputs
               package: kiln
     - title: OSC
-      desc: Messages to and from music software and other programs, over UDP.
+      desc: Messages to and from music software and other programs, over UDP, and a Live Set read from them.
       contents:
         - kind: page
           path: osc
           summary:
             name: OSC
             desc: |
-              Messages to and from music software and other programs, over UDP.
+              Messages to and from music software and other programs, over UDP, and a Live Set read from them.
               Taught in: [OSC](../tutorials/osc.qmd)
           contents:
             - OscReceiver
@@ -751,6 +751,10 @@ quartodoc:
             - name: osc.encode
               package: kiln
             - name: osc.decode
+              package: kiln
+            - name: live.Set
+              package: kiln
+            - name: live.Track
               package: kiln
     - title: GUI
       desc: Control panels drawn by Kiln on top of the sketch, and the Parameters their controls edit.

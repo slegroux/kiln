@@ -12,6 +12,17 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 
 ### Added
 
+- A Live Set in a sketch: `kiln.live.Set(port=7400)` listens for the OSC that a device on each
+  Ableton track sends (`/kiln/track` with a name and colour, `/kiln/meter` with a level and 8
+  frequency bands at 60 Hz, `/kiln/beat` with the position, tempo and play state), and
+  `set.update(kiln.dt)` in `update` takes what arrived. `set.tracks` lists a `kiln.live.Track`
+  for every track that has sent anything, in track order, each with a `name`, a `color`, a
+  smoothed `level` and `bands`, the `centroid` of the energy, an `onset` that jumps to the
+  strength of a hit found in the rise of the bands and falls from there, and `present`, which
+  turns `False` after 2 s without a meter and `True` again, on the same `Track`, when it
+  returns. Messages with an unknown address or arguments that do not fit are ignored and
+  counted in `set.ignored`. The packets are the clock: a stream gives the same tracks to the
+  last bit however its packets fall into frames, so a recording replays exactly.
 - OSC in and out: `kiln.OscReceiver(port)` listens on a UDP port and `kiln.OscSender(host, port)`
   sends, with no dependency (the OSC 1.0 codec is in `kiln.osc`, `encode` and `decode`): ints,
   32-bit floats, strings and blobs, and bundles of messages and bundles. A receiver's thread
