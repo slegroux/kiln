@@ -78,3 +78,13 @@ def test_the_script_names_the_messages_the_patcher_sends_it():
         assert handler in script
     assert "/kiln/meter" in script and "/kiln/track" in script
     assert f"var NBANDS = {build.BANDS};" in script
+
+
+def test_the_script_calibrates_every_band_and_starts_itself():
+    script = (DEVICE / "kiln_tap.js").read_text()
+    table = re.search(r"var BAND_GAIN = \[([^\]]*)\];", script)
+    gains = [float(x) for x in table.group(1).split(",")]
+    assert len(gains) == build.BANDS and all(g >= 1.0 for g in gains)  # a correction, never a cut
+    assert "clamp01(v * BAND_GAIN[i])" in script
+    # a reloaded script has forgotten its track: the first level message finds it again
+    assert re.search(r"function level\(v\) \{\s*if \(track < 0\) \{[^}]*init\(\);", script)

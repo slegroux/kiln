@@ -18,6 +18,11 @@ inlets = 1;
 outlets = 1;
 
 var NBANDS = 24;
+// Measured in Live 12 (2026-11-16) with a sine at each band's centre, 0.5 amplitude: the
+// filter bank returns the sine's own amplitude in bands 0-14, about 0.7 in bands 15-21, 0.56 in
+// band 22 and 0.09 in band 23 (16 kHz, near Nyquist). This puts them all at unity, so a tone at
+// a band's centre reads its amplitude in every band.
+var BAND_GAIN = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.38, 1.39, 1.39, 1.4, 1.42, 1.46, 1.53, 1.78, 11.69];
 var TRACK_EVERY_MS = 1000;
 
 var bands = [];
@@ -62,12 +67,15 @@ function init() {
 }
 
 function band(i, v) {
-    if (i >= 0 && i < NBANDS) bands[i] = clamp01(v);
+    if (i >= 0 && i < NBANDS) bands[i] = clamp01(v * BAND_GAIN[i]);
 }
 
 // The level from the whole signal's peakamp~ is the packet clock: one packet per 16 ms.
 function level(v) {
-    if (track < 0) return;
+    if (track < 0) {  // not initialised yet, or the script was reloaded: find the track now
+        init();
+        if (track < 0) return;
+    }
     var packet = [0, "/kiln/meter", track, clamp01(v)];
     for (var i = 0; i < NBANDS; i++) packet.push(bands[i]);
     outlet.apply(this, packet);
