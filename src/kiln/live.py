@@ -1,15 +1,15 @@
 """A running Ableton Live Set as a sketch reads it: ``kiln.live.Set`` and ``kiln.live.Track``.
 
-A small device on each Live track sends three kinds of OSC message, and a ``Set`` listens
-and keeps what a sketch wants to know about every track: its name and colour, how loud it
-is, where in the spectrum, and when it hits::
+A small device on each Live track sends OSC messages, and a ``Set`` listens and keeps what a
+sketch wants to know about every track: its name and colour, how loud it is, where in the
+spectrum, and when it hits::
 
     class Sketch(kiln.App):
         def setup(self):
             self.live = kiln.live.Set(7400)
 
         def update(self):
-            self.live.update(kiln.dt)
+            self.live.update(kiln.clock.dt)
             for track in self.live.tracks:
                 if track.present:
                     print(track.name, track.level, track.onset)
@@ -19,6 +19,8 @@ The device sends 62.5 packets a second (the values are 0 to 1, colours too)::
     /kiln/track  <track:int> <name:str> <r:float> <g:float> <b:float>   on load, change, each 1 s
     /kiln/meter  <track:int> <level:float> <b0 .. b23:float>            62.5 Hz; 24 bands, low-high
     /kiln/beat   <beat:float> <tempo:float> <playing:int>               from one device
+    /kiln/note   <track:int> <pitch:int> <velocity:int>                 a note-on on a MIDI track
+    /kiln/scene  <index:int> <name:str>                                 a scene launched
 
 The 24 bands are log-spaced (about 40 Hz to 16 kHz; Kiln does not need the edges), each the
 linear amplitude, 0 to 1, in units where a full-scale tone at a band's centre reads 1 (the
@@ -26,6 +28,27 @@ Kiln Tap device calibrates its per-band gains in Live for this). **Each value is
 over the packet interval**: the largest the band reached since the last packet, so that an
 attack falling between two packets is not lost. That is the device's job, and Kiln's onset
 detection relies on it.
+
+**Notes.** A MIDI track's notes are better triggers than anything found in its audio, so a
+track that sends ``/kiln/note`` gets its ``onset`` from them: each note-on (pitch 0 to 127,
+velocity 1 to 127; a velocity of 0 is a note-off and is ignored, and so is a message that does
+not fit) makes ``onset`` jump to 1 and fall as a band-derived one does, and sets the track's
+``pitch`` and ``velocity``. From its first note on, a track no longer finds onsets in its
+bands (that holds for the life of the ``Track``, through absences); a track that never sends a
+note keeps band-derived onsets exactly as before. A note carries no duration and there is no
+note-off, so ``onset`` is the pulse of the attack and ``level`` (from the meter) is how long it
+sounds. Several notes can arrive in one frame (a chord, sixteenths at a low frame rate):
+``Track.notes`` holds every one of the last ``update``, in order, so none is lost between
+frames::
+
+    for track in self.live.tracks:
+        for note in track.notes:            # empty on most frames
+            spawn(track, note.pitch, note.velocity)
+
+``Set.scene``, ``Set.scene_name`` and ``Set.scene_changed`` give the scene last launched
+(``/kiln/scene``: the Set's scene row, and its name): ``scene_changed`` is true for the
+``update`` that took a scene message, even one for the scene already playing (a relaunch), and
+false after the next. ``/kiln/meta`` from other tools' recordings is ignored and counted.
 
 **Rehearsal: record and replay.** ``Set.record(path)`` writes what a running Set receives to a
 file, and ``Set.replay(path)`` is a Set that plays such a file back as if Live were sending it,
@@ -133,13 +156,14 @@ import json
 import math
 import os
 from collections import deque
+from typing import NamedTuple
 
 import numpy as np
 
 from kiln import _state
 from kiln.osc import OscMessage, OscReceiver
 
-__all__ = ["Set", "Track"]
+__all__ = ["Note", "Set", "Track"]
 
 NBANDS = 24
 PACKET_RATE = 62.5
@@ -155,6 +179,7 @@ FLUX_FULL = 12.0
 STALL = 0.25
 PRESENT_TIMEOUT = 2.0
 MAX_TRACK = 255
+MAX_SCENE = 2**31 - 1  # an OSC int
 
 _MEAN_PACKETS = round(FLUX_MEAN * PACKET_RATE)  # packets the threshold's mean looks back over
 _CENTROID_FLOOR = 0.01  # bands summing to less than this are silence
@@ -171,6 +196,13 @@ _RELEASE = 1.0 - math.exp(-1.0 / (PACKET_RATE * LEVEL_RELEASE))
 _ONSET_KEEP = math.exp(-1.0 / (PACKET_RATE * ONSET_DECAY))
 _HOLD = round(ONSET_REFRACTORY * PACKET_RATE)
 _WEIGHTS = np.arange(NBANDS) / (NBANDS - 1)
+
+
+class Note(NamedTuple):
+    """A note-on: ``pitch`` 0 to 127 (60 is middle C), ``velocity`` 1/127 to 1."""
+
+    pitch: int
+    velocity: float
 
 
 class Track:
@@ -194,7 +226,13 @@ class Track:
             A hit is found when the log-compressed bands rise by more than the track's recent
             flux and ``live.FLUX_DELTA`` allow, at any level: soft attacks read weak, a dense
             mix has only its strongest hits found, and none is found within 5 packets (80 ms)
-            of another.
+            of another. For a track that sends notes, a note makes it jump to 1 and it falls
+            the same way, and no hit is found in its bands (see the module's notes).
+        pitch: The MIDI pitch (0 to 127) of the track's last note; ``None`` until it sends one.
+            A track with a ``pitch`` finds its onsets in its notes, not in its bands.
+        velocity: The last note's velocity, 1/127 to 1; 0 until the track sends a note.
+        notes: A tuple of the ``Note`` the track sent in the last ``Set.update``, in order;
+            empty when there were none.
         centroid: 0 to 1: where the energy sits along the bands, 0 for the lowest and 1 for
             the highest, weighted by the smoothed bands; 0 when the track is silent.
         present: ``False`` until the track's first meter, and again when no meter arrived for
@@ -207,7 +245,7 @@ class Track:
     __slots__ = (
         "_index", "_name", "_color", "_level", "_bands", "_view", "_onset", "_present",
         "_got", "_quiet", "_seeded", "_prev", "_pad", "_recent", "_sum", "_hold",
-        "_hits", "_f1", "_f2", "_f3",
+        "_hits", "_f1", "_f2", "_f3", "_noted", "_pitch", "_velocity", "_notes", "_fresh",
     )  # fmt: skip
 
     def __init__(self, index: int) -> None:
@@ -223,6 +261,11 @@ class Track:
         self._prev = np.zeros(NBANDS)  # the last packet's log bands, max-filtered over 3 bands
         self._pad = np.zeros(NBANDS + 2)  # the log bands between two zeros, for that filter
         self._hits = 0  # onsets found, for the tests
+        self._noted = False  # a note arrived: onsets come from notes from now on
+        self._pitch: int | None = None
+        self._velocity = 0.0
+        self._notes: tuple[Note, ...] = ()  # the last update's
+        self._fresh: tuple[Note, ...] = ()  # the next update's: taken, not yet published
         self._reset()
 
     def _reset(self) -> None:
@@ -259,6 +302,18 @@ class Track:
     @property
     def onset(self) -> float:
         return self._onset
+
+    @property
+    def pitch(self) -> int | None:
+        return self._pitch
+
+    @property
+    def velocity(self) -> float:
+        return self._velocity
+
+    @property
+    def notes(self) -> tuple[Note, ...]:
+        return self._notes
 
     @property
     def centroid(self) -> float:
@@ -303,6 +358,10 @@ class Track:
         bands = self._bands
         step = x - bands
         bands += np.maximum(step * _ATTACK, step * _RELEASE)
+        if self._noted:  # onsets come from notes: the bands only decay the pulse
+            self._remember(log)
+            self._onset *= _ONSET_KEEP
+            return
         rise = log - self._prev
         np.maximum(rise, 0.0, out=rise)
         flux = float(rise.sum())
@@ -328,6 +387,15 @@ class Track:
         self._f2 = self._f1
         self._f1 = flux
         self._onset = onset
+
+    def _note(self, pitch: int, velocity: int) -> None:
+        # One note-on: a full pulse, the pitch and velocity, and bands no longer find onsets.
+        note = Note(pitch, velocity / 127.0)
+        self._noted = True
+        self._pitch = pitch
+        self._velocity = note.velocity
+        self._fresh += (note,)
+        self._onset = 1.0
 
     def _fade(self, dt: float) -> None:
         # No meter for a while: level, bands and onset fall at the release rate.
@@ -391,7 +459,7 @@ class Set:
 
         live = kiln.live.Set(7400)
         ...
-        live.update(kiln.dt)            # in update, once a frame
+        live.update(kiln.clock.dt)            # in update, once a frame
         for track in live.tracks:       # in track order
             ...
 
@@ -411,6 +479,11 @@ class Set:
         tempo: The tempo in beats per minute from ``/kiln/beat``; 120 until one arrives.
         beat: The song position in beats from ``/kiln/beat``; 0 until one arrives.
         playing: Whether Live is playing, from ``/kiln/beat``; ``False`` until one arrives.
+        scene: The index of the scene last launched, from ``/kiln/scene``; ``None`` until one
+            arrives.
+        scene_name: That scene's name; ``""`` until one arrives.
+        scene_changed: ``True`` if the last ``update`` took a scene message (even for the scene
+            already playing), ``False`` otherwise.
         ignored: How many messages were ignored: an unknown address, or arguments that did
             not fit.
         port: The port it listens on (the real one when 0 was asked for); ``None`` for a
@@ -449,6 +522,10 @@ class Set:
         self._tempo = 120.0
         self._beat = 0.0
         self._playing = False
+        self._scene: int | None = None
+        self._scene_name = ""
+        self._scene_changed = False
+        self._scene_fresh = False  # a scene message was taken and not yet published
         self._ignored = 0
 
     @classmethod
@@ -514,6 +591,18 @@ class Set:
         return self._playing
 
     @property
+    def scene(self) -> int | None:
+        return self._scene
+
+    @property
+    def scene_name(self) -> str:
+        return self._scene_name
+
+    @property
+    def scene_changed(self) -> bool:
+        return self._scene_changed
+
+    @property
     def ignored(self) -> int:
         return self._ignored
 
@@ -532,7 +621,7 @@ class Set:
         no later than the time ``dt`` brings it to.
 
         Args:
-            dt: The frame's duration in seconds, ``kiln.dt``.
+            dt: The frame's duration in seconds, ``kiln.clock.dt``.
 
         Raises:
             ValueError: ``dt`` is negative, NaN or infinite; or a replayed file has a line
@@ -549,7 +638,11 @@ class Set:
             self._apply(message)
         if recording is not None:
             recording.flush()
+        self._scene_changed = self._scene_fresh  # what this update took, and nothing older
+        self._scene_fresh = False
         for track in self._order:
+            track._notes = track._fresh
+            track._fresh = ()
             if track._got:
                 track._got = False
                 track._quiet = 0.0
@@ -625,6 +718,10 @@ class Set:
                 ok = self._track_info(args)
             elif address == "/kiln/beat":
                 ok = self._beat_info(args)
+            elif address == "/kiln/note":
+                ok = self._note(args)
+            elif address == "/kiln/scene":
+                ok = self._scene_info(args)
             else:
                 ok = False
         except OverflowError:  # an int too large for a float (OSC ints are 32 bits; JSON's are not)
@@ -662,6 +759,31 @@ class Set:
         track = self._track(args[0])
         track._name = args[1][:_NAME_LENGTH]
         track._color = (color[0], color[1], color[2])
+        return True
+
+    def _note(self, args: tuple) -> bool:
+        if len(args) != 3 or not _is_index(args[0]):
+            return False
+        pitch, velocity = args[1:]
+        for x in (pitch, velocity):
+            if not isinstance(x, int) or isinstance(x, bool) or not 0 <= x <= 127:
+                return False
+        if velocity == 0:  # a note-on with no velocity is a note-off
+            return False
+        self._track(args[0])._note(pitch, velocity)
+        return True
+
+    def _scene_info(self, args: tuple) -> bool:
+        if len(args) != 2:
+            return False
+        index, name = args
+        if not isinstance(index, int) or isinstance(index, bool) or not 0 <= index <= MAX_SCENE:
+            return False
+        if not isinstance(name, str):
+            return False
+        self._scene = index
+        self._scene_name = name[:_NAME_LENGTH]
+        self._scene_fresh = True
         return True
 
     def _beat_info(self, args: tuple) -> bool:

@@ -653,9 +653,12 @@ def test_update_rejects_a_bad_dt(lset):
 def state(lset):
     return [
         (t.index, t.name, t.color, t.level, t.bands.tobytes(), t.onset, t.centroid, t.present)
-        + (t._hits,)
+        + (t.pitch, t.velocity, t.notes, t._hits)
         for t in lset.tracks
-    ] + [(lset.tempo, lset.beat, lset.playing, lset.ignored)]
+    ] + [
+        (lset.tempo, lset.beat, lset.playing, lset.ignored)
+        + (lset.scene, lset.scene_name, lset.scene_changed)
+    ]
 
 
 def mixed_stream():
@@ -772,6 +775,8 @@ def test_a_recorded_stream_replays_to_the_same_tracks_bit_for_bit(tmp_path):
     frames[0] = [
         *(OscMessage("/kiln/track", i, f"t{i}", 0.1 * i, 0.3, 0.7) for i in range(3)),
         OscMessage("/kiln/note", 1, 60, 100),
+        OscMessage("/kiln/note", 1, 64, 90),  # a chord: two notes in one frame
+        OscMessage("/kiln/scene", 3, "drop"),
         OscMessage("/kiln/track", 4, b"blob", 0.1, 0.2, 0.3),
         OscMessage("/kiln/meter", 3, *([2.0] * (N + 1))),  # clamped, not ignored
         *frames[0],
@@ -791,7 +796,9 @@ def test_a_recorded_stream_replays_to_the_same_tracks_bit_for_bit(tmp_path):
         live_states += stepped(s, 240)  # Live stops: the tracks fade and leave
     assert live_states[-1][0][-1] > 0 and not any(t[7] for t in live_states[-1][:-1])
     assert any(t[7] for t in live_states[len(frames) - 1][:-1])
-    assert live_states[len(frames) - 1][-1][3] == 2  # the note and the blob: ignored, counted
+    assert live_states[len(frames) - 1][-1][3] == 1  # the blob: ignored, counted
+    assert live_states[0][1][-2] == (live.Note(60, 100 / 127), live.Note(64, 90 / 127))
+    assert [live_states[i][-1][4:] for i in (0, 1)] == [(3, "drop", True), (3, "drop", False)]
     with Set.replay(path) as r:
         assert r.port is None and not r.closed
         assert stepped(r, len(live_states)) == live_states
@@ -882,7 +889,7 @@ def test_a_recording_in_the_other_tools_format_replays_the_same_every_time(tmp_p
     assert runs[0] == runs[1]
     final = runs[0][-1]
     assert [t[1] for t in final[:-1]] == ["BD", "HH"]
-    assert final[-1] == (124.0, 35.0, True, 2 + 15)  # meta, scene, and the 15 notes
+    assert final[-1] == (124.0, 35.0, True, 1, 0, "intro", False)  # meta ignored; scene, 15 notes
     assert any(step[0][5] > 0.5 for step in runs[0])  # the kicks are found
     assert any(t[-1] for t in final[:-1])  # hits counted
 
@@ -893,7 +900,7 @@ def test_a_replay_does_not_depend_on_dt_beyond_when_messages_arrive(tmp_path):
         a.update(10.0)  # everything in one frame
         stepped(b, 1000, dt=0.01)
         assert [t.name for t in a.tracks] == [t.name for t in b.tracks]
-        assert a.ignored == b.ignored == 17
+        assert a.ignored == b.ignored == 1  # the meta line
         assert a.beat == b.beat
 
 
@@ -995,6 +1002,197 @@ def test_the_end_of_a_run_closes_a_recording_and_a_replay(tmp_path):
     _state.run_reset_hooks()
     assert s.closed and r.closed
     assert s._recording is None and r._file is None
+
+
+# --- notes and scenes
+
+NOTES_FILE = Path(__file__).parent / "data" / "notes.jsonl"
+SONG_FILE = Path(
+    "/Users/slegroux/Workspace/omc-worktrees/feat/otherside-otherside-desert-visuals"
+    "/tests/fixtures/song.jsonl"
+)
+
+
+def file_lines(path):
+    return [json.loads(line) for line in path.read_text().splitlines()]
+
+
+def replay_frames(path, seconds):
+    """The Set after each 1/60 s update of a replay: a list of (Set, per-track notes) per frame."""
+    with Set.replay(path) as r:
+        for _ in range(round(seconds * 60)):
+            r.update(DT)
+            yield r
+
+
+def test_a_fixture_of_notes_gives_an_onset_in_the_frame_each_note_arrived():
+    lines = file_lines(NOTES_FILE)
+    sent = [(t, a[0], a[1], a[2]) for t, address, a in lines if address == "/kiln/note"]
+    assert len(sent) == 64
+    expected = {}  # frame -> notes, from the file alone: the update whose time first reaches it
+    for t, track, pitch, velocity in sent:
+        frame = next(i for i in range(1, 1000) if round(i * DT, 4) >= t)
+        expected.setdefault((frame, track), []).append(live.Note(pitch, velocity / 127))
+    seen = {}
+    previous = {0: 0.0, 1: 0.0}
+    for frame, r in enumerate(replay_frames(NOTES_FILE, 6), start=1):
+        for track in r.tracks[:2]:
+            if track.notes:
+                seen[frame, track.index] = list(track.notes)
+                assert track.onset > 0.5  # a hit, in the frame the note arrived
+                assert track.pitch == track.notes[-1].pitch
+            elif track.pitch is not None:  # between notes only a fall, whatever the bands do
+                assert track.onset <= previous[track.index]  # (track 0 has kicks in its bands)
+            previous[track.index] = track.onset
+    assert seen == expected
+    assert sum(map(len, seen.values())) == 64
+    assert any(len(v) == 2 for v in seen.values())  # chords: both notes in one update
+
+
+def test_a_track_with_notes_ignores_its_bands_and_a_track_without_keeps_them(tmp_path):
+    lines = file_lines(NOTES_FILE)
+    no_notes = write_file(tmp_path / "audio.jsonl", [x for x in lines if x[1] != "/kiln/note"])
+    with Set.replay(no_notes) as r:
+        r.update(6.0)
+        before = [(t.index, t._hits) for t in r.tracks]
+    # 9 kicks, the tone's start and 36 hats (4.5 s of each) are found in the bands
+    assert [h for _, h in before] == [9, 1, 36]
+    series = {}
+    for name, path in (("audio", no_notes), ("notes", NOTES_FILE)):
+        series[name] = [
+            (r.tracks[2].onset, r.tracks[2]._hits, r.tracks[2].bands.tobytes())
+            for r in replay_frames(path, 6)
+        ]
+        with Set.replay(path) as r:
+            r.update(6.0)
+            series[name, "hits"] = [t._hits for t in r.tracks]
+    assert series["audio"] == series["notes"]  # the audio-only track: no change at all
+    # the MIDI tracks find only what came before their first note (at 0.6 s): a kick, the tone
+    assert series["notes", "hits"] == [1, 1, 36]
+    assert series["audio", "hits"] == [9, 1, 36]
+
+
+def test_a_track_that_never_sends_a_note_has_no_pitch_and_a_silent_notes_tuple(lset):
+    run(lset, [meter(0, 0.3)])
+    track = lset.tracks[0]
+    assert (track.pitch, track.velocity, track.notes) == (None, 0.0, ())
+
+
+def test_two_notes_in_one_update_are_both_seen_and_the_pitch_is_the_last(lset):
+    run(lset, [meter(0, 0.0)])
+    run(lset, [OscMessage("/kiln/note", 0, 60, 127), OscMessage("/kiln/note", 0, 67, 64)], 2)
+    track = lset.tracks[0]
+    assert track.notes == (live.Note(60, 1.0), live.Note(67, 64 / 127))
+    assert (track.pitch, track.velocity, track.onset) == (67, 64 / 127, 1.0)
+    run(lset, [meter(0, 0.0)])
+    assert track.notes == () and track.pitch == 67  # the frame's notes go, the pitch stays
+    assert 0.0 < track.onset < 1.0
+
+
+def test_a_note_makes_a_full_pulse_that_falls_like_a_band_onset(lset):
+    run(lset, [meter(0, 0.0), OscMessage("/kiln/note", 0, 40, 30)])
+    track = lset.tracks[0]
+    assert track.onset == 1.0 and track.velocity == 30 / 127
+    run(lset, [meter(0, 0.0)] * 25)
+    assert track.onset == pytest.approx(math.exp(-25 * PACKET / live.ONSET_DECAY))
+
+
+def test_a_note_is_not_lost_when_frames_come_slower_than_notes(lset):
+    # Sixteenths at 240 bpm (62 ms) seen at 10 frames a second: 1 or 2 notes an update.
+    notes = [OscMessage("/kiln/note", 5, 60 + k, 100) for k in range(16)]
+    seen = []
+    for frame in range(8):
+        for m in notes[frame * 2 : frame * 2 + 2]:
+            lset._apply(m)
+        lset.update(0.1)
+        seen += lset.tracks[0].notes
+    assert [n.pitch for n in seen] == list(range(60, 76))
+
+
+def test_a_noted_track_keeps_its_note_onsets_after_it_leaves_and_returns(lset):
+    run(lset, [meter(0, 0.0), OscMessage("/kiln/note", 0, 60, 100)])
+    track = lset.tracks[0]
+    for _ in range(130):
+        lset.update(DT)  # silent for over 2 s
+    assert not track.present and track.onset == 0.0 and track.pitch == 60
+    kicks, _ = synth(kick, 3, lead=0.2)
+    for m in kicks:
+        run(lset, [m])
+    assert track.present and track._hits == 0 and track.onset < 0.01  # the bands find nothing
+
+
+def test_bad_notes_and_scenes_are_ignored_and_counted(lset):
+    bad = [
+        OscMessage("/kiln/note", 0, 60),
+        OscMessage("/kiln/note", 0, 60, 100, 1),
+        OscMessage("/kiln/note", 0, 60.0, 100),
+        OscMessage("/kiln/note", 0, 60, 100.0),
+        OscMessage("/kiln/note", 0, "60", 100),
+        OscMessage("/kiln/note", 0, True, 100),
+        OscMessage("/kiln/note", 0, -1, 100),
+        OscMessage("/kiln/note", 0, 128, 100),
+        OscMessage("/kiln/note", 0, 60, 128),
+        OscMessage("/kiln/note", 0, 60, 0),  # a note-off
+        OscMessage("/kiln/note", 0, 60, -5),
+        OscMessage("/kiln/note", -1, 60, 100),
+        OscMessage("/kiln/note", live.MAX_TRACK + 1, 60, 100),
+        OscMessage("/kiln/note", 0.0, 60, 100),
+        OscMessage("/kiln/note", 0, 60, float("nan")),
+        OscMessage("/kiln/scene", 1),
+        OscMessage("/kiln/scene", 1, "a", "b"),
+        OscMessage("/kiln/scene", "1", "a"),
+        OscMessage("/kiln/scene", 1.0, "a"),
+        OscMessage("/kiln/scene", True, "a"),
+        OscMessage("/kiln/scene", -1, "a"),
+        OscMessage("/kiln/scene", 2**31, "a"),
+        OscMessage("/kiln/scene", 1, 7),
+        OscMessage("/kiln/scene", 1, b"x"),
+    ]
+    for m in bad:
+        lset._apply(m)
+    lset.update(DT)
+    assert lset.ignored == len(bad) and lset.tracks == []
+    assert (lset.scene, lset.scene_name, lset.scene_changed) == (None, "", False)
+
+
+def test_a_scene_message_changes_the_scene_in_its_update_and_the_signal_lasts_one_update(lset):
+    assert (lset.scene, lset.scene_name, lset.scene_changed) == (None, "", False)
+    lset._apply(OscMessage("/kiln/scene", 3, "Breakdown"))
+    assert not lset.scene_changed  # nothing happens until the frame takes it
+    lset.update(DT)
+    assert (lset.scene, lset.scene_name, lset.scene_changed) == (3, "Breakdown", True)
+    lset.update(DT)
+    assert (lset.scene, lset.scene_name, lset.scene_changed) == (3, "Breakdown", False)
+    lset._apply(OscMessage("/kiln/scene", 3, "Breakdown"))  # a relaunch is a change
+    lset._apply(OscMessage("/kiln/scene", 4, "x" * 200))  # two in a frame: the last stands
+    lset.update(DT)
+    assert (lset.scene, len(lset.scene_name), lset.scene_changed) == (4, 64, True)
+
+
+def test_meta_stays_ignored_and_counted(lset):
+    lset._apply(OscMessage("/kiln/meta", "text", "sha256:0", "a.als"))
+    lset.update(DT)
+    assert lset.ignored == 1 and lset.tracks == []
+
+
+@pytest.mark.skipif(not SONG_FILE.exists(), reason="song.jsonl lives in the otherside worktree")
+def test_the_real_song_replays_with_all_its_notes_and_scenes_in_order():
+    lines = file_lines(SONG_FILE)
+    scenes = [(a[0], a[1]) for _, address, a in lines if address == "/kiln/scene"]
+    total = sum(address == "/kiln/note" for _, address, _ in lines)
+    assert (total, len(scenes)) == (2583, 11)
+    notes = 0
+    changes = []
+    with Set.replay(SONG_FILE) as r:
+        for _ in range(round(175 * 60)):  # the song is 170 s
+            r.update(DT)
+            notes += sum(len(t.notes) for t in r.tracks)
+            if r.scene_changed:
+                changes.append((r.scene, r.scene_name))
+        assert r.ignored == 1  # /kiln/meta
+        assert any(t.pitch is not None for t in r.tracks)
+    assert notes == 2583
+    assert changes == [(i, name[:64]) for i, name in scenes]
 
 
 # --- cost
