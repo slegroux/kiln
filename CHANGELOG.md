@@ -45,6 +45,11 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   each note-on, its velocity); `onset` is a pulse to draw with, and a threshold on it or a test
   for a jump misses ghost notes and counts fast patterns twice. `/kiln/scene <index> <name>` sets `set.scene` and
   `set.scene_name`, and `set.scene_changed` is true for the `update` that took it.
+  `/kiln/queued <index> <beats>`, sent when a scene is clicked and waits for its launch quantization,
+  sets `set.queued` (the scene's index, `None` when none is on its way) and `set.queued_in` (seconds to
+  its start, `beats * 60 / tempo` at the first message, counting down in `update`; repeats from the
+  other devices do not restart it); `set.queued_changed` is true for the `update` that took a new
+  index, and `queued` clears in the `update` that takes `/kiln/scene`, or 2 s after its time came.
 - OSC in and out: `kiln.OscReceiver(port)` listens on a UDP port and `kiln.OscSender(host, port)`
   sends, with no dependency (the OSC 1.0 codec is in `kiln.osc`, `encode` and `decode`): ints,
   32-bit floats, strings and blobs, and bundles of messages and bundles. A receiver's thread

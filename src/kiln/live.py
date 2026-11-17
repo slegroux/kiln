@@ -21,6 +21,7 @@ The device sends 62.5 packets a second (the values are 0 to 1, colours too)::
     /kiln/beat   <beat:float> <tempo:float> <playing:int>               from one device
     /kiln/note   <track:int> <pitch:int> <velocity:int>                 a note-on on a MIDI track
     /kiln/scene  <index:int> <name:str>                                 a scene launched
+    /kiln/queued <index:int> <beats:float>                              a scene about to start
 
 The 24 bands are log-spaced (about 40 Hz to 16 kHz; Kiln does not need the edges), each the
 linear amplitude, 0 to 1, in units where a full-scale tone at a band's centre reads 1 (the
@@ -66,6 +67,21 @@ it, or a test for a jump, misses hits and counts others twice.
 (``/kiln/scene``: the Set's scene row, and its name): ``scene_changed`` is true for the
 ``update`` that took a scene message, even one for the scene already playing (a relaunch), and
 false after the next. ``/kiln/meta`` from other tools' recordings is ignored and counted.
+
+**A scene on its way.** When the user clicks a scene, Live waits for the launch quantization
+(usually the next bar line) before its clips start, and the device sends ``/kiln/queued`` then:
+the scene's index and the quarter notes until it starts (0 when Live is stopped or does not
+quantize; an int is accepted). ``Set.queued`` is that index, ``None`` when no scene is on its
+way, and ``Set.queued_in`` the seconds until it starts, ``beats * 60 / tempo`` at the moment the
+message was taken, falling with each ``update(dt)`` and never below 0 (a tempo change after is
+ignored). Every device with a clip in that row sends the message, a few milliseconds apart: a
+message for the index already queued does not restart the countdown, so the first one's time
+stands, while another index replaces it and starts its own. ``Set.queued_changed`` is true for
+the ``update`` in which ``queued`` took a new index (not on repeats or on clearing, and never
+with ``queued`` ``None``). ``queued`` clears, with ``queued_in`` back to 0.0, in the ``update``
+that takes a ``/kiln/scene`` message (the queued scene started, or another was launched), and by
+itself ``QUEUED_LOST`` (2 s) after the countdown reached 0 with no scene message (the launch
+was cancelled or lost).
 
 **Rehearsal: record and replay.** ``Set.record(path)`` writes what a running Set receives to a
 file, and ``Set.replay(path)`` is a Set that plays such a file back as if Live were sending it,
@@ -198,6 +214,7 @@ STALL = 0.25
 PRESENT_TIMEOUT = 2.0
 MAX_TRACK = 255
 MAX_SCENE = 2**31 - 1  # an OSC int
+QUEUED_LOST = 2.0  # seconds a queued scene may stay past its start before it is given up
 
 _MEAN_PACKETS = round(FLUX_MEAN * PACKET_RATE)  # packets the threshold's mean looks back over
 _CENTROID_FLOOR = 0.01  # bands summing to less than this are silence
@@ -537,6 +554,13 @@ class Set:
         scene_name: That scene's name; ``""`` until one arrives.
         scene_changed: ``True`` if the last ``update`` took a scene message (even for the scene
             already playing), ``False`` otherwise.
+        queued: The index of the scene on its way, from ``/kiln/queued``; ``None`` when no scene
+            is queued. It clears when a ``/kiln/scene`` message is taken, or ``QUEUED_LOST``
+            seconds after the countdown reached 0 without one.
+        queued_in: Seconds until that scene starts: ``beats * 60 / tempo`` when its first message
+            was taken, falling with each ``update`` and never below 0; 0.0 when none is queued.
+        queued_changed: ``True`` if the last ``update`` took a ``/kiln/queued`` message for a new
+            index (not a repeat of the queued one, and not when it cleared), ``False`` otherwise.
         ignored: How many messages were ignored: an unknown address, or arguments that did
             not fit.
         port: The port it listens on (the real one when 0 was asked for); ``None`` for a
@@ -579,6 +603,10 @@ class Set:
         self._scene_name = ""
         self._scene_changed = False
         self._scene_fresh = False  # a scene message was taken and not yet published
+        self._queued: int | None = None
+        self._queued_left = 0.0  # seconds to the queued scene's start; below 0 once it is due
+        self._queued_changed = False
+        self._queued_fresh = False  # a new queued index was taken and not yet published
         self._ignored = 0
 
     @classmethod
@@ -656,6 +684,18 @@ class Set:
         return self._scene_changed
 
     @property
+    def queued(self) -> int | None:
+        return self._queued
+
+    @property
+    def queued_in(self) -> float:
+        return max(self._queued_left, 0.0) if self._queued is not None else 0.0
+
+    @property
+    def queued_changed(self) -> bool:
+        return self._queued_changed
+
+    @property
     def ignored(self) -> int:
         return self._ignored
 
@@ -693,6 +733,12 @@ class Set:
             recording.flush()
         self._scene_changed = self._scene_fresh  # what this update took, and nothing older
         self._scene_fresh = False
+        if self._queued is not None and not self._queued_fresh:  # a new one starts at its full time
+            self._queued_left -= dt
+            if self._queued_left <= -QUEUED_LOST:
+                self._queued = None
+        self._queued_changed = self._queued_fresh
+        self._queued_fresh = False
         for track in self._order:
             track._notes = track._fresh
             track._fresh = ()
@@ -782,6 +828,8 @@ class Set:
                 ok = self._note(args)
             elif address == "/kiln/scene":
                 ok = self._scene_info(args)
+            elif address == "/kiln/queued":
+                ok = self._queued_info(args)
             else:
                 ok = False
         except OverflowError:  # an int too large for a float (OSC ints are 32 bits; JSON's are not)
@@ -848,6 +896,27 @@ class Set:
         self._scene = index
         self._scene_name = name[:_NAME_LENGTH]
         self._scene_fresh = True
+        self._queued = None  # it started, or another was launched
+        self._queued_fresh = False
+        return True
+
+    def _queued_info(self, args: tuple) -> bool:
+        if len(args) != 2:
+            return False
+        index, beats = args
+        if not isinstance(index, int) or isinstance(index, bool) or not 0 <= index <= MAX_SCENE:
+            return False
+        if not isinstance(beats, int | float) or isinstance(beats, bool):
+            return False
+        if not 0.0 <= beats < math.inf:  # not negative, not NaN, not infinite
+            return False
+        left = beats * 60.0 / self._tempo  # an int too large for a float raises: ignored
+        if not math.isfinite(left):
+            return False
+        if index != self._queued:  # a repeat from another device keeps the first one's time
+            self._queued = index
+            self._queued_left = left
+            self._queued_fresh = True
         return True
 
     def _beat_info(self, args: tuple) -> bool:

@@ -1447,6 +1447,195 @@ def test_a_real_song_excerpt_replays_with_all_its_notes_and_scenes_in_order():
     assert changes == [(i, name[:64]) for i, name in scenes]
 
 
+# --- a scene on its way
+
+
+def queued_state(lset):
+    return (lset.queued, lset.queued_in, lset.queued_changed)
+
+
+def queue(lset, index, beats, dt=0.25):
+    """One ``/kiln/queued`` taken by an update of ``dt``."""
+    lset._apply(OscMessage("/kiln/queued", index, beats))
+    lset.update(dt)
+
+
+def test_before_any_queued_message_nothing_is_queued(lset):
+    assert queued_state(lset) == (None, 0.0, False)
+    lset.update(DT)
+    assert queued_state(lset) == (None, 0.0, False)
+
+
+def test_a_queued_message_sets_the_scene_and_its_time_and_the_signal_lasts_one_update(lset):
+    lset._apply(OscMessage("/kiln/beat", 0.0, 90.0, 1))
+    lset._apply(OscMessage("/kiln/queued", 5, 3.0))
+    assert not lset.queued_changed  # nothing happens until the frame takes it
+    lset.update(0.25)
+    assert queued_state(lset) == (5, 3.0 * 60 / 90.0, True)  # the full time, not less one frame
+    lset.update(0.25)
+    assert queued_state(lset) == (5, 1.75, False)
+    lset._apply(OscMessage("/kiln/beat", 0.0, 240.0, 1))  # a tempo change after is ignored
+    lset.update(0.25)
+    assert queued_state(lset) == (5, 1.5, False)
+
+
+def test_an_int_beats_is_accepted_and_zero_beats_is_due_at_once(lset):
+    queue(lset, 2, 4)  # 4 quarter notes at 120
+    assert queued_state(lset) == (2, 2.0, True)
+    queue(lset, 3, 0)
+    assert queued_state(lset) == (3, 0.0, True)
+
+
+def test_queued_in_counts_down_with_dt_and_stops_at_zero(lset):
+    queue(lset, 1, 2.0)  # 1 s at 120
+    seen = []
+    for _ in range(6):
+        lset.update(0.25)
+        seen.append(lset.queued_in)
+    assert seen == [0.75, 0.5, 0.25, 0.0, 0.0, 0.0]
+    assert lset.queued == 1  # still on its way for QUEUED_LOST
+
+
+def test_repeats_from_other_devices_do_not_restart_the_countdown(lset):
+    lset._apply(OscMessage("/kiln/queued", 4, 2.0))
+    lset.update(0.0)
+    assert queued_state(lset) == (4, 1.0, True)
+    lset.update(0.5)
+    for i in range(5):  # five devices, 20 ms, the beats a little different
+        lset._apply(OscMessage("/kiln/queued", 4, 1.0 - 0.004 * i))
+        lset.update(0.004)
+    assert lset.queued_changed is False
+    assert lset.queued_in == pytest.approx(0.5 - 5 * 0.004)  # only dt took from the first time
+
+
+def test_a_repeat_does_not_signal_a_change_even_in_the_update_of_the_first(lset):
+    lset._apply(OscMessage("/kiln/queued", 4, 2.0))
+    lset._apply(OscMessage("/kiln/queued", 4, 1.99))
+    lset.update(DT)
+    assert queued_state(lset) == (4, 1.0, True)
+
+
+def test_a_different_index_replaces_it_with_its_own_countdown(lset):
+    queue(lset, 4, 4.0)
+    lset.update(0.5)
+    assert queued_state(lset) == (4, 1.5, False)
+    queue(lset, 6, 1.0)
+    assert queued_state(lset) == (6, 0.5, True)
+    lset.update(0.25)
+    assert queued_state(lset) == (6, 0.25, False)
+
+
+def test_a_scene_message_clears_it_in_its_update(lset):
+    queue(lset, 4, 4.0)
+    lset._apply(OscMessage("/kiln/scene", 4, "Drop"))
+    lset.update(0.25)
+    assert queued_state(lset) == (None, 0.0, False)
+    assert (lset.scene, lset.scene_changed) == (4, True)
+    queue(lset, 5, 4.0)
+    lset._apply(OscMessage("/kiln/scene", 9, "Other"))  # another scene was launched: also clears
+    lset.update(0.25)
+    assert queued_state(lset) == (None, 0.0, False)
+
+
+def test_a_queued_after_a_scene_in_one_update_stays_and_before_it_goes(lset):
+    lset._apply(OscMessage("/kiln/scene", 1, "a"))
+    lset._apply(OscMessage("/kiln/queued", 2, 1.0))
+    lset.update(DT)
+    assert queued_state(lset) == (2, 0.5, True)
+    lset._apply(OscMessage("/kiln/queued", 3, 1.0))
+    lset._apply(OscMessage("/kiln/scene", 3, "b"))
+    lset.update(DT)
+    assert queued_state(lset) == (None, 0.0, False)  # a signal never comes with queued None
+
+
+def test_with_no_scene_message_it_clears_two_seconds_after_the_countdown_reached_zero(lset):
+    queue(lset, 4, 2.0)  # due in 1 s
+    for _ in range(4):
+        lset.update(0.25)
+    assert lset.queued_in == 0.0 and lset.queued == 4
+    for _ in range(7):  # 1.75 s past its time
+        lset.update(0.25)
+        assert lset.queued == 4
+    lset.update(0.25)  # 2 s
+    assert queued_state(lset) == (None, 0.0, False)
+    queue(lset, 4, 2.0)  # the same index can be queued again, and it is new
+    assert queued_state(lset) == (4, 1.0, True)
+
+
+def test_a_queued_message_for_the_same_index_in_the_lost_window_does_not_extend_it(lset):
+    queue(lset, 4, 0)
+    lset.update(1.5)
+    lset._apply(OscMessage("/kiln/queued", 4, 0.0))
+    lset.update(0.5)
+    assert lset.queued is None
+
+
+def test_bad_queued_messages_are_ignored_and_counted(lset):
+    bad = [
+        OscMessage("/kiln/queued", 1),
+        OscMessage("/kiln/queued", 1, 1.0, 2.0),
+        OscMessage("/kiln/queued", "1", 1.0),
+        OscMessage("/kiln/queued", 1.0, 1.0),
+        OscMessage("/kiln/queued", True, 1.0),
+        OscMessage("/kiln/queued", -1, 1.0),
+        OscMessage("/kiln/queued", 2**31, 1.0),
+        OscMessage("/kiln/queued", 1, "1"),
+        OscMessage("/kiln/queued", 1, b"x"),
+        OscMessage("/kiln/queued", 1, True),
+        OscMessage("/kiln/queued", 1, -0.5),
+        OscMessage("/kiln/queued", 1, float("nan")),
+        OscMessage("/kiln/queued", 1, float("inf")),
+        OscMessage("/kiln/queued", 1, 1e308),  # too many seconds to hold
+        OscMessage("/kiln/queued", 1, 10**400),  # too large for a float
+    ]
+    for m in bad:
+        lset._apply(m)
+    lset.update(DT)
+    assert lset.ignored == len(bad) and lset.tracks == []
+    assert queued_state(lset) == (None, 0.0, False)
+
+
+def test_a_bad_queued_message_leaves_a_queued_scene_as_it_was(lset):
+    queue(lset, 4, 4.0)
+    lset._apply(OscMessage("/kiln/queued", 5, -1.0))
+    lset.update(0.25)
+    assert queued_state(lset) == (4, 1.75, False) and lset.ignored == 1
+
+
+def test_a_recorded_queued_scene_replays_the_same_update_for_update(tmp_path):
+    path = tmp_path / "queued.jsonl"
+    script = {
+        0: [OscMessage("/kiln/beat", 0.0, 100.0, 1), OscMessage("/kiln/queued", 3, 2.0)],
+        1: [OscMessage("/kiln/queued", 3, 1.97), OscMessage("/kiln/queued", 3, 1.9)],
+        20: [OscMessage("/kiln/queued", 7, 1.5)],
+        30: [OscMessage("/kiln/queued", 7, 1.4), OscMessage("/kiln/queued", "x", 1)],
+        45: [OscMessage("/kiln/scene", 7, "Drop")],
+        50: [OscMessage("/kiln/queued", 2, 0.5)],  # lost: nothing follows
+    }
+    live_run = []
+    sent = 0
+    with Set(0) as s, OscSender("127.0.0.1", s.port) as out:
+        s.record(path)
+        for frame in range(50 + 200):
+            for m in script.get(frame, ()):
+                out.send_message(m.address, *m.args)
+                sent += 1
+            wait_until(lambda total=sent: s._osc.received == total)
+            kiln.testing.drain_calls()
+            s.update(DT)
+            live_run.append(queued_state(s))
+    assert (3, pytest.approx(2.0 * 60 / 100.0), True) == live_run[0]
+    assert any(r[2] for r in live_run[20:21]) and live_run[45][0] is None
+    assert live_run[-1] == (None, 0.0, False) and any(r[0] == 2 for r in live_run)
+    with Set.replay(path) as r:
+        replayed = []
+        for _ in range(len(live_run)):
+            r.update(DT)
+            replayed.append(queued_state(r))
+    assert replayed == live_run
+    assert r.ignored == 1
+
+
 # --- cost
 
 
