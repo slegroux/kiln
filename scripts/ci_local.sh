@@ -250,6 +250,24 @@ read_scope() {
   if [[ ${lines[1]} == "all yes "* ]]; then scope_all "${lines[1]#all yes }"; fi
 }
 read_scope
+# "Everything" in the default tier means the whole of --full: whenever the table could not narrow a
+# change (the gate files, conftest, pyproject, the lock, an unknown or empty diff, a file it cannot
+# read, a failure of its own, a core module: all of them `unscoped`), the default tier is raised to
+# the affected tier with every step unscoped, the 3.11 test run and the timing guards on both
+# Pythons included, exactly as --full on the commit. One place, one note line. (--docs-only runs no
+# test: nothing to raise.)
+raised=""
+if [[ $tier == direct && -n $unscoped ]] && (( tests )); then
+  raised=$unscoped
+  full=1; tier=affected
+  scope_steps=(${scope_steps:#perf})
+  unset 'sc_kind[perf]' 'sc_reason[perf]' 'sc_files[perf]'
+  scope_all "$unscoped"
+fi
+unscoped_note() {  # the one note line for a run that checks everything
+  if [[ -n $raised ]]; then print "note  $raised: the default tier is raised to the full run (--full)"
+  elif [[ -n $unscoped ]]; then print "note  $unscoped: everything runs"; fi
+}
 # The slow agent-class tests (ci-agents-slow.yml ran them nightly and when the agents changed).
 agents_slow=0; [[ ${sc_kind[agents-slow]} == skip ]] || agents_slow=1
 # The gpu_heavy tests (every-example renders, doc still frames, texture churn) cost most of the gpu minutes.
@@ -517,7 +535,7 @@ if (( plan )); then
   # and the prints say what would.
   if [[ $tier == direct ]]; then tier_note="direct tier; "; else tier_note=""; fi
   print "plan for $short (${tier_note}against ${base[1,7]}; $(print -r -- "$changed" | grep -c . || true) changed paths)"
-  [[ -z $unscoped ]] || print "note  $unscoped: everything runs"
+  unscoped_note
 else
   mkdir -p "$logs" "${work:h}" "$cache"
   if ! mkdir "$lock" 2>/dev/null; then
@@ -548,7 +566,7 @@ else
 
   print "local CI for $short in $work (logs: $logs)"
   [[ $tier != direct ]] || print "note  direct tier: only the tests that directly test the change run (--full: every test it can affect)"
-  [[ -z $unscoped ]] || print "note  $unscoped: everything runs"
+  unscoped_note
   if git -C "$work" rev-parse --git-dir >/dev/null 2>&1; then
     git -C "$work" checkout --detach --force --quiet "$sha"
     git -C "$work" clean -ffdxq -e '/.venv-*'
@@ -638,19 +656,22 @@ from kiln.graphics import _tessellate_kernels; _tessellate_kernels.warm_up()"
   fi
 }
 
-run_agents_slow() {
+run_agents_slow() {  # [workers]
+  local n=${1:-$workers}
   local -a agent_files=(${(f)sc_files[agents-slow]})
   (( ${#agent_files} )) || agent_files=(tests/test_agents_class*.py)
-  step -5 agents-slow uv run --no-sync pytest -q -m agents_slow -n "$workers" --dist loadfile \
+  step -5 agents-slow uv run --no-sync pytest -q -m agents_slow -n "$n" --dist loadfile \
     "${agent_files[@]}"
 }
 
 # The direct tier's slow agent-class tests: beside tests-3.13, not after it (that chain was the
-# longest), once the classes' kernels are warm.
+# longest), once the classes' kernels are warm, on half the workers: they are numba-heavy, and
+# beside the windowless tests' full set a second full set of workers made timing-sensitive tests
+# fail under load (the creep guard named five, a video test failed once at load 16).
 chain_agents() {
   use_py 3.13
   await warm-done
-  if scoped agents-slow; then run_agents_slow; fi
+  if scoped agents-slow; then run_agents_slow $workers_311; fi
 }
 
 # The window and audio steps run in their own environment (all extras and the docs group), under
@@ -870,39 +891,48 @@ else
   # The direct tier: the same three steps on what directly tests the change (window-install, in
   # the 3.11 chain, set the environment up), the two that measure time first and alone, then the
   # pixel tests on their workers, with nothing else running.
-  (( tests )) || window_install  # --docs-only has no 3.11 chain to do it
-  window_env
-  gpu_mark="(gpu or slow) and not audio"
-  if (( tests )) || (( ! agents_slow )); then gpu_mark+=" and not agents_slow"; fi
-  gpu_workers=${KILN_CI_GPU_WORKERS:-3}
-  for gpu_step in full-gpu-pixel full-gpu-timing; do
-    sc_kind[$gpu_step]=${sc_kind[full-gpu-slow]}
-    sc_reason[$gpu_step]=${sc_reason[full-gpu-slow]}
-    sc_files[$gpu_step]=${sc_files[full-gpu-slow]}
-  done
-  gpu_files=(${(f)sc_files[full-gpu-slow]})
-  if [[ ${sc_kind[gpu-heavy]} == skip ]]; then gpu_mark+=" and not gpu_heavy"; fi
-  if scoped full-gpu-timing; then
-    step -5 full-gpu-timing env KILN_BACKGROUND=1 KILN_TEST_TAILS=1 uv run --no-sync pytest -q \
-      -m "$gpu_mark and gpu_timing" --durations=40 "${gpu_files[@]}"
-  fi
-  if scoped full-audio; then
-    audio_files=(${(f)sc_files[full-audio]})
-    step -5 full-audio env KILN_BACKGROUND=1 uv run --no-sync pytest -q -m audio --durations=15 "${audio_files[@]}"
-  fi
-  if scoped full-gpu-pixel; then
-    scoped gpu-heavy || true
-    step -5 full-gpu-pixel env KILN_BACKGROUND=1 KILN_TEST_TAILS=1 uv run --no-sync pytest -q \
-      -m "$gpu_mark and not gpu_timing" -n "$gpu_workers" --dist loadfile --durations=40 "${gpu_files[@]}"
+  if (( ! tests )); then  # --docs-only: the docs step alone, whatever the table selects
+    for gpu_step in window-install full-gpu-timing full-audio full-gpu-pixel gpu-heavy; do
+      left_out $gpu_step "--docs-only"
+    done
+    left_out full-long "needs --all"
   else
-    scoped gpu-heavy || true
+    window_env
+    gpu_mark="(gpu or slow) and not audio"
+    gpu_mark+=" and not agents_slow"  # the agents-slow chain runs them when due
+    gpu_workers=${KILN_CI_GPU_WORKERS:-3}
+    for gpu_step in full-gpu-pixel full-gpu-timing; do
+      sc_kind[$gpu_step]=${sc_kind[full-gpu-slow]}
+      sc_reason[$gpu_step]=${sc_reason[full-gpu-slow]}
+      sc_files[$gpu_step]=${sc_files[full-gpu-slow]}
+    done
+    gpu_files=(${(f)sc_files[full-gpu-slow]})
+    if [[ ${sc_kind[gpu-heavy]} == skip ]]; then gpu_mark+=" and not gpu_heavy"; fi
+    if scoped full-gpu-timing; then
+      step -5 full-gpu-timing env KILN_BACKGROUND=1 KILN_TEST_TAILS=1 uv run --no-sync pytest -q \
+        -m "$gpu_mark and gpu_timing" --durations=40 "${gpu_files[@]}"
+    fi
+    if scoped full-audio; then
+      audio_files=(${(f)sc_files[full-audio]})
+      step -5 full-audio env KILN_BACKGROUND=1 uv run --no-sync pytest -q -m audio --durations=15 "${audio_files[@]}"
+    fi
+    if scoped full-gpu-pixel; then
+      scoped gpu-heavy || true
+      step -5 full-gpu-pixel env KILN_BACKGROUND=1 KILN_TEST_TAILS=1 uv run --no-sync pytest -q \
+        -m "$gpu_mark and not gpu_timing" -n "$gpu_workers" --dist loadfile --durations=40 "${gpu_files[@]}"
+    else
+      scoped gpu-heavy || true
+    fi
+    left_out full-long "needs --all"
   fi
-  left_out full-long "needs --all"
 fi
 
 if (( plan )); then exit 0; fi
 total=$(( SECONDS - gate_start ))
-summary="passed on this Mac"
-if (( full )); then summary+=" (full suite)"; else summary+=" (direct tier)"; fi
-post_status success "$summary in $total s"
-print "LOCAL CI PASSED $sha in $total s"
+# What the pass covers, said in the line a merge decision reads: only the default tier's own checks
+# (the direct tier) ran unless the change was one the gate raises to the full run.
+label="direct tier"; (( full )) && label="full suite"
+(( tests )) || label="docs only: no test ran"
+(( docs )) || label+="; docs skipped"
+post_status success "passed on this Mac ($label) in $total s"
+print "LOCAL CI PASSED $sha in $total s ($label)"

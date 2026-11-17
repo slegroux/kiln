@@ -55,8 +55,9 @@ module) are everything here too. What differs:
   own unit, a module that imports it counts as the module (``kiln.graphics.circle`` draws
   through the renderer: a test that calls it exercises it). The root ``kiln`` is a use only for a
   name it defines or serves itself, not for the names it re-exports.
-* A core module's change selects the test files that directly test it (the names it defines,
-  or imports of it) instead of everything, and every example's runs-and-exits check.
+* A core module's change selects everything, as in the affected tier (the gate then runs the
+  whole affected tier for it: see ``scripts/ci_local.sh``). Nothing narrows it: a core module is
+  what every test goes through.
 * ``OTHER_SUBJECT`` (the example, notebook and docs tests, and the files that test one example)
   is selected only by a change to its own subject, never by a kiln module: a docs helper
   selects the tests that name it, a docs page its still-frame test, an example the tests that
@@ -745,7 +746,6 @@ class Scope:
     direct: set[str] = field(default_factory=set)
     docs_own: str | None = None  # a docs file (not src/ or an example) changed: the whole chain
     docs_api: str | None = None  # src/kiln changed: the API reference alone
-    core: set[str] = field(default_factory=set)  # core modules changed (direct tier only)
     examples: set[str] = field(default_factory=set)  # example files whose smoke test runs
     changed_examples: set[str] = field(default_factory=set)
 
@@ -764,7 +764,7 @@ def _reach(g: Graph, start: set[str]) -> set[str]:
 def classify(g: Graph, paths: list[str], tier: str = "affected") -> Scope:
     """What the changed paths select. ``tier`` "affected": every test the change can reach
     through the graph. "direct": also ``Scope.direct``, the test files that use the changed
-    unit themselves (and a core module's change selects those, not everything)."""
+    unit themselves."""
     sc = Scope(note=len(paths), tier=tier)
     if g.unparsed:
         sc.everything = f"{g.unparsed[0]} cannot be parsed here ({len(g.unparsed)} such files)"
@@ -872,20 +872,14 @@ def _unit_closure(g: Graph, mods: set[str]) -> set[str]:
 
 def _direct(g: Graph, sc: Scope, reached: set[str], mods: set[str], named: set[str]) -> None:
     """Fill the direct tier's fields: see "The direct tier" in the module docstring."""
-    used = _unit_closure(g, mods) | sc.core
+    used = _unit_closure(g, mods)
     by_use = {
         t
         for t, own in g.direct.items()
         if own & used and not any(re.fullmatch(p, t) for p in OTHER_SUBJECT)
     }
-    sc.direct = by_use | named
-    if not sc.core:  # a core change's affected tier is everything: nothing to narrow it to
-        sc.direct &= sc.tests
-    sc.direct = {t for t in sc.direct if t in g.marks}
-    ex = {p.rpartition("/")[2] for p in reached if p.startswith("examples/")}
-    sc.examples = (
-        {p.rpartition("/")[2] for p in g.deps if p.startswith("examples/")} if sc.core else ex
-    )
+    sc.direct = (by_use | named) & sc.tests
+    sc.examples = {p.rpartition("/")[2] for p in reached if p.startswith("examples/")}
 
 
 def _docs_readers_of(g: Graph, path: str) -> set[str]:
@@ -906,9 +900,7 @@ def _source(
     by_path = {p: m for m, p in g.tree.modules.items()}
     if path in by_path:
         module = by_path[path]
-        if module in g.core and sc.tier == "direct":
-            sc.core.add(module)
-        elif module in g.core:
+        if module in g.core:
             users = sorted(g.units_using().get(module, ())) or ["the window code"]
             sc.everything = f"{module} is core (used by {', '.join(users)})"
         else:
@@ -928,10 +920,8 @@ def _source(
         return
     start |= members - g.core
     if members & g.core:
-        if sc.tier == "direct":
-            sc.core |= members & g.core
-        else:
-            sc.everything = f"{path} belongs to a package with core modules"
+        sc.everything = f"{path} belongs to a package with core modules"
+        return
     # the direct tier: the modules that name the file (a loader), else the package's modules;
     # and the tests that name it
     base = path.rpartition("/")[2]
@@ -965,7 +955,7 @@ def steps(g: Graph | None, sc: Scope) -> list[tuple[str, str, str, list[str]]]:
         [] if STILL_TEST in tests else [f"{STILL_TEST}::{STILL_FUNCTION}[{p[5:]}]" for p in pages]
     )
     if direct and EXAMPLES_TEST not in tests:
-        # each example the change reaches (all of them for a core module) runs once and exits;
+        # each example the change reaches runs once and exits;
         # one that changed and has no such test gets the first test that names it
         for name in sorted(sc.examples | sc.changed_examples):
             if name in g.smoke:
@@ -1037,22 +1027,21 @@ def render(g: Graph | None, sc: Scope, only: str | None = None) -> list[str]:
     return lines
 
 
-def static_everything(paths: list[str], tier: str = "affected") -> str | None:
-    """Why the paths select everything without reading the tree, if they do. A core module is
-    everything only in the affected tier: the direct tier reads the tree to find who uses it."""
+def static_everything(paths: list[str]) -> str | None:
+    """Why the paths select everything without reading the tree, if they do."""
     if not paths:
         return "no changed paths: a gate run on a commit that matches main checks everything"
     for path in paths:
         if any(re.fullmatch(p, path) for p in EVERYTHING):
             return f"{path} is shared by every test"
-        if path in DECLARED_CORE_PATHS and tier == "affected":
+        if path in DECLARED_CORE_PATHS:
             return f"{path} is core (every test uses it)"
     return None
 
 
 def select(repo: Path, paths: list[str], tier: str = "affected") -> tuple[Graph | None, Scope]:
     """The graph (None when the paths select everything whatever it says) and the scope."""
-    why = static_everything(paths, tier)
+    why = static_everything(paths)
     if why:
         return None, Scope(everything=why, note=len(paths), tier=tier)
     g = build(repo)

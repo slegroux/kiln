@@ -736,28 +736,43 @@ def test_an_example_change_runs_its_tests_and_its_one_run_test_but_builds_no_doc
     assert EXAMPLES_TEST in scope("examples/09_gui.py").tests  # --full runs the whole file
 
 
-def test_a_core_change_selects_the_tests_that_use_the_core_module_and_every_examples_one_run():
-    path = "src/kiln/_window.py"
-    assert scope(path).everything  # --full: everything
-    assert dscope(path).everything is None
-    assert ci_scope.static_everything([path]) and not ci_scope.static_everything([path], "direct")
-    got = drows(path)
-    files = set(got["full-gpu-slow"][1])
-    assert {"tests/test_window_alpha.py", "tests/test_resize.py"} <= files  # the window tests
-    assert set(SMOKE_IDS) <= files
-    assert "tests/test_stroke.py" not in files and "tests/test_fbo.py" not in files
-    assert got["docs"][0] == "reference"
-    # a core module named by its public names: kiln.Color and kiln.color are tests of color.py
-    assert {"tests/test_color.py", "tests/test_colour_model.py"} <= set(
-        drows("src/kiln/color.py")["full-gpu-slow"][1]
-    )
+@pytest.mark.parametrize(
+    "path",
+    [
+        "src/kiln/__init__.py",
+        "src/kiln/app.py",
+        "src/kiln/_state.py",
+        "src/kiln/_window.py",
+        "src/kiln/color.py",
+        "src/kiln/utils.py",
+    ],
+)
+def test_a_core_change_selects_everything_in_the_direct_tier_as_in_the_affected_one(path):
+    # no narrower answer for the module every test goes through: the gate runs the full gate for it
+    assert scope(path).everything and dscope(path).everything
+    assert {
+        step: kind for step, kind, _, _ in ci_scope.steps(GRAPH, dscope(path))
+    } == dict.fromkeys(DIRECT_STEPS, "all")
+    if path in ci_scope.DECLARED_CORE_PATHS:
+        assert ci_scope.static_everything([path])  # on sight: no graph is built
+
+
+def test_what_the_table_calls_core_is_what_the_gate_says_is_core():
+    # color and utils are discovered (used by five or more units), the others declared
+    core = {p for m, p in GRAPH.tree.modules.items() if m in GRAPH.core}
+    assert core == {
+        "src/kiln/__init__.py",
+        "src/kiln/app.py",
+        "src/kiln/_state.py",
+        "src/kiln/_window.py",
+        "src/kiln/color.py",
+        "src/kiln/utils.py",
+    }
 
 
 def test_the_root_package_is_used_only_for_the_names_it_defines_or_serves():
-    # kiln.circle is graphics', not kiln/__init__'s: editing the hub does not select every drawing
-    # test; a name it serves lazily (kiln.Synth) is the hub's own
-    hub = dscope("src/kiln/__init__.py")
-    assert hub.everything is None and "tests/test_circle.py" not in hub.direct
+    # kiln.circle is graphics', not kiln/__init__'s: the hub's own uses are only what it defines
+    # or serves lazily (kiln.Synth), so the tests that use it themselves are few
     served = [t for t, own in GRAPH.direct.items() if "kiln" in own]
     assert served and "tests/test_circle.py" not in served
 
@@ -806,7 +821,7 @@ def test_what_the_gate_cannot_place_is_everything_in_the_direct_tier_too(path):
 )
 def test_the_gate_files_select_everything_in_the_direct_tier_without_reading_the_tree(path):
     # no graph is built (select would parse the whole repo: 2 s): the answer is on sight
-    why = ci_scope.static_everything([path], "direct")
+    why = ci_scope.static_everything([path])
     assert why and path in why
 
 
