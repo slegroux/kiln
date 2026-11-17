@@ -233,6 +233,10 @@ def pytest_collection_modifyitems(config, items):
     """Marks every test that calls ``raises_bad_type`` as ``kiln_messages`` (the unchecked 3.11
     run selects them), so the mark can't drift from the use.
 
+    Marks the slow agent-class tests (``slow``, neither ``gpu`` nor ``audio``, in
+    ``tests/test_agents_class*.py``) as ``agents_slow``: the one definition the local CI's
+    ``agents-slow`` step selects and its ``--full`` gpu/slow step leaves out.
+
     Leaves out the ``sim``, ``network``, ``camera`` and ``midi`` tests unless the ``-m``
     expression names them (``-m sim``, ``-m network``, ``-m camera``, ``-m midi``).
 
@@ -243,6 +247,13 @@ def pytest_collection_modifyitems(config, items):
         code = getattr(getattr(item, "function", None), "__code__", None)
         if code is not None and "raises_bad_type" in code.co_names:
             item.add_marker(pytest.mark.kiln_messages)
+        if (
+            item.path.name.startswith("test_agents_class")
+            and item.get_closest_marker("slow")
+            and not item.get_closest_marker("gpu")
+            and not item.get_closest_marker("audio")
+        ):
+            item.add_marker(pytest.mark.agents_slow)
     for marker in ("sim", "network", "camera", "midi"):
         if marker in config.getoption("markexpr", ""):
             continue

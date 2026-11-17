@@ -28,9 +28,11 @@
 #                                        # full-suite run a PR needs (KILN_BACKGROUND=1). The
 #                                        # costly `gpu_heavy` tests run only when the commit
 #                                        # changes graphics paths against main; otherwise the
-#                                        # gpu smoke set (gpu and not gpu_heavy) stands in
-#   scripts/ci_local.sh --all            # the slow agent-class tests and the gpu_heavy tests
-#                                        # even if no agent or graphics code changed
+#                                        # gpu smoke set (gpu and not gpu_heavy) stands in. The
+#                                        # slow agent-class tests (`agents_slow`) likewise run, as
+#                                        # their own parallel step, only when it changes agents code
+#   scripts/ci_local.sh --all            # --full, and the slow agent-class tests and the gpu_heavy
+#                                        # tests even if no agent or graphics code changed
 #   scripts/ci_local.sh --post           # and record the result on GitHub as the `local-ci`
 #                                        # status of the commit, which `gh pr checks` shows
 #   scripts/ci_local.sh --skip-docs      # leave out the docs step
@@ -281,13 +283,13 @@ from kiln.graphics import _tessellate_kernels; _tessellate_kernels.warm_up()"
   done
   step build uv build --wheel --out-dir "$work/dist"
   # ci-agents-slow.yml ran these nightly and when the agents changed; here, when the commit
-  # changes them against main (or with --all). --full runs them with the rest of the slow tests.
+  # changes them against main (or with --all), with or without --full: the full gpu/slow step
+  # below leaves exactly this set out (`agents_slow`, marked by tests/conftest.py).
   if (( agents_slow )); then
     # On 3.13, as ci-agents-slow.yml ran them (the loop above ends on 3.11).
-    (( full )) || step agents-slow env UV_PYTHON=3.13 UV_PROJECT_ENVIRONMENT="$work/.venv-3.13" \
+    step agents-slow env UV_PYTHON=3.13 UV_PROJECT_ENVIRONMENT="$work/.venv-3.13" \
       NUMBA_CACHE_DIR="${KILN_CI_LOGS:-$HOME/.cache/kiln-ci}/numba-3.13" \
-      uv run --no-sync pytest -q -m "slow and not gpu and not audio" -n "$workers" \
-      --dist loadfile tests/test_agents_class*.py
+      uv run --no-sync pytest -q -m agents_slow -n "$workers" --dist loadfile tests/test_agents_class*.py
   else
     skip agents-slow "no agent changes against main; --all runs it"
   fi
@@ -341,7 +343,9 @@ if (( full )); then
   export UV_PYTHON=3.13 UV_PROJECT_ENVIRONMENT="$work/.venv-full" \
     NUMBA_CACHE_DIR="${KILN_CI_LOGS:-$HOME/.cache/kiln-ci}/numba-3.13"
   step full-install uv sync --locked --all-extras --group docs
+  # The slow agent-class tests are the agents-slow step's (above), not this one's.
   gpu_mark="(gpu or slow) and not audio"
+  if (( tests )); then gpu_mark+=" and not agents_slow"; fi
   if (( gpu_heavy )); then
     print "run   gpu-heavy"
   else
