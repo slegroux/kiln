@@ -34,8 +34,10 @@ track that sends ``/kiln/note`` gets its ``onset`` from them: each note-on (pitc
 velocity 1 to 127; a velocity of 0 is a note-off and is ignored, and so is a message that does
 not fit) makes ``onset`` jump to 1 and fall as a band-derived one does, and sets the track's
 ``pitch`` and ``velocity``. From its first note on, a track no longer finds onsets in its
-bands (that holds for the life of the ``Track``, through absences); a track that never sends a
-note keeps band-derived onsets exactly as before. A note carries no duration and there is no
+bands, until it is no longer the same track: when it leaves (no meter for 2 s) or ``/kiln/track``
+gives its index another name, it finds onsets in its bands again until a note arrives (a track
+that merely stops sending notes stays as it is). A track that never sends a note keeps
+band-derived onsets exactly as before. A note carries no duration and there is no
 note-off, so ``onset`` is the pulse of the attack and ``level`` (from the meter) is how long it
 sounds. Several notes can arrive in one frame (a chord, sixteenths at a low frame rate):
 ``Track.notes`` holds every one of the last ``update``, in order, so none is lost between
@@ -251,7 +253,10 @@ class Track:
             test for a jump misses hits and counts others twice, at a rate that depends on the
             frame rate.
         pitch: The MIDI pitch (0 to 127) of the track's last note; ``None`` until it sends one.
-            A track with a ``pitch`` finds its onsets in its notes, not in its bands.
+            A track with a ``pitch`` finds its onsets in its notes, not in its bands. A track
+            index is only a position in Live, so a track that leaves or is renamed (another
+            track now holds the index) loses its ``pitch``, ``velocity`` and note mode, and
+            finds hits in its bands again until a note arrives.
         velocity: The last note's velocity, 1/127 to 1; 0 until the track sends a note.
         hits: A tuple of floats, one for each hit the track had in the last ``Set.update``, in
             order, each the hit's strength, 0 to 1; empty when there were none. To react to a
@@ -278,7 +283,7 @@ class Track:
         "_index", "_name", "_color", "_level", "_bands", "_view", "_onset", "_present",
         "_got", "_quiet", "_seeded", "_prev", "_pad", "_recent", "_sum", "_hold",
         "_hits", "_f1", "_f2", "_f3", "_noted", "_pitch", "_velocity", "_notes", "_fresh",
-        "_struck", "_found",
+        "_struck", "_found", "_named",
     )  # fmt: skip
 
     def __init__(self, index: int) -> None:
@@ -296,7 +301,8 @@ class Track:
         self._hits = 0  # onsets found, for the tests
         self._struck: tuple[float, ...] = ()  # the last update's hits
         self._found: tuple[float, ...] = ()  # the next update's: found, not yet published
-        self._noted = False  # a note arrived: onsets come from notes from now on
+        self._noted = False  # a note arrived: onsets come from notes until the track changes
+        self._named = False  # /kiln/track gave a name
         self._pitch: int | None = None
         self._velocity = 0.0
         self._notes: tuple[Note, ...] = ()  # the last update's
@@ -313,6 +319,13 @@ class Track:
         self._recent: deque = deque([0.0] * _MEAN_PACKETS)  # the last flux values
         self._sum = 0.0  # and their sum
         self._hold = 0  # packets left in the quiet after a hit
+        self._end_notes()  # (a track that left may be another when it returns)
+
+    def _end_notes(self) -> None:
+        # Not the same track any more: its bands find onsets again, until a note arrives.
+        self._noted = False
+        self._pitch = None
+        self._velocity = 0.0
 
     @property
     def index(self) -> int:
@@ -804,7 +817,11 @@ class Set:
         if color is None:
             return False
         track = self._track(args[0])
-        track._name = args[1][:_NAME_LENGTH]
+        name = args[1][:_NAME_LENGTH]
+        if track._named and name != track._name:
+            track._end_notes()  # another track now holds this index
+        track._name = name
+        track._named = True
         track._color = (color[0], color[1], color[2])
         return True
 

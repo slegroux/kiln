@@ -1126,16 +1126,72 @@ def test_a_note_on_a_track_without_meters_fades_instead_of_holding_its_onset(lse
     assert gone.present and gone.notes == () and gone.onset < 0.01
 
 
-def test_a_noted_track_keeps_its_note_onsets_after_it_leaves_and_returns(lset):
+def band_hits_of(lset, messages):
+    """Every hit the first track had over ``messages``, one update each."""
+    seen = []
+    for m in messages:
+        run(lset, [m])
+        seen += lset.tracks[0].hits
+    return seen
+
+
+def test_a_noted_track_that_leaves_and_returns_finds_hits_in_its_bands_again(lset):
     run(lset, [meter(0, 0.0), OscMessage("/kiln/note", 0, 60, 100)])
     track = lset.tracks[0]
     for _ in range(130):
         lset.update(DT)  # silent for over 2 s
-    assert not track.present and track.onset == 0.0 and track.pitch == 60
+    assert not track.present and track.onset == 0.0 and track.notes == ()
+    assert track.pitch is None and track.velocity == 0.0  # one note, then it left: nothing kept
     kicks, _ = synth(kick, 3, lead=0.2)
-    for m in kicks:
+    seen = band_hits_of(lset, kicks[:200])  # 20 bursts in the bands
+    assert track.present and len(seen) >= 5 and track._hits == len(seen)
+    assert track.pitch is None
+
+
+def test_a_rename_at_the_same_index_ends_note_mode(lset):
+    run(lset, [OscMessage("/kiln/track", 0, "keys", 1, 0, 0), meter(0, 0.0)])
+    run(lset, [OscMessage("/kiln/note", 0, 64, 90)])
+    run(lset, [OscMessage("/kiln/track", 0, "keys", 1, 0, 0)])  # each second: the same name
+    track = lset.tracks[0]
+    assert track.pitch == 64
+    run(lset, [OscMessage("/kiln/track", 0, "pad", 0, 1, 0)])  # a track was inserted above
+    assert track.name == "pad" and track.pitch is None and track.velocity == 0.0
+    kicks, _ = synth(kick, 3, lead=0.2)
+    assert len(band_hits_of(lset, kicks[:200])) >= 5
+
+
+def test_a_note_before_the_first_name_does_not_end_note_mode(lset):
+    run(lset, [meter(0, 0.0), OscMessage("/kiln/note", 0, 60, 100)])
+    run(lset, [OscMessage("/kiln/track", 0, "keys", 1, 0, 0)])  # the name arrives late
+    assert lset.tracks[0].pitch == 60
+
+
+def test_a_present_noted_track_in_a_long_rest_stays_in_note_mode(lset):
+    run(lset, [OscMessage("/kiln/track", 0, "keys", 1, 0, 0), meter(0, 0.0)])
+    run(lset, [OscMessage("/kiln/note", 0, 60, 100)])
+    track = lset.tracks[0]
+    rest, _ = synth(kick, 3, lead=10.0)  # 10 s of silent meters, then kicks
+    seen = []
+    for n, m in enumerate(rest):
+        if n % 62 == 0:
+            lset._apply(OscMessage("/kiln/track", 0, "keys", 1, 0, 0))
         run(lset, [m])
-    assert track.present and track._hits == 0 and track.onset < 0.01  # the bands find nothing
+        seen += track.hits
+    assert track.present and track.pitch == 60
+    assert seen == [] and track._hits == 0  # no hit from the bands in the rest or the kicks
+
+
+def test_a_note_after_the_reset_switches_the_track_back_to_note_mode(lset):
+    run(lset, [meter(0, 0.0), OscMessage("/kiln/note", 0, 60, 100)])
+    for _ in range(130):
+        lset.update(DT)
+    kicks, _ = synth(kick, 3, lead=0.2)
+    assert len(band_hits_of(lset, kicks[:100])) >= 2  # bands again
+    run(lset, [OscMessage("/kiln/note", 0, 67, 127)])
+    track = lset.tracks[0]
+    assert track.pitch == 67 and track.hits == (1.0,)
+    before = track._hits
+    assert band_hits_of(lset, kicks[100:300]) == [] and track._hits == before
 
 
 # --- hits: what a sketch reacts to
