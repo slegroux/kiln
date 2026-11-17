@@ -281,9 +281,15 @@ gate_fail() {  # text, status description: report the failure that stops the gat
   exit 1
 }
 
-step() {  # [-5] name, command...: runs one step, quietly, logging to $logs/<name>.log (--plan: lists it)
-  local rc5=0  # -5: pytest's exit 5 (nothing collected) is a pass: a file list whose tests the mark expression drops
-  if [[ $1 == -5 ]]; then rc5=1; shift; fi
+step() {  # [-5] [-g] name, command...: runs one step, quietly, logging to $logs/<name>.log (--plan: lists it)
+  local rc5=0 guard=0
+  while [[ $1 == -5 || $1 == -g ]]; do
+    # -5: pytest's exit 5 (nothing collected) is a pass: a file list whose tests the mark expression drops
+    # -g: the creep guard's FAIL (a test over 1.5 s) is a wall-clock check: while chains share the
+    #     machine it only counts after the chains, when the named tests are timed again alone
+    if [[ $1 == -5 ]]; then rc5=1; else guard=1; fi
+    shift
+  done
   local name=$1; shift
   if (( plan )); then
     [[ $announced == *" $name "* ]] || emit "run   $name"
@@ -301,14 +307,21 @@ step() {  # [-5] name, command...: runs one step, quietly, logging to $logs/<nam
   rm -f "$run_tmp/pg.$spid"
   [[ ! -e $run_tmp/stopping ]] || exit 143
   if (( rc != 0 && !(rc5 && rc == 5) )); then ok=0; fi
+  if (( ! ok && guard )) && grep -q '^SLOW-REPORT FAIL ' "$log" && ! grep -qE '^(FAILED|ERROR) ' "$log"; then
+    # every test passed; only the guard failed the run: its tests are timed again alone (creep-recheck)
+    grep -h '^SLOW-REPORT FAIL ' "$log" | sed -E 's/^SLOW-REPORT FAIL (.*) [0-9.]+ s$/\1/' >>"$run_tmp/creep.ids"
+    ok=1
+    note="; slow-limit test(s) re-timed alone after the chains"
+  fi
   # The creep guard (tests/_slow_report.py, on with KILN_SLOW_REPORT): one line per test that
   # isn't marked `slow`, isn't in tests/over_one_second.py, and took over a second. WARN lines
   # never fail a step; FAIL lines (KILN_SLOW_REPORT=fail, set on one step) do, and are repeated
   # here, where a long failure tail would hide them.
   slow=$(grep -h '^SLOW-REPORT FAIL ' "$log" | sed 's/^SLOW-REPORT FAIL /SLOW  test: /' || true)
   if (( ok )); then
-    if (( rc )); then note=", no test selected"; fi
+    if (( rc && !guard )); then note=", no test selected"; fi
     msg="ok    $name ($(( SECONDS - start )) s$note)"
+    if (( guard )) && [[ -n $note && $note == ";"* ]]; then msg+=$'\n'"${slow//SLOW  test:/WARN  over the slow limit while the chains ran:}"; fi
     warn=$(grep -h '^SLOW-REPORT WARN ' "$log" | sed 's/^SLOW-REPORT WARN /WARN  slow test: /' || true)
     [[ -z $warn ]] || msg+=$'\n'$warn
     emit "$msg"
@@ -488,7 +501,7 @@ from kiln.graphics import _tessellate_kernels; _tessellate_kernels.warm_up()"
   fi
   if (( docs_runs )); then await docs-reference; fi  # the tests read what quartodoc writes
   # Only this step fails on a new slow test: the allow-list was built from its logs.
-  step "tests-${mode[1]}-$py" "${(@)mode[2,-1]}" env KILN_SLOW_REPORT=fail uv run --no-sync pytest -q \
+  step -g "tests-${mode[1]}-$py" "${(@)mode[2,-1]}" env KILN_SLOW_REPORT=fail uv run --no-sync pytest -q \
     -m "$ci and not perf" -n "$workers" --dist loadfile "${nogallery[@]}"
   # ci-agents-slow.yml ran these nightly and when the agents changed; here, when the commit
   # changes them against main (or with --all), with or without --full: the full gpu/slow step
@@ -597,6 +610,15 @@ if (( tests )); then
   use_py 3.11
   step perf-3.11 env KILN_TYPECHECK=0 uv run --no-sync pytest -q -m "$ci and perf"
   step build uv build --wheel --out-dir "$work/dist"
+  # The creep guard names a test over 1.5 s, a wall-clock check that the side-by-side chains can
+  # trip; the tests it named are timed again here, alone, and fail the gate only if still slow.
+  if (( plan )); then
+    emit "run   creep-recheck (only if tests-checked-3.13 named a test over the slow limit)"
+  elif [[ -s $run_tmp/creep.ids ]]; then
+    use_py 3.13
+    creep=(${(f)"$(<$run_tmp/creep.ids)"})
+    step creep-recheck env KILN_TYPECHECK=1 KILN_SLOW_REPORT=fail uv run --no-sync pytest -q "${creep[@]}"
+  fi
 fi
 
 # What GitHub's runners can't do: windows, the audio device, the slow tests. This is the one
