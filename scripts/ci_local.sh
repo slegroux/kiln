@@ -18,6 +18,16 @@
 # Quarto; GitHub's runners can't open a window, so CI failed there. This Mac can, so instead
 # a render that changes any _freeze file fails the docs step.
 #
+# Scoped by change: what the changed paths (against origin/main) cannot reach does not run. One
+# table, scripts/ci_scope.py (see "Scoped steps" in its docstring), decides the gpu/slow tests (all,
+# a list of test files, or none), the gpu_heavy ones, the audio tests, the slow agent-class tests
+# and the docs; lint, types, the windowless tests, the API map and the build always run. The gate
+# asks it once, below, and trusts the copy of ci_scope.py beside this script, not the commit's: the
+# parser and the table are then the same version, and a PR cannot edit the judge of its own diff
+# (its change to ci_scope.py or to this script selects everything by the table's own rule). The
+# commit's tree, read from git, is the table's facts. Anything short of a clear answer (a failure,
+# output it can't parse, an unknown diff, --all) runs everything, with a `note` line saying why.
+#
 # The test steps print a `WARN  slow test:` line for each test that isn't marked `slow` and took
 # over a second, unless tests/over_one_second.py allows it. In `tests-checked-3.13` (the logs that
 # allow-list was built from) a test over 1.5 s also fails the step, as a `SLOW  test:` line.
@@ -40,7 +50,8 @@
 #   scripts/ci_local.sh --skip-docs      # leave out the docs step
 #   scripts/ci_local.sh --docs-only      # only the docs step
 #   scripts/ci_local.sh --plan [...]     # what the same arguments would run, then exit: one line per
-#                                        # step, `run   <step>` or `skip  <step> (<reason>)`, in order.
+#                                        # step, `run   <step>` or `skip  <step> (<reason>)`, in order,
+#                                        # with a file count where a step runs on a list of test files.
 #                                        # Reads git only (the commit, its merge base with origin/main,
 #                                        # the changed paths): no lock, no checkout, no install, no
 #                                        # test, so it is safe while another run holds the checkout
@@ -93,26 +104,88 @@ short=${sha[1,7]}
 # origin/main here), or for a root commit, every path rule is off and everything runs. A commit
 # already on main (a re-check after a merge) is compared with its parent: its own changes.
 unscoped=""
+if (( all )); then unscoped="--all"; fi
 if base=$(git -C "$root" merge-base "$sha" origin/main 2>/dev/null); then
   if [[ $base == $sha ]]; then
-    base=$(git -C "$root" rev-parse --verify -q "$sha^") || { base=$sha; unscoped="a root commit: nothing to compare it with"; }
+    base=$(git -C "$root" rev-parse --verify -q "$sha^") || {
+      base=$sha; unscoped=${unscoped:-"a root commit: nothing to compare it with"}; }
   fi
 else
   base=$sha
-  unscoped="no merge base with origin/main"
+  unscoped=${unscoped:-"no merge base with origin/main"}
 fi
-changed=$(git -C "$root" diff --name-only "$base" "$sha" || true)  # a variable, not a pipe: grep -q's early exit gives pipefail a 141
+# --no-renames: a rename changes both names, as ci_scope.py counts it
+changed=$(git -C "$root" diff --no-renames --name-only "$base" "$sha" || true)  # a variable, not a pipe
+
+# What the changed paths select, asked of scripts/ci_scope.py once. The result is in sc_kind (per
+# step: all, files, mark or skip), sc_reason and sc_files (a list of test files or node ids, one per
+# line). Whatever is short of a clear answer sets `unscoped` (the reason) and every step runs.
+scope_steps=(full-gpu-slow gpu-heavy full-audio agents-slow docs)
+typeset -A sc_kind sc_reason sc_files
+scope_all() {  # reason: every scoped step runs unscoped
+  local step
+  unscoped=$1
+  for step in $scope_steps; do sc_kind[$step]=all; sc_reason[$step]=$1; sc_files[$step]=""; done
+}
+read_scope() {
+  local py=/usr/bin/python3 tree out why="" line step nl=$'\n'
+  local -a w lines
+  [[ -z $unscoped ]] || { scope_all "$unscoped"; return 0; }
+  [[ -x $py ]] || py=python3  # stdlib only: it runs before any environment exists
+  tree=$(mktemp -d "${TMPDIR:-/tmp}/kiln-ci-scope.XXXXXX") || { scope_all "scoping failed: no temporary directory"; return 0; }
+  # The facts are the commit's own files, read from git (a checkout may not exist yet, and --plan makes none).
+  if ! git -C "$root" archive "$sha" -- ':(glob)src/**/*.py' ':(glob)tests/*.py' \
+      ':(glob)examples/**/*.py' bench scripts ':(glob)docs/**/*.qmd' ':(glob)docs/**/*.py' | tar -x -C "$tree"; then
+    why="git archive of $short failed"
+  elif [[ ! -f $root/scripts/ci_scope.py ]]; then
+    why="$root/scripts/ci_scope.py is missing"
+  elif ! out=$("$py" "$root/scripts/ci_scope.py" --paths-from - --repo "$tree" <<<"$changed"); then
+    why="ci_scope.py exited nonzero"
+  fi
+  rm -rf "$tree"
+  if [[ -z $why ]]; then
+    lines=("${(@f)out}")
+    [[ ${lines[1]-} == "all yes "* || ${lines[1]-} == "all no "* ]] || why="ci_scope.py printed no answer I can read"
+    for line in $lines[2,-1]; do
+      [[ -z $why ]] || break
+      w=(${=line})
+      case ${w[1]-} in
+        group) ;;
+        run)
+          step=${w[2]-}
+          if (( ${scope_steps[(Ie)$step]} )) && [[ ${w[3]-} == (all|files|mark) ]]; then
+            sc_kind[$step]=${w[3]}; sc_reason[$step]=${w[4,-1]}; sc_files[$step]=""
+          else why="unreadable line: $line"; fi ;;
+        skip)
+          step=${w[2]-}
+          if (( ${scope_steps[(Ie)$step]} )); then sc_kind[$step]=skip; sc_reason[$step]=${w[3,-1]}; sc_files[$step]=""
+          else why="unreadable line: $line"; fi ;;
+        file)
+          step=${w[2]-}
+          if (( ${scope_steps[(Ie)$step]} )) && [[ -n ${w[3]-} ]]; then sc_files[$step]+="${sc_files[$step]:+$nl}${w[3]}"
+          else why="unreadable line: $line"; fi ;;
+        *) why="unreadable line: $line" ;;
+      esac
+    done
+  fi
+  if [[ -z $why ]]; then  # every step decided, a file list exactly where the step runs on files
+    for step in $scope_steps; do
+      case ${sc_kind[$step]-} in
+        files) [[ -n ${sc_files[$step]} ]] || why="$step runs on files and names none" ;;
+        mark) [[ $step == gpu-heavy && -z ${sc_files[$step]} ]] || why="unexpected mark step $step" ;;
+        all|skip) [[ -z ${sc_files[$step]} ]] || why="$step has files but is not a file step" ;;
+        *) why="no decision for $step" ;;
+      esac
+    done
+  fi
+  if [[ -n $why ]]; then scope_all "scoping failed ($why)"; return 0; fi
+  if [[ ${lines[1]} == "all yes "* ]]; then scope_all "${lines[1]#all yes }"; fi
+}
+read_scope
 # The slow agent-class tests (ci-agents-slow.yml ran them nightly and when the agents changed).
-agents_slow=0
-if (( all )) || [[ -n $unscoped ]] || grep -qE '^(src/kiln/agents/|tests/test_agents_class|tests/_class_helpers.py|tests/conftest.py|pyproject.toml|uv.lock)' <<<"$changed"; then
-  agents_slow=1
-fi
-# The gpu_heavy tests (every-example renders, doc still frames, texture churn) cost most of the
-# gpu minutes: they run when the commit touches graphics code, as agents-slow does for agents.
-gpu_heavy=0
-if (( all )) || [[ -n $unscoped ]] || grep -qE '^(src/kiln/graphics/|src/kiln/gui/|src/kiln/_window\.py|src/kiln/video\.py|tests/test_image\.py|tests/test_examples\.py|examples/|tests/conftest\.py|pyproject\.toml|uv\.lock)|\.(glsl|vert|frag)$' <<<"$changed"; then
-  gpu_heavy=1
-fi
+agents_slow=0; [[ ${sc_kind[agents-slow]} == skip ]] || agents_slow=1
+# The gpu_heavy tests (every-example renders, doc still frames, texture churn) cost most of the gpu minutes.
+gpu_heavy=0; [[ ${sc_kind[gpu-heavy]} == skip ]] || gpu_heavy=1
 if (( post && ! plan )); then  # the statuses API answers 422 for a commit GitHub doesn't have: say so first
   repo=$(cd "$root" && gh repo view --json nameWithOwner -q .nameWithOwner) \
     || { print -u2 -- "--post: can't ask GitHub which repo this is (gh failed)"; exit 1; }
@@ -149,16 +222,32 @@ left_out() {  # name, reason: a step the flags leave out; only --plan lists thes
   return 0
 }
 
-step() {  # name, command...: runs one step, quietly, logging to $logs/<name>.log (--plan: lists it)
+announced=" "
+scoped() {  # name: 0 if the scope table has this step run (a run line says how many files), else the skip line and 1
+  local name=$1 n
+  case ${sc_kind[$name]} in
+    skip) skip "$name" "${sc_reason[$name]}"; return 1 ;;
+    files) n=$(print -r -- "${sc_files[$name]}" | grep -c .)
+      print "run   $name ($n files: ${sc_reason[$name]})"; announced+="$name " ;;
+    mark) print "run   $name (${sc_reason[$name]})" ;;
+    all) if [[ $name == gpu-heavy ]]; then print "run   $name"; fi ;;
+  esac
+  return 0
+}
+
+step() {  # [-5] name, command...: runs one step, quietly, logging to $logs/<name>.log (--plan: lists it)
+  local rc5=0  # -5: pytest's exit 5 (nothing collected) is a pass: a file list whose tests the mark expression drops
+  if [[ $1 == -5 ]]; then rc5=1; shift; fi
   local name=$1; shift
   if (( plan )); then
-    print "run   $name"
+    [[ $announced == *" $name "* ]] || print "run   $name"
     return 0
   fi
   local log="$logs/$name.log"
   local start=$SECONDS
-  local ok=1
-  "$@" >"$log" 2>&1 || ok=0
+  local ok=1 rc=0
+  "$@" >"$log" 2>&1 || rc=$?
+  if (( rc != 0 && !(rc5 && rc == 5) )); then ok=0; fi
   # The creep guard (tests/_slow_report.py, on with KILN_SLOW_REPORT): one line per test that
   # isn't marked `slow`, isn't in tests/over_one_second.py, and took over a second. WARN lines
   # never fail a step; FAIL lines (KILN_SLOW_REPORT=fail, set on one step) do, and are repeated
@@ -166,7 +255,11 @@ step() {  # name, command...: runs one step, quietly, logging to $logs/<name>.lo
   local slow
   slow=$(grep -h '^SLOW-REPORT FAIL ' "$log" | sed 's/^SLOW-REPORT FAIL /SLOW  test: /' || true)
   if (( ok )); then
-    print "ok    $name ($(( SECONDS - start )) s)"
+    if (( rc )); then
+      print "ok    $name ($(( SECONDS - start )) s, no test selected)"
+    else
+      print "ok    $name ($(( SECONDS - start )) s)"
+    fi
     grep -h '^SLOW-REPORT WARN ' "$log" | sed 's/^SLOW-REPORT WARN /WARN  slow test: /' || true
   else
     print "FAIL  $name ($(( SECONDS - start )) s): see $log"
@@ -181,7 +274,7 @@ if (( plan )); then
   # Nothing below the next `fi` that touches $logs, $work or the lock runs: only `step`, `skip`
   # and the prints say what would.
   print "plan for $short (against ${base[1,7]}; $(print -r -- "$changed" | grep -c . || true) changed paths)"
-  [[ -z $unscoped ]] || print "note  $unscoped: every path rule is off, everything runs"
+  [[ -z $unscoped ]] || print "note  $unscoped: everything runs"
 else
   mkdir -p "$logs" "${work:h}" "$cache"
   if ! mkdir "$lock" 2>/dev/null; then
@@ -207,7 +300,7 @@ else
   fi
 
   print "local CI for $short in $work (logs: $logs)"
-  [[ -z $unscoped ]] || print "note  $unscoped: every path rule is off, everything runs"
+  [[ -z $unscoped ]] || print "note  $unscoped: everything runs"
   if git -C "$work" rev-parse --git-dir >/dev/null 2>&1; then
     git -C "$work" checkout --detach --force --quiet "$sha"
     git -C "$work" clean -ffdxq -e '/.venv-*'
@@ -300,13 +393,13 @@ from kiln.graphics import _tessellate_kernels; _tessellate_kernels.warm_up()"
   # ci-agents-slow.yml ran these nightly and when the agents changed; here, when the commit
   # changes them against main (or with --all), with or without --full: the full gpu/slow step
   # below leaves exactly this set out (`agents_slow`, marked by tests/conftest.py).
-  if (( agents_slow )); then
+  if scoped agents-slow; then
     # On 3.13, as ci-agents-slow.yml ran them (the loop above ends on 3.11).
-    step agents-slow env UV_PYTHON=3.13 UV_PROJECT_ENVIRONMENT="$work/.venv-3.13" \
+    agent_files=(${(f)sc_files[agents-slow]})
+    (( ${#agent_files} )) || agent_files=(tests/test_agents_class*.py)
+    step -5 agents-slow env UV_PYTHON=3.13 UV_PROJECT_ENVIRONMENT="$work/.venv-3.13" \
       NUMBA_CACHE_DIR="${KILN_CI_LOGS:-$HOME/.cache/kiln-ci}/numba-3.13" \
-      uv run --no-sync pytest -q -m agents_slow -n "$workers" --dist loadfile tests/test_agents_class*.py
-  else
-    skip agents-slow "no agent changes against main; --all runs it"
+      uv run --no-sync pytest -q -m agents_slow -n "$workers" --dist loadfile "${agent_files[@]}"
   fi
 else
   left_out tests "--docs-only"
@@ -314,7 +407,7 @@ fi
 
 # docs.yml: the reference, then every page from its frozen output. A page Quarto had to run
 # again rewrites its _freeze, which CI's runners couldn't have done: that fails here.
-if (( docs )); then
+if (( docs )) && scoped docs; then
   export UV_PYTHON=3.11 UV_PROJECT_ENVIRONMENT="$work/.venv-docs"
   step docs-install uv sync --locked --extra sound --extra video --group docs
   step docs-reference zsh -c 'cd docs && rm -f reference/*.qmd(N) && uv run --no-sync quartodoc build'
@@ -347,7 +440,7 @@ if (( docs )); then
   step docs-media zsh -c 'set -e; cd docs && for d in media tutorials/media assets; do
       mkdir -p "_site/$d"; cp -R "$d/." "_site/$d/"; done'
   step docs-gallery uv run --no-sync pytest -q tests/test_docs_gallery.py
-else
+elif (( ! docs )); then
   left_out docs "--skip-docs"
 fi
 
@@ -357,19 +450,27 @@ fi
 if (( full )); then
   export UV_PYTHON=3.13 UV_PROJECT_ENVIRONMENT="$work/.venv-full" \
     NUMBA_CACHE_DIR="${KILN_CI_LOGS:-$HOME/.cache/kiln-ci}/numba-3.13"
-  step full-install uv sync --locked --all-extras --group docs
+  # The window and audio steps run on what the scope table selects: all, a list of test files, or
+  # nothing (and without both, the environment they need is not installed).
+  if [[ ${sc_kind[full-gpu-slow]} == skip && ${sc_kind[full-audio]} == skip ]] && (( ! all )); then
+    skip full-install "no gpu, slow or audio test to run"
+  else
+    step full-install uv sync --locked --all-extras --group docs
+  fi
   # The slow agent-class tests are the agents-slow step's (above), not this one's.
   gpu_mark="(gpu or slow) and not audio"
   # Left out when the agents-slow step ran them, and when they aren't due (no agent changes).
   if (( tests )) || (( ! agents_slow )); then gpu_mark+=" and not agents_slow"; fi
-  if (( gpu_heavy )); then
-    print "run   gpu-heavy"
-  else
-    gpu_mark+=" and not gpu_heavy"
-    skip gpu-heavy "no graphics changes against main; --all runs it"
+  if scoped full-gpu-slow; then
+    gpu_files=(${(f)sc_files[full-gpu-slow]})
+    if scoped gpu-heavy; then :; else gpu_mark+=" and not gpu_heavy"; fi
+    step -5 full-gpu-slow env KILN_BACKGROUND=1 KILN_TEST_TAILS=1 uv run --no-sync pytest -q -m "$gpu_mark" \
+      --durations=40 "${gpu_files[@]}"
   fi
-  step full-gpu-slow env KILN_BACKGROUND=1 KILN_TEST_TAILS=1 uv run --no-sync pytest -q -m "$gpu_mark" --durations=40
-  step full-audio env KILN_BACKGROUND=1 uv run --no-sync pytest -q -m audio --durations=15
+  if scoped full-audio; then
+    audio_files=(${(f)sc_files[full-audio]})
+    step -5 full-audio env KILN_BACKGROUND=1 uv run --no-sync pytest -q -m audio --durations=15 "${audio_files[@]}"
+  fi
   # The long forms of tests that have a short one in the steps above (the mark `long`, left out
   # of every other selection): after the audio step, serial, as those tests were when whole.
   if (( all )); then
@@ -378,7 +479,7 @@ if (( full )); then
     skip full-long "the long forms of the trimmed tests; --all runs them"
   fi
 else
-  for name in full-install full-gpu-slow full-audio full-long; do left_out $name "needs --full"; done
+  for name in full-install full-gpu-slow gpu-heavy full-audio full-long; do left_out $name "needs --full"; done
 fi
 
 if (( plan )); then exit 0; fi

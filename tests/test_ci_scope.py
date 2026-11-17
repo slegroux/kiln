@@ -50,6 +50,47 @@ def test_a_docs_only_diff_runs_the_docs_steps_and_no_window_audio_or_agents_test
     assert scope("docs/tutorials/x.qmd").everything is None
 
 
+STILL = "tests/test_docs_still_frames.py::test_one_frame_stills_draw_their_second_frame_the_same"
+
+
+def test_a_changed_docs_page_with_a_still_selects_its_own_still_frame_test_and_no_other_gpu_test():
+    got = rows("docs/tutorials/ecosystems.qmd", "docs/_freeze/tutorials/ecosystems/x.json")
+    assert got["full-gpu-slow"] == ("files", [f"{STILL}[tutorials/ecosystems.qmd]"])
+    assert got["gpu-heavy"] == ("mark", [])  # the still-frame test carries gpu_heavy
+    assert got["docs"][0] == "all"
+    for step in ("full-audio", "agents-slow"):
+        assert got[step] == ("skip", []), step
+    two = rows("docs/tutorials/ecosystems.qmd", "docs/tutorials/noise-and-randomness.qmd")
+    assert two["full-gpu-slow"][1] == [
+        f"{STILL}[tutorials/ecosystems.qmd]",
+        f"{STILL}[tutorials/noise-and-randomness.qmd]",
+    ]
+
+
+def test_a_changed_page_with_no_still_frame_test_selects_nothing_extra():
+    got = rows("docs/tutorials/classic-synths.qmd")  # its stills are all several frames
+    assert got["full-gpu-slow"] == ("skip", [])
+    assert got["gpu-heavy"] == ("skip", [])
+    assert got["docs"][0] == "all"
+    assert rows("docs/index.qmd")["full-gpu-slow"] == ("skip", [])  # not under a still
+
+
+def test_the_page_selection_is_the_still_frame_test_files_own_pages():
+    spec = importlib.util.spec_from_file_location(
+        "still_frames_pages", ROOT / "tests" / "test_docs_still_frames.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert hasattr(module, ci_scope.STILL_FUNCTION)
+    assert GRAPH.still_pages == {f"docs/{page}" for page in module.PAGES}
+
+
+def test_a_changed_page_adds_no_node_id_when_its_whole_test_file_is_selected():
+    got = rows("docs/tutorials/ecosystems.qmd", "docs/_render.py")  # the helper reaches the file
+    assert "tests/test_docs_still_frames.py" in got["full-gpu-slow"][1]
+    assert not [f for f in got["full-gpu-slow"][1] if "::" in f]
+
+
 def test_a_sound_module_selects_the_audio_step_and_the_sound_tests_but_no_graphics_test():
     got = rows("src/kiln/sound/instrument.py")
     assert got["full-audio"][0] == "files"

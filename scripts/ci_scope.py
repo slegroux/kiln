@@ -27,9 +27,12 @@ Output, one fact per line, words separated by single spaces (in zsh: ``${(f)"$(.
 Scoped steps (the others, lint, types, the windowless test steps, build, always run: see the
 module's "What is not scoped" below):
 
-    full-gpu-slow  files with gpu or slow tests (the gate's mark expression still filters them)
-    gpu-heavy      run when a selected file has gpu_heavy tests: ``run gpu-heavy mark`` (no
-                   ``file`` lines: the gate keeps ``gpu_heavy`` in its mark expression)
+    full-gpu-slow  files with gpu or slow tests (the gate's mark expression still filters them);
+                   and, for each changed ``docs`` page that has a one-frame still, that page's own
+                   still-frame test (a node id), so a docs-only change checks the pages it touched
+    gpu-heavy      run when a selected file has gpu_heavy tests, or a changed page has a still-frame
+                   test: ``run gpu-heavy mark`` (no ``file`` lines: the gate keeps ``gpu_heavy`` in
+                   its mark expression)
     full-audio     files with audio tests
     agents-slow    tests/test_agents_class*.py files with slow tests
     docs           the docs block (install, reference, render, site, freeze, media, gallery)
@@ -96,6 +99,14 @@ EVERYTHING = (
 )
 INERT = r"(README|CONTRIBUTING|CHANGELOG|LICENSE|NOTICE|CLAUDE)[^/]*|\.gitignore|\.github/.*"
 DOCS_SCRIPT = r"scripts/(docs_|render_)[^/]*"
+
+# tests/test_docs_still_frames.py is parametrized by page (ids like ``tutorials/ecosystems.qmd``):
+# the pages it takes are the ones this pattern finds (the test file's own PAGES rule, which
+# tests/test_ci_scope.py compares with this one), so a node id never names a page it lacks.
+STILL_TEST = "tests/test_docs_still_frames.py"
+STILL_FUNCTION = "test_one_frame_stills_draw_their_second_frame_the_same"
+STILL_PAGE = re.compile(r"(?<![\w.])still\((?![^\n]*\b(frames|events)=)")
+STILL_PAGE_PATHS = (r"docs/[^/]+\.qmd", r"docs/tutorials/[^/]+\.qmd")
 
 
 # --- reading the tree -------------------------------------------------------------------------
@@ -348,6 +359,7 @@ class Graph:
     tests: list[str] = field(default_factory=list)
     groups: dict[str, str] = field(default_factory=dict)  # node -> group name
     window: set[str] = field(default_factory=set)  # what a gpu test's window uses
+    still_pages: set[str] = field(default_factory=set)  # pages under docs/ with a still-frame test
 
     def units_using(self) -> dict[str, set[str]]:
         out: dict[str, set[str]] = defaultdict(set)
@@ -405,8 +417,11 @@ def build(repo: Path) -> Graph:
                 add(rel, uses(scan(tree), tr) if tree else set())
                 foreign[rel] = group
             elif path.suffix == ".qmd":
-                add(rel, uses_in_text(path.read_text(encoding="utf-8", errors="replace"), tr))
+                text = path.read_text(encoding="utf-8", errors="replace")
+                add(rel, uses_in_text(text, tr))
                 foreign[rel] = group
+                if any(re.fullmatch(p, rel) for p in STILL_PAGE_PATHS) and STILL_PAGE.search(text):
+                    g.still_pages.add(rel)
             elif top in ("bench", "scripts"):
                 add(rel, set())
                 foreign[rel] = group
@@ -482,6 +497,7 @@ class Scope:
     groups: set[str] = field(default_factory=set)
     tests: set[str] = field(default_factory=set)
     docs: str | None = None
+    pages: set[str] = field(default_factory=set)  # changed docs/**/*.qmd pages
     note: int = 0
 
 
@@ -516,6 +532,8 @@ def classify(g: Graph, paths: list[str]) -> Scope:
             sc.docs = sc.docs or f"{path} changed"
             if path.endswith(".py") and path in g.deps:
                 start.add(path)
+            elif path.endswith(".qmd"):
+                sc.pages.add(path)
         elif path.startswith("examples/"):
             if path in g.deps:
                 start.add(path)
@@ -580,6 +598,15 @@ def steps(g: Graph | None, sc: Scope) -> list[tuple[str, str, str, list[str]]]:
             t for t in sc.tests if g.marks[t] & marks and (not pattern or re.match(pattern, t))
         )
 
+    # A changed page with a one-frame still gets its own still-frame test (and the heavy mark
+    # that test carries), unless the whole test file is already selected.
+    pages = sorted(p for p in sc.pages if p in g.still_pages)
+    nodes = (
+        []
+        if STILL_TEST in sc.tests
+        else [f"{STILL_TEST}::{STILL_FUNCTION}[{p[5:]}]" for p in pages]
+    )
+
     rows: list[tuple[str, str, str, list[str]]] = []
     for step, marks, pattern, why in (
         ("full-gpu-slow", {"gpu", "slow"}, "", "a gpu or slow test uses the change"),
@@ -588,11 +615,14 @@ def steps(g: Graph | None, sc: Scope) -> list[tuple[str, str, str, list[str]]]:
         ("agents-slow", {"slow"}, r"tests/test_agents_class", "a slow agent-class test uses it"),
     ):
         files = pick(marks, pattern)
-        if files:
+        if nodes and step == "full-gpu-slow":
+            why = why if files else "a changed page has a still-frame test"
+            files = sorted({*files, *nodes})
+        if nodes and step == "gpu-heavy" and not files:
+            rows.append((step, "mark", "a changed page has a still-frame test", []))
+        elif files:
             kind = "mark" if step == "gpu-heavy" else "files"
-            rows.append(
-                (step, kind, f"{why} ({len(files)} files)", [] if kind == "mark" else files)
-            )
+            rows.append((step, kind, why, [] if kind == "mark" else files))
         else:
             rows.append((step, "skip", f"no {step} test uses the changed paths", []))
     rows.append(
