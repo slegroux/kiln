@@ -314,6 +314,16 @@ if TYPE_CHECKING:
         MidiOutput,  # noqa: F401
     )
 
+# OSC names resolve through __getattr__ as well: `import kiln` never loads socket or threading
+# for them.
+if TYPE_CHECKING:
+    from kiln.osc import (
+        OscBundle,  # noqa: F401
+        OscMessage,  # noqa: F401
+        OscReceiver,  # noqa: F401
+        OscSender,  # noqa: F401
+    )
+
 # SynthPanel resolves through __getattr__ too: it edits a kiln.Synth, so it loads kiln.sound.
 if TYPE_CHECKING:
     from kiln.gui.synth_panel import SynthPanel  # noqa: F401
@@ -325,6 +335,7 @@ if TYPE_CHECKING:
 _GUI_NAMES = ("SynthPanel",)
 _NOTEBOOK_NAMES = ("launch", "listen", "show", "sweep")
 _MIDI_NAMES = ("MidiClock", "MidiInput", "MidiMessage", "MidiOutput")
+_OSC_NAMES = ("OscBundle", "OscMessage", "OscReceiver", "OscSender")
 _SOUND_NAMES = (
     "Clap",
     "Cowbell",
@@ -369,6 +380,10 @@ def __getattr__(name: str):
         from kiln import midi
 
         return getattr(midi, name)
+    if name in _OSC_NAMES:
+        from kiln import osc
+
+        return getattr(osc, name)
     if name in _GUI_NAMES:
         from kiln.gui import synth_panel
 
@@ -386,6 +401,7 @@ def __dir__() -> list[str]:
             *globals(),
             *_GUI_NAMES,
             *_MIDI_NAMES,
+            *_OSC_NAMES,
             *_NOTEBOOK_NAMES,
             *_SOUND_NAMES,
             *_EFFECT_NAMES,

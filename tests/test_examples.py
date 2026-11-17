@@ -838,6 +838,17 @@ def test_breathing_hears_the_nearest_eight_and_passes_their_voices_on(pinned_clo
 
 
 @pytest.mark.gpu
+def test_osc_example_draws_the_circles_where_the_messages_put_them():
+    module = load_example("15_osc.py")
+    app = module.OscExample()
+    pixels = render_frames(app, frames=60, size=(module.W, module.H))
+    assert not_blank(pixels)
+    assert app.received > 0  # the sender's messages came back through the receiver
+    assert all((x, y) != (module.W / 2, module.H / 2) for x, y, _, _ in app.circles)  # moved
+    assert app.receiver.closed and app.sender.closed  # both closed when the sketch ended
+
+
+@pytest.mark.gpu
 @pytest.mark.gpu_heavy
 def test_logo_draws_the_ember():
     module = load_example("logo.py")

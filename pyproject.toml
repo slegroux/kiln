@@ -63,6 +63,7 @@ dev = [
     "ipython>=9.17.1",
     "py-trees>=2.6.0",
     "pyright>=1.1.414",
+    "python-osc>=1.9", # tests/test_osc.py: the reference the codec is checked against
     "pytest",
     "pytest-timeout>=2.4.0",
     "pytest-xdist>=3.6",
