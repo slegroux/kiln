@@ -71,51 +71,69 @@ removed) and installs every environment from `uv.lock`, so nothing uncommitted a
 lock can make it pass. It repeats what the three workflows checked, step for step:
 
 - ruff, pyright and the GL-free tests, type-checked on Python 3.13; on 3.11 every test is
-  collected and the `kiln_messages` ones run unchecked;
+  collected (imports and parametrizes) and, under `--full`, run unchecked;
 - the API-map checker (`scripts/check_api_map.py`), the Python version and the build;
-- the slow agent-class tests, when the commit changes something they use;
+- the window, audio and slow tests, only those the change touches (the tiers below);
 - the docs: the API reference built, every page rendered from its frozen output, the
   gallery tests. A page whose `.qmd` changed without a re-render fails it, naming the page,
   and so does a render that changes any `_freeze/` file.
 
 ```bash
-scripts/ci_local.sh                 # the CI checks on HEAD (after a rebase, say)
-scripts/ci_local.sh --full --post   # before a PR: everything, recorded as `local-ci` on GitHub
-scripts/ci_local.sh --all           # --full, with the slow agent and gpu_heavy tests and the
+scripts/ci_local.sh                 # the per-PR gate on HEAD: the direct tier
+scripts/ci_local.sh --full --post   # the affected tier, recorded as `local-ci` on GitHub
+scripts/ci_local.sh --all           # everything, with the slow agent and gpu_heavy tests and the
                                     # long forms of trimmed tests (-m long) whatever changed
-scripts/ci_local.sh --plan --full   # the steps this commit would run or skip, without running any
+scripts/ci_local.sh --plan          # the steps this commit would run or skip, without running any
 scripts/ci_local.sh --docs-only     # only the docs step; --skip-docs leaves it out
 scripts/ci_local.sh 1a2b3c4         # another commit
 ```
 
-`--full` adds everything CI never ran, the window, audio and slow tests, runs the whole
-selection on 3.11 unchecked, and is the one full-suite run a PR needs; `--all` adds the
-rest (see the marker table: `long`, `agents_slow`, `gpu_heavy`).
+**Three tiers.** The default run is the per-PR merge gate and runs the strict minimum:
+lint, format, types, the API map, the build, every GL-free test on Python 3.13, an
+import-and-collect check on 3.11 (no 3.11 test run), and from the scope table only the
+window (pixel and timing), perf, audio and slow agent-class tests that *directly* test a
+changed module, plus the one runs-and-exits test of each example the change reaches. A test
+file directly tests a module when it uses it itself (it imports it, or uses a name `kiln`
+or a subpackage re-exports from it, or names it in a `"kiln.x.y"` string, or its data
+file); one that only reaches the module through another unit's imports does not, and
+neither do the notebook, docs and behavioural example tests, which run only when their own
+subject changed. The docs chain runs only when a docs file changed (a change under
+`src/kiln` and no docs file builds the API reference alone). A change to a core module
+(`kiln/__init__`, `app`, `_state`, `_window`, `color`, `utils`) runs the tests that use that
+module themselves and every example's one-run test, not everything. The quick non-GPU gate
+that used to be the default is gone: the default now includes the direct window tests.
+
+`--full` is the affected tier: every test the change can reach through the import graph,
+both Pythons, the behavioural example, notebook and docs tests, the docs chain. Run it
+before merging a change to a core module, and whenever you want what the direct tier leaves
+out, until a scheduled `--all` exists. `--all` runs everything, whatever changed.
 
 **Scoped by change.** The gate runs what the commit's changed paths (against `origin/main`)
-can affect. `scripts/ci_scope.py` holds the one table, built from the files' own imports: it
-says, for the window and slow tests, the audio tests, the slow agent-class tests, the
-`gpu_heavy` tests and the docs, whether each runs on everything, on a list of test files, or
-not at all. A change to a shared module (`conftest.py`, `pyproject.toml`, `uv.lock`, the core
-modules, the gate scripts) or to a path no rule names selects everything, as does `--all`, an
-unknown diff (no `origin/main`) or any trouble reading the table, with a `note` line saying why.
-A changed docs page with a one-frame still also runs its own still-frame test. Lint, types,
-the GL-free tests, the API map and the build always run. `--plan` shows what a commit would
-run, on how many files and why, without running anything.
+can reach. `scripts/ci_scope.py` holds the one table, built from the files' own imports
+(`--tier direct` for the default gate, `affected` for `--full`): it says, for the window and
+slow tests, the audio tests, the slow agent-class tests, the `gpu_heavy` tests, the docs
+and, in the direct tier, the perf tests, whether each runs on everything, on a list of test
+files and node ids, or not at all. A change to the gate itself (`conftest.py`, `pyproject.toml`,
+`uv.lock`, the gate scripts) or to a path no rule names selects everything in every tier, as
+does `--all`, an unknown diff (no `origin/main`) or any trouble reading the table, with a
+`note` line saying why. A changed docs page with a one-frame still also runs its own
+still-frame test. Lint, types, the GL-free tests, the API map and the build always run.
+`--plan` shows what a commit would run, on how many files and why, without running anything.
 
-**Side by side.** The windowless steps run in four chains at once (lint and types, the 3.13
-tests, the 3.11 tests, the docs), then the timing guards and the build run alone, then the
-`--full` steps (the gpu timing tests and the audio tests alone). The first failing step stops the others and
+**Side by side.** The windowless steps run in chains at once (lint and types, the 3.13
+tests, the 3.11 install and collect, the slow agent-class tests when due, the docs), then
+the timing guards and the build run alone, then the gpu timing and audio steps alone, then
+the gpu pixel tests on their workers. The first failing step stops the others and
 is named with its log. It prints one line per step, ends with `LOCAL CI PASSED <sha> in <N> s`,
 and exits nonzero as soon as a step fails, naming the step and its log (under
 `~/.cache/kiln-ci/<sha>`). `KILN_CI_WORKERS` (default 6) sets the pytest workers of the 3.13
 chain; the 3.11 chain uses half.
 
-The `--full` gpu and slow tests run in two steps: `full-gpu-pixel`, every test that only
-compares pixels or values, side by side on `KILN_CI_GPU_WORKERS` workers (default 3, one
-hidden window each); then `full-gpu-timing`, the `gpu_timing` tests, alone, with the audio
-step after it. A test that measures time must carry `gpu_timing`: unmarked, it would share
-the machine with two other windows and fail only in the gate.
+The gpu and slow tests run in two steps: `full-gpu-pixel`, every test that only
+compares pixels or values, on `KILN_CI_GPU_WORKERS` workers (default 3, one
+hidden window each); and `full-gpu-timing`, the `gpu_timing` tests, alone, with the audio
+step after it (in the direct tier both run before the pixel tests). A test that measures time must carry `gpu_timing`:
+unmarked, it would share the machine with two other windows and fail only in the gate.
 
 ## Benchmarks
 
