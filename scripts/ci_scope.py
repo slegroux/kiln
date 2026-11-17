@@ -57,8 +57,8 @@ module) are everything here too. What differs:
   name it defines or serves itself, not for the names it re-exports.
 * A core module's change selects the test files that directly test it (the names it defines,
   or imports of it) instead of everything, and every example's runs-and-exits check.
-* ``OTHER_SUBJECT`` (the example, notebook and docs tests) is selected only by a change to its own
-  subject, never by a kiln module: a docs helper selects the tests that name it, a docs page its
+* ``OTHER_SUBJECT`` (the example, notebook and docs tests, and the files that test one example)
+  is selected only by a change to its own subject, never by a kiln module: a docs helper selects the tests that name it, a docs page its
   still-frame test, an example the tests that name it and its one-run test in
   tests/test_examples.py (``SMOKE_TEST``: ``test_example_runs_120_frames_and_exits[09_gui.py]``,
   ...; an example with none gets the first test there that names it). Every example the change
@@ -151,11 +151,14 @@ STILL_TEST = "tests/test_docs_still_frames.py"
 STILL_FUNCTION = "test_one_frame_stills_draw_their_second_frame_the_same"
 # The direct tier leaves these test files to a change that is their own subject (a docs page or
 # helper, an example, the notebook code): a change to a kiln module selects them only in the
-# affected tier, whatever they use of it.
+# affected tier, whatever they use of it. The files whose whole subject is one example (they load
+# it at module level and check how it behaves) are among them: test_remixes, test_demo_track,
+# test_meadow, test_ripple_pool.
 OTHER_SUBJECT = (
     r"tests/test_examples\.py",
     r"tests/test_notebook\.py",
     r"tests/test_docs_[^/]*\.py",
+    r"tests/test_(remixes|demo_track|meadow|ripple_pool)\.py",
 )
 # The runs-and-exits check of an example: a test in this file whose name says so (the pages' own
 # naming: ``test_example_runs_120_frames_and_exits[09_gui.py]``, ``test_example_draws_120_frames``,

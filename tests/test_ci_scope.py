@@ -638,6 +638,8 @@ OTHER_SUBJECT_FILES = {
     "tests/test_docs_still_frames.py",
     "tests/test_docs_render.py",
     "tests/test_docs_showcase.py",
+    "tests/test_remixes.py",
+    "tests/test_demo_track.py",
     EXAMPLES_TEST,
 }
 
