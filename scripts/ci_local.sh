@@ -5,9 +5,8 @@
 # minutes ran out), so this is the merge gate instead. It repeats what the three workflows
 # check, step for step:
 #   ci.yml              ruff, pyright, the GL-free tests (type-checked on 3.13; on 3.11 all
-#                       collected, the `kiln_messages` ones run unchecked; --full also runs
-#                       the whole selection on 3.11 unchecked), the API map, the Python
-#                       version and the build, on Python 3.11 and 3.13
+#                       collected; --full also runs them there unchecked, the `kiln_messages`
+#                       ones and the rest), the API map, the Python version and the build
 #   ci-agents-slow.yml  the slow agent-class tests, on Python 3.13
 #   docs.yml            the API reference, every page rendered from its frozen output, the
 #                       gallery tests
@@ -18,10 +17,29 @@
 # Quarto; GitHub's runners can't open a window, so CI failed there. This Mac can, so instead
 # a render that changes any _freeze file fails the docs step.
 #
+# Three tiers, by how much of the suite a run covers:
+#   (no flag)  the direct tier, the per-PR merge gate: lint, format, types, the API map, the build,
+#              every windowless test on Python 3.13 (whole, not scoped) and an import-and-collect
+#              check on 3.11 (no 3.11 test run); and from the scope table only the gpu, gpu-timing,
+#              perf, audio and slow agent-class tests that DIRECTLY test a changed module (the test
+#              file itself uses it), plus the one runs-and-exits test of each example the change
+#              reaches; the docs chain only when a docs file changed (a src/kiln change builds the
+#              API reference alone). The quick non-GPU gate that used to be the default is gone: this
+#              one includes the direct window tests, so a renderer change takes minutes.
+#   --full     the affected tier: every test a change can reach through the import graph (the
+#              behavioural example, notebook and docs tests, the 3.11 test run, the docs chain).
+#              Run it before merging a change to a core module (kiln/__init__, app, _state, _window,
+#              color, utils), whose direct tier only runs the tests that use it themselves, until a
+#              scheduled --all exists.
+#   --all      everything, whatever changed.
+# When the table cannot tell what a change affects, every tier runs every scoped step unscoped.
+#
 # Scoped by change: what the changed paths (against origin/main) cannot reach does not run. One
-# table, scripts/ci_scope.py (see "Scoped steps" in its docstring), decides the gpu/slow tests (all,
-# a list of test files, or none), the gpu_heavy ones, the audio tests, the slow agent-class tests
-# and the docs; lint, types, the windowless tests, the API map and the build always run. The gate
+# table, scripts/ci_scope.py (see "Scoped steps" and "The direct tier" in its docstring; --tier
+# direct for the default, affected for --full), decides the gpu/slow tests (all, a list of test
+# files and node ids, or none), the gpu_heavy ones, the audio tests, the slow agent-class tests, the
+# docs, and in the direct tier the perf tests; lint, types, the windowless tests, the API map and the
+# build always run. The gate
 # asks it once, below, and runs the copy of ci_scope.py beside this script, in the checkout the
 # script was started from; the commit's tree, read from git, is the table's facts. That copy is only
 # the commit's own when nothing is edited: so a change to the files that define the gate (this
@@ -31,12 +49,16 @@
 # Anything else short of a clear answer (a failure, output it can't parse, a file the table's
 # Python cannot read, an unknown diff, --all) runs everything too, with a `note` line saying why.
 #
-# The windowless steps run side by side, in four chains, then the timing steps alone:
+# The windowless steps run side by side, in chains, then the timing steps alone:
 #   lint-types  install 3.13, then ruff, format, pyright, the API map
-#   tests-3.13  warm-ups, the type-checked GL-free tests, the slow agent-class tests (when due)
-#   tests-3.11  install, warm-ups, collect, the `kiln_messages` tests (--full: the rest unchecked)
+#   tests-3.13  warm-ups, the type-checked GL-free tests (--full: and the slow agent-class tests)
+#   tests-3.11  install, collect; then the window environment's install (direct tier); --full:
+#               warm-ups, collect, the `kiln_messages` tests, the rest unchecked
+#   agents-slow (direct tier) the slow agent-class tests when due, once the warm-ups are done
 #   docs        install, API reference, render, site and _freeze checks, media, gallery tests
-#   alone       perf-3.13, perf-3.11, build (the perf guards measure time), then --full's steps
+#               (direct tier, src/kiln changed, no docs file: install, API reference, its index only)
+#   alone       direct: perf, build, then the gpu timing and audio steps, then the gpu pixel step
+#               --full: perf-3.13, perf-3.11, build (the perf guards measure time), then --full's steps
 # --full's gpu and slow tests are two steps: full-gpu-pixel (the tests that only compare pixels or
 # values, on KILN_CI_GPU_WORKERS workers, default 3, --dist loadfile: one hidden window each), then
 # full-gpu-timing (the `gpu_timing` tests, which measure time: alone); full-audio follows, alone.
@@ -56,10 +78,10 @@
 # that was the step's only failure (pytest says so itself, in the file named by KILN_SLOW_REPORT_IDS):
 # the files of those tests then run again, alone, as that step ran when the gate was serial.
 #
-#   scripts/ci_local.sh                  # check HEAD
+#   scripts/ci_local.sh                  # check HEAD, in the direct tier (see above)
 #   scripts/ci_local.sh 1a2b3c4          # check another commit
-#   scripts/ci_local.sh --full           # also the gpu, audio and slow tests: the one
-#                                        # full-suite run a PR needs (KILN_BACKGROUND=1). The
+#   scripts/ci_local.sh --full           # the affected tier: also the gpu, audio and slow tests the
+#                                        # change can reach (KILN_BACKGROUND=1). The
 #                                        # costly `gpu_heavy` tests run only when the scope table
 #                                        # finds one that uses a changed path; otherwise the
 #                                        # gpu smoke set (gpu and not gpu_heavy) stands in. The
@@ -121,6 +143,9 @@ while (( $# )); do
 done
 
 if (( all )); then full=1; fi  # --all is --full with no path rule narrowing it
+# The tiers: the default gate runs what directly tests the change (the direct tier), --full what
+# the change can affect (the affected tier, as before), --all everything.
+tier=direct; (( full )) && tier=affected
 gate_start=$SECONDS
 sha=$(git -C "$root" rev-parse --verify "$rev^{commit}")
 short=${sha[1,7]}
@@ -162,6 +187,7 @@ fi
 # step: all, files, mark or skip), sc_reason and sc_files (a list of test files or node ids, one per
 # line). Whatever is short of a clear answer sets `unscoped` (the reason) and every step runs.
 scope_steps=(full-gpu-slow gpu-heavy full-audio agents-slow docs)
+[[ $tier == direct ]] && scope_steps+=(perf)  # the direct tier also scopes the timing guards
 typeset -A sc_kind sc_reason sc_files
 scope_all() {  # reason: every scoped step runs unscoped
   local step
@@ -180,7 +206,7 @@ read_scope() {
     why="git archive of $short failed"
   elif [[ ! -f $root/scripts/ci_scope.py ]]; then
     why="$root/scripts/ci_scope.py is missing"
-  elif ! out=$("$py" "$root/scripts/ci_scope.py" --paths-from - --repo "$tree" <<<"$changed"); then
+  elif ! out=$("$py" "$root/scripts/ci_scope.py" --paths-from - --tier "$tier" --repo "$tree" <<<"$changed"); then
     why="ci_scope.py exited nonzero"
   fi
   rm -rf "$tree"
@@ -194,7 +220,7 @@ read_scope() {
         group) ;;
         run)
           step=${w[2]-}
-          if (( ${scope_steps[(Ie)$step]} )) && [[ ${w[3]-} == (all|files|mark) ]]; then
+          if (( ${scope_steps[(Ie)$step]} )) && [[ ${w[3]-} == (all|files|mark|reference) ]]; then
             sc_kind[$step]=${w[3]}; sc_reason[$step]=${w[4,-1]}; sc_files[$step]=""
           else why="unreadable line: $line"; fi ;;
         skip)
@@ -214,6 +240,7 @@ read_scope() {
       case ${sc_kind[$step]-} in
         files) [[ -n ${sc_files[$step]} ]] || why="$step runs on files and names none" ;;
         mark) [[ $step == gpu-heavy && -z ${sc_files[$step]} ]] || why="unexpected mark step $step" ;;
+        reference) [[ $step == docs && -z ${sc_files[$step]} ]] || why="unexpected reference step $step" ;;
         all|skip) [[ -z ${sc_files[$step]} ]] || why="$step has files but is not a file step" ;;
         *) why="no decision for $step" ;;
       esac
@@ -285,6 +312,7 @@ scoped() {  # name: 0 if the scope table has this step run (a run line says how 
     files) n=$(print -r -- "${sc_files[$name]}" | grep -c .)
       emit "run   $name ($n files: ${sc_reason[$name]})"; announced+="$name " ;;
     mark) emit "run   $name (${sc_reason[$name]})" ;;
+    reference) emit "run   $name (API reference only: ${sc_reason[$name]})" ;;
     all) if [[ $name == gpu-heavy ]]; then emit "run   $name"; fi ;;
   esac
   return 0
@@ -430,7 +458,8 @@ await() {  # name: wait for ready name (a stopping gate ends the wait: the next 
 if (( plan )); then
   # Nothing below the next `fi` that touches $logs, $work or the lock runs: only `step`, `skip`
   # and the prints say what would.
-  print "plan for $short (against ${base[1,7]}; $(print -r -- "$changed" | grep -c . || true) changed paths)"
+  if [[ $tier == direct ]]; then tier_note="direct tier; "; else tier_note=""; fi
+  print "plan for $short (${tier_note}against ${base[1,7]}; $(print -r -- "$changed" | grep -c . || true) changed paths)"
   [[ -z $unscoped ]] || print "note  $unscoped: everything runs"
 else
   mkdir -p "$logs" "${work:h}" "$cache"
@@ -461,6 +490,7 @@ else
   fi
 
   print "local CI for $short in $work (logs: $logs)"
+  [[ $tier != direct ]] || print "note  direct tier: only the tests that directly test the change run (--full: every test it can affect)"
   [[ -z $unscoped ]] || print "note  $unscoped: everything runs"
   if git -C "$work" rev-parse --git-dir >/dev/null 2>&1; then
     git -C "$work" checkout --detach --force --quiet "$sha"
@@ -537,19 +567,47 @@ from kiln.graphics import _tessellate_kernels; _tessellate_kernels.warm_up()"
       print -r -- "$key" >"$stamp"
     fi
   fi
-  if (( docs_runs )); then await docs-reference; fi  # the tests read what quartodoc writes
+  ready warm-done
+  if (( docs_runs || docs_ref )); then await docs-reference; fi  # the tests read what quartodoc writes
   # Only this step fails on a new slow test: the allow-list was built from its logs.
   step -g "tests-${mode[1]}-$py" "${(@)mode[2,-1]}" env KILN_SLOW_REPORT=fail uv run --no-sync pytest -q \
     -m "$ci and not perf" -n "$workers" --dist loadfile "${nogallery[@]}"
   # ci-agents-slow.yml ran these nightly and when the agents changed; here, when the commit
   # changes them against main (or with --all), with or without --full: the full gpu/slow step
   # below leaves exactly this set out (`agents_slow`, marked by tests/conftest.py). On 3.13, as
-  # ci-agents-slow.yml ran them.
-  if scoped agents-slow; then
-    local -a agent_files=(${(f)sc_files[agents-slow]})
-    (( ${#agent_files} )) || agent_files=(tests/test_agents_class*.py)
-    step -5 agents-slow uv run --no-sync pytest -q -m agents_slow -n "$workers" --dist loadfile \
-      "${agent_files[@]}"
+  # ci-agents-slow.yml ran them. The direct tier runs them as a chain of their own (chain_agents).
+  if [[ $tier == affected ]] && scoped agents-slow; then
+    run_agents_slow
+  fi
+}
+
+run_agents_slow() {
+  local -a agent_files=(${(f)sc_files[agents-slow]})
+  (( ${#agent_files} )) || agent_files=(tests/test_agents_class*.py)
+  step -5 agents-slow uv run --no-sync pytest -q -m agents_slow -n "$workers" --dist loadfile \
+    "${agent_files[@]}"
+}
+
+# The direct tier's slow agent-class tests: beside tests-3.13, not after it (that chain was the
+# longest), once the classes' kernels are warm.
+chain_agents() {
+  use_py 3.13
+  await warm-done
+  if scoped agents-slow; then run_agents_slow; fi
+}
+
+# The window and audio steps run in their own environment (all extras and the docs group), under
+# the 3.13 numba cache; the pixel, timing and audio steps are the last of the gate, alone.
+window_env() {
+  export UV_PYTHON=3.13 UV_PROJECT_ENVIRONMENT="$work/.venv-full" \
+    NUMBA_CACHE_DIR="${KILN_CI_LOGS:-$HOME/.cache/kiln-ci}/numba-3.13"
+}
+window_install() {  # the direct tier's: installed only when a window or audio test is to run
+  window_env
+  if [[ ${sc_kind[full-gpu-slow]} == skip && ${sc_kind[full-audio]} == skip ]]; then
+    skip window-install "no gpu, slow or audio test to run"
+  else
+    step window-install uv sync --locked --all-extras --group docs
   fi
 }
 
@@ -560,6 +618,16 @@ chain_311() {
   step "install-$py" uv sync --locked --all-extras  # every extra the commit has
   step "python-$py" uv run --no-sync python -c \
     "import sys; assert f'{sys.version_info[0]}.{sys.version_info[1]}' == '$py', sys.version"
+  if [[ $tier == direct ]]; then
+    # The direct tier runs no test on 3.11: every test file imports and collects there, which
+    # is what a 3.11-only break (syntax, a library) shows up as.
+    step "collect-$py" "${(@)mode[2,-1]}" uv run --no-sync pytest -q --collect-only \
+      -m "$ci and not perf"
+    left_out "tests-${mode[1]}-$py" "needs --full"
+    left_out "tests-all-unchecked-$py" "needs --full"
+    window_install  # the window and audio steps' environment, installed beside the other chains
+    return 0
+  fi
   step "warm-$py" "${(@)mode[2,-1]}" env KILN_AUDIO=offline uv run --no-sync python -c \
     "import kiln; kiln.Synth(); from kiln.sound import _engine, offline; offline.render(0.05)
 from kiln.graphics import _tessellate_kernels; _tessellate_kernels.warm_up()"
@@ -586,6 +654,20 @@ chain_docs() {
   step docs-install uv sync --locked --extra sound --extra video --group docs
   step docs-reference zsh -c 'cd docs && rm -f reference/*.qmd(N) && uv run --no-sync quartodoc build'
   ready docs-reference
+  if (( ! docs_runs )); then  # the direct tier, a src/kiln change and no docs file: the reference only
+    if (( plan )); then
+      emit "run   docs-objects"
+    else
+      local stale_index
+      stale_index=$(git status --porcelain -- docs/objects.json)
+      if [[ -n $stale_index ]]; then
+        gate_fail "FAIL  docs-objects: the API index quartodoc rewrote is stale; re-run
+      quartodoc build in your checkout and commit docs/objects.json" "stale docs/objects.json"
+      fi
+      emit "ok    docs-objects (the API index is what quartodoc builds)"
+    fi
+    return 0
+  fi
   step docs-render zsh -c 'cd docs && KILN_BACKGROUND=1 KILN_CAMERA=none uv run --no-sync quarto render'
   if (( plan )); then
     emit "run   docs-site"
@@ -614,11 +696,12 @@ $(print -- "$stale" | sed 's/^/      /')" "stale docs _freeze"
   step docs-gallery uv run --no-sync pytest -q tests/test_docs_gallery.py
 }
 
-docs_runs=0
+docs_runs=0  # the whole docs chain
+docs_ref=0   # the API reference alone (the direct tier: src/kiln changed, no docs file did)
 if (( ! docs )); then
   left_out docs "--skip-docs"
 elif scoped docs; then
-  docs_runs=1
+  if [[ ${sc_kind[docs]} == reference ]]; then docs_ref=1; else docs_runs=1; fi
 fi
 if (( docs_runs )); then
   nogallery=(--ignore=tests/test_docs_gallery.py)
@@ -630,26 +713,39 @@ if (( ! plan )); then
   export PYTEST_ADDOPTS="-p no:cacheprovider ${PYTEST_ADDOPTS:-}"  # chains share the checkout's rootdir
   names=()
   if (( tests )); then names+=(lint-types tests-3.13 tests-3.11); fi
-  if (( docs_runs )); then names+=(docs); fi
+  if (( tests )) && [[ $tier == direct && ${sc_kind[agents-slow]} != skip ]]; then names+=(agents-slow); fi
+  if (( docs_runs || docs_ref )); then names+=(docs); fi
   print "chains side by side: ${names[*]}"
 fi
 if (( tests )); then
   run_chain lint-types chain_lint
   run_chain tests-3.13 chain_313
   run_chain tests-3.11 chain_311
+  if [[ $tier == direct ]]; then
+    if [[ ${sc_kind[agents-slow]} == skip ]]; then scoped agents-slow || true; else run_chain agents-slow chain_agents; fi
+  fi
 else
   left_out tests "--docs-only"
 fi
-if (( docs_runs )); then run_chain docs chain_docs; fi
+if (( docs_runs || docs_ref )); then run_chain docs chain_docs; fi
 join_chains
 
 if (( tests )); then
   # The timing guards and the build, alone: nothing else runs while they measure.
   (( ! plan )) || print "chain alone: after the others, one step at a time"
   use_py 3.13
-  step perf-3.13 env KILN_TYPECHECK=1 uv run --no-sync pytest -q -m "$ci and perf"
-  use_py 3.11
-  step perf-3.11 env KILN_TYPECHECK=0 uv run --no-sync pytest -q -m "$ci and perf"
+  if [[ $tier == direct ]]; then
+    # On 3.13 only, and only the perf files that directly test the change (all of them when the
+    # table cannot tell); an empty selection passes.
+    if scoped perf; then
+      perf_files=(${(f)sc_files[perf]})
+      step -5 perf env KILN_TYPECHECK=1 uv run --no-sync pytest -q -m "$ci and perf" "${perf_files[@]}"
+    fi
+  else
+    step perf-3.13 env KILN_TYPECHECK=1 uv run --no-sync pytest -q -m "$ci and perf"
+    use_py 3.11
+    step perf-3.11 env KILN_TYPECHECK=0 uv run --no-sync pytest -q -m "$ci and perf"
+  fi
   step build uv build --wheel --out-dir "$work/dist"
   # The creep guard names a test over 1.5 s, a wall-clock check that the side-by-side chains can
   # trip. When that was the step's only failure, the files of the tests it named run again here,
@@ -714,12 +810,42 @@ if (( full )); then
     skip full-long "the long forms of the trimmed tests; --all runs them"
   fi
 else
-  for name in full-install full-gpu-pixel full-gpu-timing gpu-heavy full-audio full-long; do left_out $name "needs --full"; done
+  # The direct tier: the same three steps on what directly tests the change (window-install, in
+  # the 3.11 chain, set the environment up), the two that measure time first and alone, then the
+  # pixel tests on their workers, with nothing else running.
+  (( tests )) || window_install  # --docs-only has no 3.11 chain to do it
+  window_env
+  gpu_mark="(gpu or slow) and not audio"
+  if (( tests )) || (( ! agents_slow )); then gpu_mark+=" and not agents_slow"; fi
+  gpu_workers=${KILN_CI_GPU_WORKERS:-3}
+  for gpu_step in full-gpu-pixel full-gpu-timing; do
+    sc_kind[$gpu_step]=${sc_kind[full-gpu-slow]}
+    sc_reason[$gpu_step]=${sc_reason[full-gpu-slow]}
+    sc_files[$gpu_step]=${sc_files[full-gpu-slow]}
+  done
+  gpu_files=(${(f)sc_files[full-gpu-slow]})
+  if [[ ${sc_kind[gpu-heavy]} == skip ]]; then gpu_mark+=" and not gpu_heavy"; fi
+  if scoped full-gpu-timing; then
+    step -5 full-gpu-timing env KILN_BACKGROUND=1 KILN_TEST_TAILS=1 uv run --no-sync pytest -q \
+      -m "$gpu_mark and gpu_timing" --durations=40 "${gpu_files[@]}"
+  fi
+  if scoped full-audio; then
+    audio_files=(${(f)sc_files[full-audio]})
+    step -5 full-audio env KILN_BACKGROUND=1 uv run --no-sync pytest -q -m audio --durations=15 "${audio_files[@]}"
+  fi
+  if scoped full-gpu-pixel; then
+    scoped gpu-heavy || true
+    step -5 full-gpu-pixel env KILN_BACKGROUND=1 KILN_TEST_TAILS=1 uv run --no-sync pytest -q \
+      -m "$gpu_mark and not gpu_timing" -n "$gpu_workers" --dist loadfile --durations=40 "${gpu_files[@]}"
+  else
+    scoped gpu-heavy || true
+  fi
+  left_out full-long "needs --all"
 fi
 
 if (( plan )); then exit 0; fi
 total=$(( SECONDS - gate_start ))
 summary="passed on this Mac"
-(( full )) && summary+=" (full suite)"
+if (( full )); then summary+=" (full suite)"; else summary+=" (direct tier)"; fi
 post_status success "$summary in $total s"
 print "LOCAL CI PASSED $sha in $total s"
