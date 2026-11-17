@@ -69,11 +69,21 @@ def _split(seconds: dict[str, float], marked_slow: set[str]) -> tuple[list, list
 
 
 def pytest_sessionfinish(session, exitstatus):
-    """Fails a run that passed but named a test over the limit (only in "fail" mode)."""
+    """Fails a run that passed but named a test over the limit (only in "fail" mode).
+
+    When the guard is the only thing failing the run (every test passed, nothing collected wrongly,
+    no interrupt), the over-limit node ids are also written, one a line, to the file named by
+    ``KILN_SLOW_REPORT_IDS``: the gate reads pytest's own verdict there, not the log's text.
+    """
     if _mode() != "fail" or hasattr(session.config, "workerinput"):  # workers: controller reports
         return
-    if _split(_seconds, _marked_slow)[2] and session.exitstatus == pytest.ExitCode.OK:
+    over = _split(_seconds, _marked_slow)[2]
+    if over and session.exitstatus == pytest.ExitCode.OK:
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
+        ids_file = os.environ.get("KILN_SLOW_REPORT_IDS")
+        if ids_file:
+            with open(ids_file, "w") as out:
+                out.writelines(f"{nodeid}\n" for _, nodeid in over)
 
 
 def pytest_terminal_summary(terminalreporter):

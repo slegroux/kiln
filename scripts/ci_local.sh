@@ -305,7 +305,9 @@ step() {  # [-5] [-g] name, command...: runs one step, quietly, logging to $logs
   while [[ $1 == -5 || $1 == -g ]]; do
     # -5: pytest's exit 5 (nothing collected) is a pass: a file list whose tests the mark expression drops
     # -g: the creep guard's FAIL (a test over 1.5 s) is a wall-clock check: while chains share the
-    #     machine it only counts after the chains, when the named tests are timed again alone
+    #     machine it only counts after the chains, when the files of the named tests run again
+    #     alone. Only when pytest says the guard was the step's only failure (the ids file the
+    #     guard writes, KILN_SLOW_REPORT_IDS, and exit status 1): any other failure fails the step
     if [[ $1 == -5 ]]; then rc5=1; else guard=1; fi
     shift
   done
@@ -315,22 +317,26 @@ step() {  # [-5] [-g] name, command...: runs one step, quietly, logging to $logs
     return 0
   fi
   [[ ! -e $run_tmp/stopping ]] || exit 143  # the gate is stopping: start nothing more
-  local log="$logs/$name.log" start=$SECONDS ok=1 rc=0 spid slow warn msg note=""
+  local log="$logs/$name.log" start=$SECONDS ok=1 rc=0 spid slow warn msg note="" ids=""
+  if (( guard )); then ids="$run_tmp/creep.$name"; set -- env KILN_SLOW_REPORT_IDS="$ids" "$@"; fi
   # The step is a process group of its own (perl's setpgrp, then exec: same pid), so a gate that
   # stops kills all of it, and it is a background job so a signal reaches this shell while it waits.
   # Its stdin is /dev/null: a process outside the terminal's group must not read the terminal.
   perl -e 'setpgrp(0, 0); exec @ARGV' -- "$@" >"$log" 2>&1 </dev/null &
   spid=$!
+  cur_spid=$spid  # a signal that reaches the chain before the line below still finds the step
   : >"$run_tmp/pg.$spid"
   wait $spid || rc=$?
   rm -f "$run_tmp/pg.$spid"
+  cur_spid=""
   [[ ! -e $run_tmp/stopping ]] || exit 143
   if (( rc != 0 && !(rc5 && rc == 5) )); then ok=0; fi
-  if (( ! ok && guard )) && grep -q '^SLOW-REPORT FAIL ' "$log" && ! grep -qE '^(FAILED|ERROR) ' "$log"; then
-    # every test passed; only the guard failed the run: its tests are timed again alone (creep-recheck)
-    grep -h '^SLOW-REPORT FAIL ' "$log" | sed -E 's/^SLOW-REPORT FAIL (.*) [0-9.]+ s$/\1/' >>"$run_tmp/creep.ids"
+  if (( ! ok && guard && rc == 1 )) && [[ -s $ids ]]; then
+    # pytest itself says every test passed and only the guard failed the run: the files of its
+    # tests run again alone (creep-recheck)
+    cat "$ids" >>"$run_tmp/creep.ids"
     ok=1
-    note="; slow-limit test(s) re-timed alone after the chains"
+    note="; slow-limit test(s) timed again alone after the chains"
   fi
   # The creep guard (tests/_slow_report.py, on with KILN_SLOW_REPORT): one line per test that
   # isn't marked `slow`, isn't in tests/over_one_second.py, and took over a second. WARN lines
@@ -371,6 +377,14 @@ stop_chains() {  # kill every chain and every step still running (the EXIT trap:
   done
 }
 
+cur_spid=""
+chain_term() {  # a signal reached a chain: the step it has started goes with it, then the chain exits
+  if [[ -n $cur_spid ]]; then
+    kill -TERM -- -$cur_spid 2>/dev/null || kill -TERM $cur_spid 2>/dev/null || true
+  fi
+  exit 143
+}
+
 run_chain() {  # name, function: a chain of steps; run in the background (--plan: here, in order)
   local name=$1; shift
   if (( plan )); then
@@ -378,7 +392,7 @@ run_chain() {  # name, function: a chain of steps; run in the background (--plan
     ( "$@" )
     return 0
   fi
-  ( in_chain=1; trap - EXIT USR1; trap 'exit 143' TERM INT HUP; "$@" ) &
+  ( in_chain=1; trap - EXIT USR1; trap chain_term TERM INT HUP; "$@" ) &
   chain_pids+=($!)
   chain_names+=($name)
 }
@@ -635,13 +649,16 @@ if (( tests )); then
   step perf-3.11 env KILN_TYPECHECK=0 uv run --no-sync pytest -q -m "$ci and perf"
   step build uv build --wheel --out-dir "$work/dist"
   # The creep guard names a test over 1.5 s, a wall-clock check that the side-by-side chains can
-  # trip; the tests it named are timed again here, alone, and fail the gate only if still slow.
+  # trip. When that was the step's only failure, the files of the tests it named run again here,
+  # alone, as tests-checked-3.13 ran when the gate was serial (the conditions the limit was set
+  # for: -n $workers, --dist loadfile, the same mark expression), and fail the gate if still slow.
   if (( plan )); then
     emit "run   creep-recheck (only if tests-checked-3.13 named a test over the slow limit)"
   elif [[ -s $run_tmp/creep.ids ]]; then
     use_py 3.13
-    creep=(${(f)"$(<$run_tmp/creep.ids)"})
-    step creep-recheck env KILN_TYPECHECK=1 KILN_SLOW_REPORT=fail uv run --no-sync pytest -q "${creep[@]}"
+    creep_files=(${(u)${${(f)"$(<$run_tmp/creep.ids)"}%%::*}})
+    step creep-recheck env KILN_TYPECHECK=1 KILN_SLOW_REPORT=fail uv run --no-sync pytest -q \
+      -m "$ci and not perf" -n "$workers" --dist loadfile "${creep_files[@]}"
   fi
 fi
 
