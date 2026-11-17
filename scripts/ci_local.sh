@@ -435,6 +435,10 @@ fi
 # With --full, 3.11 also runs the whole selection unchecked (as CI did), so per PR every GL-free
 # test still runs on 3.11 once, in the mode sketches run in.
 ci="not gpu and not audio and not slow"
+# The gallery tests read docs/_site, which the docs chain renders meanwhile: they would run or skip
+# by who is faster. They skipped here before (the tests ran before the render); the docs chain runs
+# them, in its docs-gallery step.
+nogallery=(--ignore=tests/test_docs_gallery.py)
 workers_311=$(( (workers + 1) / 2 ))
 chain_lint() {
   use_py 3.13
@@ -484,7 +488,7 @@ from kiln.graphics import _tessellate_kernels; _tessellate_kernels.warm_up()"
   if (( docs_runs )); then await docs-reference; fi  # the tests read what quartodoc writes
   # Only this step fails on a new slow test: the allow-list was built from its logs.
   step "tests-${mode[1]}-$py" "${(@)mode[2,-1]}" env KILN_SLOW_REPORT=fail uv run --no-sync pytest -q \
-    -m "$ci and not perf" -n "$workers" --dist loadfile
+    -m "$ci and not perf" -n "$workers" --dist loadfile "${nogallery[@]}"
   # ci-agents-slow.yml ran these nightly and when the agents changed; here, when the commit
   # changes them against main (or with --all), with or without --full: the full gpu/slow step
   # below leaves exactly this set out (`agents_slow`, marked by tests/conftest.py). On 3.13, as
@@ -513,10 +517,10 @@ from kiln.graphics import _tessellate_kernels; _tessellate_kernels.warm_up()"
     -m "$ci and not perf"
   if (( docs_runs )); then await docs-reference; fi  # the tests read what quartodoc writes
   step "tests-${mode[1]}-$py" "${(@)mode[2,-1]}" uv run --no-sync pytest -q \
-    -m "$ci and not perf and kiln_messages" -n "$workers_311" --dist loadfile
+    -m "$ci and not perf and kiln_messages" -n "$workers_311" --dist loadfile "${nogallery[@]}"
   if (( full )); then
     step "tests-all-unchecked-$py" "${(@)mode[2,-1]}" uv run --no-sync pytest -q \
-      -m "$ci and not perf and not kiln_messages" -n "$workers_311" --dist loadfile
+      -m "$ci and not perf and not kiln_messages" -n "$workers_311" --dist loadfile "${nogallery[@]}"
   else
     left_out "tests-all-unchecked-$py" "needs --full"
   fi
