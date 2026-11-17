@@ -7,6 +7,11 @@
 //   /kiln/meter <track:int> <level:float> <b0..b23:float>   every 16 ms: linear 0..1, peak-held;
 //                                                           all zero while the track is muted
 //   /kiln/track <track:int> <name:str> <r:float> <g:float> <b:float>   at load, and every second
+//   /kiln/scene <index:int> <name:str>                      when a clip of this track starts: the
+//                                                           scene (row) it is in; and at load
+//
+// Every device whose track has a clip in a launched scene sends that scene, so Kiln hears it
+// several times: the same index again changes nothing there.
 //
 // `kiln.live.Set` reads them. The track number comes from Live: a track is its index, a
 // return track is 128 + its index, the master track is 255. Nothing here smooths or
@@ -82,11 +87,32 @@ function watch(property) {
     }
 }
 
+// The scene: Live has no "scene launched" to observe, but a track's playing slot changes when its
+// clip in the launched row starts, on the launch quantization, with the sound. -1 and -2 (stopped)
+// say nothing about a scene.
+function watchScene() {
+    try {
+        var api = new LiveAPI(function (args) {
+            if (String(args[0]) !== "playing_slot_index") return;
+            var slot = Number(args[1]);
+            if (!(slot >= 0)) return;
+            var scene = new LiveAPI(null, "live_set scenes " + slot);
+            var label = String(scene.get("name"));
+            outlet(0, "/kiln/scene", slot, label.length ? label : " ");
+        }, "this_device canonical_parent");
+        api.property = "playing_slot_index";
+        watchers.push(api);
+    } catch (e) {
+        // return tracks and the master track have no clip slots
+    }
+}
+
 function init() {
     refresh();
     if (watchers.length === 0 && track >= 0 && track !== 255) {
         watch("mute");
         watch("muted_via_solo");
+        if (track < 128) watchScene();
     }
     if (refreshTask === null) {
         refreshTask = new Task(refresh, this);
