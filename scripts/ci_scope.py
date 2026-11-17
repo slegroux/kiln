@@ -58,13 +58,19 @@ How a change selects tests. Dependency facts come from the files, not from a lis
   ``_window``) and every module used by five or more other units (today ``color`` and
   ``utils``). So do ``tests/conftest.py``, ``tests/_*.py``, ``pyproject.toml``, ``uv.lock``, the
   gate scripts, an empty diff, a path under ``src/kiln`` the checkout does not have (deleted,
-  renamed away), and any path no rule below names.
+  renamed away), a deleted ``docs/*.py`` helper, any path in a nested ``tests/`` folder, any path
+  no rule below names, and any file under src, tests, examples, docs, bench or scripts that this
+  Python cannot parse (it may be valid for the project's newer one: left out of the graph it
+  would select nothing, so the reason names it and everything runs).
 * Hand rules, for what imports cannot show: ``docs/**`` runs the ``docs`` step, and reaches
   tests only through its python helpers (Quarto re-executes a changed page in the docs step);
   ``examples/**`` reaches the tests that load examples; ``src/kiln/**`` runs ``docs`` (the API
   reference is built from it); a data file under ``src/kiln/<pkg>/`` (shaders, fonts) reaches the
   modules of that package; ``scripts/docs_*`` and ``scripts/render_*`` run ``docs``; the top-level
-  prose files and ``.github`` select no step. A changed test file selects itself.
+  prose files and ``.github`` select no step. A data file under ``docs/`` (a picture, a style, a
+  yaml file) or a page that is gone reaches the tests that name it, or the folder it is in.
+  A changed test file selects itself; ``tests/test_docs_gallery.py`` also runs ``docs``, whose
+  step runs it.
 """
 
 from __future__ import annotations
@@ -141,6 +147,17 @@ def _unit(module: str) -> str:
     return UNIT_ALIAS.get(unit, unit)
 
 
+def raises_only(body: list[ast.stmt]) -> bool:
+    """A function body that only raises (after a docstring, perhaps under an ``if``). A module
+    ``__getattr__`` that imports a submodule lazily is behaviour: what it loads is its own."""
+    return all(
+        isinstance(s, ast.Raise)
+        or (isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant))
+        or (isinstance(s, ast.If) and raises_only(s.body) and raises_only(s.orelse))
+        for s in body
+    )
+
+
 def _is_facade(tree: ast.Module) -> bool:
     """True for an ``__init__`` that only imports (and says ``__all__``): it adds no behaviour."""
 
@@ -149,8 +166,8 @@ def _is_facade(tree: ast.Module) -> bool:
             return True  # the docstring
         if isinstance(stmt, (ast.Import, ast.ImportFrom)):
             return True
-        if isinstance(stmt, ast.FunctionDef):  # a module `__getattr__`, which only raises
-            return stmt.name in ("__getattr__", "__dir__")
+        if isinstance(stmt, ast.FunctionDef):  # a module `__getattr__` that only raises, `__dir__`
+            return stmt.name == "__dir__" or (stmt.name == "__getattr__" and raises_only(stmt.body))
         if isinstance(stmt, ast.If):  # `if TYPE_CHECKING:` with imports only
             return all(plain(s) for s in stmt.body) and all(plain(s) for s in stmt.orelse)
         if isinstance(stmt, (ast.Assign, ast.AnnAssign)):
@@ -600,17 +617,13 @@ def classify(g: Graph, paths: list[str]) -> Scope:
 
 
 def _docs_readers_of(g: Graph, path: str) -> set[str]:
-    """The tests that read a docs file the graph has no node for: those whose text names it
-    (its path, its name, or for a data file a folder above it, as ``docs/assets/images`` or
-    as the quoted folder name in ``DOCS / "assets" / "images"``). A text search: it may select
-    more than reads the file, and misses a path built from pieces no test spells out."""
-    needles = [path, path.rsplit("/", 1)[-1]]
-    if not path.endswith(".qmd"):
-        parts = path.split("/")[:-1]
-        needles += ["/".join(parts[:i]) for i in range(2, len(parts) + 1)]
-        if len(parts) > 1:
-            needles += [f'"{parts[-1]}"', f"'{parts[-1]}'"]
-    return {t for t in g.docs_readers if any(n in g.texts[t] for n in needles)}
+    """The tests that read a docs file the graph has no node for (a picture, a style, a yaml file,
+    a page that is gone): those whose text names it, by path or by name, or for a data file by the
+    folder it is in (``docs/assets/images``, for a test that globs it). A text search: it may
+    select more than reads the file, and misses a path a test builds from pieces."""
+    folder, _, name = path.rpartition("/")
+    needles = [path, name] + ([] if path.endswith(".qmd") else [folder])
+    return {t for t in g.docs_readers if any(n in g.texts[t] for n in needles if n != "docs")}
 
 
 def _source(g: Graph, path: str, sc: Scope, start: set[str]) -> None:

@@ -235,18 +235,45 @@ def test_git_diff_paths_count_a_rename_as_a_change_to_both_names(tmp_path):
 # --- completeness: a file added without a home fails here, by name -----------------------------
 
 
-def test_every_test_file_is_reached_by_some_change_or_uses_a_core_module():
-    reached: set[str] = set()
-    for node in GRAPH.deps:
-        if node not in GRAPH.core and node not in GRAPH.marks:
-            reached |= ci_scope._reach(GRAPH, {node})
-    orphans = [
-        t for t in GRAPH.tests if t not in reached and not GRAPH.core_uses.get(t) and t != ""
-    ]
-    assert not orphans, (
-        f"no change to any module, example, page or script selects {orphans}, and they use no "
-        "core module: scripts/ci_scope.py cannot place them (add the rule, or the import it "
-        "cannot see)"
+# Test files no change to a kiln module selects, each with why: they read docs, scripts or the
+# gate itself, or import only core modules. They run in every gate's windowless steps and whenever
+# the table selects everything; a docs test also runs when the docs helper it reads changes.
+# A new test file that uses no non-core module and is not listed here fails the test below, so
+# whoever adds it either gives the table a use it can see or writes the reason here.
+NO_MODULE_USE = {
+    "tests/test_app_hooks.py": "only core: kiln and kiln.app",
+    "tests/test_platform.py": "only core: kiln._window",
+    "tests/test_changelog.py": "reads docs/naming.yml and the CHANGELOG",
+    "tests/test_docs_budget.py": "walks the files under docs",
+    "tests/test_docs_gallery.py": "reads docs/_site, which the docs step renders",
+    "tests/test_docs_publish.py": "runs scripts/docs_publish.sh on a scratch tree",
+    "tests/test_docs_showcase.py": "reads docs/_showcase.py",
+    "tests/test_docs_themes.py": "reads docs/_themes.py and the docs menu",
+    "tests/test_docs_video_frames.py": "reads docs helpers",
+    "tests/test_showcase_coverage.py": "reads the docs showcase and the examples",
+    "tests/test_meadow.py": "runs examples",
+    "tests/test_mentions.py": "reads the repo's prose and docs for names",
+    "tests/test_overload_gates.py": "imports only tests/_overload.py (a helper: everything)",
+    "tests/test_p5_map.py": "runs scripts/check_p5_map.py",
+    "tests/test_slow_report.py": "imports only tests/_slow_report.py (selected by its change)",
+}
+
+
+def test_every_test_file_is_selected_by_a_kiln_module_it_uses_or_is_listed_with_why():
+    modules = set(GRAPH.tree.modules)
+    unplaced = []
+    for test in GRAPH.tests:
+        used = sorted((GRAPH.deps[test] & modules) - GRAPH.core)
+        if used:
+            # a change to a module it uses really selects it (the table, not the graph, says so)
+            path = GRAPH.tree.modules[used[0]]
+            assert test in scope(path).tests, (test, path)
+        elif test not in NO_MODULE_USE:
+            unplaced.append(test)
+    assert not unplaced, (
+        f"{unplaced} use no non-core kiln module, so no change to src/kiln selects them: "
+        "scripts/ci_scope.py cannot place them (add the import it cannot see, or list the file "
+        "in NO_MODULE_USE with its reason)"
     )
 
 
@@ -392,6 +419,8 @@ def test_a_change_to_a_test_helper_in_the_tree_or_a_dotted_string_use_is_followe
     assert "tests/test_str.py" in sc.tests
     sc, _ = fake_scope(tmp_path, "src/kiln/b.py", extra=extra)
     assert "tests/test_snippet.py" in sc.tests
+    sc, _ = fake_scope(tmp_path, "src/kiln/pkg/other.py", extra=extra)
+    assert "tests/test_builds_a_name.py" in sc.tests  # f"kiln.pkg.{...}": every module under it
 
 
 def test_a_module_the_package_builds_a_name_for_at_run_time_uses_every_module_under_it(tmp_path):
@@ -526,14 +555,18 @@ def test_the_docs_chain_tests_are_the_ones_ci_local_runs_in_its_docs_gallery_ste
 
 
 def test_a_docs_data_file_selects_the_tests_that_name_it():
-    got = files_of("full-gpu-slow", "docs/assets/images/haeckel-siphonophorae-59.jpg")
-    assert "tests/test_cutout.py" in got  # reads that picture
-    assert scope("docs/assets/images/haeckel-siphonophorae-59.jpg").docs
-    folder = files_of("full-gpu-slow", "docs/assets/images/another-new-picture.jpg")
-    assert "tests/test_cutout.py" in folder or folder == set()  # never an error, never everything
-    assert scope("docs/assets/images/another-new-picture.jpg").everything is None
+    picture = "docs/assets/images/haeckel-siphonophorae-59.jpg"
+    assert files_of("full-gpu-slow", picture) >= {"tests/test_cutout.py"}  # names that picture
+    assert "tests/test_texture.py" not in files_of("full-gpu-slow", picture)  # reads another one
+    jar = "docs/assets/images/ming-jar-dragon.jpg"  # test_texture builds that path from pieces
+    assert "tests/test_texture.py" in files_of("full-gpu-slow", jar)
+    assert scope(picture).docs and scope(picture).everything is None
+    # a picture nobody names yet is read by the test that names its folder
+    assert "tests/test_cutout.py" in files_of("full-gpu-slow", "docs/assets/images/new.jpg")
+    # build output and pages' renders select no test, nor does a file no test names
     assert files_of("full-gpu-slow", "docs/_freeze/tutorials/x/figure-html/a.png") == set()
-    assert files_of("full-gpu-slow", "docs/brand-dark.scss") == set()  # no test names it
+    assert files_of("full-gpu-slow", "docs/brand-dark.scss") == set()
+    assert files_of("full-gpu-slow", "docs/tutorials/media/some-render-1.mp4") == set()
 
 
 def test_a_deleted_docs_helper_selects_everything_and_a_present_one_its_users():
@@ -564,3 +597,17 @@ def test_a_path_in_a_nested_tests_folder_selects_everything(path):
 def test_a_test_file_in_a_nested_folder_of_the_tree_selects_everything(tmp_path):
     sc, _ = fake_scope(tmp_path, "src/kiln/b.py", extra={"tests/sub/test_deep.py": "x = 1\n"})
     assert sc.everything and "tests/sub/test_deep.py" in sc.everything
+
+
+def test_a_getattr_that_only_raises_leaves_a_package_a_facade_and_one_that_loads_does_not(tmp_path):
+    assert {"kiln.agents", "kiln.sound", "kiln.gui"} <= GRAPH.tree.facades
+    raising = (
+        "from kiln.pkg.mod import thing\n\n\ndef __getattr__(name):\n    raise KeyError(name)\n"
+    )
+    loading = (
+        "import importlib\nfrom kiln.pkg.mod import thing\n\n\n"
+        'def __getattr__(name):\n    return importlib.import_module(f"kiln.pkg.{name}")\n'
+    )
+    for text, facade in ((raising, True), (loading, False)):
+        root = make(tmp_path / str(facade), {**FAKE, "src/kiln/pkg/__init__.py": text})
+        assert ("kiln.pkg" in ci_scope.build(root).tree.facades) is facade
