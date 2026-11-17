@@ -79,6 +79,7 @@
 # ~/Library/Caches/kiln-ci/checkout for the next run.
 set -euo pipefail
 zmodload zsh/system  # zsystem flock: one chain prints at a time
+setopt NO_BG_NICE    # zsh runs background jobs at nice +5 (and a job in a job at +10): the steps are all background jobs, and must not yield to every other process on the Mac
 
 self=$0
 root=${0:A:h:h}
