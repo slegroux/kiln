@@ -89,17 +89,28 @@ short=${sha[1,7]}
 # What the commit's changed paths (against main) select, decided here once: --plan prints it and
 # the run acts on it, so the two cannot disagree. The merge base is read from $root, whose refs
 # the checkout shares.
-base=$(git -C "$root" merge-base "$sha" origin/main 2>/dev/null || print "$sha")
+# No answer to "what changed" must never read as "nothing changed": without a merge base (no
+# origin/main here), or for a root commit, every path rule is off and everything runs. A commit
+# already on main (a re-check after a merge) is compared with its parent: its own changes.
+unscoped=""
+if base=$(git -C "$root" merge-base "$sha" origin/main 2>/dev/null); then
+  if [[ $base == $sha ]]; then
+    base=$(git -C "$root" rev-parse --verify -q "$sha^") || { base=$sha; unscoped="a root commit: nothing to compare it with"; }
+  fi
+else
+  base=$sha
+  unscoped="no merge base with origin/main"
+fi
 changed=$(git -C "$root" diff --name-only "$base" "$sha" || true)  # a variable, not a pipe: grep -q's early exit gives pipefail a 141
 # The slow agent-class tests (ci-agents-slow.yml ran them nightly and when the agents changed).
 agents_slow=0
-if (( all )) || grep -qE '^(src/kiln/agents/|tests/test_agents_class|tests/_class_helpers.py|tests/conftest.py|pyproject.toml|uv.lock)' <<<"$changed"; then
+if (( all )) || [[ -n $unscoped ]] || grep -qE '^(src/kiln/agents/|tests/test_agents_class|tests/_class_helpers.py|tests/conftest.py|pyproject.toml|uv.lock)' <<<"$changed"; then
   agents_slow=1
 fi
 # The gpu_heavy tests (every-example renders, doc still frames, texture churn) cost most of the
 # gpu minutes: they run when the commit touches graphics code, as agents-slow does for agents.
 gpu_heavy=0
-if (( all )) || grep -qE '^(src/kiln/graphics/|src/kiln/gui/|src/kiln/_window\.py|src/kiln/video\.py|tests/test_image\.py|tests/test_examples\.py|examples/|tests/conftest\.py|pyproject\.toml|uv\.lock)|\.(glsl|vert|frag)$' <<<"$changed"; then
+if (( all )) || [[ -n $unscoped ]] || grep -qE '^(src/kiln/graphics/|src/kiln/gui/|src/kiln/_window\.py|src/kiln/video\.py|tests/test_image\.py|tests/test_examples\.py|examples/|tests/conftest\.py|pyproject\.toml|uv\.lock)|\.(glsl|vert|frag)$' <<<"$changed"; then
   gpu_heavy=1
 fi
 if (( post && ! plan )); then  # the statuses API answers 422 for a commit GitHub doesn't have: say so first
@@ -170,6 +181,7 @@ if (( plan )); then
   # Nothing below the next `fi` that touches $logs, $work or the lock runs: only `step`, `skip`
   # and the prints say what would.
   print "plan for $short (against ${base[1,7]}; $(print -r -- "$changed" | grep -c . || true) changed paths)"
+  [[ -z $unscoped ]] || print "note  $unscoped: every path rule is off, everything runs"
 else
   mkdir -p "$logs" "${work:h}" "$cache"
   if ! mkdir "$lock" 2>/dev/null; then
@@ -195,6 +207,7 @@ else
   fi
 
   print "local CI for $short in $work (logs: $logs)"
+  [[ -z $unscoped ]] || print "note  $unscoped: every path rule is off, everything runs"
   if git -C "$work" rev-parse --git-dir >/dev/null 2>&1; then
     git -C "$work" checkout --detach --force --quiet "$sha"
     git -C "$work" clean -ffdxq -e '/.venv-*'
@@ -347,7 +360,8 @@ if (( full )); then
   step full-install uv sync --locked --all-extras --group docs
   # The slow agent-class tests are the agents-slow step's (above), not this one's.
   gpu_mark="(gpu or slow) and not audio"
-  if (( tests )); then gpu_mark+=" and not agents_slow"; fi
+  # Left out when the agents-slow step ran them, and when they aren't due (no agent changes).
+  if (( tests )) || (( ! agents_slow )); then gpu_mark+=" and not agents_slow"; fi
   if (( gpu_heavy )); then
     print "run   gpu-heavy"
   else

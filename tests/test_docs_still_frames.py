@@ -55,6 +55,9 @@ SHORTENED = {
         ),
     ],
 }
+assert set(SHORTENED) <= set(PAGES), (
+    f"SHORTENED names pages with no one-frame still: {sorted(set(SHORTENED) - set(PAGES))}"
+)
 FORMS = [pytest.param(page, False, id=page) for page in PAGES] + [
     pytest.param(page, True, id=f"{page}-long", marks=pytest.mark.long)
     for page in SHORTENED
