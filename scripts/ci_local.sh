@@ -28,6 +28,22 @@
 # commit's tree, read from git, is the table's facts. Anything short of a clear answer (a failure,
 # output it can't parse, an unknown diff, --all) runs everything, with a `note` line saying why.
 #
+# The windowless steps run side by side, in four chains, then the timing steps alone:
+#   lint-types  install 3.13, then ruff, format, pyright, the API map
+#   tests-3.13  warm-ups, the type-checked GL-free tests, the slow agent-class tests (when due)
+#   tests-3.11  install, warm-ups, collect, the `kiln_messages` tests (--full: the rest unchecked)
+#   docs        install, API reference, render, site and _freeze checks, media, gallery tests
+#   alone       perf-3.13, perf-3.11, build (the perf guards measure time), then --full's steps
+# What they share, and why they don't collide: each chain has its own uv environment, and its
+# own numba cache; the two 3.13 chains start once lint-types has installed that environment; the
+# test steps that read docs/objects.json and docs/_sidebar.yml (quartodoc rewrites them) start
+# once docs-reference has finished; the docs steps are the only writers of docs/_site,
+# docs/reference, docs/.quarto and docs/_freeze, and the freeze check looks at git state only
+# there; pytest's own cache is off (PYTEST_ADDOPTS) because several pytest runs share the
+# checkout. pytest workers: KILN_CI_WORKERS (default 6) on 3.13, half of that on 3.11, so the
+# chains stay near the machine's cores. Each step runs in its own process group: the first step
+# to fail names itself and its log, and every other chain is stopped and its processes killed.
+#
 # The test steps print a `WARN  slow test:` line for each test that isn't marked `slow` and took
 # over a second, unless tests/over_one_second.py allows it. In `tests-checked-3.13` (the logs that
 # allow-list was built from) a test over 1.5 s also fails the step, as a `SLOW  test:` line.
@@ -51,16 +67,18 @@
 #   scripts/ci_local.sh --docs-only      # only the docs step
 #   scripts/ci_local.sh --plan [...]     # what the same arguments would run, then exit: one line per
 #                                        # step, `run   <step>` or `skip  <step> (<reason>)`, in order,
-#                                        # with a file count where a step runs on a list of test files.
+#                                        # with a file count where a step runs on a list of test files,
+#                                        # under a `chain <name>:` line for each side-by-side chain.
 #                                        # Reads git only (the commit, its merge base with origin/main,
 #                                        # the changed paths): no lock, no checkout, no install, no
 #                                        # test, so it is safe while another run holds the checkout
 #
-# It prints one line per step and `LOCAL CI PASSED <sha> in <N> s` at the end (N: the run's wall
+# It prints one line per step (as the step ends; lines of different chains never mix) and `LOCAL CI PASSED <sha> in <N> s` at the end (N: the run's wall
 # time in seconds), and exits nonzero on the first failure, naming the step and its log. Logs
 # stay in $KILN_CI_LOGS (default ~/.cache/kiln-ci/<sha>); the checkout stays at
 # ~/Library/Caches/kiln-ci/checkout for the next run.
 set -euo pipefail
+zmodload zsh/system  # zsystem flock: one chain prints at a time
 
 self=$0
 root=${0:A:h:h}
@@ -213,8 +231,22 @@ post_status() {  # state, description
   gh api "repos/$repo/statuses/$sha" -f state="$1" -f context=local-ci -f description="$2" >/dev/null
 }
 
+chain_pids=() chain_names=()
+in_chain=0
+run_tmp=""
+
+emit() {  # text: print it whole, so the lines of chains running side by side never mix
+  local fd
+  if [[ -n $run_tmp ]] && zsystem flock -f fd "$run_tmp/out.lock" 2>/dev/null; then
+    print -r -- "$1"
+    zsystem flock -u $fd
+  else
+    print -r -- "$1"
+  fi
+}
+
 skip() {  # name, reason: a step this commit leaves out; the run says so as --plan does
-  print "skip  $1 ($2)"
+  emit "skip  $1 ($2)"
 }
 
 left_out() {  # name, reason: a step the flags leave out; only --plan lists these
@@ -228,11 +260,24 @@ scoped() {  # name: 0 if the scope table has this step run (a run line says how 
   case ${sc_kind[$name]} in
     skip) skip "$name" "${sc_reason[$name]}"; return 1 ;;
     files) n=$(print -r -- "${sc_files[$name]}" | grep -c .)
-      print "run   $name ($n files: ${sc_reason[$name]})"; announced+="$name " ;;
-    mark) print "run   $name (${sc_reason[$name]})" ;;
-    all) if [[ $name == gpu-heavy ]]; then print "run   $name"; fi ;;
+      emit "run   $name ($n files: ${sc_reason[$name]})"; announced+="$name " ;;
+    mark) emit "run   $name (${sc_reason[$name]})" ;;
+    all) if [[ $name == gpu-heavy ]]; then emit "run   $name"; fi ;;
   esac
   return 0
+}
+
+gate_fail() {  # text, status description: report the failure that stops the gate, and stop it
+  if (( in_chain )); then
+    mkdir "$run_tmp/failed" 2>/dev/null || exit 143  # another chain failed first: it speaks
+    emit "$1"
+    post_status failure "$2" || true
+    kill -USR1 $$  # $$ is the gate itself: it stops the other chains and exits 1
+    exit 1
+  fi
+  emit "$1"
+  post_status failure "$2" || true
+  exit 1
 }
 
 step() {  # [-5] name, command...: runs one step, quietly, logging to $logs/<name>.log (--plan: lists it)
@@ -240,34 +285,96 @@ step() {  # [-5] name, command...: runs one step, quietly, logging to $logs/<nam
   if [[ $1 == -5 ]]; then rc5=1; shift; fi
   local name=$1; shift
   if (( plan )); then
-    [[ $announced == *" $name "* ]] || print "run   $name"
+    [[ $announced == *" $name "* ]] || emit "run   $name"
     return 0
   fi
-  local log="$logs/$name.log"
-  local start=$SECONDS
-  local ok=1 rc=0
-  "$@" >"$log" 2>&1 || rc=$?
+  [[ ! -e $run_tmp/stopping ]] || exit 143  # the gate is stopping: start nothing more
+  local log="$logs/$name.log" start=$SECONDS ok=1 rc=0 spid slow warn msg note=""
+  # The step is a process group of its own (perl's setpgrp, then exec: same pid), so a gate that
+  # stops kills all of it, and it is a background job so a signal reaches this shell while it waits.
+  # Its stdin is /dev/null: a process outside the terminal's group must not read the terminal.
+  perl -e 'setpgrp(0, 0); exec @ARGV' -- "$@" >"$log" 2>&1 </dev/null &
+  spid=$!
+  : >"$run_tmp/pg.$spid"
+  wait $spid || rc=$?
+  rm -f "$run_tmp/pg.$spid"
+  [[ ! -e $run_tmp/stopping ]] || exit 143
   if (( rc != 0 && !(rc5 && rc == 5) )); then ok=0; fi
   # The creep guard (tests/_slow_report.py, on with KILN_SLOW_REPORT): one line per test that
   # isn't marked `slow`, isn't in tests/over_one_second.py, and took over a second. WARN lines
   # never fail a step; FAIL lines (KILN_SLOW_REPORT=fail, set on one step) do, and are repeated
   # here, where a long failure tail would hide them.
-  local slow
   slow=$(grep -h '^SLOW-REPORT FAIL ' "$log" | sed 's/^SLOW-REPORT FAIL /SLOW  test: /' || true)
   if (( ok )); then
-    if (( rc )); then
-      print "ok    $name ($(( SECONDS - start )) s, no test selected)"
-    else
-      print "ok    $name ($(( SECONDS - start )) s)"
-    fi
-    grep -h '^SLOW-REPORT WARN ' "$log" | sed 's/^SLOW-REPORT WARN /WARN  slow test: /' || true
+    if (( rc )); then note=", no test selected"; fi
+    msg="ok    $name ($(( SECONDS - start )) s$note)"
+    warn=$(grep -h '^SLOW-REPORT WARN ' "$log" | sed 's/^SLOW-REPORT WARN /WARN  slow test: /' || true)
+    [[ -z $warn ]] || msg+=$'\n'$warn
+    emit "$msg"
   else
-    print "FAIL  $name ($(( SECONDS - start )) s): see $log"
-    [[ -z $slow ]] || print -r -- "$slow"
-    tail -n 25 "$log" | sed 's/^/      /'
-    post_status failure "$name failed on this Mac"
-    exit 1
+    msg="FAIL  $name ($(( SECONDS - start )) s): see $log"
+    [[ -z $slow ]] || msg+=$'\n'$slow
+    msg+=$'\n'"$(tail -n 25 "$log" | sed 's/^/      /')"
+    gate_fail "$msg" "$name failed on this Mac"
   fi
+}
+
+stop_chains() {  # kill every chain and every step still running (the EXIT trap: a failure, or a signal)
+  [[ -n $run_tmp && -d $run_tmp ]] || return 0
+  : >"$run_tmp/stopping"
+  local f pid i sig=TERM
+  local -a live
+  for pid in $chain_pids; do kill -TERM $pid 2>/dev/null || true; done
+  for i in 1 2 3 4 5 6 7 8; do
+    live=()
+    for f in $run_tmp/pg.*(N); do
+      pid=${f:e}
+      if kill -0 -- -$pid 2>/dev/null || kill -0 $pid 2>/dev/null; then live+=$pid; fi
+    done
+    (( ${#live} )) || break
+    for pid in $live; do kill -$sig -- -$pid 2>/dev/null || kill -$sig $pid 2>/dev/null || true; done
+    sleep 0.25
+    if (( i >= 3 )); then sig=KILL; fi
+  done
+}
+
+run_chain() {  # name, function: a chain of steps; run in the background (--plan: here, in order)
+  local name=$1; shift
+  if (( plan )); then
+    print "chain $name: side by side with the other chains"
+    ( "$@" )
+    return 0
+  fi
+  ( in_chain=1; trap - EXIT USR1; trap 'exit 143' TERM INT HUP; "$@" ) &
+  chain_pids+=($!)
+  chain_names+=($name)
+}
+
+join_chains() {  # wait for every chain; a chain that fails has told us (USR1: exit 1, see the trap)
+  local i rc
+  for (( i = 1; i <= ${#chain_pids}; i++ )); do
+    rc=0
+    wait $chain_pids[i] || rc=$?
+    if (( rc )); then  # a chain that died without a step failing, or one whose failure is in flight
+      if mkdir "$run_tmp/failed" 2>/dev/null; then
+        emit "FAIL  chain ${chain_names[i]} ended with status $rc without a failing step (logs: $logs)"
+        post_status failure "chain ${chain_names[i]} ended with status $rc" || true
+      fi
+      exit 1
+    fi
+  done
+  chain_pids=()
+}
+
+use_py() {  # python: that Python's uv environment and numba cache (caches outlive the run, one per Python)
+  export UV_PYTHON=$1 UV_PROJECT_ENVIRONMENT="$work/.venv-$1" NUMBA_CACHE_DIR="$cache/numba-$1"
+}
+
+ready() { (( plan )) || : >"$run_tmp/$1.done"; }  # a chain tells the others a shared step is done
+await() {  # name: wait for ready name (a stopping gate ends the wait: the next step refuses to start)
+  (( plan )) && return 0
+  until [[ -e $run_tmp/$1.done || -e $run_tmp/stopping ]]; do sleep 0.2; done
+  return 0
 }
 
 if (( plan )); then
@@ -289,11 +396,15 @@ else
     fi
   fi
   print -r -- $$ >"$lock/pid"
-  # zsh skips the EXIT trap on a signal's default death: route them through exit.
-  trap 'rm -rf "$lock"' EXIT
+  run_tmp=$(mktemp -d "${TMPDIR:-/tmp}/kiln-ci-run.XXXXXX")
+  : >"$run_tmp/out.lock"
+  # zsh skips the EXIT trap on a signal's default death: route them through exit. The EXIT trap
+  # also stops every chain and step still running (a failed chain signals USR1: exit 1).
+  trap 'stop_chains; rm -rf "$lock" "$run_tmp"' EXIT
   trap 'exit 143' TERM
   trap 'exit 130' INT
   trap 'exit 129' HUP
+  trap 'exit 1' USR1
 
   if [[ -n $(git -C "$root" status --porcelain) && $rev == HEAD ]]; then
     print "note: uncommitted changes in $root are not tested; only commit $short is"
@@ -314,134 +425,173 @@ else
     print -u2 "the checkout at $work isn't a clean $short"; exit 1; }
 fi
 
-# ci.yml. One environment per Python, side by side, so neither re-syncs the other. 3.13 runs
-# the GL-free tests type-checked, in $workers processes, a file to each (so tests that share a
-# module's state stay together). 3.11 runs them unchecked, which is how sketches run and the
-# only way Kiln's own messages for a wrong type are reached; but only the tests marked
-# `kiln_messages` mean something there, so 3.11 collects the whole selection (every test file
-# imports and parametrizes on 3.11) and runs just those. The `perf` timing guards run alone
-# after, on both. With --full, 3.11 also runs the whole selection unchecked (as CI did), so per
-# PR every GL-free test still runs on 3.11 once, in the mode sketches run in.
+# ci.yml and docs.yml, as chains that run side by side (the header says which, and what they
+# share). One environment per Python, so neither re-syncs the other. 3.13 runs the GL-free tests
+# type-checked, in $workers processes, a file to each (so tests that share a module's state stay
+# together). 3.11 runs them unchecked, which is how sketches run and the only way Kiln's own
+# messages for a wrong type are reached; but only the tests marked `kiln_messages` mean
+# something there, so 3.11 collects the whole selection (every test file imports and
+# parametrizes on 3.11) and runs just those. The `perf` timing guards run alone after, on both.
+# With --full, 3.11 also runs the whole selection unchecked (as CI did), so per PR every GL-free
+# test still runs on 3.11 once, in the mode sketches run in.
 ci="not gpu and not audio and not slow"
-if (( tests )); then
-  export KILN_SLOW_REPORT=1  # the tests' creep guard: names any non-slow test over 1 s (reports only)
-  for py in 3.13 3.11; do
-    # Numba's caches outlive the run, one per Python: a cold cache costs every
-    # gate about 2 minutes of compiling. A cache built from other sources is never used, as
-    # numba keys it on the source file and Kiln on its layout stamp.
-    export UV_PYTHON=$py UV_PROJECT_ENVIRONMENT="$work/.venv-$py" \
-      NUMBA_CACHE_DIR="${KILN_CI_LOGS:-$HOME/.cache/kiln-ci}/numba-$py"
-    step "install-$py" uv sync --locked --all-extras  # every extra the commit has
-    step "python-$py" uv run --no-sync python -c \
-      "import sys; assert f'{sys.version_info[0]}.{sys.version_info[1]}' == '$py', sys.version"
-    if [[ $py == 3.13 ]]; then
-      step lint uv run --no-sync ruff check src tests scripts examples
-      step format uv run --no-sync ruff format --check src tests scripts examples
-      step types uv run --no-sync pyright src
-      step api-map uv run --no-sync python scripts/check_api_map.py
-      mode=(checked env KILN_TYPECHECK=1)
-    else
-      mode=(unchecked env KILN_TYPECHECK=0)
-    fi
-    # Compile the sound engine once, here, in this environment: six xdist workers would otherwise
-    # each compile it inside their first sound test (about 20 s each), and the creep guard
-    # would name those tests. Importing _engine and rendering once covers what the tests load.
-    # The tessellation kernels likewise: the first shape test to load them would compile them.
-    step "warm-$py" "${(@)mode[2,-1]}" env KILN_AUDIO=offline uv run --no-sync python -c \
-      "import kiln; kiln.Synth(); from kiln.sound import _engine, offline; offline.render(0.05)
+workers_311=$(( (workers + 1) / 2 ))
+chain_lint() {
+  use_py 3.13
+  step install-3.13 uv sync --locked --all-extras  # every extra the commit has
+  step python-3.13 uv run --no-sync python -c \
+    "import sys; assert f'{sys.version_info[0]}.{sys.version_info[1]}' == '3.13', sys.version"
+  ready py-3.13
+  step lint uv run --no-sync ruff check src tests scripts examples
+  step format uv run --no-sync ruff format --check src tests scripts examples
+  step types uv run --no-sync pyright src
+  step api-map uv run --no-sync python scripts/check_api_map.py
+}
+
+chain_313() {
+  local py=3.13
+  local -a mode=(checked env KILN_TYPECHECK=1)
+  use_py $py
+  await py-3.13
+  # Compile the sound engine once, here, in this environment: six xdist workers would otherwise
+  # each compile it inside their first sound test (about 20 s each), and the creep guard
+  # would name those tests. Importing _engine and rendering once covers what the tests load.
+  # The tessellation kernels likewise: the first shape test to load them would compile them.
+  step "warm-$py" "${(@)mode[2,-1]}" env KILN_AUDIO=offline uv run --no-sync python -c \
+    "import kiln; kiln.Synth(); from kiln.sound import _engine, offline; offline.render(0.05)
 from kiln.graphics import _tessellate_kernels; _tessellate_kernels.warm_up()"
-    # The agents' cached kernels (Fluid, FlowField, Field): after a change to kiln/agents the
-    # first test to step one compiles them, 6-14 s, on whichever worker gets there first.
-    step "warm-agents-$py" "${(@)mode[2,-1]}" env KILN_AUDIO=offline uv run --no-sync python \
-      scripts/warm_agents.py
-    if [[ $py == 3.13 ]]; then
-      # The classes the agents tests define compile on their first run, and again after any change
-      # to kiln/agents (numba's key holds that code's source): 1-2 s each, which the creep guard
-      # below would name. A class can only be warmed as its test defines it, so one pass over those
-      # tests (the guard off), when their sources are not the ones the cache was last warmed for.
-      stamp="$NUMBA_CACHE_DIR/agents-tests.stamp"
-      if (( plan )); then  # whether the cache is stale is known only in the checkout
-        print "run   warm-classes-$py (only if the agents tests' numba cache is stale)"
-      else
-        key=$(git ls-files -s src/kiln/agents 'tests/test_agents*.py' tests/_class_helpers.py \
-          tests/conftest.py pyproject.toml uv.lock | shasum)
-        if [[ $(cat "$stamp" 2>/dev/null) != $key ]]; then
-          rm -f "$stamp"  # a failed pass leaves the cache half rewritten: no stamp until one passes
-          step "warm-classes-$py" "${(@)mode[2,-1]}" env KILN_SLOW_REPORT=0 uv run --no-sync pytest -q \
-            -m "$ci and not perf" -n "$workers" --dist loadfile tests/test_agents*.py
-          print -r -- "$key" >"$stamp"
-        fi
-      fi
-      # Only this step fails on a new slow test: the allow-list was built from its logs.
-      step "tests-${mode[1]}-$py" "${(@)mode[2,-1]}" env KILN_SLOW_REPORT=fail uv run --no-sync pytest -q \
-        -m "$ci and not perf" -n "$workers" --dist loadfile
-    else
-      step "collect-$py" "${(@)mode[2,-1]}" uv run --no-sync pytest -q --collect-only \
-        -m "$ci and not perf"
-      step "tests-${mode[1]}-$py" "${(@)mode[2,-1]}" uv run --no-sync pytest -q \
-        -m "$ci and not perf and kiln_messages" -n "$workers" --dist loadfile
-      if (( full )); then
-        step "tests-all-unchecked-$py" "${(@)mode[2,-1]}" uv run --no-sync pytest -q \
-          -m "$ci and not perf and not kiln_messages" -n "$workers" --dist loadfile
-      else
-        left_out "tests-all-unchecked-$py" "needs --full"
-      fi
+  # The agents' cached kernels (Fluid, FlowField, Field): after a change to kiln/agents the
+  # first test to step one compiles them, 6-14 s, on whichever worker gets there first.
+  step "warm-agents-$py" "${(@)mode[2,-1]}" env KILN_AUDIO=offline uv run --no-sync python \
+    scripts/warm_agents.py
+  # The classes the agents tests define compile on their first run, and again after any change
+  # to kiln/agents (numba's key holds that code's source): 1-2 s each, which the creep guard
+  # below would name. A class can only be warmed as its test defines it, so one pass over those
+  # tests (the guard off), when their sources are not the ones the cache was last warmed for.
+  local stamp="$NUMBA_CACHE_DIR/agents-tests.stamp" key
+  if (( plan )); then  # whether the cache is stale is known only in the checkout
+    emit "run   warm-classes-$py (only if the agents tests' numba cache is stale)"
+  else
+    key=$(git ls-files -s src/kiln/agents 'tests/test_agents*.py' tests/_class_helpers.py \
+      tests/conftest.py pyproject.toml uv.lock | shasum)
+    if [[ $(cat "$stamp" 2>/dev/null) != $key ]]; then
+      rm -f "$stamp"  # a failed pass leaves the cache half rewritten: no stamp until one passes
+      step "warm-classes-$py" "${(@)mode[2,-1]}" env KILN_SLOW_REPORT=0 uv run --no-sync pytest -q \
+        -m "$ci and not perf" -n "$workers" --dist loadfile tests/test_agents*.py
+      print -r -- "$key" >"$stamp"
     fi
-    step "perf-$py" "${(@)mode[2,-1]}" uv run --no-sync pytest -q -m "$ci and perf"
-  done
-  step build uv build --wheel --out-dir "$work/dist"
+  fi
+  if (( docs_runs )); then await docs-reference; fi  # the tests read what quartodoc writes
+  # Only this step fails on a new slow test: the allow-list was built from its logs.
+  step "tests-${mode[1]}-$py" "${(@)mode[2,-1]}" env KILN_SLOW_REPORT=fail uv run --no-sync pytest -q \
+    -m "$ci and not perf" -n "$workers" --dist loadfile
   # ci-agents-slow.yml ran these nightly and when the agents changed; here, when the commit
   # changes them against main (or with --all), with or without --full: the full gpu/slow step
-  # below leaves exactly this set out (`agents_slow`, marked by tests/conftest.py).
+  # below leaves exactly this set out (`agents_slow`, marked by tests/conftest.py). On 3.13, as
+  # ci-agents-slow.yml ran them.
   if scoped agents-slow; then
-    # On 3.13, as ci-agents-slow.yml ran them (the loop above ends on 3.11).
-    agent_files=(${(f)sc_files[agents-slow]})
+    local -a agent_files=(${(f)sc_files[agents-slow]})
     (( ${#agent_files} )) || agent_files=(tests/test_agents_class*.py)
-    step -5 agents-slow env UV_PYTHON=3.13 UV_PROJECT_ENVIRONMENT="$work/.venv-3.13" \
-      NUMBA_CACHE_DIR="${KILN_CI_LOGS:-$HOME/.cache/kiln-ci}/numba-3.13" \
-      uv run --no-sync pytest -q -m agents_slow -n "$workers" --dist loadfile "${agent_files[@]}"
+    step -5 agents-slow uv run --no-sync pytest -q -m agents_slow -n "$workers" --dist loadfile \
+      "${agent_files[@]}"
   fi
-else
-  left_out tests "--docs-only"
-fi
+}
+
+chain_311() {
+  local py=3.11
+  local -a mode=(unchecked env KILN_TYPECHECK=0)
+  use_py $py
+  step "install-$py" uv sync --locked --all-extras  # every extra the commit has
+  step "python-$py" uv run --no-sync python -c \
+    "import sys; assert f'{sys.version_info[0]}.{sys.version_info[1]}' == '$py', sys.version"
+  step "warm-$py" "${(@)mode[2,-1]}" env KILN_AUDIO=offline uv run --no-sync python -c \
+    "import kiln; kiln.Synth(); from kiln.sound import _engine, offline; offline.render(0.05)
+from kiln.graphics import _tessellate_kernels; _tessellate_kernels.warm_up()"
+  step "warm-agents-$py" "${(@)mode[2,-1]}" env KILN_AUDIO=offline uv run --no-sync python \
+    scripts/warm_agents.py
+  step "collect-$py" "${(@)mode[2,-1]}" uv run --no-sync pytest -q --collect-only \
+    -m "$ci and not perf"
+  if (( docs_runs )); then await docs-reference; fi  # the tests read what quartodoc writes
+  step "tests-${mode[1]}-$py" "${(@)mode[2,-1]}" uv run --no-sync pytest -q \
+    -m "$ci and not perf and kiln_messages" -n "$workers_311" --dist loadfile
+  if (( full )); then
+    step "tests-all-unchecked-$py" "${(@)mode[2,-1]}" uv run --no-sync pytest -q \
+      -m "$ci and not perf and not kiln_messages" -n "$workers_311" --dist loadfile
+  else
+    left_out "tests-all-unchecked-$py" "needs --full"
+  fi
+}
 
 # docs.yml: the reference, then every page from its frozen output. A page Quarto had to run
-# again rewrites its _freeze, which CI's runners couldn't have done: that fails here.
-if (( docs )) && scoped docs; then
-  export UV_PYTHON=3.11 UV_PROJECT_ENVIRONMENT="$work/.venv-docs"
+# again rewrites its _freeze, which CI's runners couldn't have done: that fails here. Its own
+# numba cache: the render compiles beside the 3.11 tests, which use theirs.
+chain_docs() {
+  export UV_PYTHON=3.11 UV_PROJECT_ENVIRONMENT="$work/.venv-docs" NUMBA_CACHE_DIR="$cache/numba-docs"
   step docs-install uv sync --locked --extra sound --extra video --group docs
   step docs-reference zsh -c 'cd docs && rm -f reference/*.qmd(N) && uv run --no-sync quartodoc build'
+  ready docs-reference
   step docs-render zsh -c 'cd docs && KILN_BACKGROUND=1 KILN_CAMERA=none uv run --no-sync quarto render'
   if (( plan )); then
-    print "run   docs-site"
-    print "run   docs-freeze"
+    emit "run   docs-site"
+    emit "run   docs-freeze"
   else
-    missing=()
+    local -a missing=()
+    local q built stale
     for q in $(git ls-files 'docs/*.qmd' | grep -v '/_'); do  # each authored page's own HTML
       [[ -f docs/_site/${${q#docs/}%.qmd}.html ]] || missing+=$q
     done
     built=$(find docs/_site -name '*.html' 2>/dev/null | wc -l | tr -d ' ')
     if [[ ! -f docs/_site/index.html ]] || (( ${#missing} )); then
-      print "FAIL  docs-site: the render has no HTML for: ${missing[*]}"
-      post_status failure "docs render incomplete"
-      exit 1
+      gate_fail "FAIL  docs-site: the render has no HTML for: ${missing[*]}" "docs render incomplete"
     fi
-    print "ok    docs-site ($built pages)"
+    emit "ok    docs-site ($built pages)"
     stale=$(git status --porcelain -- docs/_freeze docs/objects.json)
     if [[ -n $stale ]]; then
-      print "FAIL  docs-freeze: these generated files are stale (pages Quarto re-ran, or the"
-      print "      API index quartodoc rewrote); re-render in your checkout and commit them:"
-      print -- "$stale" | sed 's/^/      /'
-      post_status failure "stale docs _freeze"
-      exit 1
+      gate_fail "FAIL  docs-freeze: these generated files are stale (pages Quarto re-ran, or the
+      API index quartodoc rewrote); re-render in your checkout and commit them:
+$(print -- "$stale" | sed 's/^/      /')" "stale docs _freeze"
     fi
-    print "ok    docs-freeze (every page rendered from its frozen output)"
+    emit "ok    docs-freeze (every page rendered from its frozen output)"
   fi
   step docs-media zsh -c 'set -e; cd docs && for d in media tutorials/media assets; do
       mkdir -p "_site/$d"; cp -R "$d/." "_site/$d/"; done'
   step docs-gallery uv run --no-sync pytest -q tests/test_docs_gallery.py
-elif (( ! docs )); then
+}
+
+docs_runs=0
+if (( ! docs )); then
   left_out docs "--skip-docs"
+elif scoped docs; then
+  docs_runs=1
+fi
+if (( tests )); then
+  export KILN_SLOW_REPORT=1  # the tests' creep guard: names any non-slow test over 1 s (reports only)
+fi
+if (( ! plan )); then
+  export PYTEST_ADDOPTS="-p no:cacheprovider ${PYTEST_ADDOPTS:-}"  # chains share the checkout's rootdir
+  names=()
+  if (( tests )); then names+=(lint-types tests-3.13 tests-3.11); fi
+  if (( docs_runs )); then names+=(docs); fi
+  print "chains side by side: ${names[*]}"
+fi
+if (( tests )); then
+  run_chain lint-types chain_lint
+  run_chain tests-3.13 chain_313
+  run_chain tests-3.11 chain_311
+else
+  left_out tests "--docs-only"
+fi
+if (( docs_runs )); then run_chain docs chain_docs; fi
+join_chains
+
+if (( tests )); then
+  # The timing guards and the build, alone: nothing else runs while they measure.
+  (( ! plan )) || print "chain alone: after the others, one step at a time"
+  use_py 3.13
+  step perf-3.13 env KILN_TYPECHECK=1 uv run --no-sync pytest -q -m "$ci and perf"
+  use_py 3.11
+  step perf-3.11 env KILN_TYPECHECK=0 uv run --no-sync pytest -q -m "$ci and perf"
+  step build uv build --wheel --out-dir "$work/dist"
 fi
 
 # What GitHub's runners can't do: windows, the audio device, the slow tests. This is the one
