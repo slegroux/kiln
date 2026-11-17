@@ -23,7 +23,8 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   without one and `True` again, on the same `Track`, when it returns. A hit is found in the
   log-compressed bands by log-filtered spectral flux, a max filter over neighbouring bands, a
   local-maximum test and an adaptive threshold: a pad's tremolo or vibrato of moderate depth
-  gives none, a crescendo gives one, and the decision holds down to about 20 dB above the
+  gives none, a crescendo that is linear in amplitude gives one (a fast riser that is linear
+  in dB can still give a few hits), and the decision holds down to about 20 dB above the
   noise floor (the bands are in units where a full-scale tone at a band's centre reads 1); a
   quiet track near the floor stops finding hits, and there is no automatic gain control yet.
   Messages with an unknown address or arguments that do not fit are ignored and counted in

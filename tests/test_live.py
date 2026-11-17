@@ -416,7 +416,7 @@ def test_a_hit_does_not_need_one_packet_per_frame():
 
 def test_packets_come_at_the_rate_the_device_sends():
     assert live.PACKET_RATE == 62.5 and PACKET == 0.016  # peakamp~ every 16 ms
-    assert live._HOLD == 5 and live._MEAN_PACKETS == 47  # 85 ms and 0.75 s, in packets
+    assert live._HOLD == 5 and live._MEAN_PACKETS == 47  # 80 ms and 0.75 s, in packets
 
 
 def crescendo(seconds):
@@ -432,6 +432,23 @@ def test_a_crescendo_is_one_hit_not_several(seconds):
     for seed in range(3):
         messages, start = synth(crescendo(seconds), seconds + 2, seed=seed)
         assert len(hits(messages)) == 1
+
+
+def swell(seconds, db):
+    # Every band rises together from ``db`` dB below 0.8 to 0.8: linear in dB, not in amplitude.
+    def shape(t):
+        return np.full(N, 0.8 * 10 ** (-db * (1 - min(t / seconds, 1.0)) / 20))
+
+    return shape
+
+
+def test_a_fast_swell_linear_in_db_still_gives_a_few_hits():
+    # A KNOWN LIMIT, not a goal: its flux is constant per packet, so the local-maximum test
+    # always passes and a hit comes every 6 packets until the mean catches up. This pins the
+    # count so that a change to the detector is noticed (the docstring says 3 over 0.25 s).
+    for seed in range(3):
+        assert len(hits(synth(swell(0.25, 30), 2.25, seed=seed)[0])) == 3
+        assert len(hits(synth(swell(1.0, 30), 3.0, seed=seed)[0])) == 1  # slower: one
 
 
 def two_stage(t):
@@ -466,23 +483,24 @@ def real_clip():
     It is 3.7 s of the music part of a Live recording and the silence before it, as the Kiln
     Tap device sent them over OSC BEFORE its per-band gain calibration (so the bands read low
     next to what the calibrated device sends). Returns the messages, the number of recorded
-    silent packets at the start, and the packets where the level jumps by more than 0.04
-    (the hits as the data itself shows them, found without the detector).
+    silent packets at the start, the packets where the level jumps by more than 0.04 (the
+    hits as the data itself shows them, found without the detector) and the packets where
+    the detector finds a hit, as pinned in the file.
     """
-    data = json.loads((Path(__file__).parent / "fixtures" / "phase2_kick_hat.json").read_text())
+    data = json.loads((Path(__file__).parent / "data" / "phase2_kick_hat.json").read_text())
     packets = data["packets"]
     messages = [OscMessage("/kiln/meter", 2, *p) for p in packets]
     levels = [p[0] for p in packets]
     truth = [i for i in range(1, len(levels)) if levels[i] - levels[i - 1] > 0.04]
-    return messages, data["silence"], truth
+    return messages, data["silence"], truth, data["hits"]
 
 
 def test_a_real_kick_and_hat_recording_gives_a_hit_for_each_and_none_in_silence():
-    messages, silence_packets, truth = real_clip()
+    messages, silence_packets, truth, pinned = real_clip()
     assert len(truth) == 12 and len(messages) == 231 and silence_packets == 44
     found = hits(messages, track=2)
-    assert len(found) == 12, found
-    assert near(found, truth, slack=2)
+    assert found == pinned  # the very packets
+    assert near(found, truth, slack=2)  # and they are where the data's own level jumps
     assert (
         min(found) >= silence_packets
     )  # none in the recorded silence (the first music packet is one)
@@ -490,12 +508,53 @@ def test_a_real_kick_and_hat_recording_gives_a_hit_for_each_and_none_in_silence(
 
 
 def test_the_real_recording_gives_the_same_hits_in_any_frames():
-    messages, _, _ = real_clip()
+    messages, _, _, _ = real_clip()
     reference = hits(messages, track=2)
     for per_frame in (2, 5, 231):
         with Set(0) as s:
             run(s, messages, per_frame=per_frame)
             assert s.tracks[0]._hits == len(reference)
+
+
+def slices():
+    """Two slices of a recording of a 12-track set (tracks 2 and 1), with their pinned hits."""
+    data = json.loads((Path(__file__).parent / "data" / "live_phase13_slices.json").read_text())
+    return [
+        (seg["track"], [OscMessage("/kiln/meter", seg["track"], *p) for p in seg["packets"]], seg)
+        for seg in data["segments"]
+    ]
+
+
+def test_slices_of_a_real_recording_give_their_pinned_hits():
+    # These guard the detector: each of the refractory, the local-maximum test, the threshold
+    # delta and the max filter changes the hits of one of them (see the next test).
+    for track, messages, seg in slices():
+        assert hits(messages, track=track) == seg["hits"]
+
+
+def test_the_slices_notice_a_change_to_the_detector(monkeypatch):
+    (_, track2, seg2), (_, track1, seg1) = slices()  # (track, messages, the segment)
+    monkeypatch.setattr(live, "_HOLD", 0)
+    assert hits(track2, track=2) != seg2["hits"] and hits(track1, track=1) != seg1["hits"]
+    monkeypatch.undo()
+    monkeypatch.setattr(live, "FLUX_DELTA", 0.3)
+    assert hits(track2, track=2) != seg2["hits"]
+    monkeypatch.undo()
+
+    def plain(self, log):
+        self._prev[:] = log  # no max filter
+
+    monkeypatch.setattr(live.Track, "_remember", plain)
+    assert hits(track2, track=2) != seg2["hits"]
+    monkeypatch.undo()
+    meter_packet = live.Track._meter
+
+    def without_local_maximum(self, v):
+        meter_packet(self, v)
+        self._f1 = self._f2 = self._f3 = 0.0  # as if no packet had had a flux before
+
+    monkeypatch.setattr(live.Track, "_meter", without_local_maximum)
+    assert hits(track1, track=1) != seg1["hits"]
 
 
 # --- malformed and unknown messages

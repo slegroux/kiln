@@ -72,10 +72,15 @@ its two neighbours), and not below zero. A rise in a band of a pad, from a tremo
 vibrato that moves energy to the next band, is then no flux, while a hit, which rises in
 every band at once, keeps its whole rise. A hit is a flux above ``FLUX_DELTA`` more than its
 mean over the last ``FLUX_MEAN`` seconds and no smaller than the fluxes of the three packets
-before it (a local maximum, so that a crescendo, whose flux stays high for many packets, is
-one hit and not several), when none was found in the last ``ONSET_REFRACTORY``. ``onset``
-then jumps to the flux divided by ``FLUX_FULL`` (at most 1) unless it is higher already,
-follows the flux up while it keeps rising through the quiet, and falls from there.
+before it (a local maximum, so that a crescendo that is linear in amplitude, whose flux stays
+high for many packets, is one hit and not several), when none was found in the last
+``ONSET_REFRACTORY`` (5 packets: a hit 5 packets after another is lost, one 6 packets, 96 ms,
+after is found). ``onset`` then jumps to the flux divided by ``FLUX_FULL`` (at most 1) unless
+it is higher already, follows the flux up while it keeps rising through the quiet, and falls
+from there. The local-maximum test also counts the packets of the quiet: a hit that comes
+within three packets of a larger one that the quiet lost is lost too, so in a burst of three
+hits (a small one, a loud one 3 to 5 packets later, a third a few packets after that) the
+effective quiet stretches from 5 packets to up to 8, about 128 ms.
 
 The log makes the decision largely independent of level: in the tests the same pattern 10 dB
 or 20 dB quieter gives the same hits, with a flux 0.66 and 0.35 times as large (the strength
@@ -86,9 +91,13 @@ lost, hi-hats half found), and there is no automatic gain control yet. A broadba
 above -40 dB in every band, with nothing playing, makes false hits. Soft attacks are found
 at their first packet and read weak; a tremolo or a vibrato of a moderate depth gives none
 (the max filter is what stops the vibrato), but a tremolo that dips to 30 % of its level and
-back is found; and in a dense mix only a hit that rises well above the rest is found. A hit
-within 85 ms of another is lost, and so is one on the very first packet after a track
-returns (that packet only starts the analysis afresh).
+back is found; and in a dense mix only a hit that rises well above the rest is found. A fast
+swell that is linear in dB (a riser, a reverse cymbal) can still give a few hits, one every
+6 packets until the mean catches up: 3 over 0.25 s whatever its depth, 4 or 5 for 40 dB over
+0.5 s, and 1 or none for a shallower or a slower one. A hit within 5 packets (80 ms) of
+another is lost, and so is one on the very first packet after a track returns (that packet
+only starts the analysis afresh). The strength of a soft attack also varies with where it
+falls in a packet.
 """
 
 import math
@@ -152,7 +161,8 @@ class Track:
             falls from there with a time constant of 120 ms, so a sketch can sense a pulse.
             A hit is found when the log-compressed bands rise by more than the track's recent
             flux and ``live.FLUX_DELTA`` allow, at any level: soft attacks read weak, a dense
-            mix has only its strongest hits found, and none is found within 85 ms of another.
+            mix has only its strongest hits found, and none is found within 5 packets (80 ms)
+            of another.
         centroid: 0 to 1: where the energy sits along the bands, 0 for the lowest and 1 for
             the highest, weighted by the smoothed bands; 0 when the track is silent.
         present: ``False`` until the track's first meter, and again when no meter arrived for
