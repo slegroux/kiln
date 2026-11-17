@@ -284,16 +284,16 @@ def test_unparsed_header_check_notices_a_lost_blank_line():
 # Modules whose members may have a reference entry of their own without being top-level
 # names: ``sound.note_to_freq``, ``notebook.Frames`` (what ``kiln.show`` returns), the classes
 # of public instances (``utils.Clock`` for ``kiln.clock``, ``events.Mouse`` for ``kiln.mouse``)
-# and the ``kiln.midi`` functions.
-MEMBER_MODULES = ("sound", "notebook", "utils", "events", "midi")
+# and the ``kiln.midi`` and ``kiln.osc`` functions.
+MEMBER_MODULES = ("sound", "notebook", "utils", "events", "midi", "osc")
 
 
 def _public_names() -> set[str]:
     """Every public name as the reference lists it: ``X``, ``agents.X``, ``typing.X``...
 
-    ``kiln.__all__`` plus the lazily imported sound, effect, GUI, MIDI and notebook names, every
-    name in ``kiln.agents.__all__`` and ``kiln.typing.__all__``, ``sound.Hit`` (returned by the
-    sequencer, never built by a sketch, so not top-level) and every class or function that
+    ``kiln.__all__`` plus the lazily imported sound, effect, GUI, MIDI, OSC and notebook names,
+    every name in ``kiln.agents.__all__`` and ``kiln.typing.__all__``, ``sound.Hit`` (returned by
+    the sequencer, never built by a sketch, so not top-level) and every class or function that
     ``kiln.testing`` defines.
     """
     import kiln
@@ -304,6 +304,7 @@ def _public_names() -> set[str]:
     lazy = (
         *kiln._GUI_NAMES,
         *kiln._MIDI_NAMES,
+        *kiln._OSC_NAMES,
         *kiln._NOTEBOOK_NAMES,
         *kiln._SOUND_NAMES,
         *kiln._EFFECT_NAMES,

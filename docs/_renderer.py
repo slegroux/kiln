@@ -41,7 +41,7 @@ GROUPS = {
         "messages-and-minds",
     ],
     "Sound": ["sound", "drums", "effects", "midi"],
-    "Tools": ["gui", "notebook", "testing"],
+    "Tools": ["gui", "osc", "notebook", "testing"],
 }
 
 # The one hand-written reference page: first in the sidebar, after the index.

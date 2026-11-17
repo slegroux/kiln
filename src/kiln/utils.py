@@ -41,10 +41,11 @@ def call_soon(fn: Callable[..., object], *args: object) -> None:
     always runs on the main thread, so it may change the sketch's state and call
     Kiln functions without a lock.
 
-    The frame loop runs the queue right after it polls the window's events,
-    before the frame's scripted and input events and before ``update``, so the
-    order in a frame is: calls from other threads, input events, ``update``,
-    ``draw``. Calls run in the order they were queued (the order each thread
+    The frame loop runs the queue right after it polls the window's events (the
+    mouse and keyboard callbacks run inside that poll, so real input has already
+    arrived), before the frame's scripted events and before ``update``, so the
+    order in a frame is: input callbacks, calls from other threads, scripted
+    events, ``update``, ``draw``. Calls run in the order they were queued (the order each thread
     queued them in, when several threads queue at once). A call queued by a
     call that is running waits for the next frame, so a call that re-queues
     itself cannot hold a frame up. An exception in a call propagates out of the
