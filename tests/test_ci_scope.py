@@ -862,19 +862,62 @@ def test_the_direct_tier_line_format_adds_the_reference_kind_and_node_ids(capsys
     assert any(line.startswith("skip  docs ") for line in lines)
 
 
-def test_every_example_is_named_by_a_test_and_the_one_run_tests_are_the_known_nine():
+def test_the_one_run_tests_are_the_known_nine_and_every_example_change_selects_a_test():
     examples = sorted(p for p in GRAPH.groups if re.fullmatch(r"examples/[^/]*\.py", p))
     assert examples
-    named = set().union(*GRAPH.names.values())
-    lonely = [
-        e
-        for e in examples
-        if e.rpartition("/")[2] not in GRAPH.smoke
-        and e.rpartition("/")[2] not in GRAPH.first_test
-        and e not in named
-    ]
-    assert not lonely, f"no test names {lonely}: a change to one would run nothing that uses it"
     assert sorted(i for ids in GRAPH.smoke.values() for i in ids) == sorted(SMOKE_IDS)
+    for path in examples:  # a change under examples/ never selects nothing to run
+        # a window test, or a windowless test that names it (the gate's windowless steps run those)
+        assert dfiles(path) or dscope(path).direct, f"a change to {path} selects no test"
+
+
+def test_a_path_glob_in_a_test_is_a_file_pattern_not_any_string_with_a_star():
+    for glob in ("remix_*.py", "tutorials/*.qmd", "showcase-*.jpg", "media/*.gif"):
+        assert ci_scope._is_path_glob(glob), glob
+    for text in ("*", "**", "*.py", "*.qmd", "dt.*finite", "a * b", "\\*\\.nb\\[ic\\]", "x*"):
+        assert not ci_scope._is_path_glob(text), text
+    # so the sentences with a star in these test files no longer name every example
+    for test in ("test_slow_report", "test_agents_class_errors", "test_sound_stamp"):
+        assert not GRAPH.names[f"tests/{test}.py"], test
+
+
+def test_an_example_helper_reaches_every_example_that_imports_it_and_the_tests_that_name_it():
+    common = drows("examples/_common.py")["full-gpu-slow"][1]
+    assert f"{EXAMPLES_TEST}::test_example_runs_120_frames_and_exits[09_gui.py]" in common
+    assert f"{EXAMPLES_TEST}::test_example_runs_120_frames_and_exits[showcase.py]" in common
+    assert "tests/test_remixes.py" in dfiles("examples/_kiln_touch.py")  # imports it by name
+    assert "examples/_common.py" in GRAPH.deps["examples/09_gui.py"]
+
+
+EXAMPLE_TREE = {
+    "src/kiln/__init__.py": "",
+    "examples/_common.py": "def run_example():\n    pass\n",
+    "examples/a.py": "from _common import run_example\n",
+    "examples/solo.py": "x = 1\n",
+    "tests/test_examples.py": """
+        import pytest
+
+        @pytest.mark.parametrize("filename", ["a.py"])
+        def test_example_runs_120_frames_and_exits(filename):
+            pass
+    """,
+}
+
+
+def test_a_changed_example_no_test_runs_selects_every_examples_one_run_test_and_says_so(tmp_path):
+    graph = ci_scope.build(make(tmp_path, EXAMPLE_TREE))
+    smoke = f"{EXAMPLES_TEST}::test_example_runs_120_frames_and_exits[a.py]"
+
+    def row(path):
+        sc = ci_scope.classify(graph, [path], "direct")
+        return next(r for r in ci_scope.steps(graph, sc) if r[0] == "full-gpu-slow")
+
+    assert row("examples/solo.py")[1] == "files" and row("examples/solo.py")[3] == [smoke]
+    assert "no test runs solo.py" in row("examples/solo.py")[2]
+    # an example with a one-run test of its own, and the helper it imports, say nothing of the kind
+    assert row("examples/a.py")[3] == [smoke] and "no test runs" not in row("examples/a.py")[2]
+    assert row("examples/_common.py")[3] == [smoke]  # a.py imports it
+    assert "no test runs" not in row("examples/_common.py")[2]
 
 
 def test_the_smoke_ids_are_the_ones_the_parametrize_of_each_test_gives(tmp_path):

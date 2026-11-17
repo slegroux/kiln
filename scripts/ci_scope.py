@@ -65,6 +65,10 @@ module) are everything here too. What differs:
   tests/test_examples.py (``SMOKE_TEST``: ``test_example_runs_120_frames_and_exits[09_gui.py]``,
   ...; an example with none gets the first test there that names it). Every example the change
   reaches (the affected tier's reach) has its smoke test run.
+  A helper under examples/ (``_common.py``) is a use of every example that imports it, so its
+  change reaches them all. A changed example that nothing checks (no one-run test of its own or
+  of an example that imports it, no first test, no test naming it) would select nothing: every
+  example's one-run test runs instead, and the step's reason says so (``Scope.lonely``).
 * A changed test file always selects itself; a change under ``src/kiln`` and no docs file builds
   the API reference only (``run docs reference``), an example change builds no docs.
 * ``--files`` and the ``file`` lines name node ids where a step runs only some tests of a file.
@@ -499,6 +503,13 @@ def build(repo: Path) -> Graph:
 
     # The other python and text files that use kiln: examples, docs, bench, scripts.
     foreign: dict[str, str] = {}  # repo path -> group
+    # The helper modules the examples import by name (examples/_common.py): an example that imports
+    # one uses it, so a change to the helper reaches every example that imports it.
+    helper_paths = {
+        p.stem: str(p.relative_to(repo))
+        for p in sorted((repo / "examples").glob("_*.py"))
+        if p.stem != "__init__"
+    }
     for top, group in (
         ("examples", "examples"),
         ("docs", "docs"),
@@ -511,7 +522,14 @@ def build(repo: Path) -> Graph:
             rel = str(path.relative_to(repo))
             if path.suffix == ".py":
                 tree = _parse(path, repo, bad)
-                add(rel, uses(scan(tree), tr) if tree else set())
+                deps = uses(scan(tree), tr) if tree else set()
+                if tree and group == "examples":  # `from _common import run_example`
+                    deps |= {
+                        helper_paths[m]
+                        for m in _imported_roots(tree)
+                        if m in helper_paths and helper_paths[m] != rel
+                    }
+                add(rel, deps)
                 foreign[rel] = group
             elif path.suffix == ".qmd":
                 try:
@@ -609,7 +627,7 @@ def build(repo: Path) -> Graph:
                 if helper and helper != rel:
                     mine |= helper_own.get(helper, set())
         g.direct[rel] = mine
-        globs = [c for c in found.strings if "*" in c]
+        globs = [c for c in found.strings if _is_path_glob(c)]
         g.names[rel] = {p for p in foreign if _names(p, texts[rel], globs)}
     examples = {Path(p).name for p in foreign if p.startswith("examples/")}
     if (etest := repo / EXAMPLES_TEST).is_file() and (etree := _parse(etest, repo, bad)):
@@ -631,13 +649,36 @@ def build(repo: Path) -> Graph:
     return g
 
 
+def _imported_roots(tree: ast.Module) -> set[str]:
+    """The top-level module names a syntax tree imports (``import a.b``, ``from c import d``)."""
+    out: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            out |= {a.name.split(".")[0] for a in node.names}
+        elif isinstance(node, ast.ImportFrom) and not node.level and node.module:
+            out.add(node.module.split(".")[0])
+    return out
+
+
+def _is_path_glob(text: str) -> bool:
+    """A string that is a file pattern (``remix_*.py``, ``tutorials/*.qmd``): only path characters,
+    a ``*``, and some literal name besides the extension. A bare ``*``, ``*.py``, or a regex or a
+    sentence with a ``*`` in it is not one: ``fnmatch`` would match it with every file."""
+    return (
+        "*" in text
+        and ".*" not in text  # a regex
+        and re.fullmatch(r"[\w./*-]+", text) is not None
+        and len(re.sub(r"\*+|\.\w+$", "", text).replace("/", "")) >= 3
+    )
+
+
 def _names(path: str, text: str, globs: list[str]) -> bool:
     """Whether a test file's text names a file under docs, examples, bench or scripts: its file
     name, a docs helper's module name (``import _render``), or a glob a test lists it with."""
     base = path.rpartition("/")[2]
     if base in text:
         return True
-    if path.startswith("docs/") and base.endswith(".py"):
+    if (path.startswith("docs/") or path.startswith("examples/_")) and base.endswith(".py"):
         if re.search(rf"(?<![\w.]){re.escape(base[:-3])}\b", text):
             return True
     return any(fnmatch.fnmatch(path, g) or fnmatch.fnmatch(path, "*/" + g) for g in globs)
@@ -748,6 +789,7 @@ class Scope:
     docs_api: str | None = None  # src/kiln changed: the API reference alone
     examples: set[str] = field(default_factory=set)  # example files whose smoke test runs
     changed_examples: set[str] = field(default_factory=set)
+    lonely: list[str] = field(default_factory=list)  # changed examples no test runs or names
 
 
 def _reach(g: Graph, start: set[str]) -> set[str]:
@@ -880,6 +922,16 @@ def _direct(g: Graph, sc: Scope, reached: set[str], mods: set[str], named: set[s
     }
     sc.direct = (by_use | named) & sc.tests
     sc.examples = {p.rpartition("/")[2] for p in reached if p.startswith("examples/")}
+    # A changed example that nothing checks (no one-run test of its own or of an example that
+    # imports it, no test that names it) would select no test at all: every example's one-run
+    # test runs as a group instead, and the step's reason says so.
+    for name in sorted(sc.changed_examples):
+        path = f"examples/{name}"
+        users = {p.rpartition("/")[2] for p in _reach(g, {path}) if p.startswith("examples/")}
+        if not (users & set(g.smoke) or name in g.first_test or _named(g, path) - {EXAMPLES_TEST}):
+            sc.lonely.append(name)
+    if sc.lonely:
+        sc.examples |= set(g.smoke)
 
 
 def _docs_readers_of(g: Graph, path: str) -> set[str]:
@@ -970,6 +1022,8 @@ def steps(g: Graph | None, sc: Scope) -> list[tuple[str, str, str, list[str]]]:
         if direct
         else "a changed page has a still-frame test"
     )
+    if direct and sc.lonely:
+        one_run = f"no test runs {', '.join(sc.lonely)}: every example's one-run test runs"
 
     rows: list[tuple[str, str, str, list[str]]] = []
     for step, marks, pattern, why in (
