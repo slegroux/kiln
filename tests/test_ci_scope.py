@@ -789,8 +789,23 @@ def test_what_the_gate_cannot_place_is_everything_in_the_direct_tier_too(path):
     assert {step: kind for step, kind, _, _ in ci_scope.steps(GRAPH, sc)} == dict.fromkeys(
         DIRECT_STEPS, "all"
     )
-    assert ci_scope.select(ROOT, [path], "direct")[1].everything
     assert dscope().everything  # an empty diff
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "scripts/ci_local.sh",
+        "scripts/ci_scope.py",
+        "tests/conftest.py",
+        "pyproject.toml",
+        "uv.lock",
+    ],
+)
+def test_the_gate_files_select_everything_in_the_direct_tier_without_reading_the_tree(path):
+    # no graph is built (select would parse the whole repo: 2 s): the answer is on sight
+    why = ci_scope.static_everything([path], "direct")
+    assert why and path in why
 
 
 def _every_input():
