@@ -48,6 +48,7 @@ The markers (`[tool.pytest.ini_options]` in `pyproject.toml`) select what runs:
 | `long` | the long form of a test that also has a short form in the other steps | left out unless named: `uv run pytest -m long`; the local CI runs it under `--all` |
 | `agents_slow` | the slow agent-class tests (`tests/test_agents_class*.py`, set by `tests/conftest.py`) | the local CI's `agents-slow` step, when the commit changes what they use; or `--all` |
 | `perf` | timing-sensitive regression guards | run by default; `-m "not perf"` drops them |
+| `gpu_timing` | a gpu or slow test whose result depends on wall-clock time or on having the machine to itself (frame rate, latency, pacing, minimised windows, all-core runs); every `perf` test has it (`tests/conftest.py`). Mark a new test of that kind | the local CI's `full-gpu-timing` step, alone; every other gpu or slow test runs side by side in `full-gpu-pixel` |
 | `audio` | needs an audio output device | deselect with `-m "not audio"` |
 | `midi` | opens real MIDI ports | `uv run --extra midi pytest -m midi` |
 | `camera` | opens a real camera (`KILN_CAMERA_DEVICE`, default "EMEET PIXY") | `uv run pytest -m camera` |
@@ -104,11 +105,17 @@ run, on how many files and why, without running anything.
 
 **Side by side.** The windowless steps run in four chains at once (lint and types, the 3.13
 tests, the 3.11 tests, the docs), then the timing guards and the build run alone, then the
-`--full` steps, which measure time, one at a time. The first failing step stops the others and
+`--full` steps (the gpu timing tests and the audio tests alone). The first failing step stops the others and
 is named with its log. It prints one line per step, ends with `LOCAL CI PASSED <sha> in <N> s`,
 and exits nonzero as soon as a step fails, naming the step and its log (under
 `~/.cache/kiln-ci/<sha>`). `KILN_CI_WORKERS` (default 6) sets the pytest workers of the 3.13
 chain; the 3.11 chain uses half.
+
+The `--full` gpu and slow tests run in two steps: `full-gpu-pixel`, every test that only
+compares pixels or values, side by side on `KILN_CI_GPU_WORKERS` workers (default 3, one
+hidden window each); then `full-gpu-timing`, the `gpu_timing` tests, alone, with the audio
+step after it. A test that measures time must carry `gpu_timing`: unmarked, it would share
+the machine with two other windows and fail only in the gate.
 
 ## Benchmarks
 
