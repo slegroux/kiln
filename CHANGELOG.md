@@ -14,18 +14,21 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 
 - A Live Set in a sketch: `kiln.live.Set(port=7400)` listens for the OSC that a device on each
   Ableton track sends (`/kiln/track` with a name and colour, `/kiln/meter` with a level and 24
-  log-spaced frequency bands, each the peak over the packet interval, at 60 Hz, `/kiln/beat` with the position, tempo and play state), and
-  `set.update(kiln.dt)` in `update` takes what arrived. `set.tracks` lists a `kiln.live.Track`
-  for every track that has sent anything, in track order, each with a `name`, a `color`, a
-  smoothed `level` and `bands`, the `centroid` of the energy, an `onset` that jumps to the
-  strength of a hit and falls from there (found in the log-compressed bands with log-filtered
-  spectral flux, a max filter over neighbouring bands and an adaptive threshold, so the same
-  pattern 10 or 20 dB quieter gives the same hits and a pad's tremolo or vibrato gives none),
-  and `present`, which
-  turns `False` after 2 s without a meter and `True` again, on the same `Track`, when it
-  returns. Messages with an unknown address or arguments that do not fit are ignored and
-  counted in `set.ignored`. The packets are the clock: a stream gives the same tracks to the
-  last bit however its packets fall into frames, so a recording replays exactly.
+  log-spaced frequency bands, each the peak over the packet interval, 62.5 packets a second,
+  and `/kiln/beat` with the position, tempo and play state), and `set.update(kiln.dt)` in
+  `update` takes what arrived. `set.tracks` lists a `kiln.live.Track` for every track that has
+  sent anything, in track order, each with a `name`, a `color`, a smoothed `level` and `bands`,
+  the `centroid` of the energy, an `onset` that jumps to the strength of a hit and falls from
+  there, and `present`, which is `True` from the track's first meter, turns `False` after 2 s
+  without one and `True` again, on the same `Track`, when it returns. A hit is found in the
+  log-compressed bands by log-filtered spectral flux, a max filter over neighbouring bands, a
+  local-maximum test and an adaptive threshold: a pad's tremolo or vibrato of moderate depth
+  gives none, a crescendo gives one, and the decision holds down to about 20 dB above the
+  noise floor (the bands are in units where a full-scale tone at a band's centre reads 1); a
+  quiet track near the floor stops finding hits, and there is no automatic gain control yet.
+  Messages with an unknown address or arguments that do not fit are ignored and counted in
+  `set.ignored`. The packets are the clock: a stream gives the same tracks to the last bit
+  however its packets fall into frames, so a recording replays exactly.
 - OSC in and out: `kiln.OscReceiver(port)` listens on a UDP port and `kiln.OscSender(host, port)`
   sends, with no dependency (the OSC 1.0 codec is in `kiln.osc`, `encode` and `decode`): ints,
   32-bit floats, strings and blobs, and bundles of messages and bundles. A receiver's thread
