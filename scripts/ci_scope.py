@@ -609,9 +609,12 @@ def build(repo: Path) -> Graph:
             tree = _parse(repo / rel, repo, bad)
             # conftest's autouse fixtures import sound lazily and act only when it is loaded:
             # they are not a use by every test that imports a helper from it
-            plain = tree is not None and rel != "tests/conftest.py"
-            add(rel, uses(scan(tree), tr) if plain else set())
-            helper_own[rel] = uses(scan(tree), tr, own=True) if plain else set()
+            if tree is not None and rel != "tests/conftest.py":
+                add(rel, uses(scan(tree), tr))
+                helper_own[rel] = uses(scan(tree), tr, own=True)
+            else:
+                add(rel, set())
+                helper_own[rel] = set()
         else:
             helper_own[rel] = own_deps.get(rel, set())
 
@@ -649,6 +652,12 @@ def build(repo: Path) -> Graph:
     return g
 
 
+def _mentions(name: str, text: str) -> bool:
+    """Whether a file name is in the text as a name, not as the tail of a longer one
+    (``showcase.py`` is not in ``3d_showcase.py``)."""
+    return re.search(rf"(?<![\w.-]){re.escape(name)}", text) is not None
+
+
 def _imported_roots(tree: ast.Module) -> set[str]:
     """The top-level module names a syntax tree imports (``import a.b``, ``from c import d``)."""
     out: set[str] = set()
@@ -676,7 +685,7 @@ def _names(path: str, text: str, globs: list[str]) -> bool:
     """Whether a test file's text names a file under docs, examples, bench or scripts: its file
     name, a docs helper's module name (``import _render``), or a glob a test lists it with."""
     base = path.rpartition("/")[2]
-    if base in text:
+    if _mentions(base, text):
         return True
     if (path.startswith("docs/") or path.startswith("examples/_")) and base.endswith(".py"):
         if re.search(rf"(?<![\w.]){re.escape(base[:-3])}\b", text):
@@ -699,7 +708,16 @@ def _param_ids(func: ast.FunctionDef) -> list[tuple[str, set[str]]] | None:
         if isinstance(d, ast.Call) and ast.unparse(d.func).endswith("mark.parametrize")
     ]
     if not marks:
-        return [("", {n.value for n in ast.walk(func) if _is_str(n)})]
+        return [
+            (
+                "",
+                {
+                    n.value
+                    for n in ast.walk(func)
+                    if isinstance(n, ast.Constant) and isinstance(n.value, str)
+                },
+            )
+        ]
     call = marks[0]
     if (
         len(marks) > 1
@@ -755,13 +773,13 @@ def _example_tests(
         start = min([d.lineno for d in func.decorator_list] + [func.lineno])
         source = "\n".join(lines[start - 1 : func.end_lineno])
         for name in sorted(examples):
-            if name in source:
+            if _mentions(name, source):
                 first.setdefault(name, func.name)
         if not SMOKE_TEST.fullmatch(func.name):
             continue
         ids = _param_ids(func)
         for ident, strings in (
-            ids if ids is not None else [("", {n for n in examples if n in source})]
+            ids if ids is not None else [("", {n for n in examples if _mentions(n, source)})]
         ):
             node = f"{EXAMPLES_TEST}::{func.name}" + (f"[{ident}]" if ident and ids else "")
             for name in sorted(strings & examples):

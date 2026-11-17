@@ -17,6 +17,8 @@
 # Quarto; GitHub's runners can't open a window, so CI failed there. This Mac can, so instead
 # a render that changes any _freeze file fails the docs step.
 #
+# What `LOCAL CI PASSED` means: the default tier's checks ran, and the line says which tier
+# (`(direct tier)`, `(full suite)`); it does not mean every check that could reach the change ran.
 # Three tiers, by how much of the suite a run covers:
 #   (no flag)  the direct tier, the per-PR merge gate: lint, format, types, the API map, the build,
 #              every windowless test on Python 3.13 (whole, not scoped) and an import-and-collect
@@ -26,13 +28,16 @@
 #              reaches; the docs chain only when a docs file changed (a src/kiln change builds the
 #              API reference alone). The quick non-GPU gate that used to be the default is gone: this
 #              one includes the direct window tests, so a renderer change takes minutes.
+#              The default tier is the FULL run, exactly --full on the commit, whenever the table
+#              cannot narrow the change: a core module (kiln/__init__, app, _state, _window, color,
+#              utils: whatever the table finds used by five or more units), the gate files,
+#              conftest, pyproject, the lock, an unknown or empty diff, a file the table cannot
+#              read, a failure of its own. One `note` line says that and why (--plan shows it).
+#              So a pass is the full gate for those changes and the direct tier for the rest.
 #   --full     the affected tier: every test a change can reach through the import graph (the
 #              behavioural example, notebook and docs tests, the 3.11 test run, the docs chain).
-#              Run it before merging a change to a core module (kiln/__init__, app, _state, _window,
-#              color, utils), whose direct tier only runs the tests that use it themselves, until a
-#              scheduled --all exists.
 #   --all      everything, whatever changed.
-# When the table cannot tell what a change affects, every tier runs every scoped step unscoped.
+#   --docs-only  (default tier) the docs chain alone: no lint, no test, no window or audio step.
 #
 # Scoped by change: what the changed paths (against origin/main) cannot reach does not run. One
 # table, scripts/ci_scope.py (see "Scoped steps" and "The direct tier" in its docstring; --tier
@@ -47,7 +52,8 @@
 # here, before the table is asked, and so does a gate whose scripts/ci_scope.py or scripts/ci_local.sh
 # differ from the commit's (uncommitted edits, or another commit checked out): a `note` line says so.
 # Anything else short of a clear answer (a failure, output it can't parse, a file the table's
-# Python cannot read, an unknown diff, --all) runs everything too, with a `note` line saying why.
+# Python cannot read, an unknown diff, a core module, --all) runs everything too, with a `note`
+# line saying why: in the default tier that is the full run (see above).
 #
 # The windowless steps run side by side, in chains, then the timing steps alone:
 #   lint-types  install 3.13, then ruff, format, pyright, the API map
@@ -103,7 +109,7 @@
 #                                        # the changed paths): no lock, no checkout, no install, no
 #                                        # test, so it is safe while another run holds the checkout
 #
-# It prints one line per step (as the step ends; lines of different chains never mix) and `LOCAL CI PASSED <sha> in <N> s` at the end (N: the run's wall
+# It prints one line per step (as the step ends; lines of different chains never mix) and `LOCAL CI PASSED <sha> in <N> s (<tier>)` at the end (N: the run's wall
 # time in seconds), and exits nonzero on the first failure, naming the step and its log. Logs
 # stay in $KILN_CI_LOGS (default ~/.cache/kiln-ci/<sha>); the checkout stays at
 # ~/Library/Caches/kiln-ci/checkout for the next run.

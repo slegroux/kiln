@@ -1040,3 +1040,37 @@ def test_a_parametrize_of_plain_constants_gives_the_id_pytest_makes():
     assert smoke["b c.py"] == [
         f"{EXAMPLES_TEST}::test_example_runs_120_frames_and_exits[b c.py-22]"
     ]
+
+
+def _sample_diffs():
+    import random
+
+    pool = _every_input()
+    rng = random.Random(7)  # the same diffs every run
+    return [rng.sample(pool, rng.choice((2, 3, 5))) for _ in range(40)]
+
+
+@pytest.mark.parametrize("paths", [_sample_diffs()], ids=["40 diffs of two to five paths"])
+def test_the_direct_selection_is_a_subset_of_the_affected_one_for_diffs_of_several_paths(paths):
+    for diff in paths:
+        aff, direct = scope(*diff), dscope(*diff)
+        assert bool(direct.everything) == bool(aff.everything), diff
+        if aff.everything:
+            continue
+        aff_rows = {s: files for s, _, _, files in ci_scope.steps(GRAPH, aff)}
+        for step, _, _, files in ci_scope.steps(GRAPH, direct):
+            if step == "perf":
+                continue
+            for name in files:
+                assert covered(aff_rows[step], name), (diff, step, name)
+            if any(f.startswith(f"{EXAMPLES_TEST}::") for f in files):
+                # a one-run test is only ever picked where the affected tier runs the whole file
+                assert EXAMPLES_TEST in aff.tests, (diff, step)
+        assert direct.direct <= aff.tests, diff
+
+
+def test_a_file_name_is_found_as_a_name_not_as_the_tail_of_a_longer_one():
+    assert ci_scope._mentions("showcase.py", 'load_example("showcase.py")')
+    assert ci_scope._mentions("showcase.py", "examples/showcase.py")
+    assert not ci_scope._mentions("showcase.py", 'load_example("3d_showcase.py")')
+    assert not ci_scope._mentions("showcase.py", "my-showcase.py")
