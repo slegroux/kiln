@@ -26,6 +26,10 @@ the minimal port, which carries none). The wgpu whole frame is composed (zengl's
 added to the wgpu backend frame): the wgpu process does not run the Kiln sketch. It is additive only in
 ``finish`` mode, where nothing overlaps.
 
+``--offscreen-only`` skips every presented wgpu variant (a covered window makes wgpu-native refuse the
+surface texture) and renders wgpu startup's first frame offscreen; the zengl side is unchanged.
+``--no-wait`` skips the load wait (smoke runs only; the JSON then says so).
+
 Nothing here tunes either side beyond a straightforward port; obvious missed optimisations are listed
 in the report, not applied.
 """
@@ -631,7 +635,7 @@ def worker_wgpu_startup(args):
 
     import_ms = ms(t0)
     timings = {}
-    surface = Surface(SIZE, "compare wgpu startup", timings=timings)
+    surface = Surface(SIZE, "compare wgpu startup", present=not args.offscreen_only, timings=timings)
     records = np.load(args.records)[:1]
     t = time.perf_counter()
     sdf_draw = SdfDraw(surface, records, timings)
@@ -686,10 +690,10 @@ def machine_state():
     return {"load_1m": load[0], "load_5m": load[1], "cpu_idle_pct": idle}
 
 
-def wait_for_quiet():
+def wait_for_quiet(wait=True):
     print("$ uptime")
     print(subprocess.run(["uptime"], capture_output=True, text=True).stdout.strip(), flush=True)
-    deadline = time.time() + 15 * 60
+    deadline = time.time() + (15 * 60 if wait else 0)
     while True:
         load = os.getloadavg()[0]
         if load < LOAD_LIMIT:
@@ -806,12 +810,17 @@ def verdict(value, limit):
     return "met" if value <= limit else "not met"
 
 
+def present_variants(out):
+    return ("offscreen",) if out["meta"].get("offscreen_only") else ("offscreen", "present")
+
+
 def criteria(out):
     result = {}
+    variants = present_variants(out)
     note = "a difference smaller than the run-to-run spread counts as no difference"
     for scene in SCENES:
         for mode in ("finish", "free"):
-            for present in ("offscreen", "present"):
+            for present in variants:
                 f = out["frame_time"][scene][mode][f"wgpu_{present}"]
                 result[f"frame_time:{scene}:{mode}:wgpu_{present}"] = {
                     "threshold": "wgpu median <= 1.1x zengl median",
@@ -825,7 +834,7 @@ def criteria(out):
     for mode, load in UPLOAD_CASES:
         for z in ("shipped", "stall", "two"):
             for w in ("one", "two"):
-                for present in ("offscreen", "present"):
+                for present in variants:
                     zp = up[f"zengl_{z}_{mode}_L{load}"]["upload/p95_ms"]
                     wp = up[f"wgpu_{w}_{present}_{mode}_L{load}"]["upload/p95_ms"]
                     result[f"upload_p95:{mode}:load{load}:wgpu_{w}_{present}_vs_zengl_{z}"] = {
@@ -872,7 +881,7 @@ def summarise(out):
                 f"{z['whole/p95_ms']['median']:.2f} ms (build {z['build/median_ms']['median']:.2f}, "
                 f"backend {z['backend/median_ms']['median']:.2f})"
             )
-            for present in ("offscreen", "present"):
+            for present in present_variants(out):
                 f = entry[mode][f"wgpu_{present}"]
                 w, c = f["backend"], f["whole_composed"]
                 print(
@@ -896,14 +905,14 @@ def summarise(out):
     print(f"install: zengl +{w['added_by_zengl_mb']:.1f} MB, wgpu +{w['added_by_wgpu_mb']:.1f} MB")
 
 
-def frame_configs(scene, records, frames):
+def frame_configs(scene, records, frames, variants):
     configs = {}
     for mode in ("finish", "free"):
         configs[f"zengl_{mode}"] = (
             "zengl-frames",
             ["--scene", scene, "--mode", mode, "--frames", frames],
         )
-        for present in ("present", "offscreen"):
+        for present in variants:
             configs[f"wgpu_{present}_{mode}"] = (
                 "wgpu-frames",
                 ["--mode", mode, "--present", "1" if present == "present" else "0",
@@ -915,14 +924,14 @@ def frame_configs(scene, records, frames):
 UPLOAD_CASES = (("finish", 100), ("free", 100), ("free", 400))  # (mode, full-window draws per frame)
 
 
-def upload_configs(frames):
+def upload_configs(frames, variants):
     configs = {}
     for mode, load in UPLOAD_CASES:
         extra = ["--mode", mode, "--load", load, "--frames", frames]
         for variant in ("shipped", "stall", "two"):
             configs[f"zengl_{variant}_{mode}_L{load}"] = ("zengl-upload", ["--variant", variant, *extra])
         for variant in ("one", "two"):
-            for present in ("present", "offscreen"):
+            for present in variants:
                 configs[f"wgpu_{variant}_{present}_{mode}_L{load}"] = (
                     "wgpu-upload",
                     ["--variant", variant, "--present", "1" if present == "present" else "0", *extra],
@@ -952,6 +961,8 @@ def main():
     parser.add_argument("--variant", default="shipped")
     parser.add_argument("--records", default="")
     parser.add_argument("--load", type=int, default=UPLOAD_LOAD)
+    parser.add_argument("--offscreen-only", action="store_true")
+    parser.add_argument("--no-wait", action="store_true")
     args = parser.parse_args()
     globals()["UPLOAD_LOAD"] = args.load
 
@@ -966,7 +977,7 @@ def main():
     import wgpu
     import zengl
 
-    load, quiet = wait_for_quiet()
+    load, quiet = wait_for_quiet(wait=not args.no_wait)
     validity = "valid" if quiet else f"load {load:.2f}, not valid for the decision"
     print(f"load_average_at_start={load:.2f}  {validity}", flush=True)
     zengl_version = getattr(zengl, "__version__", None) or __import__("importlib.metadata").metadata.version("zengl")
@@ -981,6 +992,9 @@ def main():
             "wgpu": wgpu.__version__,
             "zengl": zengl_version,
             "runs": args.runs,
+            "offscreen_only": args.offscreen_only,
+            "startup_first_frame": "offscreen texture (no surface texture taken)" if args.offscreen_only else "presented to the surface",
+            "no_wait": args.no_wait,
             "frames": args.frames,
             "warmup": WARMUP,
             "scene_size": SIZE,
@@ -992,6 +1006,7 @@ def main():
             },
         }
     }
+    variants = ("offscreen",) if args.offscreen_only else ("present", "offscreen")
     records_dir = Path(tempfile.mkdtemp(prefix="kiln-wgpu-records-"))
     try:
         cap = run_worker("capture", ["--records", records_dir])
@@ -1002,7 +1017,7 @@ def main():
         frame = {}
         states = {}
         for scene in SCENES:
-            collected = run_rounds(f"frames {scene}", frame_configs(scene, records[scene], args.frames), args.runs)
+            collected = run_rounds(f"frames {scene}", frame_configs(scene, records[scene], args.frames, variants), args.runs)
             states[scene] = {n: [r["_state"] for r in rs] for n, rs in collected.items()}
             entry = {}
             for mode in ("finish", "free"):
@@ -1020,7 +1035,7 @@ def main():
                     ],
                 )
                 entry[mode] = {"zengl_kiln": zw}
-                for present in ("present", "offscreen"):
+                for present in variants:
                     w = collected[f"wgpu_{present}_{mode}"]
                     ww = collect(
                         w,
@@ -1048,7 +1063,7 @@ def main():
         out["frame_time_machine_states"] = states
 
         # ---- image upload
-        collected = run_rounds("upload", upload_configs(args.frames), args.runs)
+        collected = run_rounds("upload", upload_configs(args.frames, variants), args.runs)
         out["image_upload"] = {
             "workload": "300x100 uint8 RGBA image rewritten every frame under N full-window alpha draws of it, 1000x800 window (tests/test_image_stream.py uses N=100; L400 makes the GPU run further behind). The zengl stall needs the GPU to be behind, so `finish` mode (which waits every frame) hides it by construction; `free` mode shows it",
             "variants": "zengl_shipped = Kiln as merged (rotating spare images); zengl_stall = rotation off, one image (the gap 11 pattern); zengl_two = rotation off, two images in turn; wgpu_one = one texture, queue.write_texture every frame; wgpu_two = two textures in turn",
@@ -1069,11 +1084,12 @@ def main():
 
         # ---- cold startup
         startup = {"zengl": [], "wgpu": []}
+        startup_extra = ["--records", records["10k circle"]] + (["--offscreen-only"] if args.offscreen_only else [])
         for round_ in range(args.startup_runs):
             print(f"[startup] round {round_ + 1}/{args.startup_runs}", flush=True)
             startup["zengl"].append(run_worker("zengl-startup", first_frame=True))
             startup["wgpu"].append(
-                run_worker("wgpu-startup", ["--records", records["10k circle"]], first_frame=True)
+                run_worker("wgpu-startup", startup_extra, first_frame=True)
             )
         out["startup"] = {
             "definition": "wall time from spawning the Python process to the worker printing FIRST_FRAME after one finished frame (fresh process each run, page cache warm). Both import kiln; wgpu also imports wgpu and the spike's sdf/glsl_rewrite helpers.",
