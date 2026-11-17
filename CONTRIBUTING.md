@@ -78,14 +78,16 @@ lock can make it pass. It repeats what the three workflows checked, step for ste
 ```bash
 scripts/ci_local.sh                 # the CI checks on HEAD (after a rebase, say)
 scripts/ci_local.sh --full --post   # before a PR: everything, recorded as `local-ci` on GitHub
-scripts/ci_local.sh --all           # the slow agent and gpu_heavy tests whatever changed
+scripts/ci_local.sh --all           # --full, with the slow agent and gpu_heavy tests and the
+                                    # long forms of trimmed tests (-m long) whatever changed
+scripts/ci_local.sh --plan --full   # the steps this commit would run or skip, without running any
 scripts/ci_local.sh --docs-only     # only the docs step; --skip-docs leaves it out
 scripts/ci_local.sh 1a2b3c4         # another commit
 ```
 
 `--full` adds everything CI never ran, the window, audio and slow tests, runs the whole
 selection on 3.11 unchecked, and is the one full-suite run a PR needs; the `gpu_heavy` tests run under it only when the commit changes
-graphics paths against main. It prints one line per step, ends with `LOCAL CI PASSED <sha>`,
+graphics paths against main, and the slow agent-class tests only when it changes agents code. It prints one line per step, ends with `LOCAL CI PASSED <sha> in <N> s`,
 and exits nonzero as soon as a step fails, naming the step and its log (under
 `~/.cache/kiln-ci/<sha>`).
 

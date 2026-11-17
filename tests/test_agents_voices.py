@@ -1577,11 +1577,15 @@ def test_the_crowd_breathes_when_its_agents_breathe_together(hooks):
 @pytest.mark.gpu
 @pytest.mark.timeout(300)
 @pytest.mark.gpu_heavy
-def test_2000_agents_heard_in_three_tiers_lose_no_buffer_under_draw():
-    """On the audio device (silent: master gain 0), 60 s of ``bench/agents_av.py``'s loop:
-    2,000 agents sensing, ticking a tree, steering and drawn every frame, heard as 8
-    voices, a bank of 256 partials and the crowd of everyone else, all breathing by one
-    rhythm. Not one buffer is lost, the frames keep 60 fps, and every tier sounds."""
+@pytest.mark.parametrize(
+    "seconds", [10, pytest.param(60, marks=pytest.mark.long)], ids=["short", "long"]
+)
+def test_2000_agents_heard_in_three_tiers_lose_no_buffer_under_draw(seconds):
+    """On the audio device (silent: master gain 0), 60 s of ``bench/agents_av.py``'s loop
+    (10 s in the short form; the loop's cost shows within a second or two, a rare lost buffer
+    takes the minute): 2,000 agents sensing, ticking a tree, steering and drawn every frame,
+    heard as 8 voices, a bank of 256 partials and the crowd of everyone else, all breathing
+    by one rhythm. Not one buffer is lost, the frames keep 60 fps, and every tier sounds."""
     import json
     import os
     import subprocess
@@ -1592,7 +1596,7 @@ def test_2000_agents_heard_in_three_tiers_lose_no_buffer_under_draw():
     env = {k: v for k, v in os.environ.items() if k != "KILN_AUDIO"}  # the device opens
     env.update(KILN_BACKGROUND="1", KILN_TYPECHECK="0")  # timed as a sketch runs, unchecked
     done = subprocess.run(
-        [sys.executable, str(bench), "--part", "loop", "--seconds", "60"],
+        [sys.executable, str(bench), "--part", "loop", "--seconds", str(seconds)],
         capture_output=True, text=True, env=env, timeout=240,
     )  # fmt: skip
     assert done.returncode == 0, done.stderr[-3000:]

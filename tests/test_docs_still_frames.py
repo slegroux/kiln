@@ -41,6 +41,27 @@ MOVING = {
 }
 
 
+# Cells of a page that simulate for minutes before the sketch they feed is drawn, as the page
+# says them and as the short form runs them: the same sketches are drawn, from a state a short
+# run reaches too. The long form, under --all, runs the page as written. A line the page no
+# longer has fails the short form, so this table can't go stale quietly.
+SHORTENED = {
+    "tutorials/ecosystems.qmd": [
+        ("hunted.run(6000, hunters_at=1200)", "hunted.run(120, hunters_at=60)"),
+        ("calm.run(6000)", "calm.run(120)"),
+        (
+            "while world.generation < 12 or world.time < 10:",
+            "while world.generation < 1 or world.time < 1:",
+        ),
+    ],
+}
+FORMS = [pytest.param(page, False, id=page) for page in PAGES] + [
+    pytest.param(page, True, id=f"{page}-long", marks=pytest.mark.long)
+    for page in SHORTENED
+    if page in PAGES
+]
+
+
 def _load_render():
     spec = importlib.util.spec_from_file_location("_render", DOCS / "_render.py")
     module = importlib.util.module_from_spec(spec)
@@ -48,8 +69,8 @@ def _load_render():
     return module
 
 
-@pytest.mark.parametrize("page", PAGES)
-def test_one_frame_stills_draw_their_second_frame_the_same(page, monkeypatch):
+@pytest.mark.parametrize(("page", "long"), FORMS)
+def test_one_frame_stills_draw_their_second_frame_the_same(page, long, monkeypatch):
     render = _load_render()
     leaks, seen, moving = [], {}, set()
 
@@ -94,6 +115,9 @@ def test_one_frame_stills_draw_their_second_frame_the_same(page, monkeypatch):
     monkeypatch.chdir((DOCS / page).parent)
 
     text = (DOCS / page).read_text()
+    for written, shortened in () if long else SHORTENED.get(page, ()):
+        assert written in text, f"{page} no longer says {written!r}: update SHORTENED"
+        text = text.replace(written, shortened)
     # The kernel keeps each cell's source where inspect finds it (IPython puts it in
     # linecache), and an agents.Agent class compiles its step from that source.
     # numba keeps compiled code next to a source file, and these cells have none.

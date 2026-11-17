@@ -32,7 +32,9 @@
 #                                        # slow agent-class tests (`agents_slow`) likewise run, as
 #                                        # their own parallel step, only when it changes agents code
 #   scripts/ci_local.sh --all            # --full, and the slow agent-class tests and the gpu_heavy
-#                                        # tests even if no agent or graphics code changed
+#                                        # tests even if no agent or graphics code changed, and the
+#                                        # long forms (`-m long`) of the tests the other steps run
+#                                        # in a short form
 #   scripts/ci_local.sh --post           # and record the result on GitHub as the `local-ci`
 #                                        # status of the commit, which `gh pr checks` shows
 #   scripts/ci_local.sh --skip-docs      # leave out the docs step
@@ -354,8 +356,15 @@ if (( full )); then
   fi
   step full-gpu-slow env KILN_BACKGROUND=1 KILN_TEST_TAILS=1 uv run --no-sync pytest -q -m "$gpu_mark" --durations=40
   step full-audio env KILN_BACKGROUND=1 uv run --no-sync pytest -q -m audio --durations=15
+  # The long forms of tests that have a short one in the steps above (the mark `long`, left out
+  # of every other selection): after the audio step, serial, as those tests were when whole.
+  if (( all )); then
+    step full-long env KILN_BACKGROUND=1 uv run --no-sync pytest -q -m long --durations=10
+  else
+    skip full-long "the long forms of the trimmed tests; --all runs them"
+  fi
 else
-  for name in full-install full-gpu-slow full-audio; do left_out $name "needs --full"; done
+  for name in full-install full-gpu-slow full-audio full-long; do left_out $name "needs --full"; done
 fi
 
 if (( plan )); then exit 0; fi

@@ -237,8 +237,9 @@ def pytest_collection_modifyitems(config, items):
     ``tests/test_agents_class*.py``) as ``agents_slow``: the one definition the local CI's
     ``agents-slow`` step selects and its ``--full`` gpu/slow step leaves out.
 
-    Leaves out the ``sim``, ``network``, ``camera`` and ``midi`` tests unless the ``-m``
-    expression names them (``-m sim``, ``-m network``, ``-m camera``, ``-m midi``).
+    Leaves out the ``sim``, ``network``, ``camera``, ``midi`` and ``long`` tests unless the
+    ``-m`` expression names them (``-m sim``, ``-m network``, ``-m camera``, ``-m midi``,
+    ``-m long``). A ``long`` test is the long form of a test that also has a short one.
 
     A hook rather than ``-m "not sim"`` in addopts, because a ``-m`` on the command line
     (CI's ``-m "not gpu"``) replaces the one in addopts instead of adding to it.
@@ -254,7 +255,7 @@ def pytest_collection_modifyitems(config, items):
             and not item.get_closest_marker("audio")
         ):
             item.add_marker(pytest.mark.agents_slow)
-    for marker in ("sim", "network", "camera", "midi"):
+    for marker in ("sim", "network", "camera", "midi", "long"):
         if marker in config.getoption("markexpr", ""):
             continue
         left_out = [item for item in items if item.get_closest_marker(marker)]
