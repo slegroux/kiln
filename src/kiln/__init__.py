@@ -317,8 +317,8 @@ if TYPE_CHECKING:
         MidiOutput,  # noqa: F401
     )
 
-# OSC names, and the `kiln.osc` module itself, resolve through __getattr__ as well: `import
-# kiln` never loads kiln.osc (and so its sockets and threads) until one is used.
+# OSC names, and the `kiln.osc` and `kiln.live` modules themselves, resolve through __getattr__
+# as well: `import kiln` never loads kiln.osc (and so its sockets and threads) until one is used.
 if TYPE_CHECKING:
     from kiln.osc import (
         OscBundle,  # noqa: F401
@@ -388,6 +388,10 @@ def __getattr__(name: str):
 
         osc = importlib.import_module("kiln.osc")
         return osc if name == "osc" else getattr(osc, name)
+    if name == "live":
+        import importlib
+
+        return importlib.import_module("kiln.live")
     if name in _GUI_NAMES:
         from kiln.gui import synth_panel
 
@@ -407,6 +411,7 @@ def __dir__() -> list[str]:
             *_MIDI_NAMES,
             *_OSC_NAMES,
             "osc",
+            "live",
             *_NOTEBOOK_NAMES,
             *_SOUND_NAMES,
             *_EFFECT_NAMES,
