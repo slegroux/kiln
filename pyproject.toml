@@ -125,6 +125,7 @@ markers = [
     "gpu: needs an OpenGL context (a display and GPU); CI deselects with -m 'not gpu'",
     "gpu_heavy: the costly gpu tests (every-example renders, doc still frames, texture churn); with gpu, so -m \"gpu and not gpu_heavy\" is the smoke set. scripts/ci_local.sh --full runs them only when graphics code changed",
     "agents_slow: the slow agent-class tests (slow, not gpu or audio, in tests/test_agents_class*.py); set by tests/conftest.py. scripts/ci_local.sh runs them as the agents-slow step, when the commit changes agents code or with --all, and leaves them out of the --full gpu/slow step",
+    "gpu_timing: tests of the --full gpu/slow selection whose result depends on wall-clock time or on having the machine to itself (frame rate, latency, pacing, minimised windows, all-core runs); every `perf` test gets it from tests/conftest.py. scripts/ci_local.sh runs them alone, after the pixel tests that share 3 workers (full-gpu-pixel)",
     "long: the long form of a test that also has a short form (the same body, a longer run); skipped unless asked for: uv run pytest -m long. scripts/ci_local.sh --all runs them",
     "sim: long seeded simulation runs (10k-20k steps); skipped unless asked for: uv run pytest -m sim",
     "kiln_messages: asserts Kiln's own error messages for a wrong type, reached only unchecked (KILN_TYPECHECK=0, where beartype doesn't answer first); the local CI's 3.11 step runs just these",
