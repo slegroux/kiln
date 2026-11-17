@@ -30,6 +30,7 @@ CENTRE = np.arange(N)
 def _clean():
     yield
     osc._close_all()
+    live._close_all()
     _state.inbox.clear()
 
 
@@ -734,6 +735,266 @@ def test_a_stream_through_osc_sender_reaches_the_tracks():
         assert all(t.level == pytest.approx(0.5) for t in s.tracks)
         assert (s.tempo, s.playing, s.ignored) == (140.0, True, 1)
     assert s.closed
+
+
+# --- record and replay
+
+
+def write_file(path, lines):
+    """A recording written the way the format says: one ``[seconds, address, args]`` per line."""
+    path.write_text("".join(json.dumps(list(line)) + "\n" for line in lines))
+    return path
+
+
+def stepped(lset, steps, dt=DT):
+    """The state after each of ``steps`` updates of ``dt``."""
+    out = []
+    for _ in range(steps):
+        lset.update(dt)
+        out.append(state(lset))
+    return out
+
+
+def test_a_recorded_stream_replays_to_the_same_tracks_bit_for_bit(tmp_path):
+    path = tmp_path / "rehearsal.jsonl"
+    kicks, _ = synth(kick, 2, track=0, seed=1)
+    hat, _ = synth(hats, 2, track=1, seed=2)
+    rng = np.random.default_rng(3)  # full-precision floats: the network keeps 32 bits of them
+    pad = [meter(2, rng.uniform(0, 0.4, N)) for _ in kicks]
+    frames = [
+        [
+            m
+            for trio in zip(kicks[i : i + 2], hat[i : i + 2], pad[i : i + 2], strict=True)
+            for m in trio
+        ]
+        for i in range(0, len(kicks), 2)
+    ]
+    frames[0] = [
+        *(OscMessage("/kiln/track", i, f"t{i}", 0.1 * i, 0.3, 0.7) for i in range(3)),
+        OscMessage("/kiln/note", 1, 60, 100),
+        OscMessage("/kiln/track", 4, b"blob", 0.1, 0.2, 0.3),
+        OscMessage("/kiln/meter", 3, *([2.0] * (N + 1))),  # clamped, not ignored
+        *frames[0],
+    ]
+    frames[3].append(OscMessage("/kiln/beat", 8.5, 124.0, 1))
+    sent = 0
+    live_states = []
+    with Set(0) as s, OscSender("127.0.0.1", s.port) as out:
+        s.record(path)
+        for frame in frames:
+            for m in frame:
+                out.send_message(m.address, *m.args)
+            sent += len(frame)
+            wait_until(lambda total=sent: s._osc.received == total)
+            kiln.testing.drain_calls()
+            live_states += stepped(s, 1)
+        live_states += stepped(s, 240)  # Live stops: the tracks fade and leave
+    assert live_states[-1][0][-1] > 0 and not any(t[7] for t in live_states[-1][:-1])
+    assert any(t[7] for t in live_states[len(frames) - 1][:-1])
+    assert live_states[len(frames) - 1][-1][3] == 2  # the note and the blob: ignored, counted
+    with Set.replay(path) as r:
+        assert r.port is None and not r.closed
+        assert stepped(r, len(live_states)) == live_states
+    assert r.closed
+
+
+def test_the_file_is_one_array_per_line_with_the_frames_end_as_the_time(tmp_path):
+    path = tmp_path / "rec.jsonl"
+    with Set(0) as s, OscSender("127.0.0.1", s.port) as out:
+        s.record(path)
+        out.send_message("/kiln/beat", 8.0, 140.5, 1)
+        out.send_message("/kiln/track", 3, "b\u00e9ss", 0.1, 0.25, 1)
+        out.send_message("/kiln/other", b"xy", 7)
+        wait_until(lambda: s._osc.received == 3)
+        kiln.testing.drain_calls()
+        s.update(0.25)
+        assert path.read_text().count("\n") == 3  # already on disk, before close
+        out.send_message("/kiln/beat", 9.0, 140.5, 1)
+        wait_until(lambda: s._osc.received == 4)
+        kiln.testing.drain_calls()
+        s.update(0.25)
+    lines = path.read_text().splitlines()
+    assert lines[0] == '[0.25,"/kiln/beat",[8.0,140.5,1]]'
+    assert lines[1] == '[0.25,"/kiln/track",[3,"b\\u00e9ss",0.1,0.25,1]]'
+    assert lines[2] == '[0.25,"/kiln/other",[null,7]]'
+    assert json.loads(lines[3]) == [0.5, "/kiln/beat", [9.0, 140.5, 1]]
+
+
+def test_a_recording_is_replaced_and_a_second_one_or_one_on_a_closed_set_is_refused(tmp_path):
+    path = tmp_path / "rec.jsonl"
+    path.write_text("old\n")
+    s = Set(0)
+    s.record(path)
+    with pytest.raises(RuntimeError, match="already recording"):
+        s.record(tmp_path / "other.jsonl")
+    s.close()
+    s.close()
+    assert path.read_text() == ""
+    with pytest.raises(RuntimeError, match="closed"):
+        s.record(path)
+    with Set.replay(path) as r, pytest.raises(RuntimeError, match="closed"):
+        r.close()
+        r.record(path)
+
+
+def test_a_replay_refuses_to_record_and_leaves_its_file_alone(tmp_path):
+    path = tmp_path / "run.jsonl"
+    path.write_text('[0.0,"/kiln/beat",[1.0,120.0,1]]\n[0.5,"/kiln/beat",[2.0,120.0,1]]\n')
+    before = path.read_bytes()
+    with Set.replay(path) as r:
+        with pytest.raises(RuntimeError, match="replayed set does not record"):
+            r.record(path)
+        with pytest.raises(RuntimeError, match="replayed set does not record"):
+            r.record(tmp_path / "elsewhere.jsonl")
+        assert not (tmp_path / "elsewhere.jsonl").exists()
+        r.update(1.0)
+        assert r.beat == 2.0  # the replay still delivers
+    assert path.read_bytes() == before
+
+
+def real_format_file(tmp_path):
+    """A recording as the other tool writes it: 4 decimals, ints for zeros, a meta line."""
+    rng = np.random.default_rng(7)
+    lines = [
+        (0.0, "/kiln/meta", [1, "Kiln Tap", 62.5]),
+        (0.0013, "/kiln/track", [0, "BD", 0.9, 0.2, 0.1]),
+        (0.0013, "/kiln/track", [1, "HH", 0.1, 0.8, 0.9]),
+        (0.0021, "/kiln/scene", [0, "intro"]),
+    ]
+    for n in range(300):
+        t = 0.0027 + n * 0.016
+        if n % 20 == 0:
+            lines.append((round(t, 4), "/kiln/beat", [n / 8, 124, 1]))
+            lines.append((round(t, 4), "/kiln/note", [0, 36, 100]))
+        for i in (0, 1):
+            on = 1.0 if (n % 31 == 0 and i == 0) or (n % 8 == 3 and i == 1) else 0.02
+            bands = [round(float(b), 4) for b in np.clip(on * rng.uniform(0.2, 1, N), 0, 1)]
+            lines.append((round(t + 0.0003 * i, 4), "/kiln/meter", [i, max(bands), *bands]))
+    return write_file(tmp_path / "demo.jsonl", lines)
+
+
+def test_a_recording_in_the_other_tools_format_replays_the_same_every_time(tmp_path):
+    path = real_format_file(tmp_path)
+    runs = []
+    for _ in range(2):
+        with Set.replay(path) as r:
+            runs.append(stepped(r, 400))
+    assert runs[0] == runs[1]
+    final = runs[0][-1]
+    assert [t[1] for t in final[:-1]] == ["BD", "HH"]
+    assert final[-1] == (124.0, 35.0, True, 2 + 15)  # meta, scene, and the 15 notes
+    assert any(step[0][5] > 0.5 for step in runs[0])  # the kicks are found
+    assert any(t[-1] for t in final[:-1])  # hits counted
+
+
+def test_a_replay_does_not_depend_on_dt_beyond_when_messages_arrive(tmp_path):
+    path = real_format_file(tmp_path)
+    with Set.replay(path) as a, Set.replay(path) as b:
+        a.update(10.0)  # everything in one frame
+        stepped(b, 1000, dt=0.01)
+        assert [t.name for t in a.tracks] == [t.name for t in b.tracks]
+        assert a.ignored == b.ignored == 17
+        assert a.beat == b.beat
+
+
+def test_a_message_takes_effect_in_the_update_whose_time_first_reaches_it(tmp_path):
+    path = write_file(
+        tmp_path / "t.jsonl",
+        [
+            (0.05, "/kiln/beat", [1.0, 150.0, 1]),
+            (0.06, "/kiln/beat", [2.0, 160.0, 1]),
+            (0.06, "/kiln/beat", [3.0, 170.0, 0]),  # same time: in file order
+            (0.0601, "/kiln/beat", [4.0, 180.0, 1]),
+        ],
+    )
+    with Set.replay(path) as r:
+        seen = []
+        for _ in range(5):
+            r.update(0.02)
+            seen.append((r.beat, r.tempo, r.playing))
+    assert seen == [
+        (0.0, 120.0, False),  # 0.02
+        (0.0, 120.0, False),  # 0.04
+        (3.0, 170.0, False),  # 0.06: the 0.05 and both 0.06 messages, in order
+        (4.0, 180.0, True),  # 0.08
+        (4.0, 180.0, True),
+    ]
+
+
+def test_a_replay_that_reaches_its_end_goes_quiet_as_when_live_stops(tmp_path):
+    path = write_file(
+        tmp_path / "t.jsonl",
+        [(0.0, "/kiln/track", [0, "x", 0.5, 0.5, 0.5])]
+        + [(n * PACKET, "/kiln/meter", [0, 0.5, *([0.5] * N)]) for n in range(20)],
+    )
+    with Set.replay(path) as r:
+        stepped(r, 30)
+        (t,) = r.tracks
+        assert t.present and t.level == pytest.approx(0.5)
+        stepped(r, 20)  # 0.5 s of silence after the file: fading
+        assert t.present and t.level < 0.1
+        stepped(r, 120)  # 2 s
+        assert not t.present and t.level == 0.0 and t.name == "x"
+        r.update(DT)  # and it stays quiet
+
+
+def test_replay_errors_name_the_line(tmp_path):
+    with pytest.raises(OSError):
+        Set.replay(tmp_path / "missing.jsonl")
+    ok = (0.0, "/kiln/beat", [1.0, 120.0, 1])
+    bad = {
+        "not json": "this is not json\n",
+        "an object": '{"t": 1, "bytes": [1, 2, 3]}\n',
+        "two items": '[0.1, "/kiln/beat"]\n',
+        "a string time": '["0.1", "/kiln/beat", []]\n',
+        "a bool time": '[true, "/kiln/beat", []]\n',
+        "an address that is a number": "[0.1, 5, []]\n",
+        "args that are not a list": '[0.1, "/kiln/beat", 5]\n',
+        "time going back": '[-0.5, "/kiln/beat", []]\n',
+    }
+    for name, text in bad.items():
+        path = write_file(tmp_path / "bad.jsonl", [ok])
+        path.write_text(path.read_text() + "\n" + text)  # a blank line is skipped, then the bad one
+        with Set.replay(path) as r:
+            with pytest.raises(ValueError, match=r"bad\.jsonl, line 3"):
+                r.update(0.0)  # reads the line after the one that is due
+            assert r.beat == 1.0, name  # and the due message was delivered before it
+
+
+def test_a_closed_replay_takes_nothing_and_says_what_it_is(tmp_path):
+    path = write_file(tmp_path / "t.jsonl", [(0.0, "/kiln/beat", [1.0, 120.0, 1])])
+    r = Set.replay(path)
+    assert repr(r) == f"Set.replay({str(path)!r})"
+    r.close()
+    r.close()
+    assert r.closed and repr(r).endswith(", closed)")
+    r.update(1.0)
+    assert r.beat == 0.0
+    with Set.replay(path) as again:
+        again.update(0.0)
+        assert again.beat == 1.0
+
+
+def test_a_replay_reads_floats_as_the_network_gives_them(tmp_path):
+    values = [0.1, 0.123456789, 1 / 3, 0.30000000000000004, 1e-9]
+    path = write_file(
+        tmp_path / "t.jsonl",
+        [(0.0, "/kiln/meter", [0, 0.5, *values, *([0.1] * (N - len(values)))])],
+    )
+    with Set.replay(path) as r:
+        r.update(0.0)
+        (t,) = r.tracks
+        assert t.bands[:5].tolist() == [float(np.float32(v)) for v in values]
+
+
+def test_the_end_of_a_run_closes_a_recording_and_a_replay(tmp_path):
+    path = tmp_path / "rec.jsonl"
+    s = Set(0)
+    s.record(path)
+    r = Set.replay(write_file(tmp_path / "t.jsonl", [(0.0, "/kiln/beat", [1.0, 120.0, 1])]))
+    _state.run_reset_hooks()
+    assert s.closed and r.closed
+    assert s._recording is None and r._file is None
 
 
 # --- cost

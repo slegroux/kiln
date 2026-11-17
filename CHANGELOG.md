@@ -29,7 +29,11 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   quiet track near the floor stops finding hits, and there is no automatic gain control yet.
   Messages with an unknown address or arguments that do not fit are ignored and counted in
   `set.ignored`. The packets are the clock: a stream gives the same tracks to the last bit
-  however its packets fall into frames, so a recording replays exactly.
+  however its packets fall into frames, so a recording replays exactly: `set.record("run.jsonl")`
+  writes what a running set receives (one `[seconds, address, args]` JSON array per line), and
+  `kiln.live.Set.replay("run.jsonl")` is a set that plays the file back from `update(dt)`, with
+  no socket and no Ableton, giving the same tracks to the last bit when stepped with the same
+  `dt` (frames at least 0.1 ms apart); a replayed set refuses `record`; at the end of the file it goes quiet, as when Live stops.
 - OSC in and out: `kiln.OscReceiver(port)` listens on a UDP port and `kiln.OscSender(host, port)`
   sends, with no dependency (the OSC 1.0 codec is in `kiln.osc`, `encode` and `decode`): ints,
   32-bit floats, strings and blobs, and bundles of messages and bundles. A receiver's thread

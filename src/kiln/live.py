@@ -27,6 +27,35 @@ over the packet interval**: the largest the band reached since the last packet, 
 attack falling between two packets is not lost. That is the device's job, and Kiln's onset
 detection relies on it.
 
+**Rehearsal: record and replay.** ``Set.record(path)`` writes what a running Set receives to a
+file, and ``Set.replay(path)`` is a Set that plays such a file back as if Live were sending it,
+with no socket and no thread, so a sketch can be developed without Ableton::
+
+    self.live = kiln.live.Set.replay("rehearsal.jsonl")      # instead of kiln.live.Set(7400)
+
+The file is text, one JSON array per line, ``[seconds, "/kiln/address", [args]]``::
+
+    [12.3167, "/kiln/meter", [3, 0.2, 0.0, 0.0012, ... 24 bands]]
+
+``seconds`` is the sum of the ``dt`` given to ``update`` when the message was taken, to 4 decimals
+(a message that arrived within a frame is stamped with that frame's end). Floats are written as the
+shortest text that reads back as the same 32-bit value, and read back as 32-bit values, which is
+what the network delivers, so a replay stepped with the same ``dt`` as the recording gives the same
+tracks, to the last bit, as long as no two frames are less than 0.1 ms apart (times are kept to 4
+decimals, so two such frames replay as one). Every message goes through the path the network's do:
+an address the Set does not know (such as ``/kiln/meta`` from other tools' recordings) is ignored
+and counted, a recorded unknown or malformed message is counted again in the replay. An argument
+that is not an int, float or string (a blob) is written as ``null`` and read back as an empty blob;
+the Set ignores a message with one either way.
+
+``update(dt)`` of a replaying Set adds ``dt`` to the time and delivers, in file order, every
+message whose time is not after it (to 4 decimals), so a message's effects appear in the first
+``update`` whose time reaches it, and a run that steps ``update`` with a fixed ``dt`` is the
+same every time. At the end of the file the Set goes quiet, as it does when Live stops: no
+more messages come, the tracks fade and are no longer ``present`` 2 s later. A line that is
+not a ``[seconds, address, args]`` array, or whose time goes backwards, raises ``ValueError``
+from the ``update`` that reads it.
+
 An address that is none of these, and a message whose arguments do not fit (the wrong count
 or types, a meter that is not 24 bands, a track below 0 or above ``live.MAX_TRACK``, a NaN
 or infinite value (or values too large to add up), a ``playing`` that is not 0 or 1, a tempo
@@ -100,11 +129,14 @@ only starts the analysis afresh). The strength of a soft attack also varies with
 falls in a packet.
 """
 
+import json
 import math
+import os
 from collections import deque
 
 import numpy as np
 
+from kiln import _state
 from kiln.osc import OscMessage, OscReceiver
 
 __all__ = ["Set", "Track"]
@@ -319,6 +351,39 @@ def _is_index(x) -> bool:
     return isinstance(x, int) and not isinstance(x, bool) and 0 <= x <= MAX_TRACK
 
 
+# The Sets with a file open, closed when a sketch ends.
+_open: set = set()
+
+
+def _close_all() -> None:
+    """Closes every Set that has a recording or a replay open; runs when a sketch ends."""
+    for live in tuple(_open):
+        live.close()
+
+
+def _register(live: "Set") -> None:
+    _open.add(live)
+    if _close_all not in _state.reset_hooks:
+        _state.reset_hooks.append(_close_all)
+
+
+def _text(x) -> str:
+    # One argument as JSON: a float as its shortest 32-bit text, a blob (or any other type) as null.
+    if isinstance(x, float):
+        return str(np.float32(x)) if math.isfinite(x) else json.dumps(x)
+    if isinstance(x, int | str) and not isinstance(x, bool):
+        return json.dumps(x)
+    return "null"
+
+
+def _arg(x):
+    # A replayed argument as the network would give it: a float is its 32-bit value, an int or a
+    # string as it is, anything else (the null a blob was written as) an empty blob.
+    if type(x) is float:
+        return float(np.float32(x))
+    return x if isinstance(x, int | str) and not isinstance(x, bool) else b""
+
+
 class Set:
     """Listens for a Live Set's devices over OSC and keeps the state of every track.
 
@@ -337,6 +402,9 @@ class Set:
     test, lands them. The set closes when the sketch ends, or with ``close()``, or at the end
     of a ``with`` block.
 
+    ``record(path)`` writes the messages the set receives to a file and ``Set.replay(path)``
+    plays such a file as if Live were sending it (see the module's notes on rehearsal).
+
     Attributes:
         tracks: A list of the ``Track`` that have sent anything, sorted by index; a new list
             each time, the ``Track`` objects stay the same.
@@ -345,7 +413,8 @@ class Set:
         playing: Whether Live is playing, from ``/kiln/beat``; ``False`` until one arrives.
         ignored: How many messages were ignored: an unknown address, or arguments that did
             not fit.
-        port: The port it listens on (the real one when 0 was asked for).
+        port: The port it listens on (the real one when 0 was asked for); ``None`` for a
+            replay, which has no socket.
         closed: Whether it is closed.
 
     See also: ``Track``, ``OscReceiver``.
@@ -363,13 +432,70 @@ class Set:
         Raises:
             OSError: The port is in use or cannot be bound.
         """
-        self._osc = OscReceiver(port, host)
+        self._start(OscReceiver(port, host))
+
+    def _start(self, osc: OscReceiver | None) -> None:
+        self._osc = osc
+        self._time = 0.0  # seconds of dt taken by update
+        self._closed = False
+        self._file = None  # the replayed file, open
+        self._path = ""
+        self._line = 0  # lines read from it
+        self._due = None  # the replayed message waiting for its time: (seconds, message)
+        self._last = 0.0  # the time of the last message read
+        self._recording = None  # the recording's file, open
         self._tracks: dict[int, Track] = {}
         self._order: list[Track] = []
         self._tempo = 120.0
         self._beat = 0.0
         self._playing = False
         self._ignored = 0
+
+    @classmethod
+    def replay(cls, path: str | os.PathLike) -> "Set":
+        """A Set that plays a recorded file back as if Live were sending it.
+
+        There is no socket and no thread: ``update(dt)`` delivers, on the main thread and in
+        file order, every message whose time has come, and the Set then goes quiet at the end
+        of the file, as when Live stops. See the module's notes on rehearsal for the format.
+
+        Args:
+            path: A file written by ``record``, or by another tool in the same format: one
+                ``[seconds, "/kiln/address", [args]]`` JSON array per line, in time order.
+
+        Raises:
+            OSError: The file cannot be opened.
+        """
+        live = cls.__new__(cls)
+        live._start(None)
+        live._file = open(path, encoding="utf-8")  # noqa: SIM115 (kept open, closed by close())
+        live._path = os.fspath(path)
+        _register(live)
+        return live
+
+    def record(self, path: str | os.PathLike) -> None:
+        """Starts writing what the set receives to a file, one line a message, as it arrives.
+
+        The file is replaced if it exists, written as ``update`` takes the messages (a frame's
+        worth is flushed at the end of each), and closed by ``close()`` or when the sketch
+        ends. ``Set.replay`` plays it back.
+
+        Args:
+            path: The file to write.
+
+        Raises:
+            RuntimeError: The set is closed, already recording, or a replay (recording one
+                onto its own file would erase it).
+            OSError: The file cannot be opened.
+        """
+        if self.closed:
+            raise RuntimeError("the set is closed")
+        if self._file is not None:
+            raise RuntimeError("a replayed set does not record")
+        if self._recording is not None:
+            raise RuntimeError("the set is already recording")
+        self._recording = open(path, "w", encoding="utf-8")  # noqa: SIM115 (closed by close())
+        _register(self)
 
     @property
     def tracks(self) -> list[Track]:
@@ -392,26 +518,37 @@ class Set:
         return self._ignored
 
     @property
-    def port(self) -> int:
-        return self._osc.port
+    def port(self) -> int | None:
+        return None if self._osc is None else self._osc.port
 
     @property
     def closed(self) -> bool:
-        return self._osc.closed
+        return self._closed if self._osc is None else self._osc.closed
 
     def update(self, dt: float) -> None:
         """Takes the waiting messages and advances every track. Call it once per frame.
+
+        A replaying set takes the file's messages that are due instead: all those stamped
+        no later than the time ``dt`` brings it to.
 
         Args:
             dt: The frame's duration in seconds, ``kiln.dt``.
 
         Raises:
-            ValueError: ``dt`` is negative, NaN or infinite.
+            ValueError: ``dt`` is negative, NaN or infinite; or a replayed file has a line
+                that is not a ``[seconds, address, args]`` array, or goes back in time.
         """
         if not (0.0 <= dt < math.inf):
             raise ValueError(f"dt is a duration in seconds, got {dt!r}")
-        for message in self._osc:
+        self._time += dt
+        now = round(self._time, 4)
+        recording = self._recording
+        for message in self._incoming(now):
+            if recording is not None:
+                recording.write(self._line_of(now, message))
             self._apply(message)
+        if recording is not None:
+            recording.flush()
         for track in self._order:
             if track._got:
                 track._got = False
@@ -423,6 +560,59 @@ class Set:
                     track._reset()
                 elif track._quiet > STALL:
                     track._fade(dt)
+
+    def _incoming(self, now: float):
+        # Where this frame's messages come from: the socket, the replayed file, or nowhere.
+        if self._osc is not None:
+            return self._osc
+        return self._take(now) if self._file is not None else ()
+
+    @staticmethod
+    def _line_of(now: float, message: OscMessage) -> str:
+        args = ",".join(map(_text, message.args))
+        return f"[{now!r},{json.dumps(message.address)},[{args}]]\n"
+
+    def _take(self, now: float):
+        # The replayed messages whose time is not after now, in file order.
+        while True:
+            if self._due is None:
+                self._due = self._read()
+                if self._due is None:
+                    return
+            seconds, message = self._due
+            if seconds > now:
+                return
+            self._due = None
+            yield message
+
+    def _read(self) -> tuple[float, OscMessage] | None:
+        # The next message of the replayed file, or None at its end.
+        file = self._file
+        while True:
+            line = file.readline()
+            if not line:
+                return None
+            self._line += 1
+            if line.strip():
+                break
+        where = f"{self._path}, line {self._line}"
+        try:
+            seconds, address, args = json.loads(line)
+        except (ValueError, TypeError):
+            raise ValueError(f"{where}: not a [seconds, address, args] array") from None
+        if (
+            not isinstance(seconds, int | float)
+            or isinstance(seconds, bool)
+            or not math.isfinite(seconds)
+            or not isinstance(address, str)
+            or not isinstance(args, list)
+        ):
+            raise ValueError(f"{where}: not a [seconds, address, args] array")
+        if seconds < self._last:
+            raise ValueError(f"{where}: time {seconds} is before the line above's {self._last}")
+        self._last = seconds
+        with np.errstate(over="ignore"):  # a float too large for 32 bits becomes infinite
+            return seconds, OscMessage(address, *map(_arg, args))
 
     def _apply(self, message: OscMessage) -> None:
         # One message in: the socket's path, and the tests' and replays' path.
@@ -491,8 +681,20 @@ class Set:
         return True
 
     def close(self) -> None:
-        """Stops listening and frees the port. Closing twice does nothing."""
-        self._osc.close()
+        """Stops listening and frees the port; a recording and a replayed file are closed.
+
+        Closing twice does nothing.
+        """
+        if self._osc is not None:
+            self._osc.close()
+        self._closed = True
+        _open.discard(self)
+        file, recording = self._file, self._recording
+        self._file = self._recording = None  # a closed set takes nothing and writes nothing
+        if file is not None:
+            file.close()
+        if recording is not None:
+            recording.close()
 
     def __enter__(self) -> "Set":
         return self
@@ -501,4 +703,7 @@ class Set:
         self.close()
 
     def __repr__(self) -> str:
-        return f"Set({self.port}, {self._osc.host!r}{', closed' if self.closed else ''})"
+        closed = ", closed" if self.closed else ""
+        if self._osc is None:
+            return f"Set.replay({self._path!r}{closed})"
+        return f"Set({self.port}, {self._osc.host!r}{closed})"
