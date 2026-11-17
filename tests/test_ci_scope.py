@@ -631,6 +631,13 @@ SMOKE_IDS = [
     f"{EXAMPLES_TEST}::test_example_runs_120_frames_and_exits[showcase.py]",
     f"{EXAMPLES_TEST}::test_protagonist_runs_120_frames_without_a_mind",
 ]
+# The tests that run one example once and exit. A new example adds an id to the first two by
+# joining their parametrize lists: the checks below go by these names, not by a fixed list.
+ONE_RUN_TESTS = (
+    f"{EXAMPLES_TEST}::test_example_draws_120_frames[",
+    f"{EXAMPLES_TEST}::test_example_runs_120_frames_and_exits[",
+    f"{EXAMPLES_TEST}::test_protagonist_runs_120_frames_without_a_mind",
+)
 DIRECT_STEPS = (*STEPS, "perf")
 OTHER_SUBJECT_FILES = {
     "tests/test_notebook.py",
@@ -670,7 +677,7 @@ def test_a_renderer_change_runs_no_notebook_docs_or_behavioural_example_test_dir
     # the tests that draw through the renderer (they call what draws through it, or import it)
     assert {"tests/test_fbo.py", "tests/test_stroke.py", "tests/test_circle.py"} <= files
     assert not files & OTHER_SUBJECT_FILES
-    assert not [f for f in files if f.startswith(EXAMPLES_TEST) and f not in SMOKE_IDS]
+    assert not [f for f in files if f.startswith(EXAMPLES_TEST) and not f.startswith(ONE_RUN_TESTS)]
     assert set(SMOKE_IDS) <= files  # every example the renderer reaches runs once and exits
     assert got["gpu-heavy"][0] == "mark"  # the one-run tests carry gpu_heavy
     assert got["docs"][0] == "reference"  # a src change builds the API reference alone
@@ -862,10 +869,12 @@ def test_the_direct_tier_line_format_adds_the_reference_kind_and_node_ids(capsys
     assert any(line.startswith("skip  docs ") for line in lines)
 
 
-def test_the_one_run_tests_are_the_known_nine_and_every_example_change_selects_a_test():
+def test_the_one_run_tests_hold_the_known_ones_and_every_example_change_selects_a_test():
     examples = sorted(p for p in GRAPH.groups if re.fullmatch(r"examples/[^/]*\.py", p))
     assert examples
-    assert sorted(i for ids in GRAPH.smoke.values() for i in ids) == sorted(SMOKE_IDS)
+    smoke = {i for ids in GRAPH.smoke.values() for i in ids}
+    assert set(SMOKE_IDS) <= smoke
+    assert not [i for i in smoke if not i.startswith(ONE_RUN_TESTS)]
     for path in examples:  # a change under examples/ never selects nothing to run
         # a window test, or a windowless test that names it (the gate's windowless steps run those)
         assert dfiles(path) or dscope(path).direct, f"a change to {path} selects no test"
