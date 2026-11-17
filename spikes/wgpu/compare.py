@@ -326,10 +326,25 @@ class Surface:
                 time.sleep(0.01)
         sys.exit("the wgpu window never became visible")
 
+    occluded = 0  # presented frames that waited for the window to be visible again
+
     def target_view(self):
         if self.offscreen is not None:
             return self.offscreen.create_view()
-        return self.ctx.get_current_texture().create_view()
+        # macOS reports a covered window (or a sleeping display) as occluded mid-run: wait for
+        # it, count the frame, and give up after 10 s rather than time a hidden window.
+        waited = time.perf_counter()
+        while True:
+            try:
+                return self.ctx.get_current_texture().create_view()
+            except Exception as error:
+                if "Occluded" not in str(error):
+                    raise
+            if time.perf_counter() - waited > 10:
+                sys.exit("the wgpu window stayed occluded for 10 s")
+            self.occluded += 1
+            self.glfw.poll_events()
+            time.sleep(0.01)
 
     def present(self):
         if self.offscreen is None:
@@ -494,6 +509,7 @@ def worker_wgpu_frames(args):
             "upload_cpu": series(np.array(uploads[WARMUP : WARMUP + args.frames]) * 1e3),
             "draw_submit_present_cpu": series(np.array(submits[WARMUP : WARMUP + args.frames]) * 1e3),
             "adapter_backend": surface.backend,
+            "occluded_waits": surface.occluded,
         }
     )
 
