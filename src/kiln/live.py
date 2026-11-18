@@ -682,11 +682,14 @@ class Set:
             OSError: The file cannot be opened.
         """
         if self.closed:
-            raise RuntimeError("the set is closed")
+            raise RuntimeError("the set is closed: make a new Set to record")
         if self._file is not None:
-            raise RuntimeError("a replayed set does not record")
+            raise RuntimeError(
+                "a replayed set does not record (it would erase its own file): "
+                "call record on the live Set"
+            )
         if self._recording is not None:
-            raise RuntimeError("the set is already recording")
+            raise RuntimeError("the set is already recording: close() it to start another file")
         self._recording = open(path, "w", encoding="utf-8")  # noqa: SIM115 (closed by close())
         _register(self)
 
@@ -756,7 +759,7 @@ class Set:
                 that is not a ``[seconds, address, args]`` array, or goes back in time.
         """
         if not (0.0 <= dt < math.inf):
-            raise ValueError(f"dt is a duration in seconds, got {dt!r}")
+            raise ValueError(f"dt is a duration in seconds (pass kiln.clock.dt), got {dt!r}")
         self._time += dt
         now = round(self._time, 4)
         recording = self._recording
@@ -812,14 +815,18 @@ class Set:
             if line.strip():
                 break
         where = f"{self._path}, line {self._line}"
+        bad_line = f'{where}: not a JSON array [seconds, "/kiln/address", [args]]'
         try:
             seconds, address, args = json.loads(line)
         except (ValueError, TypeError):
-            raise ValueError(f"{where}: not a [seconds, address, args] array") from None
+            raise ValueError(bad_line) from None
         if not _is_finite(seconds) or not isinstance(address, str) or not isinstance(args, list):
-            raise ValueError(f"{where}: not a [seconds, address, args] array")
+            raise ValueError(bad_line)
         if seconds < self._last:
-            raise ValueError(f"{where}: time {seconds} is before the line above's {self._last}")
+            raise ValueError(
+                f"{where}: time {seconds} is before the line above's {self._last}; "
+                "put the lines in time order"
+            )
         self._last = seconds
         with np.errstate(over="ignore"):  # a float too large for 32 bits becomes infinite
             return seconds, OscMessage(address, *map(_osc_arg, args))
