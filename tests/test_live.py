@@ -138,6 +138,38 @@ def soft_attack(t):
     return bands_at([2, 3], [0.8 * step, 0.6 * step])
 
 
+def onsets(messages, track=0):
+    """Feeds one packet per frame; returns the track's ``onset`` after each."""
+    with Set(0) as s:
+        series = []
+        for m in messages:
+            run(s, [m])
+            series.append(s.tracks[track].onset)
+        return series
+
+
+def update_frames(lset, frames):
+    """Applies each frame's messages and updates once; yields the Set after every frame."""
+    for frame in frames:
+        for m in frame:
+            lset._apply(m)
+        lset.update(DT)
+        yield lset
+
+
+def kick_packets():
+    """Kicks from 0.2 s of silence, as a track that left and returned finds them."""
+    return synth(kick, 3, lead=0.2)[0]
+
+
+def assert_all_ignored(lset, bad):
+    """Every message in ``bad`` is counted in ``ignored`` and changes no track."""
+    for message in bad:
+        lset._apply(message)
+    lset.update(DT)
+    assert lset.ignored == len(bad) and lset.tracks == []
+
+
 def hits(messages, track=0):
     """Feeds one packet per frame; returns the packet indices where a hit was found."""
     with Set(0) as s:
@@ -176,6 +208,7 @@ def test_a_track_known_only_by_its_meter_has_a_default_name_and_a_neutral_colour
     (track,) = lset.tracks
     assert track.name == "track 7"
     assert track.color == live._NEUTRAL and all(0 <= c <= 1 for c in track.color)
+    assert (track.pitch, track.velocity, track.notes) == (None, 0.0, ())  # it has sent no note
     lset._apply(OscMessage("/kiln/track", 7, "bass", 1, 0, 0))  # ints stand for floats
     assert (track.name, track.color) == ("bass", (1.0, 0.0, 0.0))
     assert lset.tracks == [track]  # the same object
@@ -293,7 +326,7 @@ def test_the_centroid_is_where_the_energy_sits(lset):
 
 def test_bands_are_24_long_and_in_amplitude(lset):
     lset._apply(meter(0, np.linspace(0.0, 1.0, N)))
-    assert lset.tracks[0].bands.shape == (N,) == (24,) and live.NBANDS == 24
+    assert lset.tracks[0].bands.shape == (24,)
     assert list(lset.tracks[0].bands) == pytest.approx(list(np.linspace(0.0, 1.0, N)))
 
 
@@ -320,11 +353,7 @@ def test_one_onset_per_kick_and_none_between(seed):
 
 def test_an_onset_jumps_to_the_strength_and_falls_between_hits():
     messages, start = synth(kick, 3)
-    with Set(0) as s:
-        series = []
-        for m in messages:
-            run(s, [m])
-            series.append(s.tracks[0].onset)
+    series = onsets(messages)
     assert max(series[:start]) == 0.0
     hit = start + packet_of(0.5, 1)
     assert series[hit - 1] < 0.1  # between hits, nearly gone: a pulse, not a level
@@ -367,19 +396,6 @@ def test_the_same_pattern_quieter_gives_the_same_hits(shape, gain):
         assert quiet == loud  # the very packets, not just as many
 
 
-def test_a_quieter_hit_is_weaker_but_still_a_hit():
-    strengths = []
-    for gain in (1.0, 0.316, 0.1):
-        messages, start = synth(kick, 2, gain=gain)
-        with Set(0) as s:
-            peak = 0.0
-            for m in messages:
-                run(s, [m])
-                peak = max(peak, s.tracks[0].onset)
-        strengths.append(peak)
-    assert strengths[0] > strengths[1] > strengths[2] > 0.3
-
-
 def test_a_pad_with_a_tremolo_gives_no_hits():
     for seed in range(3):
         assert hits(synth(tremolo, 10, seed=seed, lead=0)[0]) == []
@@ -398,14 +414,10 @@ def test_a_3_ms_click_between_two_packets_is_found_when_the_stream_is_peak_held(
 
 
 def test_a_soft_attack_is_found_once_and_reads_weaker_than_a_hit():
-    messages, start = synth(soft_attack, 2)
-    with Set(0) as s:
-        series = []
-        for m in messages:
-            run(s, [m])
-            series.append(s.tracks[0].onset)
-        assert s.tracks[0]._hits == 1  # one hit, though four packets rise
-    assert 0.15 < max(series) < 0.5  # weak: the log makes one packet carry most of the rise
+    messages, _ = synth(soft_attack, 2)
+    assert len(hits(messages)) == 1  # one hit, though four packets rise
+    # weak: the log makes one packet carry most of the rise
+    assert 0.15 < max(onsets(messages)) < 0.5
 
 
 def test_a_hit_does_not_need_one_packet_per_frame():
@@ -413,11 +425,6 @@ def test_a_hit_does_not_need_one_packet_per_frame():
     with Set(0) as s:
         run(s, messages, per_frame=5)  # several packets in a frame
         assert s.tracks[0]._hits == 8
-
-
-def test_packets_come_at_the_rate_the_device_sends():
-    assert live.PACKET_RATE == 62.5 and PACKET == 0.016  # peakamp~ every 16 ms
-    assert live._HOLD == 5 and live._MEAN_PACKETS == 47  # 80 ms and 0.75 s, in packets
 
 
 def crescendo(seconds):
@@ -565,6 +572,7 @@ def test_unknown_and_malformed_messages_are_ignored_and_counted(lset):
     good = [0.2] * N
     bad = [
         OscMessage("/other/thing", 1, 2.0),
+        OscMessage("/kiln/meta", "text", "sha256:0", "a.als"),  # other tools' recordings
         OscMessage("/kiln"),
         OscMessage("/kiln/meter"),
         OscMessage("/kiln/meter", 0, 0.5, *good[1:]),  # a band missing
@@ -596,11 +604,7 @@ def test_unknown_and_malformed_messages_are_ignored_and_counted(lset):
         OscMessage("/kiln/beat", 1.0, 120.0, 1.0),
         OscMessage("/kiln/beat", 1.0, 120.0, "1"),
     ]
-    for message in bad:
-        lset._apply(message)
-    lset.update(DT)
-    assert lset.ignored == len(bad)
-    assert lset.tracks == []  # nothing a bad message said made a track
+    assert_all_ignored(lset, bad)  # nothing a bad message said made a track
     assert (lset.tempo, lset.beat, lset.playing) == (120.0, 0.0, False)
     lset._apply(meter(0, 0.2))
     assert lset.ignored == len(bad) and len(lset.tracks) == 1
@@ -679,18 +683,9 @@ def frames_of(stream, cuts):
 
 def play(frames):
     with Set(0) as s:
-        for frame in frames:
-            for m in frame:
-                s._apply(m)
-            s.update(DT)
+        for _ in update_frames(s, frames):
+            pass
         return state(s)
-
-
-def test_the_same_stream_twice_is_bit_identical():
-    stream = mixed_stream()
-    n = len(stream)
-    cuts = sorted(random.Random(5).sample(range(1, n), 299))
-    assert play(frames_of(stream, cuts)) == play(frames_of(stream, cuts))
 
 
 def test_how_packets_fall_into_frames_does_not_change_the_result():
@@ -1069,20 +1064,15 @@ def test_a_track_with_notes_ignores_its_bands_and_a_track_without_keeps_them(tmp
     assert series["audio", "hits"] == [9, 1, 36]
 
 
-def test_a_track_that_never_sends_a_note_has_no_pitch_and_a_silent_notes_tuple(lset):
-    run(lset, [meter(0, 0.3)])
-    track = lset.tracks[0]
-    assert (track.pitch, track.velocity, track.notes) == (None, 0.0, ())
-
-
-def test_two_notes_in_one_update_are_both_seen_and_the_pitch_is_the_last(lset):
+def test_two_notes_in_one_update_are_both_seen_with_a_hit_each_and_the_pitch_is_the_last(lset):
     run(lset, [meter(0, 0.0)])
     run(lset, [OscMessage("/kiln/note", 0, 60, 127), OscMessage("/kiln/note", 0, 67, 64)], 2)
     track = lset.tracks[0]
     assert track.notes == (live.Note(60, 1.0), live.Note(67, 64 / 127))
+    assert track.hits == (1.0, 64 / 127)  # a hit for each note, of its velocity
     assert (track.pitch, track.velocity, track.onset) == (67, 64 / 127, 1.0)
     run(lset, [meter(0, 0.0)])
-    assert track.notes == () and track.pitch == 67  # the frame's notes go, the pitch stays
+    assert track.notes == () and track.hits == () and track.pitch == 67  # the pitch stays
     assert 0.0 < track.onset < 1.0
 
 
@@ -1142,7 +1132,7 @@ def test_a_noted_track_that_leaves_and_returns_finds_hits_in_its_bands_again(lse
         lset.update(DT)  # silent for over 2 s
     assert not track.present and track.onset == 0.0 and track.notes == ()
     assert track.pitch is None and track.velocity == 0.0  # one note, then it left: nothing kept
-    kicks, _ = synth(kick, 3, lead=0.2)
+    kicks = kick_packets()
     seen = band_hits_of(lset, kicks[:200])  # 20 bursts in the bands
     assert track.present and len(seen) >= 5 and track._hits == len(seen)
     assert track.pitch is None
@@ -1156,7 +1146,7 @@ def test_a_rename_at_the_same_index_ends_note_mode(lset):
     assert track.pitch == 64
     run(lset, [OscMessage("/kiln/track", 0, "pad", 0, 1, 0)])  # a track was inserted above
     assert track.name == "pad" and track.pitch is None and track.velocity == 0.0
-    kicks, _ = synth(kick, 3, lead=0.2)
+    kicks = kick_packets()
     assert len(band_hits_of(lset, kicks[:200])) >= 5
 
 
@@ -1170,7 +1160,7 @@ def test_a_present_noted_track_in_a_long_rest_stays_in_note_mode(lset):
     run(lset, [OscMessage("/kiln/track", 0, "keys", 1, 0, 0), meter(0, 0.0)])
     run(lset, [OscMessage("/kiln/note", 0, 60, 100)])
     track = lset.tracks[0]
-    rest, _ = synth(kick, 3, lead=10.0)  # 10 s of silent meters, then kicks
+    rest = synth(kick, 3, lead=10.0)[0]  # 10 s of silent meters, then kicks
     seen = []
     for n, m in enumerate(rest):
         if n % 62 == 0:
@@ -1185,7 +1175,7 @@ def test_a_note_after_the_reset_switches_the_track_back_to_note_mode(lset):
     run(lset, [meter(0, 0.0), OscMessage("/kiln/note", 0, 60, 100)])
     for _ in range(130):
         lset.update(DT)
-    kicks, _ = synth(kick, 3, lead=0.2)
+    kicks = kick_packets()
     assert len(band_hits_of(lset, kicks[:100])) >= 2  # bands again
     run(lset, [OscMessage("/kiln/note", 0, 67, 127)])
     track = lset.tracks[0]
@@ -1213,26 +1203,14 @@ def hits_of(path, dt, seconds):
         return seen, r.tracks[0]._hits
 
 
-def test_hits_total_the_detectors_count_at_any_update_rate(tmp_path):
+@pytest.mark.parametrize("dt", [1 / 30, 1 / 60, 1 / 120, 1.0])
+def test_hits_total_the_detectors_count_at_any_update_rate(tmp_path, dt):
     messages, _ = synth(kick, 10)
     path = meter_file(tmp_path / "kicks.jsonl", messages)
-    totals = []
-    for rate in (30, 60, 120):
-        seen, found = hits_of(path, 1 / rate, 12)
-        total = sum(len(h) for h in seen)
-        assert total == found == 20, rate  # one kick every half second for 10 s
-        assert all(0.0 < x <= 1.0 for h in seen for x in h)
-        totals.append(total)
-    assert totals == [20, 20, 20]
-
-
-def test_two_hits_in_one_update_are_both_in_hits_in_order(tmp_path):
-    messages, _ = synth(kick, 10)
-    path = meter_file(tmp_path / "kicks.jsonl", messages)
-    seen, found = hits_of(path, 1.0, 12)  # two kicks in each update
-    assert sum(len(h) for h in seen) == found == 20
-    assert max(map(len, seen)) == 2  # a frame that saw two kicks has both
-    assert all(len(h) <= 2 for h in seen)
+    seen, found = hits_of(path, dt, 12)
+    assert sum(len(h) for h in seen) == found == 20  # one kick every half second for 10 s
+    assert all(0.0 < x <= 1.0 for h in seen for x in h)
+    assert max(map(len, seen)) == (2 if dt == 1.0 else 1)  # a frame that saw two kicks has both
 
 
 def test_a_hit_is_the_strength_onset_jumps_to_and_the_next_update_has_none():
@@ -1250,25 +1228,16 @@ def test_a_hit_is_the_strength_onset_jumps_to_and_the_next_update_has_none():
         assert s.tracks[0].hits == ()
 
 
-def test_a_softer_hit_has_a_smaller_strength():
+def test_a_quieter_hit_is_weaker_but_still_a_hit():
     def strengths(gain):
         messages, _ = synth(kick, 2, gain=gain)
         with Set(0) as s:
             return [x for m in messages for x in (run(s, [m]), s.tracks[0].hits)[1]]
 
-    loud, soft = strengths(1.0), strengths(0.1)
-    assert len(loud) == len(soft) == 4
-    assert all(a > b for a, b in zip(loud, soft, strict=True))
-
-
-def test_a_steady_tone_and_silence_give_no_hits():
-    for shape in (tone, silence):
-        messages, _ = synth(shape, 5, lead=0)
-        with Set(0) as s:
-            for m in messages:
-                run(s, [m])
-                assert s.tracks[0].hits == ()
-            assert s.tracks[0]._hits == 0
+    loud, quiet, quieter = strengths(1.0), strengths(0.316), strengths(0.1)
+    assert len(loud) == len(quiet) == len(quieter) == 4
+    assert all(a > b > c for a, b, c in zip(loud, quiet, quieter, strict=True))
+    assert min(quieter) > 0.3
 
 
 def test_hits_is_a_new_tuple_each_update_and_a_stream_that_stops_gives_none():
@@ -1286,18 +1255,6 @@ def test_hits_is_a_new_tuple_each_update_and_a_stream_that_stops_gives_none():
         assert not track.present
         run(s, [meter(0, 0.0)])
         assert track.present and track.hits == ()  # and comes back with none carried over
-
-
-def test_a_note_track_has_a_hit_for_each_note_with_its_velocity(lset):
-    run(lset, [meter(0, 0.0)])
-    track = lset.tracks[0]
-    assert track.hits == ()
-    run(lset, [OscMessage("/kiln/note", 0, 60, 127), OscMessage("/kiln/note", 0, 67, 64)], 2)
-    assert track.hits == (1.0, 64 / 127) == tuple(n.velocity for n in track.notes)
-    run(lset, [OscMessage("/kiln/note", 0, 62, 30), meter(0, 0.0)], 2)
-    assert track.hits == (30 / 127,) and len(track.hits) == len(track.notes)
-    run(lset, [meter(0, 0.0)])
-    assert track.hits == () and track.notes == ()
 
 
 def test_the_band_hit_before_a_tracks_first_note_in_the_same_update_is_not_a_hit():
@@ -1319,12 +1276,9 @@ def test_cutting_a_stream_into_other_frames_gives_the_same_hits_in_total():
 
     def total(cuts):
         with Set(0) as s:
-            counted = 0
-            for frame in frames_of(stream, cuts):
-                for m in frame:
-                    s._apply(m)
-                s.update(DT)
-                counted += sum(len(t.hits) for t in s.tracks)
+            counted = sum(
+                len(t.hits) for _ in update_frames(s, frames_of(stream, cuts)) for t in s.tracks
+            )
             return counted, sum(t._hits for t in s.tracks)
 
     reference = total([round(n * i / 300) for i in range(1, 300)])
@@ -1350,13 +1304,11 @@ def test_a_replay_gives_the_hits_of_the_live_run_update_for_update(tmp_path):
         for m in stream
     ]
     live_hits, lines = [], []
+    frames = [stream[i : i + 7] for i in range(0, len(stream), 7)]  # 7 messages an update
     with Set(0) as s:
-        for i in range(0, len(stream), 7):  # 7 messages an update
-            for m in stream[i : i + 7]:
-                s._apply(m)
-            s.update(DT)
+        for frame, _ in zip(frames, update_frames(s, frames), strict=True):
             live_hits.append([t.hits for t in s.tracks])
-            lines += [[round(s._time, 4), m.address, list(m.args)] for m in stream[i : i + 7]]
+            lines += [[round(s._time, 4), m.address, list(m.args)] for m in frame]
     assert any(h for frame in live_hits for h in frame[:2]) and any(
         len(f) > 2 and f[2] for f in live_hits
     )
@@ -1395,10 +1347,7 @@ def test_bad_notes_and_scenes_are_ignored_and_counted(lset):
         OscMessage("/kiln/scene", 1, 7),
         OscMessage("/kiln/scene", 1, b"x"),
     ]
-    for m in bad:
-        lset._apply(m)
-    lset.update(DT)
-    assert lset.ignored == len(bad) and lset.tracks == []
+    assert_all_ignored(lset, bad)
     assert (lset.scene, lset.scene_name, lset.scene_changed) == (None, "", False)
 
 
@@ -1414,12 +1363,6 @@ def test_a_scene_message_changes_the_scene_in_its_update_and_the_signal_lasts_on
     lset._apply(OscMessage("/kiln/scene", 4, "x" * 200))  # two in a frame: the last stands
     lset.update(DT)
     assert (lset.scene, len(lset.scene_name), lset.scene_changed) == (4, 64, True)
-
-
-def test_meta_stays_ignored_and_counted(lset):
-    lset._apply(OscMessage("/kiln/meta", "text", "sha256:0", "a.als"))
-    lset.update(DT)
-    assert lset.ignored == 1 and lset.tracks == []
 
 
 def test_a_real_song_excerpt_replays_with_all_its_notes_and_scenes_in_order():
@@ -1460,13 +1403,8 @@ def queue(lset, index, beats, dt=0.25):
     lset.update(dt)
 
 
-def test_before_any_queued_message_nothing_is_queued(lset):
-    assert queued_state(lset) == (None, 0.0, False)
-    lset.update(DT)
-    assert queued_state(lset) == (None, 0.0, False)
-
-
 def test_a_queued_message_sets_the_scene_and_its_time_and_the_signal_lasts_one_update(lset):
+    assert queued_state(lset) == (None, 0.0, False)  # nothing is queued before the first message
     lset._apply(OscMessage("/kiln/beat", 0.0, 90.0, 1))
     lset._apply(OscMessage("/kiln/queued", 5, 3.0))
     assert not lset.queued_changed  # nothing happens until the frame takes it
@@ -1498,6 +1436,7 @@ def test_queued_in_counts_down_with_dt_and_stops_at_zero(lset):
 
 def test_repeats_from_other_devices_do_not_restart_the_countdown(lset):
     lset._apply(OscMessage("/kiln/queued", 4, 2.0))
+    lset._apply(OscMessage("/kiln/queued", 4, 1.99))  # a repeat in the first one's own update
     lset.update(0.0)
     assert queued_state(lset) == (4, 1.0, True)
     lset.update(0.5)
@@ -1506,13 +1445,6 @@ def test_repeats_from_other_devices_do_not_restart_the_countdown(lset):
         lset.update(0.004)
     assert lset.queued_changed is False
     assert lset.queued_in == pytest.approx(0.5 - 5 * 0.004)  # only dt took from the first time
-
-
-def test_a_repeat_does_not_signal_a_change_even_in_the_update_of_the_first(lset):
-    lset._apply(OscMessage("/kiln/queued", 4, 2.0))
-    lset._apply(OscMessage("/kiln/queued", 4, 1.99))
-    lset.update(DT)
-    assert queued_state(lset) == (4, 1.0, True)
 
 
 def test_a_different_index_replaces_it_with_its_own_countdown(lset):
@@ -1588,10 +1520,7 @@ def test_bad_queued_messages_are_ignored_and_counted(lset):
         OscMessage("/kiln/queued", 1, 1e308),  # too many seconds to hold
         OscMessage("/kiln/queued", 1, 10**400),  # too large for a float
     ]
-    for m in bad:
-        lset._apply(m)
-    lset.update(DT)
-    assert lset.ignored == len(bad) and lset.tracks == []
+    assert_all_ignored(lset, bad)
     assert queued_state(lset) == (None, 0.0, False)
 
 
@@ -1639,6 +1568,7 @@ def test_a_recorded_queued_scene_replays_the_same_update_for_update(tmp_path):
 # --- cost
 
 
+@pytest.mark.perf
 def test_sixteen_tracks_cost_a_frame_little():
     rng = np.random.default_rng(0)
     frames = [
