@@ -27,12 +27,17 @@
 // detects anything: Kiln does that, where it can be tested.
 //
 // Notes. An audio effect gets no MIDI, so the notes come from Live's object model: the script reads
-// the notes of the session clip that is playing, once (`get_all_notes_extended`; again when the clip's
-// `notes`, `muted`, `loop_start` or `loop_end` change or another clip starts), and every POLL_MS
-// reads the clip's `playing_position` (one property read) and sends the notes the position has just
-// passed. A note is therefore at most one poll late (20 ms, plus Max's main-thread jitter); Live
-// documents `playing_position` as observable but says nothing of how often it reports, so it is
-// polled, and only while a clip is playing. Which clip, and which notes:
+// the notes of the session clip that is playing (`get_notes_extended`, only the pitches and the beats
+// that can sound; again when the clip's `notes`, `loop_start` or `loop_end` change or another clip
+// starts), and sends each note when the clip's `playing_position` reaches it. It does not poll: it reads
+// the position once, finds the next note start in the loop (the wrap included), converts the beats to
+// milliseconds with the song's tempo, and sets one Task for that moment; when the Task fires it reads
+// the position again, sends every note due up to it (never one that is still ahead: it sleeps the
+// remainder instead), and sets the next. One LiveAPI read per group of notes, none while no clip plays.
+// The longest sleep is MAX_SLEEP_BEATS (2 beats), so a missed event leaves it stale for that long at
+// most, and it is planned again when the tempo, the clip's notes, loop, mute or playing status change,
+// the playing clip changes, or the transport stops (which cancels it). A note is as late as the Task:
+// Max's main-thread jitter, a few ms. Which clip, and which notes:
 //   - a MIDI track (has_midi_input): its own playing clip, every note, as this track's index;
 //   - an audio track whose input is a chain of a Drum Rack on a MIDI track (its input routing type
 //     is that track's name, its channel "Drum Rack | Snare | Post Mixer"): the playing clip of that
@@ -40,10 +45,14 @@
 //     as this track's index. When the source or the chain cannot be found it sends no notes and
 //     posts one line to the Max console;
 //   - any other track (audio clips, returns, master): no notes.
-// A muted note, a muted clip and a muted track send nothing; the clip stopping or the transport
-// stopping stops the polling. The scheduling (notesDue) is pure and tested in test_notes.js.
-// Routing is read every second and changes are followed; a chain remapped to another note, or a
-// Drum Rack renamed, is picked up when the routing is selected again or the device is reloaded.
+// A muted note, a muted clip and a muted track send nothing. The source is resolved once, a little
+// after load (50 ms x the track's index, so that 25 devices do not walk the Set in one tick), and
+// again when this track's `input_routing_type` or `input_routing_channel` changes. Nothing checks the
+// routing on the one-second refresh: a chain remapped to another note, a Drum Rack renamed or a source
+// track renamed is picked up when the routing is selected again or the device is reloaded.
+// NOTES_FOR: null sends notes from every track that can; a list of track names (this device's own
+// track, e.g. ["BASS", "S-Snare"]) sends them only from those, and the other devices do no note work
+// at all. A rename is seen at the next load.
 //
 // Messages in: `init` (from live.thisdevice), `level <v>`, `band <i> <v>`.
 
@@ -80,10 +89,13 @@ function clamp01(x) {
 // ---- Notes -----------------------------------------------------------------------------------
 // The functions down to "Following the clip" are pure (no LiveAPI): test_notes.js loads them in node.
 
-var POLL_MS = 20;
+var NOTES_FOR = null;       // null: every track; or a list of track names (header)
+var MAX_SLEEP_BEATS = 2;    // the longest the next note is waited for before looking again
+var MIN_SLEEP_MS = 1;
+var RETRY_MS = 30;          // when the position cannot be read yet (a clip that has just started)
 var NOTE_EPS = 1e-6;        // beats
 var BACK_TOL = 0.02;        // a position this far (beats) behind the last one is noise, not a jump
-var WRAP_MAX = 0.5;         // beats a poll may span across the loop end and still be a wrap
+var WRAP_MAX = 0.5;         // beats a step may span across the loop end and still be a wrap
 var JUMP_LOOKBACK = 0.5;    // after a jump back (relaunch), notes this far (beats) before it still count
 var FIRST_LATE = 0.25;      // a clip first seen this far (beats) after its start was already running
 
@@ -92,7 +104,7 @@ function text(v) {
 }
 
 // The notes of get_all_notes_extended ([{pitch, start_time, velocity, mute, ...}]) as the list the
-// poll walks: sorted by start, then pitch; muted notes and velocity 0 dropped. `pads` is null for
+// walk goes through: sorted by start, then pitch; muted notes and velocity 0 dropped. `pads` is null for
 // every pitch, or the list of pitches to keep (the pad filter).
 function prepareNotes(raw, pads) {
     var out = [];
@@ -156,6 +168,24 @@ function notesDue(notes, loopStart, loopEnd, prev, pos, startMarker) {
     return out;
 }
 
+// Milliseconds until the next note start after `pos` (beats of clip time), at `tempo` bpm: null when
+// there is none (no notes, or none that start before loopEnd). After the last note of the loop the next
+// is the first at or after loopStart, through the wrap. Never less than MIN_SLEEP_MS, never more than
+// MAX_SLEEP_BEATS: a longer wait is split so that a stale plan cannot last.
+function planDelay(notes, loopStart, loopEnd, pos, tempo) {
+    if (!notes.length || !(tempo > 0) || !(loopEnd > loopStart) || !(pos >= 0)) return null;
+    var beats;
+    var i = firstAfter(notes, pos);
+    if (i < notes.length && notes[i].t < loopEnd) {
+        beats = notes[i].t - pos;
+    } else {
+        var j = firstAfter(notes, loopStart - NOTE_EPS);
+        if (j >= notes.length || notes[j].t >= loopEnd) return null;
+        beats = Math.max(loopEnd - pos, 0) + (notes[j].t - loopStart);
+    }
+    return Math.max(Math.ceil(Math.min(beats, MAX_SLEEP_BEATS) * 60000 / tempo), MIN_SLEEP_MS);
+}
+
 // "Drum Rack | Snare | Post Mixer" -> {device: "Drum Rack", chain: "Snare"}; anything that is not a
 // rack's chain ("Ch. 1", "Post FX") -> null.
 function parseRoute(display) {
@@ -173,30 +203,34 @@ function routingName(v) {
 
 if (typeof module !== "undefined" && module.exports) {
     module.exports = {
-        prepareNotes: prepareNotes, notesDue: notesDue, firstPrev: firstPrev,
-        parseRoute: parseRoute, routingName: routingName, POLL_MS: POLL_MS
+        prepareNotes: prepareNotes, notesDue: notesDue, firstPrev: firstPrev, planDelay: planDelay,
+        parseRoute: parseRoute, routingName: routingName
     };
 }
 
 // ---- Following the clip ----------------------------------------------------------------------
 
-var srcKey = null;          // what the source was resolved from; the same key resolves again to nothing new
 var srcPath = null;         // "live_set tracks 36": the track whose playing clip is followed
-var srcName = "";           // its name when resolved (a rename or a moved track resolves it again)
 var pads = null;            // the pitches to send; null: all
 var srcApi = null;          // observer of the source track's playing_slot_index
+var tempoApi = null;        // observer of the song's tempo
+var routeApis = [];         // observers of this track's input routing
 var clip = null;
 var clipPath = "";
-var clipApis = [];          // observers of the clip's notes, muted, loop_start, loop_end
+var clipApis = [];          // observers of the clip's notes, muted, loop_start, loop_end, playing_status
+var armed = false;          // the observers of a clip that has just been opened do nothing until it is read
 var notes = [];
 var loopStart = 0;
 var loopEnd = 0;
 var startMarker = 0;
 var clipMuted = 0;
-var prev = null;            // the last position read; null: the clip has not been read yet
+var prev = null;            // the last position handled; null: the clip has not been read yet
+var tries = 0;
+var songTempo = 0;
 var transportPlaying = 0;
-var pollTask = null;
-var unresolved = 0;
+var fireTask = null;
+var syncTask = null;
+var syncPending = false;
 var lastWarning = "";
 
 function warn(msg) {
@@ -210,11 +244,17 @@ function num(v) {
     return a.length ? Number(a[0]) : NaN;
 }
 
-function stopPoll() {
-    if (pollTask !== null) pollTask.cancel();
+function notesEnabled() {
+    return track >= 0 && track < 128 && (NOTES_FOR === null || NOTES_FOR.indexOf(name) >= 0);
+}
+
+function cancelFire() {
+    if (fireTask !== null) fireTask.cancel();
 }
 
 function closeClip() {
+    armed = false;
+    cancelFire();
     for (var i = 0; i < clipApis.length; i++) {
         try { clipApis[i].property = ""; } catch (e) { /* the clip is gone */ }
     }
@@ -225,18 +265,26 @@ function closeClip() {
 }
 
 function stopFollowing() {
-    stopPoll();
     closeClip();
     if (srcApi !== null) {
         try { srcApi.property = ""; } catch (e) { /* the track is gone */ }
         srcApi = null;
     }
+    if (tempoApi !== null) {
+        try { tempoApi.property = ""; } catch (e) { /* nothing to undo */ }
+        tempoApi = null;
+    }
 }
 
+// The notes that can sound: the pitches of the pads (all when null), the beats from the first pass's
+// start to the loop end. Live gives back only those, so a pad's list stays small.
 function loadNotes() {
     var raw = [];
+    var from = Math.min(startMarker, loopStart);
     try {
-        var parsed = JSON.parse(text(clip.call("get_all_notes_extended")));
+        var low = pads ? Math.min.apply(null, pads) : 0;
+        var high = pads ? Math.max.apply(null, pads) : 127;
+        var parsed = JSON.parse(text(clip.call("get_notes_extended", low, high - low + 1, from, loopEnd - from)));
         raw = parsed && parsed.notes ? parsed.notes : [];
     } catch (e) {
         warn("cannot read the notes of " + clipPath);
@@ -244,73 +292,99 @@ function loadNotes() {
     notes = prepareNotes(raw, pads);
 }
 
-// Observes one property of the clip being followed; a callback that outlives its clip does nothing.
+// Observes one property of the clip being followed; a callback that outlives its clip, or comes
+// before the clip has been read, does nothing.
 function observeClip(property, fn) {
     var owner = clip;
     var api = new LiveAPI(function (args) {
-        if (owner !== clip || String(args[0]) !== property) return;
+        if (owner !== clip || !armed || String(args[0]) !== property) return;
         fn(args);
     }, clipPath);
     api.property = property;
     clipApis.push(api);
 }
 
+// The clip's notes or loop changed: read them again and carry on from where the clip is, sending
+// nothing for the time between (a note edited into the past is not played late).
+function reread() {
+    loadNotes();
+    fire(false);
+}
+
 // The source track's playing clip changed: follow the new one, or stop.
 function follow(slot) {
     closeClip();
-    if (!(slot >= 0)) {  // -1 nothing playing, -2 stopped
-        stopPoll();
-        return;
-    }
-    var api = new LiveAPI(null, srcPath + " clip_slots " + slot + " clip");
-    if (String(api.id) === "0") {
-        stopPoll();
-        return;
-    }
+    if (!(slot >= 0)) return;  // -1 nothing playing, -2 stopped
+    var base = srcApi !== null && srcApi.unquotedpath ? String(srcApi.unquotedpath) : srcPath;
+    clipPath = base + " clip_slots " + slot + " clip";
+    var api = new LiveAPI(null, clipPath);
+    if (String(api.id) === "0") return;
     clip = api;
-    clipPath = srcPath + " clip_slots " + slot + " clip";
     loopStart = num(clip.get("loop_start"));
     loopEnd = num(clip.get("loop_end"));
     startMarker = num(clip.get("start_marker"));
     clipMuted = num(clip.get("muted")) ? 1 : 0;
     loadNotes();
-    observeClip("notes", loadNotes);
-    observeClip("muted", function (args) { clipMuted = Number(args[1]) ? 1 : 0; });
-    observeClip("loop_start", function (args) { loopStart = Number(args[1]); });
-    observeClip("loop_end", function (args) { loopEnd = Number(args[1]); });
-    if (pollTask === null) {
-        pollTask = new Task(poll, this);
-        pollTask.interval = POLL_MS;
-    }
-    pollTask.repeat();
+    observeClip("notes", reread);
+    observeClip("loop_start", function (args) { loopStart = Number(args[1]); reread(); });
+    observeClip("loop_end", function (args) { loopEnd = Number(args[1]); reread(); });
+    observeClip("muted", function (args) { clipMuted = Number(args[1]) ? 1 : 0; fire(false); });
+    observeClip("playing_status", function () { fire(true); });  // a relaunch moves the position
+    armed = true;
+    tries = 0;
+    fire(true);
 }
 
-// One property read, then a walk through the notes the position has passed.
-function poll() {
+function fireDue() {
+    fire(true);
+}
+
+function retry() {
+    if (++tries <= 20) fireTask.schedule(RETRY_MS);
+}
+
+// Reads the position once; sends the notes due up to it (when sendDue), then sets the Task for the next.
+function fire(sendDue) {
+    if (fireTask === null) fireTask = new Task(fireDue, this);
+    fireTask.cancel();
     if (clip === null || !transportPlaying) {
-        stopPoll();
         prev = null;
         return;
     }
     var pos = num(clip.get("playing_position"));
-    // A stopped clip reports 0; the next poll sees a real position, and a wrap loses nothing.
-    if (!(pos >= 0) || (pos === 0 && prev !== null && prev > BACK_TOL)) return;
+    // A stopped clip reports 0: unless the clip has just started, that is not a position.
+    if (!(pos >= 0) || (pos === 0 && prev !== null && prev > BACK_TOL)) {
+        retry();
+        return;
+    }
     if (prev === null) {
         prev = firstPrev(startMarker, pos);
-        if (prev === null) return;
+        if (prev === null) {
+            retry();
+            return;
+        }
+        sendDue = true;
     }
-    if (pos < prev && prev - pos <= BACK_TOL) return;
-    var due = notesDue(notes, loopStart, loopEnd, prev, pos, startMarker);
-    prev = pos;
-    if (!gate || clipMuted) return;
-    for (var i = 0; i < due.length; i++) outlet(0, "/kiln/note", track, due[i].pitch, due[i].vel);
+    tries = 0;
+    if (sendDue) {
+        if (!(pos < prev && prev - pos <= BACK_TOL)) {
+            var due = notesDue(notes, loopStart, loopEnd, prev, pos, startMarker);
+            prev = pos;
+            if (gate && !clipMuted) {
+                for (var i = 0; i < due.length; i++) outlet(0, "/kiln/note", track, due[i].pitch, due[i].vel);
+            }
+        }
+    } else {
+        prev = pos;
+    }
+    var ms = planDelay(notes, loopStart, loopEnd, pos, songTempo);
+    if (ms !== null) fireTask.schedule(ms);
 }
 
-function setSource(path, padList, label) {
+function setSource(path, padList) {
     stopFollowing();
     srcPath = path;
     pads = padList;
-    srcName = label;
     if (path === null) return;
     var api = new LiveAPI(function (args) {
         if (api !== srcApi || String(args[0]) !== "playing_slot_index") return;
@@ -318,6 +392,15 @@ function setSource(path, padList, label) {
     }, path);
     srcApi = api;
     api.property = "playing_slot_index";
+    var song = new LiveAPI(function (args) {
+        if (song !== tempoApi || String(args[0]) !== "tempo") return;
+        var t = Number(args[1]);
+        if (!(t > 0) || Math.abs(t - songTempo) < 0.01) return;
+        songTempo = t;
+        if (clip !== null) fire(true);
+    }, "live_set");
+    tempoApi = song;
+    song.property = "tempo";
 }
 
 // The pitches of the chain `route.chain` of the Drum Rack `route.device` on the track at `path`:
@@ -348,55 +431,71 @@ function padsOf(path, route) {
     return list.length ? { pads: list } : null;
 }
 
-// An audio track takes its notes from the pad it is routed from: the MIDI track named by its input
-// routing type, the chain named by its input routing channel.
+// An audio track takes its notes from the pad it is routed from: the first MIDI track named by its
+// input routing type (the walk stops there), the chain named by its input routing channel.
 function resolvePad(typeName, channelName) {
     var route = parseRoute(channelName);
     if (route === null) return null;  // not a chain of a rack: no notes, nothing to say
-    var found = [];
     var song = new LiveAPI(null, "live_set");
     for (var i = 0, n = song.getcount("tracks"); i < n; i++) {
         var t = new LiveAPI(null, "live_set tracks " + i);
         if (String(t.get("name")) !== typeName || !num(t.get("has_midi_input"))) continue;
         var p = padsOf("live_set tracks " + i, route);
-        if (p !== null) found.push({ path: "live_set tracks " + i, pads: p.pads });
+        if (p !== null) return { path: "live_set tracks " + i, pads: p.pads };
+        warn("no pad: " + typeName + " / " + channelName);
+        return null;
     }
-    if (found.length === 1) return found[0];
-    warn(found.length ? "several MIDI tracks named " + typeName + " have the chain " + route.chain
-        : "no pad: " + typeName + " / " + channelName);
+    warn("no MIDI track named " + typeName);
     return null;
 }
 
-// Chooses where this track's notes come from; called every second, and does the work only when
-// the routing, or the track it names, changed.
-function syncSource(parent) {
+// Chooses where this track's notes come from. Runs after load and when the routing changes.
+function syncSource() {
+    syncPending = false;
+    if (!notesEnabled()) return;
+    var parent = new LiveAPI(null, "this_device canonical_parent");
     if (num(parent.get("has_midi_input"))) {
-        if (srcKey !== "self") {
-            setSource("live_set tracks " + track, null, "");
-            srcKey = "self";
-        }
+        setSource("live_set tracks " + track, null);
         return;
     }
     var typeName = routingName(parent.get("input_routing_type"));
     var channelName = routingName(parent.get("input_routing_channel"));
-    var key = typeName + " | " + channelName;
-    if (key === srcKey) {
-        if (srcPath === null) {  // unresolved: try again every 5 s
-            unresolved++;
-            if (unresolved % 5 !== 0) return;
-        } else if (String(new LiveAPI(null, srcPath).get("name")) === srcName) {
-            return;
-        }
-    }
-    srcKey = key;
     if (typeName === "") {
         warn("cannot read the input routing: " + text(parent.get("input_routing_type")));
-        setSource(null, null, "");
+        setSource(null, null);
         return;
     }
     var found = resolvePad(typeName, channelName);
-    if (found === null) setSource(null, null, "");
-    else setSource(found.path, found.pads, typeName);
+    if (found === null) setSource(null, null);
+    else setSource(found.path, found.pads);
+}
+
+// syncSource, soon, once however many things ask: `delay` ms (the first time, 50 ms per track).
+function requestSync(delay) {
+    if (syncPending) return;
+    syncPending = true;
+    if (syncTask === null) syncTask = new Task(syncSource, this);
+    syncTask.schedule(delay);
+}
+
+// An audio track follows a pad, so its input routing is watched; a MIDI track needs no more than
+// its own clips.
+function watchNotes() {
+    if (!notesEnabled()) return;
+    requestSync(50 * track + 1);
+    var parent = new LiveAPI(null, "this_device canonical_parent");
+    if (num(parent.get("has_midi_input"))) return;
+    ["input_routing_type", "input_routing_channel"].forEach(function (property) {
+        try {
+            var api = new LiveAPI(function (args) {
+                if (String(args[0]) === property) requestSync(100);
+            }, "this_device canonical_parent");
+            api.property = property;
+            routeApis.push(api);
+        } catch (e) {
+            // not a track with an input routing
+        }
+    });
 }
 
 // "live_set tracks 3" -> 3, "live_set return_tracks 1" -> 129, "live_set master_track" -> 255
@@ -418,7 +517,6 @@ function refresh() {
     if (c >= 0) rgb = [((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255];
     outlet(0, "/kiln/track", track, name, rgb[0], rgb[1], rgb[2]);
     beat();
-    if (track < 128) syncSource(parent);
 }
 
 // Where Live is: the song position, the tempo, and whether it is playing.
@@ -428,6 +526,7 @@ function beat() {
     var at = Number(song.get("current_song_time"));
     var tempo = Number(song.get("tempo"));
     if (!(tempo > 0) || !(at >= 0)) return;
+    songTempo = tempo;
     transportPlaying = Number(song.get("is_playing")) ? 1 : 0;
     outlet(0, "/kiln/beat", at, tempo, transportPlaying);
 }
@@ -524,6 +623,7 @@ function init() {
         if (track < 128) watchScene();
         if (track < 128) watchQueued();
         watchTransport();
+        watchNotes();
     }
     if (refreshTask === null) {
         refreshTask = new Task(refresh, this);

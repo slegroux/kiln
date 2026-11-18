@@ -125,6 +125,78 @@ test("routing: display_name out of a dictionary, as JSON or as printed atoms", f
     assert.strictEqual(tap.routingName([]), "");
 });
 
+// ---- planDelay: the delay to the next note start, at 120 bpm (500 ms a beat) unless said
+function plan(notes, pos, ls, le, tempo) {
+    return tap.planDelay(notes, ls === undefined ? 0 : ls, le === undefined ? 4 : le, pos, tempo === undefined ? 120 : tempo);
+}
+test("plan: the next note of the pass", function () {
+    assert.strictEqual(plan(loop, 0.5), 250);   // the note at 1
+    assert.strictEqual(plan(loop, 1.5), 250);   // the note at 2
+    assert.strictEqual(plan(loop, 0.9, 0, 4, 60), 100);  // 60 bpm: a beat is 1000 ms
+});
+test("plan: standing on a note start, the next is the one after", function () {
+    assert.strictEqual(plan(loop, 1.0), 500);   // 1 -> 2
+    assert.strictEqual(plan(loop, 0.0), 500);   // 0 -> 1
+});
+test("plan: across the wrap, the note at the loop start comes after the last one", function () {
+    assert.strictEqual(plan(loop, 3.6), 200);   // 3.6 -> 4 (end) -> 0: 0.4 beat; the 3.5 note is behind
+    assert.strictEqual(plan(loop, 3.75), 125);     // 0.25 beat to the end, then the note at 0
+    assert.strictEqual(plan(loop, 4.0), 1, "min 1 ms: wrapping now, the note at 0 is due at once");
+    var late = tap.prepareNotes([raw(36, 1)], null);
+    assert.strictEqual(plan(late, 2), 1000, "3 beats away through the wrap, capped at 2");
+    assert.strictEqual(plan(late, 3.5), 750, "0.5 to the end + 1 = 1.5 beats");
+});
+test("plan: after the wrap goes to the first note at or after the loop start, not one before it", function () {
+    var n = tap.prepareNotes([raw(36, 2), raw(38, 3), raw(40, 5), raw(42, 6)], null);
+    assert.strictEqual(plan(n, 2.5, 4, 8), 250, "first pass, start marker 2, loop 4..8: 3 is next");
+    assert.strictEqual(plan(n, 6.5, 4, 8), 1000, "6 is behind; wrap to 5 is 1.5 + 1 beats, capped at 2: 1000");
+    assert.strictEqual(plan(n, 7.875, 4, 8), 563, "0.125 + 1 beats: 562.5, rounded up");
+});
+test("plan: the longest sleep is two beats, in ms at the tempo", function () {
+    var far = tap.prepareNotes([raw(36, 0), raw(38, 16)], null);
+    assert.strictEqual(plan(far, 0.1, 0, 32), 1000);              // 120 bpm
+    assert.strictEqual(plan(far, 0.1, 0, 32, 124), Math.ceil(2 * 60000 / 124));
+    assert.strictEqual(plan(far, 15.9, 0, 32), 50);               // nearer than the cap
+});
+test("plan: never under 1 ms", function () {
+    assert.strictEqual(plan(loop, 0.9999999, 0, 4), 1);
+    assert.strictEqual(plan(tap.prepareNotes([raw(36, 1)], null), 0.99999, 0, 4, 300), 1);
+});
+test("plan: nothing to schedule for an empty clip, notes only at or after the loop end, or a bad tempo", function () {
+    assert.strictEqual(plan([], 1), null);
+    assert.strictEqual(plan(tap.prepareNotes([raw(36, 4), raw(38, 5)], null), 1), null);
+    assert.strictEqual(plan(loop, 1, 0, 4, 0), null);
+    assert.strictEqual(plan(loop, 1, 0, 4, NaN), null);
+    assert.strictEqual(plan(tap.prepareNotes([raw(36, 0, 0)], null), 1), null, "velocity 0 is no note");
+});
+test("a Task that fires early sleeps the remainder and sends nothing; one that fires late sends at once", function () {
+    assert.deepStrictEqual(starts(due(loop, 0.9, 0.995)), []);        // 5 ms before the note at 1 (at 120 bpm)
+    assert.strictEqual(plan(loop, 0.995), 3);                          // ceil(0.005 * 500) = 3 ms
+    assert.deepStrictEqual(starts(due(loop, 0.9, 1.06)), [1]);         // 30 ms late: sent as it is read
+});
+test("fire loop: each fire sends what is due and plans the next; the notes come out once, in time", function () {
+    // Simulate: the clock advances by the delay (plus jitter), the position is read, due notes sent.
+    var n = tap.prepareNotes([raw(36, 0), raw(38, 0.75), raw(40, 1.5), raw(42, 3.75)], null);
+    var tempo = 124, beatMs = 60000 / tempo, sent = [], clockBeats = 0.004;
+    var prev = tap.firstPrev(0, clockBeats);
+    var fires = 0;
+    sent = sent.concat(starts(due(n, prev, clockBeats)));
+    prev = clockBeats;
+    while (clockBeats < 12 && fires < 1000) {
+        var ms = tap.planDelay(n, 0, 4, prev, tempo);
+        clockBeats += (ms + 1.5) / beatMs;                                // 1.5 ms of Task jitter
+        var pos = clockBeats % 4;
+        sent = sent.concat(starts(due(n, prev, pos)));
+        prev = pos;
+        fires++;
+    }
+    var per = {};
+    sent.forEach(function (t) { per[t] = (per[t] || 0) + 1; });
+    assert.ok(per["0"] === 3 || per["0"] === 4, "note 0: " + per["0"]);
+    ["0.75", "1.5", "3.75"].forEach(function (k) { assert.strictEqual(per[k], 3, k + " once per pass, three passes"); });
+    assert.ok(fires < 40, "about one read per note group, plus the 2-beat cap: " + fires);
+});
+
 var failed = 0;
 tests.forEach(function (t) {
     try { t[1](); console.log("ok   " + t[0]); }
