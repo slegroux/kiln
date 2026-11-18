@@ -440,9 +440,7 @@ class Track:
         recent.append(flux)
         threshold = self._sum / _MEAN_PACKETS + FLUX_DELTA
         onset = self._onset * _ONSET_KEEP
-        strength = flux / FLUX_FULL
-        if strength > 1.0:
-            strength = 1.0
+        strength = min(flux / FLUX_FULL, 1.0)
         if self._hold:  # the quiet after a hit: none is found, but a rise still going counts
             self._hold -= 1
             if strength > onset:
@@ -759,7 +757,7 @@ class Set:
                     track._reset()
                 elif track._quiet > STALL:
                     track._fade(dt)
-            elif not track._present:  # a note can pulse a track no meter reaches: let it fall
+            else:  # a note can pulse a track no meter reaches: let it fall
                 track._onset *= math.exp(-dt / ONSET_DECAY)
 
     def _incoming(self, now: float):
