@@ -47,12 +47,14 @@ def test_a_model_is_checked_when_it_is_made():
         kiln.NCAModel(np.zeros((0, 3, 3)), np.zeros((0, 0)), np.zeros(0))
     with pytest.raises(ValueError, match=r"w of shape \(16, 4\)"):
         kiln.NCAModel(np.array([LAP] * 4), np.zeros((4, 4)), np.zeros(4))
-    bad = kiln.NCAModel.random(2, 1, 1)
-    bad.w[0, 0] = np.nan
+    base = kiln.NCAModel.random(2, 1, 1)
+    nan_w = base.w.copy()
+    nan_w[0, 0] = np.nan
     with pytest.raises(ValueError, match="finite"):
-        kiln.NCAModel(bad.kernels, bad.w, bad.b)
-    with pytest.raises(ValueError, match="clip is above 0"):
-        kiln.NCAModel(bad.kernels, np.zeros((16, 4)), np.zeros(4), clip=0.0)
+        kiln.NCAModel(base.kernels, nan_w, base.b)
+    for clip in (0.0, -1.0, float("inf"), float("nan")):
+        with pytest.raises(ValueError, match="clip is above 0 and finite"):
+            kiln.NCAModel(base.kernels, np.zeros((16, 4)), np.zeros(4), clip=clip)
     with pytest.raises(ValueError, match="at least one channel"):
         kiln.NCAModel.random(0, 0, 0)
     with pytest.raises(ValueError, match="0 or more"):
@@ -71,6 +73,42 @@ def test_a_model_is_saved_and_loaded_as_it_was(tmp_path):
     np.savez(tmp_path / "other.npz", x=np.zeros(3))
     with pytest.raises(ValueError, match="not a saved model"):
         kiln.NCAModel.load(tmp_path / "other.npz")
+
+
+def test_a_model_is_saved_to_exactly_the_path_it_is_loaded_from(tmp_path):
+    model = kiln.NCAModel.random(1, 1, 1, seed=1)
+    model.save(tmp_path / "rule")  # no suffix: np.savez alone would have written rule.npz
+    assert (tmp_path / "rule").is_file()
+    assert np.array_equal(kiln.NCAModel.load(tmp_path / "rule").w, model.w)
+
+
+def test_the_filter_tables_and_a_models_arrays_cannot_be_edited():
+    """The tables are shared by every model and the shader holds a model's numbers: no editing."""
+    for table in (LAP, SX, SY):
+        with pytest.raises(ValueError, match="read-only"):
+            table[1, 1] = 0.0
+    model = kiln.NCAModel.random(2, 1, 1)
+    for array in (model.kernels, model.w, model.b):
+        with pytest.raises(ValueError, match="read-only"):
+            array[0] = 1.0
+    assert kiln.NCAModel.random(2, 1, 1).kernels[0, 1, 1] == -12.0
+
+
+def test_the_reference_step_takes_any_array_like():
+    model = one_channel(LAP, clip=None)
+    assert np.allclose(model.reference_step(lone_one().tolist()), model.reference_step(lone_one()))
+
+
+def test_a_grid_of_no_cells_is_refused_before_anything_is_made():
+    with pytest.raises(ValueError, match="at least 1 x 1"):
+        kiln.NCA(0, 8, kiln.NCAModel.random())
+    with pytest.raises(ValueError, match="at least 1 x 1"):
+        kiln.NCA(8, -1, kiln.NCAModel.random())
+
+
+def test_a_grid_made_before_the_app_runs_says_so():
+    with pytest.raises(RuntimeError):
+        kiln.NCA(8, 8, kiln.NCAModel.random())
 
 
 def test_the_rule_on_one_cell_is_the_hand_worked_one():
@@ -239,16 +277,65 @@ def test_draw_shows_the_first_three_channels_with_a_half_added():
 
 
 @pytest.mark.gpu
-def test_a_grid_of_no_cells_is_refused():
+def test_several_steps_in_one_call_equal_the_reference():
+    model = kiln.NCAModel.random(2, 1, 1, scale=0.03, seed=11)
+    got = {}
+
     class Probe(kiln.App):
         def setup(self):
-            with pytest.raises(ValueError, match="at least 1 x 1"):
-                kiln.NCA(0, 8, kiln.NCAModel.random())
+            nca = kiln.NCA(32, 24, model, seed=7)
+            nca.step(3)
+            got["steps"], got["state"] = nca.steps, nca.read()
 
         def draw(self):
             pass
 
     render_frames(Probe(), frames=1, size=(64, 64))
+    state = noise(32, 24, 4, seed=7)
+    for _ in range(3):
+        state = model.reference_step(state)
+    assert got["steps"] == 3 and np.abs(got["state"] - state).max() < 1e-4
+
+
+@pytest.mark.gpu
+def test_the_state_images_repeat_at_their_edges_and_keep_doing_so_after_steps():
+    """The grid is a torus: a shader of your own samples it with repeat, on both ping-pong sets."""
+    got = []
+
+    class Probe(kiln.App):
+        def setup(self):
+            self.nca = kiln.NCA(16, 16, kiln.NCAModel.random(2, 1, 1))
+
+        def draw(self):
+            got.append([t.wrap for t in self.nca.textures])
+            self.nca.step()
+
+    render_frames(Probe(), frames=3, size=(64, 64))
+    assert len(got) == 3 and all(w == [(kiln.TextureWrap.REPEAT,) * 2] for w in got)
+
+
+@pytest.mark.gpu
+def test_draw_does_not_depend_on_the_fill_and_stroke_the_app_had_set():
+    model = kiln.NCAModel(np.array([LAP] * 4), np.zeros((16, 4)), np.zeros(4))
+    got = {}
+
+    class Probe(kiln.App):
+        def setup(self):
+            self.nca = kiln.NCA(32, 32, model, seed=4)
+            got["state"] = self.nca.read()
+
+        def draw(self):
+            kiln.fill(None)
+            kiln.style(stroke="red", stroke_width=6)
+            self.nca.draw(4, 4, 24, 24)
+
+    frame = render_frames(Probe(), frames=1, size=(32, 32))
+    inside = frame[4:28, 4:28, :3].astype(float)
+    assert len(np.unique(inside)) > 50, "the cells are drawn, not left blank by the app's fill"
+    rows = np.concatenate([frame[:4, :, :3], frame[28:, :, :3]]).reshape(-1, 3)
+    assert (rows == rows[0]).all(), (
+        "no ring of cell colours outside the rectangle: the stroke is not drawn"
+    )
 
 
 @pytest.mark.gpu

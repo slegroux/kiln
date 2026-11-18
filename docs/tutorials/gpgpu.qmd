@@ -253,11 +253,13 @@ shader to sample (add a half to show it: the numbers run from -1.5 to 1.5). A st
 largest published size costs about a millisecond on 256 × 144 cells.
 
 Kiln ships no trained rule and trains nothing: a rule comes from someone who trained it. The
-micro NCAs of [Mordvintsev and Niklasson](https://arxiv.org/abs/2111.13545) are twelve rules of
-68 numbers and one of 588, published as shaders; their numbers read straight into an
-`NCAModel` (a ShaderToy `mat4` is column major, so its sixteen numbers `reshape(4, 4)` with the
-input as the row). `NCAModel.random` makes small random rules, which test the machinery and make
-no texture. `NCAModel.reference_step` is the same rule in numpy, to check a rule on the CPU.
+micro NCAs of [Mordvintsev and Niklasson](https://arxiv.org/abs/2111.13545) are rules of 68 to
+588 numbers, and the authors publish theirs as ShaderToy shaders whose weights are constants in
+the code; those numbers read into an `NCAModel` (in the shaders' `M * v`, a `mat4` is column
+major, so its sixteen numbers `reshape(4, 4)` with the input as the row), but check the shaders'
+licence before you ship them. `NCAModel.random` makes small random rules, which test the
+machinery and make no texture. `NCAModel.reference_step` is the same rule in numpy, to check a
+rule on the CPU.
 
 ## Try this: a quarter of a million particles in a curl-noise flow
 

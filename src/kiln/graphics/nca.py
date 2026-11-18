@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
+from typing import ClassVar
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -37,13 +38,15 @@ from kiln.graphics import rect, style
 from kiln.graphics._style import Blend, RectMode
 from kiln.graphics.fbo import Fbo
 from kiln.graphics.shader import Shader
-from kiln.graphics.texture import Texture, TextureFormat
+from kiln.graphics.texture import Texture, TextureFormat, TextureWrap
 
 # 3x3 kernels, rows top to bottom (increasing index), columns left to right: the value at
 # (row + dy, column + dx) is weighted by KERNEL[dy + 1][dx + 1]. Unscaled, as the published rules.
 _LAPLACIAN = np.array(((1.0, 2.0, 1.0), (2.0, -12.0, 2.0), (1.0, 2.0, 1.0)), dtype=np.float32)
 _SOBEL_X = np.array(((-1.0, 0.0, 1.0), (-2.0, 0.0, 2.0), (-1.0, 0.0, 1.0)), dtype=np.float32)
 _SOBEL_Y = np.array(((-1.0, -2.0, -1.0), (0.0, 0.0, 0.0), (1.0, 2.0, 1.0)), dtype=np.float32)
+for _kernel in (_LAPLACIAN, _SOBEL_X, _SOBEL_Y):
+    _kernel.setflags(write=False)  # shared by every model: nobody edits them by accident
 
 _SHOW = """// A cell grid's first three channels as a colour, a half added (they run -1.5 to 1.5).
 // Interpolated by hand from whole cells (a float32 image may not filter), and across the torus's
@@ -79,7 +82,8 @@ class NCAModel:
 
     ``NCAModel.LAPLACIAN``, ``SOBEL_X`` and ``SOBEL_Y`` are the three filters the published models
     use (not scaled, as they were trained), to build ``kernels`` with. The model is checked when
-    it is made, and its arrays are copied to float32.
+    it is made, and its arrays are copied to float32 and made read-only (the shader holds the
+    numbers: a later edit would not reach it).
 
     Args:
         kernels: One 3x3 filter for each channel, shape (C, 3, 3), applied to that channel alone.
@@ -103,9 +107,9 @@ class NCAModel:
     See also: ``NCA``.
     """
 
-    LAPLACIAN: NDArray[np.float32] = _LAPLACIAN
-    SOBEL_X: NDArray[np.float32] = _SOBEL_X
-    SOBEL_Y: NDArray[np.float32] = _SOBEL_Y
+    LAPLACIAN: ClassVar[NDArray[np.float32]] = _LAPLACIAN
+    SOBEL_X: ClassVar[NDArray[np.float32]] = _SOBEL_X
+    SOBEL_Y: ClassVar[NDArray[np.float32]] = _SOBEL_Y
 
     def __init__(
         self, kernels: ArrayLike, w: ArrayLike, b: ArrayLike, clip: float | None = 1.5
@@ -130,8 +134,14 @@ class NCAModel:
             and np.isfinite(self.kernels).all()
         ):
             raise ValueError("NCAModel: kernels, w and b must be finite numbers")
-        if clip is not None and not clip > 0.0:
-            raise ValueError(f"NCAModel: clip is above 0 (or None for no clamp), not {clip!r}")
+        if clip is not None and not 0.0 < clip < math.inf:
+            raise ValueError(
+                f"NCAModel: clip is above 0 and finite (or None for no clamp), not {clip!r}"
+            )
+        for array in (self.kernels, self.w, self.b):
+            array.setflags(
+                write=False
+            )  # the shader holds these numbers: a later edit would not reach it
         self.clip = None if clip is None else float(clip)
 
     @property
@@ -145,18 +155,19 @@ class NCAModel:
         return int(self.w.size + self.b.size)
 
     def save(self, path: str | Path) -> None:
-        """Writes the model to an ``.npz`` that ``NCAModel.load`` reads.
+        """Writes the model as an ``.npz`` that ``NCAModel.load`` reads.
 
         Args:
-            path: The file to write.
+            path: The file to write, exactly as given (``load`` takes the same path).
         """
-        np.savez(
-            path,
-            kernels=self.kernels,
-            w=self.w,
-            b=self.b,
-            clip=np.float32(np.inf if self.clip is None else self.clip),
-        )
+        with open(path, "wb") as f:  # exactly this path, whatever its suffix
+            np.savez(
+                f,
+                kernels=self.kernels,
+                w=self.w,
+                b=self.b,
+                clip=np.float32(np.inf if self.clip is None else self.clip),
+            )
 
     @classmethod
     def load(cls, path: str | Path) -> NCAModel:
@@ -220,12 +231,12 @@ class NCAModel:
             raise ValueError("NCAModel.random: a model needs at least one channel")
         return cls(np.array(kernels), rng.normal(0.0, scale, (4 * c, c)), rng.normal(0.0, 0.01, c))
 
-    def reference_step(self, state: NDArray[np.float32]) -> NDArray[np.float32]:
+    def reference_step(self, state: ArrayLike) -> NDArray[np.float32]:
         """One step of the rule in numpy, on a torus: what the shaders compute, to test them and
         to run a tiny grid on the CPU.
 
         Args:
-            state: The grid, shape (height, width, C).
+            state: The grid, any array-like of numbers, shape (height, width, C).
 
         Returns:
             The grid after one step, float32, same shape.
@@ -344,8 +355,9 @@ class NCA:
     half, as ``draw`` does. To show a channel as a pattern, sample ``texture`` in your own
     ``Shader``.
 
-    The step does not depend on the drawing style the app has set (a centred rect, no fill, a
-    stroke): it draws in its own and leaves the app's as it was. Nothing is cleared or drawn to
+    ``step`` and ``draw`` do not depend on the drawing style the app has set (a centred rect, no
+    fill, a stroke): they draw in their own and leave the app's as it was. Call them outside a
+    ``with shader:`` block of your own. Nothing is cleared or drawn to
     the window. A step takes about a millisecond on the GPU for the 588-number published model on
     256 x 144 cells and a fraction of that for the 68-number ones; the time grows with the cells
     and with the square of the channels.
@@ -379,6 +391,8 @@ class NCA:
         groups = (model.channels + 3) // 4
         self._grids = [Fbo(self.width, self.height, TextureFormat.RGBA32F) for _ in range(groups)]
         self._spare = [Fbo(self.width, self.height, TextureFormat.RGBA32F) for _ in range(groups)]
+        for fbo in (*self._grids, *self._spare):
+            fbo.texture.wrap = TextureWrap.REPEAT  # for the user's own shader: the grid is a torus
         self._step_shader = Shader(_step_source(model))
         self._show_shader = Shader(_SHOW)
         self.steps = 0
@@ -456,7 +470,10 @@ class NCA:
         self._show_shader["size"] = (float(self.width), float(self.height))
         # Blend.REPLACE reads the cells as stored: otherwise channel 3, which is alpha,
         # un-premultiplies the rest
-        with style(rect_mode=RectMode.CORNER, blend=Blend.REPLACE), self._show_shader:
+        with (
+            style(fill="white", stroke=None, rect_mode=RectMode.CORNER, blend=Blend.REPLACE),
+            self._show_shader,
+        ):
             rect(x, y, w, h)
 
     def read(self) -> NDArray[np.float32]:
