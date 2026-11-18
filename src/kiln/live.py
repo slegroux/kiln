@@ -298,9 +298,9 @@ class Track:
 
     __slots__ = (
         "_index", "_name", "_color", "_level", "_bands", "_view", "_onset", "_present",
-        "_got", "_quiet", "_seeded", "_prev", "_pad", "_recent", "_sum", "_hold",
-        "_hits", "_f1", "_f2", "_f3", "_noted", "_pitch", "_velocity", "_notes", "_fresh",
-        "_struck", "_found", "_named",
+        "_metered", "_silent_for", "_seeded", "_prev", "_pad", "_fluxes", "_flux_sum", "_hold",
+        "_hits", "_f1", "_f2", "_f3", "_from_notes", "_pitch", "_velocity", "_notes", "_new_notes",
+        "_last_hits", "_new_hits", "_named",
     )  # fmt: skip
 
     def __init__(self, index: int) -> None:
@@ -308,22 +308,22 @@ class Track:
         self._name = f"track {index}"
         self._color = _NEUTRAL
         self._present = False  # until its first meter
-        self._got = False  # a meter arrived since the last update
-        self._quiet = 0.0  # seconds of dt since the last meter
+        self._metered = False  # a meter arrived since the last update
+        self._silent_for = 0.0  # seconds of dt since the last meter
         self._bands = np.zeros(NBANDS)
         self._view = self._bands.view()
         self._view.flags.writeable = False
         self._prev = np.zeros(NBANDS)  # the last packet's log bands, max-filtered over 3 bands
         self._pad = np.zeros(NBANDS + 2)  # the log bands between two zeros, for that filter
         self._hits = 0  # onsets found, for the tests
-        self._struck: tuple[float, ...] = ()  # the last update's hits
-        self._found: tuple[float, ...] = ()  # the next update's: found, not yet published
-        self._noted = False  # a note arrived: onsets come from notes until the track changes
+        self._last_hits: tuple[float, ...] = ()  # the last update's hits
+        self._new_hits: tuple[float, ...] = ()  # the next update's: found, not yet published
+        self._from_notes = False  # a note arrived: onsets come from notes until the track changes
         self._named = False  # /kiln/track gave a name
         self._pitch: int | None = None
         self._velocity = 0.0
         self._notes: tuple[Note, ...] = ()  # the last update's
-        self._fresh: tuple[Note, ...] = ()  # the next update's: taken, not yet published
+        self._new_notes: tuple[Note, ...] = ()  # the next update's: taken, not yet published
         self._reset()
 
     def _reset(self) -> None:
@@ -333,14 +333,14 @@ class Track:
         self._onset = 0.0
         self._seeded = False
         self._f1 = self._f2 = self._f3 = 0.0  # the fluxes of the last three packets, newest first
-        self._recent: deque = deque([0.0] * _MEAN_PACKETS)  # the last flux values
-        self._sum = 0.0  # and their sum
+        self._fluxes: deque = deque([0.0] * _MEAN_PACKETS)  # the last flux values
+        self._flux_sum = 0.0  # and their sum
         self._hold = 0  # packets left in the quiet after a hit
         self._end_notes()  # (a track that left may be another when it returns)
 
     def _end_notes(self) -> None:
         # Not the same track any more: its bands find onsets again, until a note arrives.
-        self._noted = False
+        self._from_notes = False
         self._pitch = None
         self._velocity = 0.0
 
@@ -382,7 +382,7 @@ class Track:
 
     @property
     def hits(self) -> tuple[float, ...]:
-        return self._struck
+        return self._last_hits
 
     @property
     def centroid(self) -> float:
@@ -402,27 +402,27 @@ class Track:
         np.maximum(pad[:-2], pad[1:-1], out=self._prev)
         np.maximum(self._prev, pad[2:], out=self._prev)
 
-    def _meter(self, v: np.ndarray) -> None:
-        # One packet: v is the level then the bands, clamped to 0..1.
-        self._got = True
+    def _meter(self, packet: np.ndarray) -> None:
+        # One packet: the level then the bands, clamped to 0..1.
+        self._metered = True
         self._present = True  # (a track that left was reset then, so this is a fresh start)
-        x = v[1:]
+        x = packet[1:]
         log = np.log1p(x * GAMMA)  # compressed, with the noise floor taken out
         log -= _LOG_FLOOR
         np.maximum(log, 0.0, out=log)
         if not self._seeded:  # the first packet is what the track is, not a rise
             self._seeded = True
-            self._level = float(v[0])
+            self._level = float(packet[0])
             self._bands[:] = x
             self._remember(log)
             return
         level = self._level
-        new = float(v[0])
+        new = float(packet[0])
         self._level = level + (new - level) * (_ATTACK if new > level else _RELEASE)
         bands = self._bands
         step = x - bands
         bands += np.maximum(step * _ATTACK, step * _RELEASE)
-        if self._noted:  # onsets come from notes: the bands only decay the pulse
+        if self._from_notes:  # onsets come from notes: the bands only decay the pulse
             self._remember(log)
             self._onset *= _ONSET_KEEP
             return
@@ -430,10 +430,10 @@ class Track:
         np.maximum(rise, 0.0, out=rise)
         flux = float(rise.sum())
         self._remember(log)
-        recent = self._recent
-        self._sum += flux - recent.popleft()
+        recent = self._fluxes
+        self._flux_sum += flux - recent.popleft()
         recent.append(flux)
-        threshold = self._sum / _MEAN_PACKETS + FLUX_DELTA
+        threshold = self._flux_sum / _MEAN_PACKETS + FLUX_DELTA
         onset = self._onset * _ONSET_KEEP
         strength = min(flux / FLUX_FULL, 1.0)
         if self._hold:  # the quiet after a hit: none is found, but a rise still going counts
@@ -445,7 +445,7 @@ class Track:
                 onset = strength
             self._hold = _HOLD
             self._hits += 1
-            self._found += (strength,)
+            self._new_hits += (strength,)
         self._f3 = self._f2
         self._f2 = self._f1
         self._f1 = flux
@@ -454,28 +454,31 @@ class Track:
     def _note(self, pitch: int, velocity: int) -> None:
         # One note-on: a full pulse, the pitch and velocity, and bands no longer find onsets.
         note = Note(pitch, velocity / 127.0)
-        self._noted = True
+        self._from_notes = True
         self._pitch = pitch
         self._velocity = note.velocity
-        self._fresh += (note,)
+        self._new_notes += (note,)
         self._onset = 1.0
 
     def _end_frame(self, dt: float) -> None:
         # The frame's messages are all in: publish what they brought, then age the track by dt.
-        self._notes = self._fresh
-        self._fresh = ()
+        self._notes = self._new_notes
+        self._new_notes = ()
         # A noted track's hits are its notes (the band hits found before its first note go).
-        self._struck = tuple(n.velocity for n in self._notes) if self._noted else self._found
-        self._found = ()
-        if self._got:
-            self._got = False
-            self._quiet = 0.0
+        if self._from_notes:
+            self._last_hits = tuple(n.velocity for n in self._notes)
+        else:
+            self._last_hits = self._new_hits
+        self._new_hits = ()
+        if self._metered:
+            self._metered = False
+            self._silent_for = 0.0
         elif self._present:
-            self._quiet += dt
-            if self._quiet >= PRESENT_TIMEOUT:
+            self._silent_for += dt
+            if self._silent_for >= PRESENT_TIMEOUT:
                 self._present = False
                 self._reset()
-            elif self._quiet > STALL:
+            elif self._silent_for > STALL:
                 self._fade(dt)
         else:  # a note can pulse a track no meter reaches: let it fall
             self._onset *= math.exp(-dt / ONSET_DECAY)
@@ -512,7 +515,7 @@ def _is_scene(x) -> bool:
     return _is_int(x) and 0 <= x <= MAX_SCENE
 
 
-def _unit(values) -> list[float] | None:
+def _clamp01(values) -> list[float] | None:
     """The numbers clamped to 0..1, or None when one is not a finite int or float."""
     if not all(map(_is_finite, values)):
         return None
@@ -535,7 +538,7 @@ def _register(live: "Set") -> None:
         _state.reset_hooks.append(_close_all)
 
 
-def _text(x) -> str:
+def _json_arg(x) -> str:
     # One argument as JSON: a float as its shortest 32-bit text, a blob (or any other type) as null.
     if isinstance(x, float):
         return str(np.float32(x)) if math.isfinite(x) else json.dumps(x)
@@ -544,7 +547,7 @@ def _text(x) -> str:
     return "null"
 
 
-def _arg(
+def _osc_arg(
     x,
 ) -> Any:  # an OSC argument: int, float, str or bytes (pyright does not take float as Real)
     # A replayed argument as the network would give it: a float is its 32-bit value, an int or a
@@ -760,10 +763,10 @@ class Set:
         if self._osc is not None:
             messages = self._osc
         else:
-            messages = self._take(now) if self._file is not None else ()
+            messages = self._due_messages(now) if self._file is not None else ()
         for message in messages:
             if recording is not None:
-                recording.write(self._line_of(now, message))
+                recording.write(self._record_line(now, message))
             self._apply(message)
         if recording is not None:
             recording.flush()
@@ -779,15 +782,15 @@ class Set:
             track._end_frame(dt)
 
     @staticmethod
-    def _line_of(now: float, message: OscMessage) -> str:
-        args = ",".join(map(_text, message.args))
+    def _record_line(now: float, message: OscMessage) -> str:
+        args = ",".join(map(_json_arg, message.args))
         return f"[{now!r},{json.dumps(message.address)},[{args}]]\n"
 
-    def _take(self, now: float):
+    def _due_messages(self, now: float):
         # The replayed messages whose time is not after now, in file order.
         while True:
             if self._due is None:
-                self._due = self._read()
+                self._due = self._next_message()
                 if self._due is None:
                     return
             seconds, message = self._due
@@ -796,7 +799,7 @@ class Set:
             self._due = None
             yield message
 
-    def _read(self) -> tuple[float, OscMessage] | None:
+    def _next_message(self) -> tuple[float, OscMessage] | None:
         # The next message of the replayed file, or None at its end.
         file = self._file
         if file is None:  # a closed set has no file: nothing more to read
@@ -819,40 +822,34 @@ class Set:
             raise ValueError(f"{where}: time {seconds} is before the line above's {self._last}")
         self._last = seconds
         with np.errstate(over="ignore"):  # a float too large for 32 bits becomes infinite
-            return seconds, OscMessage(address, *map(_arg, args))
+            return seconds, OscMessage(address, *map(_osc_arg, args))
 
     def _apply(self, message: OscMessage) -> None:
         # One message in: the socket's path, and the tests' and replays' path.
-        address = message.address
-        args = message.args
+        handlers = {
+            "/kiln/meter": self._on_meter,
+            "/kiln/track": self._on_track,
+            "/kiln/beat": self._on_beat,
+            "/kiln/note": self._on_note,
+            "/kiln/scene": self._on_scene,
+            "/kiln/queued": self._on_queued,
+        }
+        handler = handlers.get(message.address)
         try:
-            if address == "/kiln/meter":
-                ok = self._meter(args)
-            elif address == "/kiln/track":
-                ok = self._track_info(args)
-            elif address == "/kiln/beat":
-                ok = self._beat_info(args)
-            elif address == "/kiln/note":
-                ok = self._note(args)
-            elif address == "/kiln/scene":
-                ok = self._scene_info(args)
-            elif address == "/kiln/queued":
-                ok = self._queued_info(args)
-            else:
-                ok = False
+            ok = handler is not None and handler(message.args)
         except OverflowError:  # an int too large for a float (OSC ints are 32 bits; JSON's are not)
             ok = False
         if not ok:
             self._ignored += 1
 
-    def _track(self, index: int) -> Track:
+    def _track_for(self, index: int) -> Track:
         track = self._tracks.get(index)
         if track is None:
             track = self._tracks[index] = Track(index)
             self._order = sorted(self._tracks.values(), key=lambda t: t._index)
         return track
 
-    def _meter(self, args: tuple) -> bool:
+    def _on_meter(self, args: tuple) -> bool:
         if len(args) != 2 + NBANDS or not _is_index(args[0]):
             return False
         values = args[1:]
@@ -860,22 +857,20 @@ class Set:
             return False
         if not math.isfinite(sum(values)):  # a NaN, an infinity, or values too large to add up
             return False
-        v = np.array(values, dtype=np.float64)
-        np.maximum(v, 0.0, out=v)
-        np.minimum(v, 1.0, out=v)
-        self._track(args[0])._meter(v)
+        packet = np.clip(np.array(values, dtype=np.float64), 0.0, 1.0)
+        self._track_for(args[0])._meter(packet)
         return True
 
-    def _track_info(self, args: tuple) -> bool:
+    def _on_track(self, args: tuple) -> bool:
         if len(args) != 5 or not _is_index(args[0]) or not isinstance(args[1], str):
             return False
-        color = _unit(args[2:])
+        color = _clamp01(args[2:])
         if color is None:
             return False
-        self._track(args[0])._describe(args[1][:_NAME_LENGTH], (color[0], color[1], color[2]))
+        self._track_for(args[0])._describe(args[1][:_NAME_LENGTH], (color[0], color[1], color[2]))
         return True
 
-    def _note(self, args: tuple) -> bool:
+    def _on_note(self, args: tuple) -> bool:
         if len(args) != 3 or not _is_index(args[0]):
             return False
         pitch, velocity = args[1:]
@@ -883,10 +878,10 @@ class Set:
             return False
         if velocity == 0:  # a note-on with no velocity is a note-off
             return False
-        self._track(args[0])._note(pitch, velocity)
+        self._track_for(args[0])._note(pitch, velocity)
         return True
 
-    def _scene_info(self, args: tuple) -> bool:
+    def _on_scene(self, args: tuple) -> bool:
         if len(args) != 2:
             return False
         index, name = args
@@ -899,7 +894,7 @@ class Set:
         self._queued_fresh = False
         return True
 
-    def _queued_info(self, args: tuple) -> bool:
+    def _on_queued(self, args: tuple) -> bool:
         if len(args) != 2:
             return False
         index, beats = args
@@ -914,7 +909,7 @@ class Set:
             self._queued_fresh = True
         return True
 
-    def _beat_info(self, args: tuple) -> bool:
+    def _on_beat(self, args: tuple) -> bool:
         if len(args) != 3:
             return False
         beat, tempo, playing = args
