@@ -18,6 +18,8 @@
 //                                                           note of the clip that is playing (below)
 //   /kiln/beat  <beat:float> <tempo:float> <playing:int>   when Live starts or stops, and every second:
 //                                                           the song position in beats, the tempo, 1 or 0
+//                                                           A MIDI track with an arpeggiator or a note echo that is on
+//                                                           sends none: its clip's notes are not the ones heard.
 //
 // Every device whose track has a clip in a launched scene sends that scene, and every device sends
 // the beat, so Kiln hears each several times: the same values again change nothing there.
@@ -547,6 +549,21 @@ function resolvePad(typeName, channelName) {
 }
 
 // Chooses where this track's notes come from. Runs after load and when the routing changes.
+// A MIDI effect that makes its own notes from the clip's (an arpeggiator plays many notes for one held chord, a note
+// echo repeats them): on such a track the clip's notes are not what is heard, so the track sends no notes. Returns the
+// class name of the first such device that is on, or "".
+var NOTE_MAKERS = ["MidiArpeggiator", "MidiNoteEcho"];
+
+function noteMaker(path) {
+    var t = new LiveAPI(null, path);
+    for (var d = 0, nd = t.getcount("devices"); d < nd; d++) {
+        var dev = new LiveAPI(null, path + " devices " + d);
+        var cls = String(dev.get("class_name"));
+        if (NOTE_MAKERS.indexOf(cls) >= 0 && num(dev.get("is_active"))) return cls;
+    }
+    return "";
+}
+
 function syncSource() {
     syncPending = false;
     if (!notesEnabled()) {
@@ -555,6 +572,12 @@ function syncSource() {
     }
     var parent = new LiveAPI(null, "this_device canonical_parent");
     if (num(parent.get("has_midi_input"))) {
+        var maker = noteMaker("live_set tracks " + track);
+        if (maker !== "") {  // the clip's notes are not the ones that sound: send none, Kiln finds the attacks in the audio
+            dbg("source", "none: " + maker + " makes this track's notes");
+            setSource(null, null);
+            return;
+        }
         dbg("source", "self: MIDI track, path live_set tracks " + track + ", every pitch");
         setSource("live_set tracks " + track, null);
         return;
