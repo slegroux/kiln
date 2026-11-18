@@ -465,6 +465,34 @@ class Track:
         self._fresh += (note,)
         self._onset = 1.0
 
+    def _end_frame(self, dt: float) -> None:
+        # The frame's messages are all in: publish what they brought, then age the track by dt.
+        self._notes = self._fresh
+        self._fresh = ()
+        # A noted track's hits are its notes (the band hits found before its first note go).
+        self._struck = tuple(n.velocity for n in self._notes) if self._noted else self._found
+        self._found = ()
+        if self._got:
+            self._got = False
+            self._quiet = 0.0
+        elif self._present:
+            self._quiet += dt
+            if self._quiet >= PRESENT_TIMEOUT:
+                self._present = False
+                self._reset()
+            elif self._quiet > STALL:
+                self._fade(dt)
+        else:  # a note can pulse a track no meter reaches: let it fall
+            self._onset *= math.exp(-dt / ONSET_DECAY)
+
+    def _describe(self, name: str, color: tuple[float, float, float]) -> None:
+        # What /kiln/track says. A new name on a named index is another track in Live.
+        if self._named and name != self._name:
+            self._end_notes()
+        self._name = name
+        self._named = True
+        self._color = color
+
     def _fade(self, dt: float) -> None:
         # No meter for a while: level, bands and onset fall at the release rate.
         keep = math.exp(-dt / LEVEL_RELEASE)
@@ -473,18 +501,27 @@ class Track:
         self._onset *= keep
 
 
-def _unit(values) -> list[float] | None:
-    """The numbers clamped to 0..1, or None when one is not a finite int or float."""
-    out = []
-    for x in values:
-        if not isinstance(x, int | float) or isinstance(x, bool) or not math.isfinite(x):
-            return None
-        out.append(0.0 if x < 0.0 else 1.0 if x > 1.0 else float(x))
-    return out
+def _is_int(x) -> bool:
+    return isinstance(x, int) and not isinstance(x, bool)
+
+
+def _is_finite(x) -> bool:
+    return isinstance(x, int | float) and not isinstance(x, bool) and math.isfinite(x)
 
 
 def _is_index(x) -> bool:
-    return isinstance(x, int) and not isinstance(x, bool) and 0 <= x <= MAX_TRACK
+    return _is_int(x) and 0 <= x <= MAX_TRACK
+
+
+def _is_scene(x) -> bool:
+    return _is_int(x) and 0 <= x <= MAX_SCENE
+
+
+def _unit(values) -> list[float] | None:
+    """The numbers clamped to 0..1, or None when one is not a finite int or float."""
+    if not all(map(_is_finite, values)):
+        return None
+    return [min(max(float(x), 0.0), 1.0) for x in values]
 
 
 # The Sets with a file open, closed when a sketch ends.
@@ -507,7 +544,7 @@ def _text(x) -> str:
     # One argument as JSON: a float as its shortest 32-bit text, a blob (or any other type) as null.
     if isinstance(x, float):
         return str(np.float32(x)) if math.isfinite(x) else json.dumps(x)
-    if isinstance(x, int | str) and not isinstance(x, bool):
+    if _is_int(x) or isinstance(x, str):
         return json.dumps(x)
     return "null"
 
@@ -519,7 +556,7 @@ def _arg(
     # string as it is, anything else (the null a blob was written as) an empty blob.
     if type(x) is float:
         return float(np.float32(x))
-    return x if isinstance(x, int | str) and not isinstance(x, bool) else b""
+    return x if _is_int(x) or isinstance(x, str) else b""
 
 
 class Set:
@@ -740,25 +777,7 @@ class Set:
         self._queued_changed = self._queued_fresh
         self._queued_fresh = False
         for track in self._order:
-            track._notes = track._fresh
-            track._fresh = ()
-            # A noted track's hits are its notes (the band hits found before its first note go).
-            track._struck = (
-                tuple(n.velocity for n in track._notes) if track._noted else track._found
-            )
-            track._found = ()
-            if track._got:
-                track._got = False
-                track._quiet = 0.0
-            elif track._present:
-                track._quiet += dt
-                if track._quiet >= PRESENT_TIMEOUT:
-                    track._present = False
-                    track._reset()
-                elif track._quiet > STALL:
-                    track._fade(dt)
-            else:  # a note can pulse a track no meter reaches: let it fall
-                track._onset *= math.exp(-dt / ONSET_DECAY)
+            track._end_frame(dt)
 
     def _incoming(self, now: float):
         # Where this frame's messages come from: the socket, the replayed file, or nowhere.
@@ -801,13 +820,7 @@ class Set:
             seconds, address, args = json.loads(line)
         except (ValueError, TypeError):
             raise ValueError(f"{where}: not a [seconds, address, args] array") from None
-        if (
-            not isinstance(seconds, int | float)
-            or isinstance(seconds, bool)
-            or not math.isfinite(seconds)
-            or not isinstance(address, str)
-            or not isinstance(args, list)
-        ):
+        if not _is_finite(seconds) or not isinstance(address, str) or not isinstance(args, list):
             raise ValueError(f"{where}: not a [seconds, address, args] array")
         if seconds < self._last:
             raise ValueError(f"{where}: time {seconds} is before the line above's {self._last}")
@@ -866,22 +879,15 @@ class Set:
         color = _unit(args[2:])
         if color is None:
             return False
-        track = self._track(args[0])
-        name = args[1][:_NAME_LENGTH]
-        if track._named and name != track._name:
-            track._end_notes()  # another track now holds this index
-        track._name = name
-        track._named = True
-        track._color = (color[0], color[1], color[2])
+        self._track(args[0])._describe(args[1][:_NAME_LENGTH], (color[0], color[1], color[2]))
         return True
 
     def _note(self, args: tuple) -> bool:
         if len(args) != 3 or not _is_index(args[0]):
             return False
         pitch, velocity = args[1:]
-        for x in (pitch, velocity):
-            if not isinstance(x, int) or isinstance(x, bool) or not 0 <= x <= 127:
-                return False
+        if not all(_is_int(x) and 0 <= x <= 127 for x in (pitch, velocity)):
+            return False
         if velocity == 0:  # a note-on with no velocity is a note-off
             return False
         self._track(args[0])._note(pitch, velocity)
@@ -891,9 +897,7 @@ class Set:
         if len(args) != 2:
             return False
         index, name = args
-        if not isinstance(index, int) or isinstance(index, bool) or not 0 <= index <= MAX_SCENE:
-            return False
-        if not isinstance(name, str):
+        if not _is_scene(index) or not isinstance(name, str):
             return False
         self._scene = index
         self._scene_name = name[:_NAME_LENGTH]
@@ -906,11 +910,7 @@ class Set:
         if len(args) != 2:
             return False
         index, beats = args
-        if not isinstance(index, int) or isinstance(index, bool) or not 0 <= index <= MAX_SCENE:
-            return False
-        if not isinstance(beats, int | float) or isinstance(beats, bool):
-            return False
-        if not 0.0 <= beats < math.inf:  # not negative, not NaN, not infinite
+        if not _is_scene(index) or not _is_finite(beats) or beats < 0.0:
             return False
         left = beats * 60.0 / self._tempo  # an int too large for a float raises: ignored
         if not math.isfinite(left):
@@ -925,12 +925,9 @@ class Set:
         if len(args) != 3:
             return False
         beat, tempo, playing = args
-        for x in (beat, tempo):
-            if not isinstance(x, int | float) or isinstance(x, bool) or not math.isfinite(x):
-                return False
-        if not 0.0 < tempo <= _MAX_TEMPO:
+        if not (_is_finite(beat) and _is_finite(tempo) and 0.0 < tempo <= _MAX_TEMPO):
             return False
-        if not isinstance(playing, int) or isinstance(playing, bool) or playing not in (0, 1):
+        if not (_is_int(playing) and playing in (0, 1)):
             return False
         self._beat = float(beat)
         self._tempo = float(tempo)
