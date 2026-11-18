@@ -234,7 +234,12 @@ _WEIGHTS = np.arange(NBANDS) / (NBANDS - 1)
 
 
 class Note(NamedTuple):
-    """A note-on: ``pitch`` 0 to 127 (60 is middle C), ``velocity`` 1/127 to 1."""
+    """A note-on, as ``Track.notes`` lists it.
+
+    Attributes:
+        pitch: The MIDI pitch, 0 to 127 (60 is middle C).
+        velocity: The strike velocity, 1/127 to 1.
+    """
 
     pitch: int
     velocity: float
@@ -620,6 +625,7 @@ class Set:
         self._start(OscReceiver(port, host))
 
     def _start(self, osc: OscReceiver | None) -> None:
+        # The state of a new Set: osc is its socket, or None for a replay.
         self._osc = osc
         self._time = 0.0  # seconds of dt taken by update
         self._closed = False
@@ -655,6 +661,10 @@ class Set:
         Args:
             path: A file written by ``record``, or by another tool in the same format: one
                 ``[seconds, "/kiln/address", [args]]`` JSON array per line, in time order.
+
+        Returns:
+            A Set with no socket, whose ``port`` is ``None``; close it with ``close()`` or
+            a ``with`` block.
 
         Raises:
             OSError: The file cannot be opened.
@@ -832,7 +842,8 @@ class Set:
             return seconds, OscMessage(address, *map(_osc_arg, args))
 
     def _apply(self, message: OscMessage) -> None:
-        # One message in: the socket's path, and the tests' and replays' path.
+        # One message in, from the socket or a replayed file: handled by its address, and
+        # counted in ignored when it is not one the Set knows or does not fit.
         handlers = {
             "/kiln/meter": self._on_meter,
             "/kiln/track": self._on_track,
@@ -946,12 +957,15 @@ class Set:
             recording.close()
 
     def __enter__(self) -> "Set":
+        """Returns the Set, which ``close()`` closes when the ``with`` block ends."""
         return self
 
     def __exit__(self, *exc: object) -> None:
+        """Closes the Set."""
         self.close()
 
     def __repr__(self) -> str:
+        """The Set as it was made: ``Set(port, host)`` or ``Set.replay(path)``."""
         closed = ", closed" if self.closed else ""
         if self._osc is None:
             return f"Set.replay({self._path!r}{closed})"
