@@ -435,9 +435,8 @@ class Track:
         np.maximum(rise, 0.0, out=rise)
         flux = float(rise.sum())
         self._remember(log)
-        recent = self._fluxes
-        self._flux_sum += flux - recent.popleft()
-        recent.append(flux)
+        self._flux_sum += flux - self._fluxes.popleft()
+        self._fluxes.append(flux)
         threshold = self._flux_sum / _MEAN_PACKETS + FLUX_DELTA
         onset = self._onset * _ONSET_KEEP
         strength = min(flux / FLUX_FULL, 1.0)
@@ -560,6 +559,17 @@ def _osc_arg(
     if type(x) is float:
         return float(np.float32(x))
     return x if _is_int(x) or isinstance(x, str) else b""
+
+
+# The address of each message the Set understands, and the method that handles it.
+_HANDLERS = {
+    "/kiln/meter": "_on_meter",
+    "/kiln/track": "_on_track",
+    "/kiln/beat": "_on_beat",
+    "/kiln/note": "_on_note",
+    "/kiln/scene": "_on_scene",
+    "/kiln/queued": "_on_queued",
+}
 
 
 class Set:
@@ -844,15 +854,8 @@ class Set:
     def _apply(self, message: OscMessage) -> None:
         # One message in, from the socket or a replayed file: handled by its address, and
         # counted in ignored when it is not one the Set knows or does not fit.
-        handlers = {
-            "/kiln/meter": self._on_meter,
-            "/kiln/track": self._on_track,
-            "/kiln/beat": self._on_beat,
-            "/kiln/note": self._on_note,
-            "/kiln/scene": self._on_scene,
-            "/kiln/queued": self._on_queued,
-        }
-        handler = handlers.get(message.address)
+        name = _HANDLERS.get(message.address)
+        handler = getattr(self, name) if name else None
         try:
             ok = handler is not None and handler(message.args)
         except OverflowError:  # an int too large for a float (OSC ints are 32 bits; JSON's are not)
