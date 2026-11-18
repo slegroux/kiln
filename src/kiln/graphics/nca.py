@@ -139,9 +139,7 @@ class NCAModel:
                 f"NCAModel: clip is above 0 and finite (or None for no clamp), not {clip!r}"
             )
         for array in (self.kernels, self.w, self.b):
-            array.setflags(
-                write=False
-            )  # the shader holds these numbers: a later edit would not reach it
+            array.setflags(write=False)
         self.clip = None if clip is None else float(clip)
 
     @property
@@ -187,7 +185,8 @@ class NCAModel:
             missing = {"kernels", "w", "b", "clip"} - set(f.files)
             if missing:
                 raise ValueError(
-                    f"NCAModel.load: {path} is not a saved model, it lacks {sorted(missing)}"
+                    f"NCAModel.load: {path} is not a saved model, it lacks {sorted(missing)} "
+                    f"(write one with NCAModel.save)"
                 )
             clip = float(f["clip"])
             return cls(f["kernels"], f["w"], f["b"], None if math.isinf(clip) else clip)
@@ -357,8 +356,8 @@ class NCA:
 
     ``step`` and ``draw`` do not depend on the drawing style the app has set (a centred rect, no
     fill, a stroke): they draw in their own and leave the app's as it was. Call them outside a
-    ``with shader:`` block of your own. Nothing is cleared or drawn to
-    the window. A step takes about a millisecond on the GPU for the 588-number published model on
+    ``with shader:`` block of your own. ``step`` clears nothing and draws nothing to the window.
+    A step takes about a millisecond on the GPU for the 588-number published model on
     256 x 144 cells and a fraction of that for the 68-number ones; the time grows with the cells
     and with the square of the channels.
 
