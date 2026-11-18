@@ -1194,6 +1194,8 @@ def test_showcase_names_every_public_api():
         # Effects on the whole frame would glow and trail every panel: an example of their own.
         "Bloom": "the frame's glow: examples/40_post.py",
         "Trails": "the frame's trails: examples/40_post.py",
+        "NCA": "a grid of cells that a learned rule updates: the GPGPU tutorial",
+        "NCAModel": "the rule an NCA runs: the GPGPU tutorial",
     }
     missing = [name for name in names if name != "run" and name not in used | sound | {*elsewhere}]
     assert missing == []
