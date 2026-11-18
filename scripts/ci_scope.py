@@ -807,6 +807,7 @@ class Scope:
     docs_api: str | None = None  # src/kiln changed: the API reference alone
     examples: set[str] = field(default_factory=set)  # example files whose smoke test runs
     changed_examples: set[str] = field(default_factory=set)
+    exports: list[str] = field(default_factory=list)  # core files whose change only added exports
     lonely: list[str] = field(default_factory=list)  # changed examples no test runs or names
 
 
@@ -821,7 +822,9 @@ def _reach(g: Graph, start: set[str]) -> set[str]:
     return seen
 
 
-def classify(g: Graph, paths: list[str], tier: str = "affected") -> Scope:
+def classify(
+    g: Graph, paths: list[str], tier: str = "affected", exports: frozenset[str] = frozenset()
+) -> Scope:
     """What the changed paths select. ``tier`` "affected": every test the change can reach
     through the graph. "direct": also ``Scope.direct``, the test files that use the changed
     unit themselves."""
@@ -841,7 +844,7 @@ def classify(g: Graph, paths: list[str], tier: str = "affected") -> Scope:
         if any(re.fullmatch(p, path) for p in EVERYTHING):
             sc.everything = f"{path} is shared by every test"
         elif path.startswith("src/kiln/") or path == "src/kiln":
-            _source(g, path, sc, start, mods, named)
+            _source(g, path, sc, start, mods, named, path in exports)
         elif re.fullmatch(r"tests/test_[^/]+\.py", path):
             if path in g.deps:
                 start.add(path)
@@ -963,14 +966,24 @@ def _docs_readers_of(g: Graph, path: str) -> set[str]:
 
 
 def _source(
-    g: Graph, path: str, sc: Scope, start: set[str], mods: set[str], named: set[str]
+    g: Graph,
+    path: str,
+    sc: Scope,
+    start: set[str],
+    mods: set[str],
+    named: set[str],
+    exports_only: bool = False,
 ) -> None:
     sc.docs = sc.docs or f"{path} changed (the API reference is built from src/kiln)"
     sc.docs_api = sc.docs_api or f"{path} changed (the API reference is built from src/kiln)"
     by_path = {p: m for m, p in g.tree.modules.items()}
     if path in by_path:
         module = by_path[path]
-        if module in g.core:
+        if module in g.core and exports_only:
+            sc.exports.append(path)  # a core module that only gained exports: an ordinary change
+            start.add(module)
+            mods.add(module)
+        elif module in g.core:
             users = sorted(g.units_using().get(module, ())) or ["the window code"]
             sc.everything = f"{module} is core (used by {', '.join(users)})"
         else:
@@ -1091,6 +1104,7 @@ def render(g: Graph | None, sc: Scope, only: str | None = None) -> list[str]:
     lines = [f"all yes {sc.everything}" if sc.everything else f"all no {sc.note} changed paths"]
     if not sc.everything:
         lines += [f"group {name}" for name in sorted(sc.groups)]
+        lines += [f"group exports-only {path}" for path in sorted(sc.exports)]
     for step, kind, reason, files in rows:
         lines.append(
             f"skip  {step} {reason}" if kind == "skip" else f"run   {step} {kind} {reason}"
@@ -1099,25 +1113,99 @@ def render(g: Graph | None, sc: Scope, only: str | None = None) -> list[str]:
     return lines
 
 
-def static_everything(paths: list[str]) -> str | None:
+def _skeleton(tree: ast.Module):
+    """A module split into what an export may add to and everything else: its top-level imports
+    (module and level -> the names taken), its ``__all__`` list when it is a plain list of strings,
+    and the dump of every other top-level statement."""
+    imports: dict[tuple, set[tuple]] = {}
+    exported: list[str] | None = None
+    rest: list[str] = []
+    for node in tree.body:
+        if isinstance(node, ast.ImportFrom) and any(a.name == "*" for a in node.names):
+            rest.append(ast.dump(node))  # a star import can rebind any name: never just an export
+        elif isinstance(node, ast.ImportFrom):
+            key = ("from", node.module, node.level)
+            imports.setdefault(key, set()).update((a.name, a.asname) for a in node.names)
+        elif isinstance(node, ast.Import):
+            imports.setdefault(("import",), set()).update((a.name, a.asname) for a in node.names)
+        elif (
+            isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+            and node.targets[0].id == "__all__"
+            and isinstance(node.value, ast.List | ast.Tuple)
+            and all(
+                isinstance(e, ast.Constant) and isinstance(e.value, str) for e in node.value.elts
+            )
+        ):
+            exported = [e.value for e in node.value.elts]  # type: ignore[attr-defined]
+        else:
+            rest.append(ast.dump(node))
+    return imports, exported, rest
+
+
+def _subsequence(small: list[str], big: list[str]) -> bool:
+    it = iter(big)
+    return all(name in it for name in small)
+
+
+def exports_only(old: str, new: str) -> bool:
+    """True when ``new`` differs from ``old`` only by additions of exports: a new top-level import,
+    a name added to an existing ``from`` import, a name added to ``__all__`` (the old names all
+    kept, in their order). Anything else, a removal, a rename, a reorder, a changed or added
+    statement of any other kind, a file that does not parse, is False: the caller then treats the
+    module as it always did (a core module selects everything)."""
+    try:
+        old_tree, new_tree = ast.parse(old), ast.parse(new)
+    except SyntaxError:
+        return False
+    old_imports, old_all, old_rest = _skeleton(old_tree)
+    new_imports, new_all, new_rest = _skeleton(new_tree)
+    if old_rest != new_rest:
+        return False
+    if any(names - new_imports.get(key, set()) for key, names in old_imports.items()):
+        return False
+    if (old_all is None) != (new_all is None):
+        return False
+    return old_all is None or _subsequence(old_all, new_all or [])
+
+
+def exports_of(paths: list[str], repo: Path, base_tree: Path | None) -> frozenset[str]:
+    """The changed source files whose change against ``base_tree`` (the base commit's copies of
+    them) is exports-only. A file missing from either tree is not: it is new, deleted or renamed."""
+    if base_tree is None:
+        return frozenset()
+    found = set()
+    for path in paths:
+        if not (path.startswith("src/kiln/") and path.endswith(".py")):
+            continue
+        old, new = base_tree / path, repo / path
+        if old.is_file() and new.is_file() and exports_only(old.read_text(), new.read_text()):
+            found.add(path)
+    return frozenset(found)
+
+
+def static_everything(paths: list[str], exports: frozenset[str] = frozenset()) -> str | None:
     """Why the paths select everything without reading the tree, if they do."""
     if not paths:
         return "no changed paths: a gate run on a commit that matches main checks everything"
     for path in paths:
         if any(re.fullmatch(p, path) for p in EVERYTHING):
             return f"{path} is shared by every test"
-        if path in DECLARED_CORE_PATHS:
+        if path in DECLARED_CORE_PATHS and path not in exports:
             return f"{path} is core (every test uses it)"
     return None
 
 
-def select(repo: Path, paths: list[str], tier: str = "affected") -> tuple[Graph | None, Scope]:
+def select(
+    repo: Path, paths: list[str], tier: str = "affected", exports: frozenset[str] = frozenset()
+) -> tuple[Graph | None, Scope]:
     """The graph (None when the paths select everything whatever it says) and the scope."""
-    why = static_everything(paths)
+    why = static_everything(paths, exports)
     if why:
         return None, Scope(everything=why, note=len(paths), tier=tier)
     g = build(repo)
-    return g, classify(g, paths, tier)
+    return g, classify(g, paths, tier, exports)
 
 
 # --- command line --------------------------------------------------------------------------------
@@ -1146,6 +1234,12 @@ def main(argv: list[str] | None = None) -> int:
         default="affected",
         help="affected: every test the change can reach; direct: only those that use it themselves",
     )
+    ap.add_argument(
+        "--base-tree",
+        metavar="DIR",
+        help="the base commit's copies of the changed src/kiln files: a core file whose change "
+        "only adds exports (imports, __all__ names) is then an ordinary change",
+    )
     args = ap.parse_args(argv)
     repo = Path(args.repo)
     if args.paths_from:
@@ -1154,7 +1248,8 @@ def main(argv: list[str] | None = None) -> int:
         paths = changed_paths(repo, args.base, args.head)
     else:
         ap.error("give --base and --head, or --paths-from -")
-    g, sc = select(repo, paths, args.tier)
+    exports = exports_of(paths, repo, Path(args.base_tree) if args.base_tree else None)
+    g, sc = select(repo, paths, args.tier, exports)
     print("\n".join(render(g, sc, args.files)))
     return 0
 

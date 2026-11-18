@@ -1083,3 +1083,93 @@ def test_a_file_name_is_found_as_a_name_not_as_the_tail_of_a_longer_one():
     assert ci_scope._mentions("showcase.py", "examples/showcase.py")
     assert not ci_scope._mentions("showcase.py", 'load_example("3d_showcase.py")')
     assert not ci_scope._mentions("showcase.py", "my-showcase.py")
+
+
+# --- a core file that only gained exports ---------------------------------------------------------
+
+BASE_INIT = (
+    '"""doc"""\nfrom a import x, y\nfrom b import z\n\n'
+    '__all__ = ["x", "z"]\n\n\ndef f():\n    return 1\n'
+)
+
+
+@pytest.mark.parametrize(
+    "new",
+    [
+        BASE_INIT.replace("from a import x, y", "from a import x, y, w"),
+        BASE_INIT.replace('["x", "z"]', '["w", "x", "z"]'),
+        BASE_INIT.replace("from b import z\n", "from b import z\nfrom c import n\n"),
+        BASE_INIT.replace("from b import z\n", "from b import z\nimport os\n"),
+        BASE_INIT.replace("from a import x, y", "from a import x, y, w").replace(
+            '["x", "z"]', '["x", "z", "w"]'
+        ),
+        BASE_INIT + "# a comment\n",
+    ],
+)
+def test_added_imports_and_all_names_are_exports_only(new):
+    assert ci_scope.exports_only(BASE_INIT, new)
+
+
+@pytest.mark.parametrize(
+    "new",
+    [
+        BASE_INIT.replace("from a import x, y", "from a import x"),  # a name removed
+        BASE_INIT.replace("from a import x, y\n", ""),  # an import removed
+        BASE_INIT.replace('["x", "z"]', '["x"]'),  # an export removed
+        BASE_INIT.replace('["x", "z"]', '["z", "x"]'),  # reordered
+        BASE_INIT.replace("from a import x, y", "from a import x as xx, y"),  # a rename
+        BASE_INIT.replace("return 1", "return 2"),  # a body changed
+        BASE_INIT + "\n\ndef g():\n    return 2\n",  # a function added
+        BASE_INIT + "VALUE = 3\n",  # a statement of another kind
+        BASE_INIT.replace('"""doc"""', '"""other doc"""'),  # the docstring
+        BASE_INIT.replace("def f", "def __getattr__(name):\n    return name\n\n\ndef f"),  # logic
+        BASE_INIT + "if True:\n    import os\n",  # an import that is not at the top level
+        BASE_INIT.replace("from a import x, y\n", "from a import x, y\nfrom d import *\n"),
+        "def broken(:\n",  # does not parse
+    ],
+)
+def test_anything_else_in_a_core_file_is_not_exports_only(new):
+    assert not ci_scope.exports_only(BASE_INIT, new)
+    assert not ci_scope.exports_only(
+        "def broken(:\n", BASE_INIT
+    )  # nor from a file that did not parse
+
+
+def test_all_that_was_not_a_plain_list_or_is_gone_is_not_exports_only():
+    assert not ci_scope.exports_only(BASE_INIT, BASE_INIT.replace('__all__ = ["x", "z"]\n', ""))
+    assert not ci_scope.exports_only(BASE_INIT.replace('__all__ = ["x", "z"]\n', ""), BASE_INIT)
+    computed = BASE_INIT.replace('["x", "z"]', '["x"] + ["z"]')
+    assert not ci_scope.exports_only(computed, computed.replace('["x"]', '["x", "w"]'))
+
+
+def test_a_core_file_that_only_gained_exports_is_scoped_as_an_ordinary_change():
+    path = "src/kiln/__init__.py"
+    assert ci_scope.static_everything([path])  # no exports: core on sight, as always
+    assert ci_scope.static_everything([path], frozenset()) == f"{path} is core (every test uses it)"
+    assert ci_scope.static_everything([path], frozenset({path})) is None
+    for tier in ("affected", "direct"):
+        plain = ci_scope.classify(GRAPH, [path], tier)
+        assert plain.everything and not plain.exports
+        exports = ci_scope.classify(GRAPH, [path], tier, frozenset({path}))
+        assert not exports.everything and exports.exports == [path]
+    # the exemption is only for the file named: another core change in the same diff still wins
+    both = ci_scope.classify(GRAPH, [path, "src/kiln/app.py"], "direct", frozenset({path}))
+    assert both.everything
+    # and it renders as a group line the gate script reads and ignores
+    lines = ci_scope.render(GRAPH, ci_scope.classify(GRAPH, [path], "direct", frozenset({path})))
+    assert lines[0].startswith("all no") and f"group exports-only {path}" in lines
+
+
+def test_exports_of_reads_the_base_and_the_new_copies(tmp_path):
+    path = "src/kiln/__init__.py"
+    base, new = tmp_path / "base", tmp_path / "new"
+    for root, text in ((base, BASE_INIT), (new, BASE_INIT.replace("x, y", "x, y, w"))):
+        (root / "src/kiln").mkdir(parents=True)
+        (root / path).write_text(text)
+    assert ci_scope.exports_of([path], new, base) == {path}
+    assert ci_scope.exports_of([path], new, None) == frozenset()  # no base: no exemption
+    (new / path).write_text(BASE_INIT.replace("x, y", "x"))
+    assert ci_scope.exports_of([path], new, base) == frozenset()  # a removal
+    (new / path).unlink()
+    assert ci_scope.exports_of([path], new, base) == frozenset()  # deleted
+    assert ci_scope.exports_of(["docs/a.qmd", "src/kiln/data.json"], new, base) == frozenset()
