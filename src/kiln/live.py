@@ -395,13 +395,6 @@ class Track:
     def present(self) -> bool:
         return self._present
 
-    def _log_bands(self, x: np.ndarray) -> np.ndarray:
-        # The packet's bands, log-compressed, with the noise floor taken out.
-        log = np.log1p(x * GAMMA)
-        log -= _LOG_FLOOR
-        np.maximum(log, 0.0, out=log)
-        return log
-
     def _remember(self, log: np.ndarray) -> None:
         # The log bands, max-filtered over each band and its two neighbours, for the next packet.
         pad = self._pad
@@ -414,7 +407,9 @@ class Track:
         self._got = True
         self._present = True  # (a track that left was reset then, so this is a fresh start)
         x = v[1:]
-        log = self._log_bands(x)
+        log = np.log1p(x * GAMMA)  # compressed, with the noise floor taken out
+        log -= _LOG_FLOOR
+        np.maximum(log, 0.0, out=log)
         if not self._seeded:  # the first packet is what the track is, not a rise
             self._seeded = True
             self._level = float(v[0])
@@ -762,7 +757,11 @@ class Set:
         self._time += dt
         now = round(self._time, 4)
         recording = self._recording
-        for message in self._incoming(now):
+        if self._osc is not None:
+            messages = self._osc
+        else:
+            messages = self._take(now) if self._file is not None else ()
+        for message in messages:
             if recording is not None:
                 recording.write(self._line_of(now, message))
             self._apply(message)
@@ -778,12 +777,6 @@ class Set:
         self._queued_fresh = False
         for track in self._order:
             track._end_frame(dt)
-
-    def _incoming(self, now: float):
-        # Where this frame's messages come from: the socket, the replayed file, or nowhere.
-        if self._osc is not None:
-            return self._osc
-        return self._take(now) if self._file is not None else ()
 
     @staticmethod
     def _line_of(now: float, message: OscMessage) -> str:
