@@ -5,6 +5,7 @@
     python3 scripts/ci_scope.py --paths-from - [--repo <checkout>]   # paths on stdin, one per line
     python3 scripts/ci_scope.py ... --files <step>                   # only that step's test files
     python3 scripts/ci_scope.py ... --tier direct                    # see "The direct tier"
+    python3 scripts/ci_scope.py ... --base-tree <dir>               # see "Exports only"
 
 ``--repo`` is a checkout of the head commit (default: the repo this script is in): the
 dependency facts are read from its files. Stdlib only (Python 3.9 and later), no kiln import,
@@ -16,6 +17,7 @@ Output, one fact per line, words separated by single spaces (in zsh: ``${(f)"$(.
     all no <N> changed paths            # or: the changed paths select the steps below
     group <name>                        # a source group the change reaches (a kiln.<sub> unit,
                                         #   examples, docs, ...), sorted; none if nothing is
+    group exports-only <path>           # a core file that only gained exports (see below)
     run   <step> all <reason>           # the step runs with no file restriction
     run   <step> files <reason>         # it runs on just the ``file`` lines below
     run   <step> mark <reason>          # (gpu-heavy only) the mark stays in the gate's expression
@@ -57,7 +59,7 @@ module) are everything here too. What differs:
   name it defines or serves itself, not for the names it re-exports.
 * A core module's change selects everything, as in the affected tier (the gate then runs the
   whole affected tier for it: see ``scripts/ci_local.sh``). Nothing narrows it: a core module is
-  what every test goes through.
+  what every test goes through, except for a change that only adds exports (below).
 * ``OTHER_SUBJECT`` (the example, notebook and docs tests, and the files that test one example)
   is selected only by a change to its own subject, never by a kiln module: a docs helper
   selects the tests that name it, a docs page its still-frame test, an example the tests that
@@ -72,6 +74,13 @@ module) are everything here too. What differs:
 * A changed test file always selects itself; a change under ``src/kiln`` and no docs file builds
   the API reference only (``run docs reference``), an example change builds no docs.
 * ``--files`` and the ``file`` lines name node ids where a step runs only some tests of a file.
+
+Exports only (``--base-tree <dir>``, both tiers): ``<dir>`` holds the base commit's copies of the
+changed ``src/kiln`` files. A core file whose change against its copy there only adds exports (a
+new top-level import, a name added to a ``from`` import or to a plain-list ``__all__``) is an
+ordinary change: it is reported as ``group exports-only <path>`` and selects like a non-core
+module. Any other change to it, a file missing from either tree, or no ``--base-tree``, leaves it
+core.
 
 What is not scoped: the windowless test steps (about 100 s, run side by side) are also what
 catches a module that no longer imports, since ``import kiln`` loads the graphics, gui, video and
@@ -90,13 +99,13 @@ How a change selects tests. Dependency facts come from the files, not from a lis
   that uses some other name in ``kiln.agents``. Editing the facade itself reaches all its users.
 * A test that carries the ``gpu`` mark opens a window, so it uses what the window code imports
   (the renderer, the gui layer, events, the midi message type).
-* Core modules select everything: the declared ones (``kiln/__init__``, ``app``, ``_state``,
-  ``_window``) and every module used by five or more other units (today ``color`` and
-  ``utils``). So do ``tests/conftest.py``, ``tests/_*.py``, ``pyproject.toml``, ``uv.lock``, the
-  gate scripts, an empty diff, a path under ``src/kiln`` the checkout does not have (deleted,
-  renamed away), a deleted ``docs/*.py`` helper, any path in a nested ``tests/`` folder, any path
-  no rule below names, and any file under src, tests, examples, docs, bench or scripts that this
-  Python cannot parse (it may be valid for the project's newer one: left out of the graph it
+* Core modules select everything (but see "Exports only"): the declared ones (``kiln/__init__``,
+  ``app``, ``_state``, ``_window``) and every module used by five or more other units (today
+  ``color`` and ``utils``). So do ``tests/conftest.py``, ``tests/_*.py``, ``pyproject.toml``,
+  ``uv.lock``, the gate scripts, an empty diff, a path under ``src/kiln`` the checkout does not have
+  (deleted, renamed away), a deleted ``docs/*.py`` helper, any path in a nested ``tests/`` folder,
+  any path no rule below names, and any file under src, tests, examples, docs, bench or scripts that
+  this Python cannot parse (it may be valid for the project's newer one: left out of the graph it
   would select nothing, so the reason names it and everything runs).
 * Hand rules, for what imports cannot show: ``docs/**`` runs the ``docs`` step, and reaches
   tests only through its python helpers (Quarto re-executes a changed page in the docs step);
@@ -827,7 +836,17 @@ def classify(
 ) -> Scope:
     """What the changed paths select. ``tier`` "affected": every test the change can reach
     through the graph. "direct": also ``Scope.direct``, the test files that use the changed
-    unit themselves."""
+    unit themselves.
+
+    Args:
+        g: The dependency graph of the checkout.
+        paths: The changed paths.
+        tier: "affected" or "direct".
+        exports: The core files in ``paths`` whose change only adds exports: ordinary changes.
+
+    Returns:
+        What the paths select.
+    """
     sc = Scope(note=len(paths), tier=tier)
     if g.unparsed:
         sc.everything = f"{g.unparsed[0]} cannot be parsed here ({len(g.unparsed)} such files)"
@@ -972,14 +991,14 @@ def _source(
     start: set[str],
     mods: set[str],
     named: set[str],
-    exports_only: bool = False,
+    only_exports: bool = False,
 ) -> None:
     sc.docs = sc.docs or f"{path} changed (the API reference is built from src/kiln)"
     sc.docs_api = sc.docs_api or f"{path} changed (the API reference is built from src/kiln)"
     by_path = {p: m for m, p in g.tree.modules.items()}
     if path in by_path:
         module = by_path[path]
-        if module in g.core and exports_only:
+        if module in g.core and only_exports:
             sc.exports.append(path)  # a core module that only gained exports: an ordinary change
             start.add(module)
             mods.add(module)
@@ -1113,7 +1132,7 @@ def render(g: Graph | None, sc: Scope, only: str | None = None) -> list[str]:
     return lines
 
 
-def _skeleton(tree: ast.Module):
+def _skeleton(tree: ast.Module) -> tuple[dict[tuple, set[tuple]], list[str] | None, list[str]]:
     """A module split into what an export may add to and everything else: its top-level imports
     (module and level -> the names taken), its ``__all__`` list when it is a plain list of strings,
     and the dump of every other top-level statement."""
@@ -1133,7 +1152,7 @@ def _skeleton(tree: ast.Module):
             and len(node.targets) == 1
             and isinstance(node.targets[0], ast.Name)
             and node.targets[0].id == "__all__"
-            and isinstance(node.value, ast.List | ast.Tuple)
+            and isinstance(node.value, (ast.List, ast.Tuple))
             and all(
                 isinstance(e, ast.Constant) and isinstance(e.value, str) for e in node.value.elts
             )
@@ -1145,6 +1164,7 @@ def _skeleton(tree: ast.Module):
 
 
 def _subsequence(small: list[str], big: list[str]) -> bool:
+    """True when ``small`` is ``big`` with names removed, in the same order."""
     it = iter(big)
     return all(name in it for name in small)
 
@@ -1154,7 +1174,15 @@ def exports_only(old: str, new: str) -> bool:
     a name added to an existing ``from`` import, a name added to ``__all__`` (the old names all
     kept, in their order). Anything else, a removal, a rename, a reorder, a changed or added
     statement of any other kind, a file that does not parse, is False: the caller then treats the
-    module as it always did (a core module selects everything)."""
+    module as it always did (a core module selects everything).
+
+    Args:
+        old: The base commit's source of the module.
+        new: The head commit's source of it.
+
+    Returns:
+        Whether ``new`` only adds exports to ``old``.
+    """
     try:
         old_tree, new_tree = ast.parse(old), ast.parse(new)
     except SyntaxError:
@@ -1172,7 +1200,17 @@ def exports_only(old: str, new: str) -> bool:
 
 def exports_of(paths: list[str], repo: Path, base_tree: Path | None) -> frozenset[str]:
     """The changed source files whose change against ``base_tree`` (the base commit's copies of
-    them) is exports-only. A file missing from either tree is not: it is new, deleted or renamed."""
+    them) is exports-only. A file missing from either tree is not: it is new, deleted or renamed.
+
+    Args:
+        paths: The changed paths, relative to the repo.
+        repo: A checkout of the head commit.
+        base_tree: A directory holding the base commit's copies of the changed ``src/kiln`` files,
+            at the same relative paths; ``None`` for no exemption.
+
+    Returns:
+        The ``src/kiln`` paths whose change is exports-only.
+    """
     if base_tree is None:
         return frozenset()
     found = set()
@@ -1186,7 +1224,16 @@ def exports_of(paths: list[str], repo: Path, base_tree: Path | None) -> frozense
 
 
 def static_everything(paths: list[str], exports: frozenset[str] = frozenset()) -> str | None:
-    """Why the paths select everything without reading the tree, if they do."""
+    """Why the paths select everything without reading the tree, if they do.
+
+    Args:
+        paths: The changed paths.
+        exports: The core files in ``paths`` whose change only adds exports (``exports_of``):
+            they are not core on sight.
+
+    Returns:
+        The reason, or ``None`` when the tree has to be read.
+    """
     if not paths:
         return "no changed paths: a gate run on a commit that matches main checks everything"
     for path in paths:
@@ -1200,7 +1247,17 @@ def static_everything(paths: list[str], exports: frozenset[str] = frozenset()) -
 def select(
     repo: Path, paths: list[str], tier: str = "affected", exports: frozenset[str] = frozenset()
 ) -> tuple[Graph | None, Scope]:
-    """The graph (None when the paths select everything whatever it says) and the scope."""
+    """The graph (None when the paths select everything whatever it says) and the scope.
+
+    Args:
+        repo: A checkout of the head commit.
+        paths: The changed paths.
+        tier: "affected" or "direct" (see ``classify``).
+        exports: The core files in ``paths`` whose change only adds exports (``exports_of``).
+
+    Returns:
+        The dependency graph, and what the paths select.
+    """
     why = static_everything(paths, exports)
     if why:
         return None, Scope(everything=why, note=len(paths), tier=tier)
