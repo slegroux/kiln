@@ -195,13 +195,14 @@ fi
 scope_steps=(full-gpu-slow gpu-heavy full-audio agents-slow docs)
 [[ $tier == direct ]] && scope_steps+=(perf)  # the direct tier also scopes the timing guards
 typeset -A sc_kind sc_reason sc_files
+exports_only=""  # core files whose change only added exports (imports, __all__ names): scoped as ordinary
 scope_all() {  # reason: every scoped step runs unscoped
   local step
   unscoped=$1
   for step in $scope_steps; do sc_kind[$step]=all; sc_reason[$step]=$1; sc_files[$step]=""; done
 }
 read_scope() {
-  local py=/usr/bin/python3 tree out why="" line step nl=$'\n'
+  local py=/usr/bin/python3 tree basetree out why="" line step nl=$'\n' p
   local -a w lines
   [[ -z $unscoped ]] || { scope_all "$unscoped"; return 0; }
   [[ -x $py ]] || py=python3  # stdlib only: it runs before any environment exists
@@ -212,10 +213,22 @@ read_scope() {
     why="git archive of $short failed"
   elif [[ ! -f $root/scripts/ci_scope.py ]]; then
     why="$root/scripts/ci_scope.py is missing"
-  elif ! out=$("$py" "$root/scripts/ci_scope.py" --paths-from - --tier "$tier" --repo "$tree" <<<"$changed"); then
-    why="ci_scope.py exited nonzero"
+  else
+    # The base commit's copies of the changed source files: a core file that only gained exports
+    # (imports, __all__ names) is then an ordinary change (ci_scope.py exports_only; any doubt: core).
+    basetree=$(mktemp -d "${TMPDIR:-/tmp}/kiln-ci-base.XXXXXX") || basetree=""
+    if [[ -n $basetree ]]; then
+      for p in ${(f)changed}; do
+        if [[ $p == src/kiln/*.py ]] && git -C "$root" cat-file -e "$base:$p" 2>/dev/null; then
+          git -C "$root" archive "$base" -- "$p" | tar -x -C "$basetree" || true
+        fi
+      done
+    fi
+    if ! out=$("$py" "$root/scripts/ci_scope.py" --paths-from - --tier "$tier" --repo "$tree" ${basetree:+--base-tree "$basetree"} <<<"$changed"); then
+      why="ci_scope.py exited nonzero"
+    fi
   fi
-  rm -rf "$tree"
+  rm -rf "$tree" ${basetree:-}
   if [[ -z $why ]]; then
     lines=("${(@f)out}")
     [[ ${lines[1]-} == "all yes "* || ${lines[1]-} == "all no "* ]] || why="ci_scope.py printed no answer I can read"
@@ -223,7 +236,7 @@ read_scope() {
       [[ -z $why ]] || break
       w=(${=line})
       case ${w[1]-} in
-        group) ;;
+        group) if [[ ${w[2]-} == exports-only && -n ${w[3]-} ]]; then exports_only+=" ${w[3]}"; fi ;;
         run)
           step=${w[2]-}
           if (( ${scope_steps[(Ie)$step]} )) && [[ ${w[3]-} == (all|files|mark|reference) ]]; then
@@ -273,6 +286,7 @@ fi
 unscoped_note() {  # the one note line for a run that checks everything
   if [[ -n $raised ]]; then print "note  $raised: the default tier is raised to the full run (--full)"
   elif [[ -n $unscoped ]]; then print "note  $unscoped: everything runs"; fi
+  [[ -z $exports_only ]] || print "note  only exports added to a core file ($exports_only ): scoped as an ordinary change, not core"
 }
 # The slow agent-class tests (ci-agents-slow.yml ran them nightly and when the agents changed).
 agents_slow=0; [[ ${sc_kind[agents-slow]} == skip ]] || agents_slow=1
