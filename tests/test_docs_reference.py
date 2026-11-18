@@ -284,8 +284,8 @@ def test_unparsed_header_check_notices_a_lost_blank_line():
 # Modules whose members may have a reference entry of their own without being top-level
 # names: ``sound.note_to_freq``, ``notebook.Frames`` (what ``kiln.show`` returns), the classes
 # of public instances (``utils.Clock`` for ``kiln.clock``, ``events.Mouse`` for ``kiln.mouse``)
-# and the ``kiln.midi`` and ``kiln.osc`` functions.
-MEMBER_MODULES = ("sound", "notebook", "utils", "events", "midi", "osc")
+# the ``kiln.midi`` and ``kiln.osc`` functions, and ``kiln.live``'s ``Set`` and ``Track``.
+MEMBER_MODULES = ("sound", "notebook", "utils", "events", "midi", "osc", "live")
 
 
 def _public_names() -> set[str]:

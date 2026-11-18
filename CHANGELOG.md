@@ -12,6 +12,44 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 
 ### Added
 
+- A Live Set in a sketch: `kiln.live.Set(port=7400)` listens for the OSC that a device on each
+  Ableton track sends (`/kiln/track` with a name and colour, `/kiln/meter` with a level and 24
+  log-spaced frequency bands, each the peak over the packet interval, 62.5 packets a second,
+  and `/kiln/beat` with the position, tempo and play state), and `set.update(kiln.clock.dt)` in
+  `update` takes what arrived. `set.tracks` lists a `kiln.live.Track` for every track that has
+  sent anything, in track order, each with a `name`, a `color`, a smoothed `level` and `bands`,
+  the `centroid` of the energy, an `onset` that jumps to the strength of a hit and falls from
+  there, and `present`, which is `True` from the track's first meter, turns `False` after 2 s
+  without one and `True` again, on the same `Track`, when it returns. A hit is found in the
+  log-compressed bands by log-filtered spectral flux, a max filter over neighbouring bands, a
+  local-maximum test and an adaptive threshold: a pad's tremolo or vibrato of moderate depth
+  gives none, a crescendo that is linear in amplitude gives one (a fast riser that is linear
+  in dB can still give a few hits), and the decision holds down to about 20 dB above the
+  noise floor (the bands are in units where a full-scale tone at a band's centre reads 1); a
+  quiet track near the floor stops finding hits, and there is no automatic gain control yet.
+  Messages with an unknown address or arguments that do not fit are ignored and counted in
+  `set.ignored`. The packets are the clock: a stream gives the same tracks to the last bit
+  however its packets fall into frames, so a recording replays exactly: `set.record("run.jsonl")`
+  writes what a running set receives (one `[seconds, address, args]` JSON array per line), and
+  `kiln.live.Set.replay("run.jsonl")` is a set that plays the file back from `update(dt)`, with
+  no socket and no Ableton, giving the same tracks to the last bit when stepped with the same
+  `dt` (frames at least 0.1 ms apart); a replayed set refuses `record`; at the end of the file it goes quiet, as when Live stops.
+  Notes and scenes: `/kiln/note <track> <pitch> <velocity>` (a note-on, ints) makes the track's
+  `onset` jump to 1 and sets its `pitch` and `velocity`, and from its first note on the track
+  finds no onsets in its bands until it is another track (it leaves for 2 s, or `/kiln/track` gives
+  its index a new name: then it finds hits in its bands again until a note arrives; a track that never sends a note is unchanged); `track.notes`
+  holds every `kiln.live.Note(pitch, velocity)` the last `update` took, so a chord or sixteenths
+  at a low frame rate lose none. To react to a hit on any track, loop over `track.hits`: a tuple
+  with the strength (0 to 1) of each hit the last `update` took, in order, for a track whose hits
+  are found in its bands (the strength `onset` jumps to) and for one that sends notes (one for
+  each note-on, its velocity); `onset` is a pulse to draw with, and a threshold on it or a test
+  for a jump misses ghost notes and counts fast patterns twice. `/kiln/scene <index> <name>` sets `set.scene` and
+  `set.scene_name`, and `set.scene_changed` is true for the `update` that took it.
+  `/kiln/queued <index> <beats>`, sent when a scene is clicked and waits for its launch quantization,
+  sets `set.queued` (the scene's index, `None` when none is on its way) and `set.queued_in` (seconds to
+  its start, `beats * 60 / tempo` at the first message, counting down in `update`; repeats from the
+  other devices do not restart it); `set.queued_changed` is true for the `update` that took a new
+  index, and `queued` clears in the `update` that takes `/kiln/scene`, or 2 s after its time came.
 - Neural cellular automata: `kiln.NCA(width, height, model)` steps a grid of cells by a small learned
   rule as shaders, on a torus (so what it grows tiles and scrolls without a seam), and
   `kiln.NCAModel` is the rule, the micro NCA of arXiv 2111.13545: a 3x3 filter for each channel
