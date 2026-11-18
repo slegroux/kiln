@@ -53,6 +53,14 @@
 // NOTES_FOR: null sends notes from every track that can; a list of track names (this device's own
 // track, e.g. ["BASS", "S-Snare"]) sends them only from those, and the other devices do no note work
 // at all. A rename is seen at the next load.
+// NOTES_DEBUG: true (set it in a trial copy) makes the devices of NOTES_FOR tell what the note path does,
+// over the same outlet: `/kiln/debug <track:int> <stage:str> <detail:str>`, detail at most 240 characters,
+// printable ASCII. Stages: alive (the script loaded and ran init; every device sends it once, with
+// NOTES_FOR as text), init (the NOTES_FOR decision and has_midi_input as read), source (what syncSource
+// chose), slot (every playing_slot_index callback and the clip it follows), notes (the call, the parsed
+// count, the loop) and notes-raw (what the call returned), plan and fire (each Task scheduled and each
+// time it fires: at most 40 per clip), error (an exception in a Task, an observer callback or a note
+// function: its name and message). Nothing is sent unless NOTES_DEBUG is true.
 //
 // Messages in: `init` (from live.thisdevice), `level <v>`, `band <i> <v>`.
 
@@ -90,6 +98,8 @@ function clamp01(x) {
 // The functions down to "Following the clip" are pure (no LiveAPI): test_notes.js loads them in node.
 
 var NOTES_FOR = null;       // null: every track; or a list of track names (header)
+var NOTES_DEBUG = false;    // true: /kiln/debug messages (header)
+var DEBUG_MAX = 40;         // plan and fire messages per clip
 var MAX_SLEEP_BEATS = 2;    // the longest the next note is waited for before looking again
 var MIN_SLEEP_MS = 1;
 var RETRY_MS = 30;          // when the position cannot be read yet (a clip that has just started)
@@ -101,6 +111,17 @@ var FIRST_LATE = 0.25;      // a clip first seen this far (beats) after its star
 
 function text(v) {
     return Array.isArray(v) ? v.join(" ") : String(v);
+}
+
+// What a LiveAPI call or get returned for a dictionary, as JSON text: the text itself, or when Max
+// returned "dictionary <name>" (a Dict by name) that dictionary's JSON.
+function jsonText(v) {
+    var s = text(v);
+    var m = /^dictionary\s+(\S+)/.exec(s);
+    if (m) {
+        try { return new Dict(m[1]).stringify(); } catch (e) { return s; }
+    }
+    return s;
 }
 
 // The notes of get_all_notes_extended ([{pitch, start_time, velocity, mute, ...}]) as the list the
@@ -196,7 +217,7 @@ function parseRoute(display) {
 
 // The display_name in the dictionary Live gives for a routing, whatever the way Max prints it.
 function routingName(v) {
-    var s = text(v);
+    var s = jsonText(v);
     var m = /"display_name"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(s) || /display_name\s+(.+?)\s+identifier\b/.exec(s);
     return m ? m[1] : "";
 }
@@ -218,6 +239,7 @@ var routeApis = [];         // observers of this track's input routing
 var clip = null;
 var clipPath = "";
 var clipApis = [];          // observers of the clip's notes, muted, loop_start, loop_end, playing_status
+var followedSlot = -9;      // the slot of the clip being followed
 var armed = false;          // the observers of a clip that has just been opened do nothing until it is read
 var notes = [];
 var loopStart = 0;
@@ -239,6 +261,44 @@ function warn(msg) {
     post("kiln_tap [track " + track + " " + name + "]: " + msg + "\n");
 }
 
+// ---- Debug: what the note path does, over OSC (NOTES_DEBUG) ----
+var debugSent = 0;
+var aliveSent = false;
+
+function listed() {
+    return NOTES_FOR !== null && NOTES_FOR.indexOf(name) >= 0;
+}
+
+function dbg(stage, detail, always) {
+    if (!NOTES_DEBUG || !(always || listed())) return;
+    var d = String(detail).replace(/[^\x20-\x7e]/g, "?");
+    outlet(0, "/kiln/debug", track, stage, d.length > 240 ? d.substring(0, 240) : d);
+}
+
+// plan and fire: at most DEBUG_MAX per clip, and one line to say so
+function dbgFire(stage, detail) {
+    if (!NOTES_DEBUG || !listed() || debugSent > DEBUG_MAX) return;
+    if (++debugSent > DEBUG_MAX) dbg("plan", "capped at " + DEBUG_MAX + " messages for this clip");
+    else dbg(stage, detail);
+}
+
+function fail(where, e) {
+    var msg = where + ": " + (e && e.message !== undefined ? e.message : String(e)) + (e && e.lineNumber ? " (line " + e.lineNumber + ")" : "");
+    post("kiln_tap [track " + track + " " + name + "]: error in " + msg + "\n");
+    try { dbg("error", msg); } catch (e2) { /* nothing more to do */ }
+}
+
+// A Task or observer callback that reports its exception instead of losing it.
+function safe(where, fn) {
+    return function () {
+        try {
+            return fn.apply(this, arguments);
+        } catch (e) {
+            fail(where, e);
+        }
+    };
+}
+
 function num(v) {
     var a = [].concat(v);
     return a.length ? Number(a[0]) : NaN;
@@ -254,6 +314,7 @@ function cancelFire() {
 
 function closeClip() {
     armed = false;
+    followedSlot = -9;
     cancelFire();
     for (var i = 0; i < clipApis.length; i++) {
         try { clipApis[i].property = ""; } catch (e) { /* the clip is gone */ }
@@ -281,27 +342,37 @@ function stopFollowing() {
 function loadNotes() {
     var raw = [];
     var from = Math.min(startMarker, loopStart);
+    var low = pads ? Math.min.apply(null, pads) : 0;
+    var high = pads ? Math.max.apply(null, pads) : 127;
+    var call = "get_notes_extended(" + [low, high - low + 1, from, loopEnd - from].join(", ") + ")";
     try {
-        var low = pads ? Math.min.apply(null, pads) : 0;
-        var high = pads ? Math.max.apply(null, pads) : 127;
-        var parsed = JSON.parse(text(clip.call("get_notes_extended", low, high - low + 1, from, loopEnd - from)));
+        var got = clip.call("get_notes_extended", low, high - low + 1, from, loopEnd - from);
+        dbg("notes-raw", call + " returned " + typeof got + (Array.isArray(got) ? " array" : "") + ": " + text(got).substring(0, 160));
+        var parsed = JSON.parse(jsonText(got));
         raw = parsed && parsed.notes ? parsed.notes : [];
     } catch (e) {
         warn("cannot read the notes of " + clipPath);
+        dbg("notes", call + " failed: " + (e && e.message !== undefined ? e.message : String(e)));
     }
     notes = prepareNotes(raw, pads);
+    dbg("notes", call + " raw=" + raw.length + " kept=" + notes.length + " loop=" + loopStart + ".." + loopEnd + " start=" + startMarker + " pads=" + (pads ? pads.join(",") : "all"));
 }
 
 // Observes one property of the clip being followed; a callback that outlives its clip, or comes
 // before the clip has been read, does nothing.
 function observeClip(property, fn) {
     var owner = clip;
-    var api = new LiveAPI(function (args) {
-        if (owner !== clip || !armed || String(args[0]) !== property) return;
-        fn(args);
-    }, clipPath);
-    api.property = property;
-    clipApis.push(api);
+    var run = safe("observer " + property, fn);
+    try {
+        var api = new LiveAPI(function (args) {
+            if (owner !== clip || !armed || String(args[0]) !== property) return;
+            run(args);
+        }, clipPath);
+        api.property = property;
+        clipApis.push(api);
+    } catch (e) {
+        fail("observeClip " + property, e);  // one observer that cannot be made must not stop the others
+    }
 }
 
 // The clip's notes or loop changed: read them again and carry on from where the clip is, sending
@@ -313,12 +384,22 @@ function reread() {
 
 // The source track's playing clip changed: follow the new one, or stop.
 function follow(slot) {
+    if (slot === followedSlot && clip !== null) return;  // already on it: the same slot twice (initial read and callback)
     closeClip();
-    if (!(slot >= 0)) return;  // -1 nothing playing, -2 stopped
+    if (!(slot >= 0)) {  // -1 nothing playing, -2 stopped
+        dbg("slot", "no clip to follow: slot " + slot);
+        return;
+    }
     var base = srcApi !== null && srcApi.unquotedpath ? String(srcApi.unquotedpath) : srcPath;
     clipPath = base + " clip_slots " + slot + " clip";
     var api = new LiveAPI(null, clipPath);
-    if (String(api.id) === "0") return;
+    if (String(api.id) === "0") {
+        dbg("slot", "no clip at " + clipPath + " (id 0)");
+        return;
+    }
+    dbg("slot", "following " + clipPath + " (src " + srcPath + ", unquotedpath " + (srcApi !== null ? String(srcApi.unquotedpath) : "none") + ")");
+    followedSlot = slot;
+    debugSent = 0;
     clip = api;
     loopStart = num(clip.get("loop_start"));
     loopEnd = num(clip.get("loop_end"));
@@ -340,18 +421,21 @@ function fireDue() {
 }
 
 function retry() {
+    dbgFire("plan", "position not usable yet (try " + tries + "): retry in " + RETRY_MS + " ms");
     if (++tries <= 20) fireTask.schedule(RETRY_MS);
 }
 
 // Reads the position once; sends the notes due up to it (when sendDue), then sets the Task for the next.
 function fire(sendDue) {
-    if (fireTask === null) fireTask = new Task(fireDue, this);
+    if (fireTask === null) fireTask = new Task(safe("fireDue", fireDue), this);
     fireTask.cancel();
     if (clip === null || !transportPlaying) {
+        dbgFire("fire", "not firing: clip " + (clip === null ? "none" : "open") + ", transportPlaying=" + transportPlaying);
         prev = null;
         return;
     }
-    var pos = num(clip.get("playing_position"));
+    var rawPos = clip.get("playing_position");
+    var pos = num(rawPos);
     // A stopped clip reports 0: unless the clip has just started, that is not a position.
     if (!(pos >= 0) || (pos === 0 && prev !== null && prev > BACK_TOL)) {
         retry();
@@ -369,6 +453,7 @@ function fire(sendDue) {
     if (sendDue) {
         if (!(pos < prev && prev - pos <= BACK_TOL)) {
             var due = notesDue(notes, loopStart, loopEnd, prev, pos, startMarker);
+            dbgFire("fire", "pos=" + text(rawPos) + " prev=" + prev + " due=" + due.length + " of " + notes.length + (gate && !clipMuted ? "" : " (muted: sent none)"));
             prev = pos;
             if (gate && !clipMuted) {
                 for (var i = 0; i < due.length; i++) outlet(0, "/kiln/note", track, due[i].pitch, due[i].vel);
@@ -378,6 +463,7 @@ function fire(sendDue) {
         prev = pos;
     }
     var ms = planDelay(notes, loopStart, loopEnd, pos, songTempo);
+    dbgFire("plan", "pos=" + text(rawPos) + " tempo=" + songTempo + " delay=" + (ms === null ? "none (" + notes.length + " notes)" : ms + " ms"));
     if (ms !== null) fireTask.schedule(ms);
 }
 
@@ -386,21 +472,29 @@ function setSource(path, padList) {
     srcPath = path;
     pads = padList;
     if (path === null) return;
-    var api = new LiveAPI(function (args) {
+    var onSlot = safe("playing_slot_index callback", function (args) {
+        dbg("slot", "callback args=" + text(args));
         if (api !== srcApi || String(args[0]) !== "playing_slot_index") return;
         follow(Number(args[1]));
-    }, path);
+    });
+    var api = new LiveAPI(onSlot, path);
     srcApi = api;
     api.property = "playing_slot_index";
-    var song = new LiveAPI(function (args) {
+    var onTempo = safe("tempo callback", function (args) {
         if (song !== tempoApi || String(args[0]) !== "tempo") return;
         var t = Number(args[1]);
         if (!(t > 0) || Math.abs(t - songTempo) < 0.01) return;
         songTempo = t;
         if (clip !== null) fire(true);
-    }, "live_set");
+    });
+    var song = new LiveAPI(onTempo, "live_set");
     tempoApi = song;
     song.property = "tempo";
+    // Live may not report the current value when the observer is set: read it, so that a clip already
+    // playing at load is followed (follow ignores the slot it is already on).
+    var now = num(api.get("playing_slot_index"));
+    dbg("slot", "initial playing_slot_index=" + now);
+    follow(now);
 }
 
 // The pitches of the chain `route.chain` of the Drum Rack `route.device` on the track at `path`:
@@ -452,9 +546,13 @@ function resolvePad(typeName, channelName) {
 // Chooses where this track's notes come from. Runs after load and when the routing changes.
 function syncSource() {
     syncPending = false;
-    if (!notesEnabled()) return;
+    if (!notesEnabled()) {
+        dbg("source", "not enabled: track " + track + " name '" + name + "'");
+        return;
+    }
     var parent = new LiveAPI(null, "this_device canonical_parent");
     if (num(parent.get("has_midi_input"))) {
+        dbg("source", "self: MIDI track, path live_set tracks " + track + ", every pitch");
         setSource("live_set tracks " + track, null);
         return;
     }
@@ -462,10 +560,12 @@ function syncSource() {
     var channelName = routingName(parent.get("input_routing_channel"));
     if (typeName === "") {
         warn("cannot read the input routing: " + text(parent.get("input_routing_type")));
+        dbg("source", "none: cannot read the input routing: " + text(parent.get("input_routing_type")));
         setSource(null, null);
         return;
     }
     var found = resolvePad(typeName, channelName);
+    dbg("source", found === null ? "none: type '" + typeName + "' channel '" + channelName + "'" : "pad: " + found.path + " pads " + (found.pads ? found.pads.join(",") : "all"));
     if (found === null) setSource(null, null);
     else setSource(found.path, found.pads);
 }
@@ -474,22 +574,26 @@ function syncSource() {
 function requestSync(delay) {
     if (syncPending) return;
     syncPending = true;
-    if (syncTask === null) syncTask = new Task(syncSource, this);
+    if (syncTask === null) syncTask = new Task(safe("syncSource", syncSource), this);
     syncTask.schedule(delay);
 }
 
 // An audio track follows a pad, so its input routing is watched; a MIDI track needs no more than
 // its own clips.
 function watchNotes() {
+    var parent = new LiveAPI(null, "this_device canonical_parent");
+    var midi = parent.get("has_midi_input");
+    dbg("init", "name='" + name + "' NOTES_FOR=" + (NOTES_FOR === null ? "null" : "[" + NOTES_FOR.join(",") + "]") +
+        " enabled=" + notesEnabled() + " has_midi_input raw=" + text(midi) + " type=" + typeof midi + (Array.isArray(midi) ? " array" : ""), true);
     if (!notesEnabled()) return;
     requestSync(50 * track + 1);
-    var parent = new LiveAPI(null, "this_device canonical_parent");
-    if (num(parent.get("has_midi_input"))) return;
+    if (num(midi)) return;
     ["input_routing_type", "input_routing_channel"].forEach(function (property) {
         try {
-            var api = new LiveAPI(function (args) {
+            var onRoute = safe("routing callback", function (args) {
                 if (String(args[0]) === property) requestSync(100);
-            }, "this_device canonical_parent");
+            });
+            var api = new LiveAPI(onRoute, "this_device canonical_parent");
             api.property = property;
             routeApis.push(api);
         } catch (e) {
@@ -536,7 +640,11 @@ function watchTransport() {
     var api = new LiveAPI(function (args) {
         if (String(args[0]) !== "is_playing") return;
         beat();
-        if (srcApi !== null) follow(transportPlaying ? num(srcApi.get("playing_slot_index")) : -2);
+        try {
+            if (srcApi !== null) follow(transportPlaying ? num(srcApi.get("playing_slot_index")) : -2);
+        } catch (e) {
+            fail("transport callback", e);
+        }
     }, "live_set");
     api.property = "is_playing";
     watchers.push(api);
@@ -617,13 +725,21 @@ function watchQueued() {
 
 function init() {
     refresh();
+    if (NOTES_DEBUG && !aliveSent && track >= 0) {
+        aliveSent = true;
+        dbg("alive", "NOTES_FOR=" + (NOTES_FOR === null ? "null" : "[" + NOTES_FOR.join(",") + "]") + " name='" + name + "'", true);
+    }
     if (watchers.length === 0 && track >= 0 && track !== 255) {
         watch("mute");
         watch("muted_via_solo");
         if (track < 128) watchScene();
         if (track < 128) watchQueued();
         watchTransport();
-        watchNotes();
+        try {
+            watchNotes();
+        } catch (e) {
+            fail("watchNotes", e);
+        }
     }
     if (refreshTask === null) {
         refreshTask = new Task(refresh, this);
