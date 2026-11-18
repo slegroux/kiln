@@ -462,6 +462,19 @@ quartodoc:
             - Fbo.fx
             - Bloom
             - Trails
+    - title: Neural cellular automata
+      desc: A grid of cells that a small learned rule updates, run as shaders on a torus.
+      contents:
+        - kind: page
+          path: nca
+          summary:
+            name: Neural cellular automata
+            desc: |
+              A grid of cells that a small learned rule updates, run as shaders on a torus.
+              Taught in: [GPGPU](../tutorials/gpgpu.qmd#cells-that-learn-neural-cellular-automata)
+          contents:
+            - NCA
+            - NCAModel
     - title: Agent class
       desc: An agent class with a per-agent step, its population and its senses.
       contents:
