@@ -190,7 +190,7 @@ import json
 import math
 import os
 from collections import deque
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import numpy as np
 
@@ -514,7 +514,9 @@ def _text(x) -> str:
     return "null"
 
 
-def _arg(x):
+def _arg(
+    x,
+) -> Any:  # an OSC argument: int, float, str or bytes (pyright does not take float as Real)
     # A replayed argument as the network would give it: a float is its 32-bit value, an int or a
     # string as it is, anything else (the null a blob was written as) an empty blob.
     if type(x) is float:
@@ -787,6 +789,8 @@ class Set:
     def _read(self) -> tuple[float, OscMessage] | None:
         # The next message of the replayed file, or None at its end.
         file = self._file
+        if file is None:  # a closed set has no file: nothing more to read
+            return None
         while True:
             line = file.readline()
             if not line:
