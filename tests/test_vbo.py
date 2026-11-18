@@ -553,6 +553,7 @@ def test_growing_and_replacing_data_keeps_the_other_attributes():
     assert tuple(px[12, 12, :3]) == (0, 255, 0)
 
 
+@pytest.mark.gpu_timing
 @gpu
 def test_100_draws_a_frame_of_a_static_vbo_upload_nothing_and_stay_flat(buffer_writes):
     n = 60

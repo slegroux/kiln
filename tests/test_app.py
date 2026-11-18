@@ -220,6 +220,7 @@ def test_run_stops_after_the_requested_frames():
     assert app.calls == ["setup"] + ["update", "draw"] * 3 + ["exit"]
 
 
+@pytest.mark.gpu_timing
 @pytest.mark.gpu
 def test_iconified_window_pauses_the_loop(monkeypatch):
     # GLFW on macOS keeps a minimised window's framebuffer size, so the loop

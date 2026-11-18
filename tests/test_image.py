@@ -813,10 +813,15 @@ def test_textures_created_and_released_every_frame_reuse_one_image_and_pipeline(
     assert tuple(pixels[1, 1, :3]) == (255, 0, 0)
 
 
+# Each frame collects the garbage (a full collection, 0.6 s in a long session's heap): 12 frames
+# show a leak, one more image a frame, and the long form's 200 are for --all.
 @pytest.mark.gpu
 @pytest.mark.slow
 @pytest.mark.gpu_heavy
-def test_textures_dropped_without_release_are_reused_once_collected():
+@pytest.mark.parametrize(
+    "frames", [12, pytest.param(200, marks=pytest.mark.long)], ids=["short", "long"]
+)
+def test_textures_dropped_without_release_are_reused_once_collected(frames):
     counts = []
 
     def draw(app):
@@ -825,10 +830,10 @@ def test_textures_dropped_without_release_are_reused_once_collected():
         texture.draw(0, 0)
         del texture  # the frame keeps it until its draws are rendered
         gc.collect()
-        if kiln.clock.frame in (5, 199):
+        if kiln.clock.frame in (5, frames - 1):
             counts.append(_gpu_counts())
 
-    pixels, _ = render(draw, frames=200)
+    pixels, _ = render(draw, frames=frames)
     assert counts[0] == counts[1]
     assert counts[0][3] <= 2  # the image collected last frame comes back next frame
     assert tuple(pixels[1, 1, :3]) == (0, 255, 0)

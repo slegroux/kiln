@@ -135,6 +135,7 @@ from kiln.graphics.camera import Camera
 from kiln.graphics.fbo import Fbo
 from kiln.graphics.image import Image, save_screen
 from kiln.graphics.mesh import Mesh, PrimitiveMode
+from kiln.graphics.nca import NCA, NCAModel
 from kiln.graphics.post import Bloom, Trails
 from kiln.graphics.shader import Shader, ShaderError
 from kiln.graphics.texture import Texture, TextureFilter, TextureFormat, TextureWrap
@@ -164,6 +165,7 @@ from kiln.utils import call_soon, clock, exit, window
 from kiln.video import Video, Webcam
 
 __all__ = [
+    "NCA",
     "App",
     "Blend",
     "Bloom",
@@ -181,6 +183,7 @@ __all__ = [
     "Motion",
     "MouseButton",
     "MouseEvent",
+    "NCAModel",
     "Parameter",
     "PrimitiveMode",
     "Rect",

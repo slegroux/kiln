@@ -50,6 +50,14 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   its start, `beats * 60 / tempo` at the first message, counting down in `update`; repeats from the
   other devices do not restart it); `set.queued_changed` is true for the `update` that took a new
   index, and `queued` clears in the `update` that takes `/kiln/scene`, or 2 s after its time came.
+- Neural cellular automata: `kiln.NCA(width, height, model)` steps a grid of cells by a small learned
+  rule as shaders, on a torus (so what it grows tiles and scrolls without a seam), and
+  `kiln.NCAModel` is the rule, the micro NCA of arXiv 2111.13545: a 3x3 filter for each channel
+  and `4C^2 + C` numbers (68 for 4 channels, 588 for 12). `step(n)`, `reset(seed)`, `draw` (the first
+  three channels), `texture` and `textures` to sample in your own shader, and `read` for numpy.
+  `NCAModel.load` and `save` an `.npz`, `random` makes a rule for tests, and `reference_step` is the
+  same rule in numpy. Kiln ships no trained rule and trains nothing. The GPGPU tutorial has a
+  section on it.
 - OSC in and out: `kiln.OscReceiver(port)` listens on a UDP port and `kiln.OscSender(host, port)`
   sends, with no dependency (the OSC 1.0 codec is in `kiln.osc`, `encode` and `decode`): ints,
   32-bit floats, strings and blobs, and bundles of messages and bundles. A receiver's thread

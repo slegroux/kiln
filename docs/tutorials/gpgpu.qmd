@@ -226,6 +226,41 @@ simulations and draws 65,536 points. `texelFetch` counts pixels from the top-lef
 particle `i` is at `(i % size.x, i / size.x)` in every shader and in your array; and
 `random(id, frame)` gives each particle, each frame, its own random number, from its pixel and the frame.
 
+## Cells that learn: neural cellular automata
+
+A grid of cells needs no particles to be alive. In a **neural cellular automaton** every cell
+holds a few numbers and sees only its eight neighbours; one small rule, the same for every cell,
+turns what it sees into its change, over and over. From noise the grid grows a pattern and keeps
+moving. `kiln.NCA` runs such a grid as shaders, in float images that ping-pong as the particles'
+state did, and `kiln.NCAModel` is the rule: a few hundred numbers.
+
+```{python}
+#| eval: false
+import kiln
+
+class Cells(kiln.App):
+    def setup(self):
+        self.nca = kiln.NCA(128, 128, kiln.NCAModel.load("rule.npz"))
+
+    def draw(self):
+        self.nca.step()                      # one step of the rule over every cell
+        self.nca.draw(0, 0, 512, 512)        # the first three channels, a half added
+```
+
+The grid is a **torus**: the cells at one edge are the neighbours of those at the opposite edge,
+so a pattern tiles and scrolls without a seam, and `nca.texture` is a float texture for your own
+shader to sample (add a half to show it: the numbers run from -1.5 to 1.5). A step of the
+largest published size costs about a millisecond on 256 × 144 cells.
+
+Kiln ships no trained rule and trains nothing: a rule comes from someone who trained it. The
+micro NCAs of [Mordvintsev and Niklasson](https://arxiv.org/abs/2111.13545) are rules of 68 to
+588 numbers, and the authors publish theirs as ShaderToy shaders whose weights are constants in
+the code; those numbers read into an `NCAModel` (in the shaders' `M * v`, a `mat4` is column
+major, so its sixteen numbers `reshape(4, 4)` with the input as the row), but check the shaders'
+licence before you ship them. `NCAModel.random` makes small random rules, which test the
+machinery and make no texture. `NCAModel.reference_step` is the same rule in numpy, to check a
+rule on the CPU.
+
 ## Try this: a quarter of a million particles in a curl-noise flow
 
 Now everything at once, and bigger: 229,376 particles in a 512 × 448 state texture, drifting

@@ -1372,6 +1372,7 @@ def test_degenerate_shapes_draw_nothing():
     assert not pixels[..., 0].any()
 
 
+@pytest.mark.gpu_timing
 @pytest.mark.gpu
 def test_many_mesh_segments_flush_within_budget():
     """500 segments alternating SDF circles and custom shapes flush and render in < 8 ms.

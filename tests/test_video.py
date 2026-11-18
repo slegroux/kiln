@@ -444,6 +444,7 @@ def live_frames(video, seconds, scale=None):
     return rows
 
 
+@pytest.mark.perf  # the decoder thread must keep up in real time: serial, after the parallel run
 def test_a_busy_draw_drops_frames_instead_of_slowing_the_video(long_clip, monkeypatch):
     monkeypatch.setattr(_state, "frame_num", 0)
     video = kiln.Video(long_clip)
@@ -1141,6 +1142,7 @@ def test_loop_turned_off_as_it_wraps_plays_the_next_lap_to_its_end(clip, rest):
     assert seen[9:] == [(0.0, 0), (0.1, 3), (0.2, 6), (0.3, 9), (0.4, 12), (0.5, 15)], seen
 
 
+@pytest.mark.perf  # the decoder thread must keep up in real time: serial, after the parallel run
 def test_live_loop_turned_off_as_it_wraps_moves_on(clip, container, frame):
     """Live, loop turned off after the video wrapped, before the decoder reached the end
     of the file (held before frame 29): the second lap plays on, rather than frame 29
