@@ -43,8 +43,8 @@ def test_the_audio_passes_through_and_feeds_24_log_spaced_bands(patcher):
     assert build.BANDS == 24 and build.RATIO == pytest.approx((16000 / 40) ** (1 / 23))
     peaks = [t for t in named.values() if t == f"peakamp~ {build.INTERVAL_MS}"]
     assert len(peaks) == build.BANDS + 1  # a peak follower per band, and one for the whole signal
-    tags = {t for t in named.values() if t.startswith("prepend band ")}
-    assert tags == {f"prepend band {i}" for i in range(build.BANDS)}
+    # the old patcher's 25 `prepend band i` / `prepend level` boxes (25 messages a packet) are gone
+    assert not [t for t in named.values() if t.startswith("prepend band") or t == "prepend level"]
 
 
 def test_every_line_joins_boxes_that_exist_through_outlets_they_have(patcher):
@@ -59,22 +59,31 @@ def test_every_line_joins_boxes_that_exist_through_outlets_they_have(patcher):
         assert inlet < boxes[destination]["numinlets"], (destination, inlet)
 
 
-def test_each_band_reaches_the_script_and_the_script_reaches_the_network(patcher):
-    lines = {
-        (e["patchline"]["source"][0], e["patchline"]["destination"][0]) for e in patcher["lines"]
-    }
+def test_the_whole_packet_reaches_the_script_as_one_message_and_the_script_reaches_the_network(patcher):
+    named = texts(patcher)
+    boxes = {box["box"]["id"]: box["box"] for box in patcher["boxes"]}
+    pairs = [(e["patchline"]["source"], e["patchline"]["destination"]) for e in patcher["lines"]]
+    # one `pack` of 25 floats: the whole signal's peak in the hot (left) inlet, band i in inlet i + 1
+    assert named["pack"] == "pack " + " ".join(["0."] * (build.BANDS + 1))
+    assert boxes["pack"]["numinlets"] == build.BANDS + 1 and boxes["pack"]["numoutlets"] == 1
+    assert (["whole", 0], ["pack", 0]) in pairs
     for i in range(build.BANDS):
-        assert ("bank", f"peak{i}") in lines
-        assert (f"peak{i}", f"tag{i}") in lines
-        assert (f"tag{i}", "brain") in lines
-    assert ("whole_out", "brain") in lines and ("brain", "send") in lines
-    assert texts(patcher)["send"] == f"udpsend 127.0.0.1 {build.PORT}"
-    assert texts(patcher)["brain"] == "js kiln_tap.js"
+        assert (["bank", i], [f"peak{i}", 0]) in pairs
+        assert (["peak" + str(i), 0], ["pack", i + 1]) in pairs
+    assert sum(1 for _, d in pairs if d[0] == "pack") == build.BANDS + 1  # each inlet fed once
+    # and ONE line from there into the script, as `meter <level> <b0..b23>`
+    assert named["meter"] == "prepend meter"
+    assert (["pack", 0], ["meter", 0]) in pairs and (["meter", 0], ["brain", 0]) in pairs
+    into_brain = [(s_, d) for s_, d in pairs if d[0] == "brain"]
+    assert sorted(s_[0] for s_, _ in into_brain) == ["init", "meter"]  # the meter path and `init`
+    assert (["brain", 0], ["send", 0]) in pairs
+    assert named["send"] == f"udpsend 127.0.0.1 {build.PORT}"
+    assert named["brain"] == "js kiln_tap.js"
 
 
 def test_the_script_names_the_messages_the_patcher_sends_it():
     script = (DEVICE / "kiln_tap.js").read_text()
-    for handler in ("function init", "function band", "function level"):
+    for handler in ("function init", "function meter", "function band", "function level"):
         assert handler in script
     assert "/kiln/meter" in script and "/kiln/track" in script
     assert f"var NBANDS = {build.BANDS};" in script

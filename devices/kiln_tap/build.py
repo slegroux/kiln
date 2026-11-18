@@ -8,9 +8,18 @@ name and colour. The analysis that needs thought (smoothing, onsets) is in Kiln.
 
 Signal path::
 
-    plugin~ -> +~ -> *~ 0.5 -> fffb~ 24 40 1.2976 4 -> peakamp~ 16 (x24) -> prepend band i -> js
-                         \\--> peakamp~ 16 -> prepend level -> js -> udpsend 127.0.0.1 7400
+    plugin~ -> +~ -> *~ 0.5 -> fffb~ 24 40 1.2976 4 -> peakamp~ 16 (x24) -> pack (inlets 1..24) \\
+                         \\--> peakamp~ 16 ------------------------------> pack (inlet 0, hot) -> prepend meter
+                                                                                  -> js -> udpsend 127.0.0.1 7400
     plugin~ -> plugout~     (the track's sound is not changed)
+
+The script gets ONE message per 16 ms, ``meter <level> <b0..b23>``, not 25: with 29 devices at 62.5
+packets a second, 25 messages each made about 45,000 calls a second on Max's low-priority queue, where
+the script's Tasks and observer callbacks wait too. ``pack`` only outputs when its leftmost inlet
+gets a value, so the whole-signal peak (the packet clock) is that inlet, and the bands wait in the
+others. The peak followers all run on 16 ms clocks of their own; a band whose clock fires after the
+whole-signal one in a tick reaches the script one packet (16 ms) late, as it did before (the script
+held the last band values and sent them with the next level).
 
 An ``.amxd`` is a patcher (the JSON of a ``.maxpat``) in a small container:
 ``'ampf' u32(4) 'aaaa' 'meta' u32(4) u32(1) 'ptch' u32(len) <json> NUL`` (``aaaa``: audio
@@ -92,7 +101,8 @@ def patcher() -> dict:
             outlettype=["signal"] * BANDS,
         ),
         box("whole", f"peakamp~ {INTERVAL_MS}", 2, 1, 420, 135, w=90),
-        box("whole_out", "prepend level", 1, 1, 420, 180, w=95),
+        box("pack", "pack " + " ".join(["0."] * (BANDS + 1)), BANDS + 1, 1, 30, 420, w=330),
+        box("meter", "prepend meter", 1, 1, 30, 445, w=95),
         box("brain", f"js {JS.name}", 1, 1, 30, 470, w=200),
         box(
             "thisdevice",
@@ -116,20 +126,19 @@ def patcher() -> dict:
         line("sum", 0, "half", 0),
         line("half", 0, "bank", 0),
         line("half", 0, "whole", 0),
-        line("whole", 0, "whole_out", 0),
-        line("whole_out", 0, "brain", 0),
+        line("whole", 0, "pack", 0),
+        line("pack", 0, "meter", 0),
+        line("meter", 0, "brain", 0),
         line("thisdevice", 0, "init", 0),
         line("init", 0, "brain", 0),
         line("brain", 0, "send", 0),
     ]
     for i in range(BANDS):
-        peak, tag = f"peak{i}", f"tag{i}"
-        x, y = 30 + (i % 6) * 110, 180 + (i // 6) * 65
+        peak = f"peak{i}"
+        x, y = 30 + (i % 6) * 110, 180 + (i // 6) * 55
         boxes.append(box(peak, f"peakamp~ {INTERVAL_MS}", 2, 1, x, y, w=90))
-        boxes.append(box(tag, f"prepend band {i}", 1, 1, x, y + 30, w=95))
         lines.append(line("bank", i, peak, 0))
-        lines.append(line(peak, 0, tag, 0))
-        lines.append(line(tag, 0, "brain", 0))
+        lines.append(line(peak, 0, "pack", i + 1))
     return {
         "patcher": {
             "fileversion": 1,

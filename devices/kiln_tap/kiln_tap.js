@@ -62,7 +62,10 @@
 // time it fires: at most 40 per clip), error (an exception in a Task, an observer callback or a note
 // function: its name and message). Nothing is sent unless NOTES_DEBUG is true.
 //
-// Messages in: `init` (from live.thisdevice), `level <v>`, `band <i> <v>`.
+// Messages in: `init` (from live.thisdevice), `meter <level> <b0..b23>` (once per 16 ms packet: the
+// whole signal's peak and the 24 bands' peaks, from one `pack` whose first inlet is the packet clock).
+// `level <v>` and `band <i> <v>` (25 messages per packet) are what the first patcher sent; they still
+// work, because a device already open in a Set keeps its old patcher until the Set is reopened.
 
 autowatch = 1;
 inlets = 1;
@@ -752,13 +755,34 @@ function band(i, v) {
     if (i >= 0 && i < NBANDS) bands[i] = clamp01(v * BAND_GAIN[i]);
 }
 
+// The packet, built once: [outlet 0, address, track, level, b0..b23]
+var packet = [0, "/kiln/meter", 0, 0];
+for (var k = 0; k < NBANDS; k++) packet.push(0);
+
+// The packet: the level, gated, then the bands, gated; the bands hold what band() last set.
+function sendPacket(v) {
+    packet[2] = track;
+    packet[3] = clamp01(v) * gate;
+    for (var i = 0; i < NBANDS; i++) packet[4 + i] = bands[i] * gate;
+    outlet.apply(this, packet);
+}
+
 // The level from the whole signal's peakamp~ is the packet clock: one packet per 16 ms.
 function level(v) {
     if (track < 0) {  // not initialised yet, or the script was reloaded: find the track now
         init();
         if (track < 0) return;
     }
-    var packet = [0, "/kiln/meter", track, clamp01(v) * gate];
-    for (var i = 0; i < NBANDS; i++) packet.push(bands[i] * gate);
-    outlet.apply(this, packet);
+    sendPacket(v);
+}
+
+// The whole packet in one message: `meter <level> <b0..b23>`, the bands as the peakamp~ objects gave
+// them. Does what band() x24 and level() did, with one call into the script instead of 25.
+function meter(v) {
+    if (track < 0) {  // as level()
+        init();
+        if (track < 0) return;
+    }
+    for (var i = 0; i < NBANDS; i++) bands[i] = clamp01(arguments[1 + i] * BAND_GAIN[i]);
+    sendPacket(v);
 }
