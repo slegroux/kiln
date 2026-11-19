@@ -50,6 +50,14 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   its start, `beats * 60 / tempo` at the first message, counting down in `update`; repeats from the
   other devices do not restart it); `set.queued_changed` is true for the `update` that took a new
   index, and `queued` clears in the `update` that takes `/kiln/scene`, or 2 s after its time came.
+- Example 12, a live monitor for the Kiln Tap stream (`examples/12_live_monitor.py`): a header
+  with the transport, tempo, bar.beat, the scene (lit when it changes), the scene on its way
+  with a countdown, and the stream's health (STALE after a second of silence), then a row for
+  every track with its level history, hits, notes by pitch, spectral centroid and 24-band
+  spectrum, and a lane of scenes and bars on the same time axis. It reads a live port or
+  `--replay run.jsonl`, saves a still with `--still out.png --at 30`, and with `--forward
+  7410` it also relays every datagram, byte for byte, to another program (`otherside --live
+  --port 7410`), so the monitor and a visual can listen to one Kiln Tap together.
 - OSC in and out: `kiln.OscReceiver(port)` listens on a UDP port and `kiln.OscSender(host, port)`
   sends, with no dependency (the OSC 1.0 codec is in `kiln.osc`, `encode` and `decode`): ints,
   32-bit floats, strings and blobs, and bundles of messages and bundles. A receiver's thread

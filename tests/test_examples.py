@@ -1457,3 +1457,119 @@ def test_showcase_window_fits_1080p_and_hidden_renders_keep_their_size():
     # Taller than any display: a hidden window keeps the size it was asked for.
     pixels = render_frames(module.Showcase(), frames=1, size=(module.W, 2200))
     assert pixels.shape[:2] == (2200, module.W)
+
+
+def test_live_monitor_relays_byte_for_byte_and_still_reads_the_stream():
+    """--forward: every datagram reaches the forward port as sent, and the monitor's Set sees it."""
+    import socket
+
+    from pythonosc.osc_message_builder import OscMessageBuilder
+
+    from kiln import _state, live, osc
+
+    module = load_example("12_live_monitor.py")
+
+    def message(address, *args):
+        builder = OscMessageBuilder(address)
+        for arg in args:
+            builder.add_arg(arg)
+        return builder.build().dgram
+
+    sent = [
+        message("/kiln/track", 3, "Kick", 1.0, 0.25, 0.25),
+        message("/kiln/meter", 3, 0.5, *[0.25] * live.NBANDS),
+        message("/kiln/beat", 8.0, 124.0, 1),
+        b"\x00 not osc at all",  # sent on as it came, though nothing can read it
+    ]
+    forward = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    forward.bind(("127.0.0.1", 0))
+    forward.settimeout(5.0)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as spare:
+        spare.bind(("127.0.0.1", 0))
+        dead = spare.getsockname()[1]  # a port nobody listens on once this closes
+    relay = module.Relay(0, [("127.0.0.1", dead), ("127.0.0.1", forward.getsockname()[1])])
+    lset = live.Set(0)
+    try:
+        relay.start(lset.port)
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
+            for datagram in sent:
+                sender.sendto(datagram, ("127.0.0.1", relay.port))
+        received = [forward.recvfrom(65535)[0] for _ in sent]
+        assert received == sent  # byte for byte, in order, with a dead target beside it
+        deadline = time.monotonic() + 5.0
+        while not (lset.tracks and lset.tracks[0].present and lset.playing):
+            if time.monotonic() > deadline:
+                break
+            kiln.testing.drain_calls()
+            lset.update(1 / 60)
+            time.sleep(0.01)
+        kiln.testing.drain_calls()
+        lset.update(1 / 60)
+        track = lset.tracks[0]
+        assert (track.index, track.name, track.present) == (3, "Kick", True)
+        assert lset.tempo == 124.0 and lset.playing
+        assert relay.received == len(sent)
+        while relay.sent + relay.failed < 2 * len(sent) and time.monotonic() < deadline:
+            time.sleep(0.01)  # the counters follow the sends
+        assert relay.sent + relay.failed == 2 * len(sent)
+        assert relay.out.getsockname()[0] == "0.0.0.0"  # not loopback: it can reach other computers
+    finally:
+        relay.close()
+        assert not relay.alive
+        lset.close()
+        forward.close()
+        osc._close_all()
+        live._close_all()
+        _state.inbox.clear()
+
+
+def _free_udp_port() -> int:
+    import socket
+
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--forward", "PORT"],  # its own port: the relay would feed itself
+        ["--forward", "localhost:PORT"],
+        ["--forward", "\u00fc" * 70 + ":7410"],  # a host that cannot be resolved
+        ["--forward", "7410", "--replay", "x.jsonl"],
+        ["--replay", "x.jsonl", "--still", "out.png", "--at", "0"],
+    ],
+)
+def test_live_monitor_refuses_bad_arguments(monkeypatch, argv):
+    module = load_example("12_live_monitor.py")
+    port = _free_udp_port()
+    argv = [a.replace("PORT", str(port)) for a in argv]
+    monkeypatch.setattr(sys, "argv", ["12_live_monitor.py", "--port", str(port), *argv])
+    with pytest.raises(SystemExit) as stop:
+        module.main()
+    assert stop.value.code == 2  # argparse's: one line, no traceback, nothing bound
+
+
+def test_live_monitor_relay_goes_on_past_a_target_that_raises():
+    import socket
+
+    module = load_example("12_live_monitor.py")
+    forward = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    forward.bind(("127.0.0.1", 0))
+    forward.settimeout(5.0)
+    bad = ("\u00fc" * 70, 9)  # sendto raises something that is not an OSError
+    relay = module.Relay(0, [bad, ("127.0.0.1", forward.getsockname()[1])])
+    try:
+        relay.start(_free_udp_port())
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
+            for n in range(3):
+                sender.sendto(bytes([n]), ("127.0.0.1", relay.port))
+        assert [forward.recvfrom(16)[0] for _ in range(3)] == [b"\x00", b"\x01", b"\x02"]
+        deadline = time.monotonic() + 5.0
+        while relay.failed < 3 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert relay.alive and relay.failed == 3 and relay.sent == 3
+    finally:
+        relay.close()
+        forward.close()
