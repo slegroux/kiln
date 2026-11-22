@@ -771,6 +771,14 @@ quartodoc:
               package: kiln
             - name: react.Pulse
               package: kiln
+            - name: react.Step
+              package: kiln
+            - name: react.Slot
+              package: kiln
+            - name: react.Follow
+              package: kiln
+            - name: react.Hold
+              package: kiln
             - name: react.brightness
               package: kiln
     - title: GUI

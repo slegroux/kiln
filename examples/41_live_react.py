@@ -1,7 +1,15 @@
 """Reactors: a Live track moves a shape, one line per mapping.
 
-A `kiln.react.Pulse` turns the hits of a track into a level that jumps and falls, and the
-square is drawn with it: a harder kick lights it brighter. The sketch plays a five-second
+Five rows, one for each reactor in `kiln.react`, all fed by three tracks of a Live Set:
+
+- `Pulse`: the square lights on each kick and falls; a harder kick lights it brighter.
+- `Step`: each hi-hat hit moves the light one dot along.
+- `Slot`: each note of the chords lights the key of its pitch, low to high, and it falls.
+- `Follow`: the bar is as long as the hi-hats are loud, against the loudest they have been.
+- `Hold`: the chord's keys stay lit for as long as the chord sounds.
+
+Each reactor is made once and updated with its track every frame; what it returns, a level
+from 0 to 1 or a row of them, is all the drawing uses. The sketch plays a five-second
 recording of a Live Set over and over (`kiln.live.Set.replay`), so it runs without Ableton;
 with the Kiln Tap device on your tracks, `kiln.live.Set(7400)` in its place reads Live as it
 plays.
@@ -17,16 +25,27 @@ from _common import run_example
 
 import kiln
 
-W, H = 800, 400
+W, H = 800, 480
 TAKE = Path(__file__).parent.parent / "tests" / "data" / "notes.jsonl"
 TAKE_SECONDS = 5.5  # the recording's length, and a short rest before it starts again
+LEFT, ROW = 220, 88  # where the shapes start, and the height of a row
+DARK, WARM, COOL = (30, 30, 40), (255, 180, 64), (90, 200, 255)
+
+
+def lit(level, color):
+    """``color`` at ``level``, over the dark of a shape that is out."""
+    kiln.fill(*(d + (c - d) * level for d, c in zip(DARK, color, strict=True)))
 
 
 class LiveReact(kiln.App):
     def setup(self):
         self.kick = kiln.react.Pulse(fall=0.25)
-        self.glow = 0.0
+        self.hats = kiln.react.Step(8)
+        self.keys = kiln.react.Slot(12)
+        self.loud = kiln.react.Follow(ease=0.1)
+        self.chord = kiln.react.Hold(12, release=0.6)
         self.rewind()
+        self.update()
 
     def rewind(self):
         self.live = kiln.live.Set.replay(TAKE)
@@ -43,16 +62,35 @@ class LiveReact(kiln.App):
             self.live.close()
             self.rewind()
         self.live.update(dt)
-        self.glow = self.kick.update(self.track("KICK"), dt)
+        kick, chords, hats = self.track("KICK"), self.track("CHORDS"), self.track("HATS")
+        self.rows = [
+            ("Pulse: the kick", self.kick.update(kick, dt)),
+            ("Step: the hi-hats", self.hats.update(hats, dt)),
+            ("Slot: the chords' notes", self.keys.update(chords, dt)),
+            ("Follow: how loud the hats", self.loud.update(hats, dt)),
+            ("Hold: the chords", self.chord.update(chords, dt)),
+        ]
 
     def draw(self):
         kiln.background(10, 10, 16)
         kiln.stroke(None)
-        side = 120 + 40 * self.glow  # the square swells a little as it lights
-        kiln.fill(40 + 215 * self.glow, 30 + 150 * self.glow, 24 + 40 * self.glow)
-        kiln.rect(W / 2 - side / 2, H / 2 - side / 2, side, side)
-        kiln.fill(150, 150, 160)
-        kiln.text("Pulse: the kick", 16, 16)
+        for row, (label, value) in enumerate(self.rows):
+            y = 30 + row * ROW
+            kiln.fill(150, 150, 160)
+            kiln.text(label, 16, y + 22)
+            if label.startswith("Pulse"):
+                lit(value, WARM)
+                kiln.rect(LEFT, y, 56, 56)
+            elif label.startswith("Follow"):
+                lit(0.0, COOL)
+                kiln.rect(LEFT, y + 16, 540, 24)
+                lit(1.0, COOL)
+                kiln.rect(LEFT, y + 16, 540 * value, 24)
+            else:
+                color = WARM if label.startswith("Step") else COOL
+                for i, level in enumerate(value):
+                    lit(level, color)
+                    kiln.rect(LEFT + i * 45, y, 37, 56)
 
 
 if __name__ == "__main__":
