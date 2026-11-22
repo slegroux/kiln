@@ -89,6 +89,8 @@ website:
             href: tutorials/gui.qmd
           - text: "OSC"
             href: tutorials/osc.qmd
+          - text: "Live reactors"
+            href: tutorials/live-react.qmd
           - text: "---"
           - text: "Sound"
           - text: "Sound"
@@ -755,7 +757,7 @@ quartodoc:
             name: OSC
             desc: |
               Messages to and from music software and other programs, over UDP, a Live Set read from them, and reactors that turn its tracks into levels to draw with.
-              Taught in: [OSC](../tutorials/osc.qmd)
+              Taught in: [OSC](../tutorials/osc.qmd), [Live reactors](../tutorials/live-react.qmd)
           contents:
             - OscReceiver
             - OscMessage
