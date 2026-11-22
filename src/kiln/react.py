@@ -98,6 +98,8 @@ class _Range:
         self.low, self.high = min(self.low, pitch), max(self.high, pitch)
 
     def slot(self, pitch: float) -> int:
+        if self.low is None:  # nothing seen yet
+            return 0
         span = max(self.high - self.low + 1.0, float(self.n))
         return min(int((pitch - self.low) * self.n / span), self.n - 1)
 
@@ -331,7 +333,9 @@ class Slot:
             self._range = _Range(self.n)
         hits = track.hits if track is not None else ()
         self.struck = len(hits)
-        if noted and track.notes:
+        if track is None:
+            pass
+        elif noted and track.notes:
             for note in track.notes:
                 self._range.see(float(note.pitch))
             lit: dict[int, float] = {}
@@ -465,7 +469,7 @@ class Hold:
         if noted != self._noted:  # its first note, or no longer that track: start afresh
             self._noted = noted
             self._range, self._peak, self._chord = _Range(self.n), _Peak(), {}
-        notes = track.notes if noted else ()
+        notes = track.notes if track is not None and noted else ()
         self.struck = len(notes)
         if notes and self._since > CHORD:
             self._chord, self._since, self._heard = {}, 0.0, False
