@@ -38,7 +38,7 @@ from kiln.live import Track
 
 __all__ = ["Follow", "Hold", "Pulse", "Slot", "Step", "brightness"]
 
-#: The brightness of the softest note (velocity 1 of 127): dim, never out.
+#: The floor a note's brightness rises from: the softest note (velocity 1 of 127) reads 0.37.
 SOFTEST = 0.35
 #: The exponent a note's velocity is raised to, below 1 so that soft notes are lifted.
 VELOCITY_CURVE = 0.7
@@ -54,6 +54,8 @@ PEAK_FLOOR = 0.05
 SOUNDING = 0.02
 #: Seconds: notes this close to the first of a chord belong to it; a later note starts the next.
 CHORD = 0.1
+#: Seconds a held chord waits for its track to sound before it is let go.
+SILENT = 1.0
 
 
 def _seconds(name: str, value: float) -> float:
@@ -82,16 +84,20 @@ def _fall(levels: list[float], dt: float, tau: float) -> None:
 
 class _Range:
     # The pitches a track has played, as n slots: the lowest heard is slot 0, each semitone a
-    # slot of its own until the range is wider than n semitones, then the range is shared out.
+    # slot of its own while lowest and highest are under n semitones apart, then the range is
+    # shared out. `see` every pitch of a frame before placing any, so a chord's notes are
+    # placed in one range whatever order they arrived in.
     def __init__(self, n: int) -> None:
         self.n = n
         self.low: float | None = None
         self.high = 0.0
 
-    def slot(self, pitch: float) -> int:
+    def see(self, pitch: float) -> None:
         if self.low is None:
             self.low = self.high = pitch
         self.low, self.high = min(self.low, pitch), max(self.high, pitch)
+
+    def slot(self, pitch: float) -> int:
         span = max(self.high - self.low + 1.0, float(self.n))
         return min(int((pitch - self.low) * self.n / span), self.n - 1)
 
@@ -118,7 +124,7 @@ def brightness(track: Track | None, strength: float) -> float:
     """How bright a hit of ``track`` lights what it plays, 0 to 1.
 
     On a track that sends notes the strength is the note's velocity, and the brightness is
-    ``0.35 + 0.65 * velocity ** 0.7``: the softest note is dim and never out, velocity 0.5
+    ``0.35 + 0.65 * velocity ** 0.7``: the softest note reads 0.37, dim and never out, velocity 0.5
     reads 0.75 and full velocity 1. On any other track the strength is that of a hit found
     in the audio, which says less about how hard it was played, so the brightness stays
     high: ``0.7 + 0.3 * strength``.
@@ -128,7 +134,7 @@ def brightness(track: Track | None, strength: float) -> float:
         strength: One entry of ``track.hits``, 0 to 1 (values outside are clamped).
 
     Returns:
-        The brightness, 0.35 to 1 for a note and 0.7 to 1 for a hit found in the audio.
+        The brightness, 0.37 to 1 for a note and 0.7 to 1 for a hit found in the audio.
 
     See also: ``Pulse``.
     """
@@ -265,17 +271,19 @@ class Step:
 class Slot:
     """A note's pitch picks one of ``n``: the keys a melody plays, low to high.
 
-    The lowest pitch the track has played lights level 0. While the track's range is no
-    wider than ``n`` semitones each semitone has a level of its own; once it is wider, the
-    range from the lowest pitch heard to the highest is shared out over the ``n`` levels, so
-    a pitch may move to a lower level when a higher note is first heard. Each note lights
-    its level at the note's ``brightness`` (a chord lights several), and a lit level falls
-    with the time constant ``fall``.
+    The lowest pitch the track has played lights level 0. While its lowest and highest pitch
+    are less than ``n`` semitones apart each semitone has a level of its own; once they are
+    further apart, the range from the lowest to the highest is shared out over the ``n``
+    levels, so a pitch may move to a lower level when a higher note is first heard. Each
+    note sets its level to the note's ``brightness`` (a chord lights several; of two notes
+    on one level in a frame the brighter counts), and a lit level falls with the time
+    constant ``fall``.
 
     On a track that sends no notes there is no pitch, so each hit found in the audio picks
     its level by how bright the sound is: the track's ``centroid`` at the hit, read as a
     pitch from 0 (all bass) to 127 (all treble), and placed the same way. The range is
-    learned again from the track's first note, so hits found before it do not shift the pitches.
+    learned afresh when the track starts sending notes, and when it stops being that track
+    (it leaves or is renamed in Live), so one track's range never places another's notes.
 
     Args:
         n: How many levels, 1 or more.
@@ -317,20 +325,25 @@ class Slot:
         """
         dt = _step(dt)
         _fall(self._levels, dt, self.fall)
+        noted = track is not None and track.pitch is not None
+        if noted != self._noted:  # its first note, or no longer that track: a range of its own
+            self._noted = noted
+            self._range = _Range(self.n)
         hits = track.hits if track is not None else ()
         self.struck = len(hits)
-        if hits and (track.pitch is not None) != self._noted:
-            # The track's first note (or a track that no longer sends any): the range starts
-            # afresh, so what was placed by the sound does not shift what is placed by pitch.
-            self._noted = track.pitch is not None
-            self._range = _Range(self.n)
-        if hits and track.notes:
+        if noted and track.notes:
+            for note in track.notes:
+                self._range.see(float(note.pitch))
+            lit: dict[int, float] = {}
             for note in track.notes:
                 i = self._range.slot(float(note.pitch))
-                self._levels[i] = max(self._levels[i], brightness(track, note.velocity))
-        elif hits:
-            i = self._range.slot(127.0 * track.centroid)
-            self._levels[i] = brightness(track, max(hits))
+                lit[i] = max(lit.get(i, 0.0), brightness(track, note.velocity))
+            for i, level in lit.items():
+                self._levels[i] = level
+        elif hits and not noted:
+            sound = 127.0 * track.centroid
+            self._range.see(sound)
+            self._levels[self._range.slot(sound)] = brightness(track, max(hits))
         self.levels = tuple(self._levels)
         return self.levels
 
@@ -393,9 +406,12 @@ class Hold:
     Each note lights the level of its pitch, placed as ``Slot`` places it (the lowest pitch
     heard on level 0), at the note's ``brightness``, and the level stays there for as long
     as the track sounds: a note carries no end, so the chord is held until the track's level
-    drops under 2 % of the loudest it has been. Then, or when the next chord starts, the
-    levels that are no longer played fall with the time constant ``release``. Notes within
-    0.1 s of a chord's first note are part of it; a later note starts the next chord.
+    drops under 2 % of the loudest it has been lately (a peak that comes down to 37 % in
+    45 s). Then, or when the next chord starts, the levels that are no longer played fall
+    with the time constant ``release``. Notes within 0.1 s of a chord's first note are part
+    of it; a later note starts the next chord. The track's sound may come up a little after
+    its notes, so a chord is held for 0.1 s at least, and for up to 1 s while no sound has
+    been heard from it yet; a chord that stays silent that long is let go.
 
     A track that sends no notes holds nothing: use ``Follow`` for its loudness.
 
@@ -405,7 +421,7 @@ class Hold:
 
     Attributes:
         levels: The tuple ``update`` last returned.
-        held: The levels of the chord being held, lowest first (empty when none is).
+        held: The pitches of the chord being held, lowest first (empty when none is).
         struck: The notes the last ``update`` took.
 
     Raises:
@@ -421,8 +437,10 @@ class Hold:
         self._range = _Range(self.n)
         self._peak = _Peak()
         self._levels = [0.0] * self.n
-        self._chord: dict[int, float] = {}  # the level of each held note to its brightness
+        self._chord: dict[int, float] = {}  # each held pitch to its brightness
         self._since = math.inf  # seconds since the chord's first note
+        self._heard = False  # the track has sounded since the chord began
+        self._noted = False  # the track sends notes, and the range is its own
         self.struck = 0
         self.held: tuple[int, ...] = ()
         self.levels: tuple[float, ...] = tuple(self._levels)
@@ -443,20 +461,31 @@ class Hold:
         """
         dt = _step(dt)
         self._since += dt
-        notes = track.notes if track is not None else ()
+        noted = track is not None and track.pitch is not None
+        if noted != self._noted:  # its first note, or no longer that track: start afresh
+            self._noted = noted
+            self._range, self._peak, self._chord = _Range(self.n), _Peak(), {}
+        notes = track.notes if noted else ()
         self.struck = len(notes)
         if notes and self._since > CHORD:
-            self._chord, self._since = {}, 0.0
+            self._chord, self._since, self._heard = {}, 0.0, False
         for note in notes:
-            i = self._range.slot(float(note.pitch))
-            self._chord[i] = max(self._chord.get(i, 0.0), brightness(track, note.velocity))
-        # The level comes up a few frames after a note, so it is not read in a chord's first 0.1 s.
-        sounding = self._peak.share(track.level, dt) if track is not None else 0.0
-        if self._since > CHORD and sounding <= SOUNDING:
+            self._range.see(float(note.pitch))
+            struck = brightness(track, note.velocity)
+            self._chord[note.pitch] = max(self._chord.get(note.pitch, 0.0), struck)
+        sounding = self._peak.share(track.level, dt) > SOUNDING if track is not None else False
+        self._heard = self._heard or sounding
+        # Let go once the sound that came has gone, or when none came at all.
+        waited = self._since > (CHORD if self._heard else SILENT)
+        if self._chord and waited and not sounding:
             self._chord = {}
         _fall(self._levels, dt, self.release)
-        for i, struck in self._chord.items():
-            self._levels[i] = struck
+        lit: dict[int, float] = {}
+        for pitch, struck in self._chord.items():
+            i = self._range.slot(float(pitch))
+            lit[i] = max(lit.get(i, 0.0), struck)
+        for i, level in lit.items():
+            self._levels[i] = level
         self.held = tuple(sorted(self._chord))
         self.levels = tuple(self._levels)
         return self.levels

@@ -68,7 +68,7 @@ still(Lamp(), frames=122, size=(300, 150))
 
 At a hit the level jumps, and `fall` seconds later 37 % of it is left. How high it jumps is
 how hard the hit was: on a track that sends its notes, a full-velocity note gives 1 and the
-softest 0.35, so ghost notes stay visible; on a track heard only through its audio the hits
+softest 0.37, so ghost notes stay visible; on a track heard only through its audio the hits
 found there give 0.7 to 1. `kiln.react.brightness` is that rule, for a sketch that reads
 `track.hits` itself.
 
@@ -118,7 +118,7 @@ still(Keys(), frames=118, size=(300, 150))
 
 Each note lights the level of its pitch and it falls like a `Pulse`. The lowest pitch the
 track has played is level 0, and each semitone above it has a level of its own until the
-track's range is wider than the row; then the range is shared out over it. On a track with no
+track's range is as wide as the row; then the range is shared out over it. On a track with no
 notes, a hit picks its level by how bright it sounds (the track's `centroid`).
 
 ## Follow: how loud, against how loud it gets

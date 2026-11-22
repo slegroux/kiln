@@ -109,11 +109,9 @@ def test_a_fall_that_is_not_a_time_is_refused(fall):
         react.Pulse(fall=fall)
 
 
-def test_a_negative_dt_and_a_fall_that_is_not_a_number_are_refused():
+def test_a_negative_dt_is_refused():
     with pytest.raises(ValueError, match="dt"):
         react.Pulse().update(None, -DT)
-    with pytest.raises(Exception, match="fall|float"):
-        react.Pulse(fall="fast")
 
 
 def test_the_module_is_reached_as_kiln_react_and_the_fixtures_kick_strikes_at_each_note():
@@ -193,18 +191,65 @@ def test_a_range_wider_than_the_slots_is_shared_out_over_them(tmp_path):
 
 
 def test_a_track_without_notes_picks_its_slot_by_how_bright_the_hit_sounds(tmp_path):
-    slot = react.Slot(6, fall=2.0)
+    slot = react.Slot(6, fall=0.05)
     path = audio_stream(
-        tmp_path, [(0.5, 0.9), (1.5, 0.9)], bands=lambda t: range(4) if t < 1 else range(18, 24)
+        tmp_path,
+        [(0.5, 0.9), (1.5, 0.9), (2.5, 0.9)],
+        bands=lambda t: range(18, 24) if 1 < t < 2 else range(4),
     )
     lit = []
     with Set.replay(path) as live:
-        for _ in range(150):
+        for _ in range(180):
             live.update(DT)
             levels = slot.update(live.tracks[0], DT)
             if slot.struck:
                 lit.append(max(range(6), key=levels.__getitem__))
-    assert len(lit) == 2 and lit[0] < lit[1]  # the dull hit low, the bright one high
+    assert len(lit) == 3 and lit[0] == lit[2] == 0 and lit[1] > 0  # dull low, bright high
+
+
+def test_a_chord_is_placed_the_same_whatever_order_its_notes_arrive_in(tmp_path):
+    for order in ((60, 64, 67, 72), (72, 67, 64, 60)):
+        notes = [(0.2, pitch, 127) for pitch in order]
+        slot, hold = react.Slot(4), react.Hold(4)
+        levels, hits = played(tmp_path, slot, notes, 0.5)
+        assert levels[hits[0]] == (1.0, 1.0, 1.0, 1.0)  # 13 semitones over 4 levels
+        held, _ = played(tmp_path, hold, notes, 0.5, level=lambda t: 0.3)
+        assert held[-1] == (1.0, 1.0, 1.0, 1.0) and hold.held == (60, 64, 67, 72)
+
+
+def test_a_soft_note_after_a_hard_one_on_the_same_slot_shows_as_softer(tmp_path):
+    levels, hits = played(tmp_path, react.Slot(4, fall=1.0), [(0.2, 60, 127), (0.25, 60, 32)], 0.5)
+    assert levels[hits[1]][0] == pytest.approx(0.35 + 0.65 * (32 / 127) ** 0.7)
+
+
+def test_a_renamed_track_gets_a_range_of_its_own(tmp_path):
+    lines = [
+        json.loads(line)
+        for line in stream(tmp_path, [(0.2, 24, 127), (0.3, 96, 127)]).read_text().splitlines()
+    ]
+    lines += [[1.0, "/kiln/track", [0, "LEAD", 0.2, 0.5, 1.0]]]
+    lines += [[1.2 + 0.2 * k, "/kiln/note", [0, 60 + k, 127]] for k in range(3)]
+    path = tmp_path / "renamed.jsonl"
+    path.write_text("".join(json.dumps(line) + "\n" for line in sorted(lines, key=lambda x: x[0])))
+    slot, hold, lit = react.Slot(8, fall=0.02), react.Hold(8), []
+    with Set.replay(path) as live:
+        for _ in range(120):
+            live.update(DT)
+            levels = slot.update(live.tracks[0], DT)
+            hold.update(live.tracks[0], DT)
+            if slot.struck and live.tracks[0].name == "LEAD":
+                lit.append(levels.index(1.0))
+                assert hold.levels.index(1.0) == lit[-1]
+    assert lit == [0, 1, 2]  # not squeezed into the bass's six octaves
+
+
+def test_a_chord_waits_for_a_sound_that_comes_late_and_lets_go_of_one_that_never_comes(tmp_path):
+    hold = react.Hold(4)
+    late, _ = played(tmp_path, hold, [(0.5, 60, 127)], 2.5, level=lambda t: 0.3 * (0.8 <= t < 1.5))
+    assert late[60][0] == 1.0  # 0.5 s after the note, 0.2 s into its sound: still held
+    assert late[88][0] == 1.0 and late[140][0] < 1.0  # until the sound has gone
+    never, _ = played(tmp_path, react.Hold(4), [(0.5, 60, 127)], 2.5, level=lambda t: 0.0)
+    assert never[80][0] == 1.0 and never[95][0] < 1.0  # let go a second after the note
 
 
 def test_a_quiet_track_and_a_loud_one_both_reach_one(tmp_path):
@@ -242,7 +287,7 @@ def test_the_next_chord_takes_over_and_the_old_notes_fall(tmp_path):
     hold = react.Hold(8, release=0.5)
     notes = [(0.5, 60, 127), (0.5, 64, 127), (1.5, 62, 127), (1.5, 64, 127)]
     levels, _ = played(tmp_path, hold, notes, 2.5, level=lambda t: 0.3 * (t >= 0.5))
-    assert hold.held == (2, 4)
+    assert hold.held == (62, 64)
     end = levels[-1]
     assert end[2] == 1.0 and end[4] == 1.0  # the new chord, held
     assert 0.0 < end[0] < 0.2  # the note it dropped, falling

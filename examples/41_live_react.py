@@ -44,8 +44,8 @@ class LiveReact(kiln.App):
         self.keys = kiln.react.Slot(12)
         self.loud = kiln.react.Follow(ease=0.1)
         self.chord = kiln.react.Hold(12, release=0.6)
+        self.rows = []
         self.rewind()
-        self.update()
 
     def rewind(self):
         self.live = kiln.live.Set.replay(TAKE)
