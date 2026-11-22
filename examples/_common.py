@@ -1,4 +1,4 @@
-"""Shared by the examples: a ``--frames N`` flag on top of ``kiln.run``."""
+"""Shared by the examples: the ``--frames N`` and ``--still PATH`` flags on top of ``kiln.run``."""
 
 import argparse
 import os
@@ -7,11 +7,24 @@ import kiln
 
 
 def run_example(app: kiln.App, width: int, height: int, title: str) -> None:
-    """Runs ``app`` until the window closes, or for ``--frames N`` frames, then exits."""
+    """Runs ``app`` until the window closes, or for ``--frames N`` frames, then exits.
+
+    With ``--still PATH`` no window is shown: the frames are rendered at 60 a second by the
+    frame count, and the last one is saved to ``PATH``.
+    """
     parser = argparse.ArgumentParser(description=title)
     parser.add_argument("--frames", type=int, help="render this many frames, then exit")
-    frames = parser.parse_args().frames
-    kiln.run(app, width, height, title=title, frames=frames)
+    parser.add_argument("--still", help="render --frames frames unseen, save the last one here")
+    args = parser.parse_args()
+    if args.still:
+        from PIL import Image
+
+        from kiln.testing import render_frames
+
+        pixels = render_frames(app, args.frames or 1, (width, height), fps=60)
+        Image.fromarray(pixels).save(args.still)
+        return
+    kiln.run(app, width, height, title=title, frames=args.frames)
 
 
 def midi_or_fake(kind: str):
