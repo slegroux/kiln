@@ -380,11 +380,16 @@ def sniff(
     - one side is stronger than the other: it turns ``turn`` toward that side;
     - otherwise, such as on a flat field, it keeps its heading.
 
+    Two samples are equal when they differ by no more than rounding (one part in a billion
+    of their sum), so a flat field turns no one, though bilinear reads of it differ in the
+    last digits.
+
     Agents that deposit on the field they sniff and move at a fixed speed grow the
     branching networks of the slime mould *Physarum polycephalum*::
 
         pop.vel[:] = agents.sniff(pop, trail, angle=0.35, reach=9.0, turn=0.35, rng=rng)
-        pop.step(dt)
+        pop.step(dt, max_speed=speed)
+        pop.pos %= extent
         trail.deposit(pop.pos, 5.0 * dt)
         trail.step(dt)
 
@@ -417,11 +422,14 @@ def sniff(
         (n, 2) velocities in world units per second, the same lengths as ``pop.vel``.
 
     Raises:
-        ValueError: If the population is not 2D, ``angle``, ``reach`` or ``turn`` is not
-            finite or is out of its range, or ``channel`` is not a channel of ``field``.
+        ValueError: If the population is not 2D, a position is not finite, ``angle``,
+            ``reach`` or ``turn`` is not finite or is out of its range, or ``channel`` is
+            not a channel of ``field``.
     """
     if pop.pos.shape[1] != 2:
         raise ValueError(f"sniff needs a 2D population, got {pop.pos.shape[1]} dimensions")
+    if not np.isfinite(pop.pos).all():
+        raise ValueError("positions must be finite to sniff")
     if not (np.isfinite(angle) and angle >= 0):
         raise ValueError(f"angle must be finite and 0 or more, got {angle!r}")
     if not (np.isfinite(reach) and reach > 0):

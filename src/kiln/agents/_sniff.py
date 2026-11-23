@@ -4,8 +4,9 @@
 One ``prange`` pass over the agents: each samples the field at three points ``reach``
 ahead of its heading (left, centre, right), reads them as ``kiln.agents.fields`` does
 (bilinear between cell centres, wrapped, or clamped to the outermost centres when
-closed), and rotates its velocity by Jones's rule. The coin for a tie between two sides
-is its own draw from ``kiln.agents._rng``: a function of the run's key and the agent's id.
+closed), and rotates its velocity by Jones's rule. The coin for the centre being the
+weakest, which turns it left or right, is its own draw from ``kiln.agents._rng``: a
+function of the run's key and the agent's id.
 
 This module imports numba, so ``steer`` imports it at the first call, and numba compiles
 it then (or loads it from its cache).
@@ -20,6 +21,7 @@ import numba
 from kiln.agents import _rng
 from kiln.agents._advect import _corners
 
+# Linked into the cached kernel below: after an edit to ``_rng.py``, clear numba's cache.
 _units = numba.njit(_rng._units_u64)
 
 

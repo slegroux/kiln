@@ -61,6 +61,8 @@ def sense(pop, trail, rng) -> None:
 
 
 def move(pop) -> None:
+    # Not pop.step: its speed cap costs 3 ms more at 500,000, and sniff keeps every speed,
+    # so there is nothing to cap.
     pop.pos += pop.vel * DT
     np.mod(pop.pos, (W, H), out=pop.pos)  # the world wraps round its edges
 

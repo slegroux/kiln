@@ -42,6 +42,19 @@ def test_a_trail_dead_ahead_and_a_flat_field_keep_the_heading():
     np.testing.assert_array_equal(agents.sniff(pop, field, ANGLE, REACH, TURN, rng), pop.vel)
 
 
+def test_a_centre_that_ties_the_stronger_side_turns_toward_that_side():
+    # Centre and right read 1, left reads 0 (y is down: right of +x is below).
+    field = agents.Field((100, 100), (100.0, 100.0))
+    field.values[:, 48:] = 1.0
+    rng = np.random.default_rng(11)
+    pop = one_agent((50.0, 50.0), (3.0, 0.0))
+    assert heading(agents.sniff(pop, field, ANGLE, REACH, TURN, rng)[0]) == pytest.approx(TURN)
+    # The mirror: centre and left read 1, right reads 0.
+    field.values[:] = 0.0
+    field.values[:, :52] = 1.0
+    assert heading(agents.sniff(pop, field, ANGLE, REACH, TURN, rng)[0]) == pytest.approx(-TURN)
+
+
 def test_a_dip_ahead_turns_either_way_at_random():
     field = agents.Field((100, 100), (100.0, 100.0))
     field.values[:] = 1.0
@@ -51,6 +64,19 @@ def test_a_dip_ahead_turns_either_way_at_random():
     turned = heading(new)
     assert np.allclose(np.abs(turned), TURN)
     assert 150 < (turned > 0).sum() < 250
+
+
+def test_each_coin_follows_its_agents_id_not_its_row():
+    field = agents.Field((100, 100), (100.0, 100.0))
+    field.values[:] = 1.0
+    field.values[55:58, 49:51] = 0.0  # a hole on every agent's centre sample
+    pop = agents.Population(300, pos=np.full((300, 2), 50.0), vel=np.tile([3.0, 0.0], (300, 1)))
+    before = agents.sniff(pop, field, ANGLE, REACH, TURN, np.random.default_rng(12))
+    gone = np.zeros(300, bool)
+    gone[::3] = True
+    pop.kill(gone)  # the survivors' rows move up; their ids do not
+    after = agents.sniff(pop, field, ANGLE, REACH, TURN, np.random.default_rng(12))
+    np.testing.assert_array_equal(after, before[~gone])
 
 
 def test_speed_is_kept_and_a_still_agent_stays_still():
@@ -135,6 +161,14 @@ def test_bad_arguments_raise(bad):
     args.update(bad)
     with pytest.raises(ValueError):
         agents.sniff(one_agent((1.0, 1.0), (1.0, 0.0)), agents.Field((9, 9), (9.0, 9.0)), **args)
+
+
+def test_a_position_that_is_not_finite_raises():
+    field = agents.Field((9, 9), (9.0, 9.0), edge=agents.FieldEdge.CLOSED)
+    for bad in (float("nan"), float("inf")):
+        pop = one_agent((bad, 1.0), (1.0, 0.0))
+        with pytest.raises(ValueError, match="finite"):
+            agents.sniff(pop, field, ANGLE, REACH, TURN, np.random.default_rng(0))
 
 
 def test_an_empty_population_gives_no_velocities():
