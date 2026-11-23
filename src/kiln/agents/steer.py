@@ -462,15 +462,15 @@ def sniff(
         )
 
 
-def primordial(pop: Population, alpha: float, beta: float) -> np.ndarray:
+def primordial(pop: Population, radius: float, alpha: float, beta: float) -> np.ndarray:
     """Turns each agent by a fixed angle plus a share for every neighbour, away from the crowd.
 
-    After ``pop.sense(radius)``, each agent counts the neighbours it has within the radius,
-    ``N``, and how many of them lie to the right of its heading and how many to the left.
-    It turns by ``alpha``, and by ``beta`` more for each neighbour, in the direction of the
-    side that holds fewer of them: away from the more crowded side. In Kiln's axes (x right,
-    y down), where a positive turn is clockwise on the screen, to the right of the heading as
-    in ``sniff``, an agent turns by::
+    Each agent counts the neighbours it has within ``radius``, ``N``, and how many of them
+    lie to the right of its heading and how many to the left. It turns by ``alpha``, and by
+    ``beta`` more for each neighbour, in the direction of the side that holds fewer of them:
+    away from the more crowded side. In Kiln's axes (x right, y down), where a positive turn
+    is clockwise on the screen, to the right of the heading as in ``sniff``, an agent turns
+    by::
 
         alpha + beta * N * sign(L - R)
 
@@ -487,21 +487,23 @@ def primordial(pop: Population, alpha: float, beta: float) -> np.ndarray:
     of 17 degrees, speed 0.67 per step, a radius of 5 and about 0.08 agents per unit area,
     a random soup gathers into spores and ring-shaped cells that grow and split::
 
-        pop.sense(5.0)
-        pop.vel[:] = agents.primordial(pop, np.pi, np.radians(17))
+        pop.vel[:] = agents.primordial(pop, 5.0, np.pi, np.radians(17))
         pop.pos += pop.vel
         pop.pos %= world_size
 
     Speed is kept: the result is each velocity rotated, so an agent that stands still stays
-    still. Angles are in radians. The neighbours are those of the last ``pop.sense``, for
-    the radius it was made at, measured again where the agents are now, and ``fov`` in the
-    sense limits who counts. ``sense`` does not wrap around the edges of a world whose
-    positions do, so agents near an edge do not see across it. One vectorised pass over
-    the neighbour pairs. Unlike the paper, which moves the particles one at a time in a
-    random order, all agents turn at once, and the particles still form cells.
+    still. Angles are in radians. The neighbours are those of the last ``pop.sense`` when it
+    was made at this radius or a larger one, measured again where the agents are now, with
+    the sense's ``fov`` limiting who counts; otherwise they are searched afresh, as for
+    ``separate``. They are found in plain space, so in the snippet above an agent near an
+    edge does not see the neighbours across it: for a wrapped world, sense a tiling of it,
+    as ``examples/43_primordial.py`` does. One vectorised pass over the neighbour pairs.
+    Unlike the paper, which moves the particles one at a time in a random order, all agents
+    turn at once, and the particles still form cells.
 
     Args:
-        pop: The population, in 2D, after ``pop.sense(radius)``.
+        pop: The population, in 2D.
+        radius: How far a neighbour may be, world units, above 0.
         alpha: The turn every agent makes each step, radians.
         beta: The turn for each neighbour, radians.
 
@@ -509,19 +511,18 @@ def primordial(pop: Population, alpha: float, beta: float) -> np.ndarray:
         (n, 2) velocities in the population's units, the same lengths as ``pop.vel``.
 
     Raises:
-        ValueError: If the population is not 2D, ``alpha`` or ``beta`` is not finite, or
-            the population has no up-to-date ``pop.senses``.
+        ValueError: If the population is not 2D, ``radius`` is not finite and above 0, or
+            ``alpha`` or ``beta`` is not finite.
     """
     if pop.pos.shape[1] != 2:
         raise ValueError(f"primordial needs a 2D population, got {pop.pos.shape[1]} dimensions")
+    if not (np.isfinite(radius) and radius > 0):
+        raise ValueError(f"radius must be finite and above 0, got {radius!r}")
     if not (np.isfinite(alpha) and np.isfinite(beta)):
         raise ValueError(f"alpha and beta must be finite, got {alpha!r} and {beta!r}")
     if len(pop) == 0:
         return np.zeros((0, 2))
-    senses = pop.senses
-    if senses is None or senses._version != pop._version:
-        raise ValueError("primordial needs the neighbours: call pop.sense(radius) first")
-    src, dst, _, count = neighbours(pop, senses.radius)
+    src, dst, _, count = neighbours(pop, radius)
     n = len(pop)
     heading = pop.vel[src]
     # Which side of its heading each neighbour lies: the sign of heading x offset. With y

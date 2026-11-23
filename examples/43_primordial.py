@@ -78,7 +78,7 @@ def sensed(pop: agents.Population) -> agents.Population:
 def advance(pop: agents.Population) -> np.ndarray:
     """One step: every speck turns by its neighbours, moves, and wraps. Returns the counts."""
     ring = sensed(pop)
-    pop.vel[:] = agents.primordial(ring, ALPHA, BETA)[: len(pop)]
+    pop.vel[:] = agents.primordial(ring, REACH, ALPHA, BETA)[: len(pop)]
     pop.pos += pop.vel
     np.mod(pop.pos, (W, H), out=pop.pos)
     return ring.senses.count[: len(pop)]
@@ -120,6 +120,7 @@ class Primordial(kiln.App):
             self.paused = not self.paused
         elif key == ord("r"):
             self.pop = scatter(self.rng, N)
+            self.count = sensed(self.pop).senses.count[:N]
         elif key == ord("h"):
             self.caption = not self.caption
 

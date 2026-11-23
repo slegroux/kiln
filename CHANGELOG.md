@@ -17,8 +17,8 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   before `t` and falls as `exp(-(t - last) / hold)`, 0 before the first. It is `kiln.react.Pulse`
   in its per-agent form, for recorded or generated spike trains, and a rule of time like a
   `Rhythm`: the same `t` gives the same levels at any frame rate.
-- `agents.primordial(pop, alpha, beta)`: after `pop.sense(radius)`, each agent turns by `alpha`
-  plus `beta` for every neighbour, toward the side of its heading that holds fewer of them, by
+- `agents.primordial(pop, radius, alpha, beta)`: each agent turns by `alpha`
+  plus `beta` for every neighbour within `radius`, toward the side of its heading that holds fewer of them, by
   the motion law of Schmickl, Stefanec and Crailsheim's primordial particle systems (2016). It
   returns the new velocities, speeds kept, so `pop.vel[:] = agents.primordial(...)`. Example 43
   runs the paper's regime: a soup of identical particles that gathers into spores and ring-shaped

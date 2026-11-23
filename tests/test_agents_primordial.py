@@ -13,14 +13,14 @@ def heading(v):
     return np.arctan2(v[..., 1], v[..., 0])
 
 
-def turned(pos, vel=None, alpha=ALPHA, beta=BETA):
-    """The turn of the first agent, in (-pi, pi], after one sense, for agents at ``pos``."""
+def turned(pos, vel=None, alpha=ALPHA, beta=BETA, agent=0):
+    """The turn of one agent (the first by default) for agents at ``pos``, after a sense."""
     pos = np.asarray(pos, float)
     vel = np.tile([SPEED, 0.0], (len(pos), 1)) if vel is None else np.asarray(vel, float)
     pop = agents.Population(len(pos), pos=pos, vel=vel)
     pop.sense(RADIUS)
-    new = agents.primordial(pop, alpha, beta)
-    return heading(new[0]) - heading(vel[0]), new
+    new = agents.primordial(pop, RADIUS, alpha, beta)
+    return heading(new[agent]) - heading(vel[agent]), new
 
 
 def wrap(angle):
@@ -40,6 +40,22 @@ def test_one_neighbour_turns_it_away_from_that_side():
     assert wrap(right) == pytest.approx(0.5 - 0.2)
     left = turned([(10.0, 10.0), (12.0, 8.0)], alpha=0.5, beta=0.2)[0]
     assert wrap(left) == pytest.approx(0.5 + 0.2)
+
+
+def test_the_second_agent_of_a_pair_turns_as_the_first_does():
+    # Agent 1 at (12, 12) heading +x has agent 0 at (10, 10) on its left (-y).
+    turn = turned([(10.0, 10.0), (12.0, 12.0)], alpha=0.5, beta=0.2, agent=1)[0]
+    assert wrap(turn) == pytest.approx(0.5 + 0.2)
+
+
+def test_a_neighbour_dead_ahead_counts_but_is_on_neither_side():
+    ahead = turned([(10.0, 10.0), (12.0, 10.0)], alpha=0.5, beta=0.2)[0]
+    assert wrap(ahead) == pytest.approx(0.5)
+    behind = turned([(10.0, 10.0), (8.0, 10.0)], alpha=0.5, beta=0.2)[0]
+    assert wrap(behind) == pytest.approx(0.5)
+    # N = 2 with one on the right: alpha - 2 beta, not alpha - beta
+    mixed = turned([(10.0, 10.0), (12.0, 12.0), (12.0, 10.0)], alpha=0.5, beta=0.2)[0]
+    assert wrap(mixed) == pytest.approx(0.5 - 2 * 0.2)
 
 
 def test_the_turn_grows_with_the_count_and_follows_the_majority_side():
@@ -63,22 +79,27 @@ def test_speed_is_kept_and_a_still_agent_stays_still():
     pop = agents.Population(300, pos=rng.uniform(0, 30, (300, 2)), vel=rng.normal(0, 2, (300, 2)))
     pop.vel[:5] = 0.0
     pop.sense(RADIUS)
-    new = agents.primordial(pop, ALPHA, BETA)
+    new = agents.primordial(pop, RADIUS, ALPHA, BETA)
     np.testing.assert_allclose(np.hypot(*new.T), np.hypot(*pop.vel.T), atol=1e-6)
     assert (new[:5] == 0).all()
 
 
-def test_it_needs_senses_and_a_2d_population():
-    pop = agents.Population(3, pos=np.zeros((3, 2)), vel=np.ones((3, 2)))
-    with pytest.raises(ValueError, match="sense"):
-        agents.primordial(pop, ALPHA, BETA)
-    pop.sense(RADIUS)
+def test_it_senses_for_itself_at_its_radius_and_checks_its_arguments():
+    pos = [(10.0, 10.0), (12.0, 12.0), (30.0, 10.0)]
+    pop = agents.Population(3, pos=pos, vel=np.tile([SPEED, 0.0], (3, 1)))
+    unsensed = agents.primordial(pop, RADIUS, 0.5, 0.2)
+    assert wrap(heading(unsensed[0])) == pytest.approx(0.5 - 0.2)
+    pop.sense(40.0)  # a larger sense is searched again for the smaller radius
+    np.testing.assert_allclose(agents.primordial(pop, RADIUS, 0.5, 0.2), unsensed)
     with pytest.raises(ValueError, match="finite"):
-        agents.primordial(pop, float("nan"), BETA)
+        agents.primordial(pop, RADIUS, float("nan"), BETA)
+    for bad in (0.0, -1.0, float("inf"), float("nan")):
+        with pytest.raises(ValueError, match="radius"):
+            agents.primordial(pop, bad, ALPHA, BETA)
     flat = agents.Population(2, dim=3)
     with pytest.raises(ValueError, match="2D"):
-        agents.primordial(flat, ALPHA, BETA)
-    assert agents.primordial(agents.Population(0), ALPHA, BETA).shape == (0, 2)
+        agents.primordial(flat, RADIUS, ALPHA, BETA)
+    assert agents.primordial(agents.Population(0), RADIUS, ALPHA, BETA).shape == (0, 2)
 
 
 def soup(steps, side=100.0, seed=1):
@@ -103,7 +124,7 @@ def soup(steps, side=100.0, seed=1):
         tiled.sense(RADIUS)
         if step in (0, steps // 2, steps):
             means.append(tiled.senses.count[:n].mean())
-        vel = agents.primordial(tiled, ALPHA, BETA)[:n]
+        vel = agents.primordial(tiled, RADIUS, ALPHA, BETA)[:n]
         pos = (pos + vel) % side
     return means
 
