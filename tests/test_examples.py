@@ -721,6 +721,47 @@ def test_currents_holds_60_fps_at_1280_by_800():
 
 @pytest.mark.gpu
 @pytest.mark.gpu_heavy
+def test_example_42_physarum(pinned_clock):
+    module = load_example("42_physarum.py")
+    app = module.Physarum()
+    size = (module.W, module.H)
+    pixels = render_frames(app, frames=240, size=size)
+    assert not_blank(pixels)
+    assert len(app.pop) == module.N
+    assert (app.pop.pos >= 0).all() and (app.pop.pos < size).all()
+    # Seeded: the agents have drawn the trail into veins, not left it a haze.
+    cells = np.sort(app.trail.values.ravel())[::-1]
+    assert cells[: len(cells) // 10].sum() >= 0.45 * cells.sum()  # a haze holds ~0.13
+    paused = module.Physarum()
+    render_frames(paused, frames=10, size=size, events=[(3, KeyPress(ord(" ")))])
+    assert paused.paused and paused.trail.values.sum() < app.trail.values.sum()
+
+
+@pytest.mark.gpu
+@pytest.mark.gpu_heavy
+@pytest.mark.perf
+def test_physarum_update_and_draw_hold_25_ms_a_frame():
+    module = load_example("42_physarum.py")
+    app = module.Physarum()
+    updates, draws = [], []
+
+    def timed(call, spent):
+        def run():
+            start = time.perf_counter()
+            call()
+            spent.append(time.perf_counter() - start)
+
+        return run
+
+    app.update, app.draw = timed(app.update, updates), timed(app.draw, draws)
+    render_frames(app, frames=160, size=(module.W, module.H), fps=60)
+    frame = (np.median(updates[30:]) + np.median(draws[30:])) * 1e3
+    print(f"\nphysarum at {module.N:,} agents: update + draw {frame:.1f} ms")
+    assert frame <= 25.0
+
+
+@pytest.mark.gpu
+@pytest.mark.gpu_heavy
 def test_foragers_written_as_a_class_feed_on_the_coal_the_mouse_leads(pinned_clock):
     module = load_example("30_foragers.py")
     app = module.Foragers()
@@ -1162,6 +1203,7 @@ def test_showcase_names_every_public_api():
         "avoid": "obstacles; the panel has none: examples/27_paths.py",
         "follow": "flow fields; the panel has none: examples/28_flow_field.py",
         "drift": "currents; the panel has none: examples/31_currents.py",
+        "sniff": "a trail to follow: examples/42_physarum.py",
         "FlowField": "flow fields; the panel has none: examples/28_flow_field.py",
         "Fluid": "a solved flow; the panel has none: examples/34_fluid.py",
         "follow_path": "paths; the panel has none: examples/27_paths.py",

@@ -5,7 +5,8 @@ velocity, stable id, kind and the sketch's own fields as arrays. Once per simula
 step, ``pop.sense(radius)`` finds each agent's neighbours (``pop.senses``); the steering
 functions (``seek``, ``arrive``, ``flee``, ``pursue``, ``evade``, ``wander``,
 ``separate``, ``align``, ``cohere``, ``follow``, ``follow_path``, ``contain``, ``avoid``)
-turn them into forces, and ``drift`` gives the velocity a flow carries them at;
+turn them into forces, ``drift`` gives the velocity a flow carries them at and ``sniff`` the
+velocity that turns them toward a field's strongest sample ahead;
 ``pop.step`` moves the agents. A ``Field``
 holds amounts on a grid over the world (food, pheromone, paint) that agents deposit, sample
 and take, and that a flow can carry; a ``FlowField`` holds directions for ``follow`` and
@@ -68,6 +69,7 @@ from kiln.agents.steer import (
     pursue,
     seek,
     separate,
+    sniff,
     wander,
 )
 from kiln.agents.tree import (
@@ -133,6 +135,7 @@ __all__ = [
     "reproduce",
     "seek",
     "separate",
+    "sniff",
     "wander",
 ]
 

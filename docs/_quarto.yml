@@ -523,6 +523,8 @@ quartodoc:
               package: kiln
             - name: agents.drift
               package: kiln
+            - name: agents.sniff
+              package: kiln
             - name: agents.pursue
               package: kiln
             - name: agents.evade

@@ -39,7 +39,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from kiln.agents._vec import _headings, _norms
-from kiln.agents.fields import FlowField
+from kiln.agents.fields import Field, FieldEdge, FlowField
 from kiln.agents.population import Population
 from kiln.agents.senses import current, neighbour_pairs, neighbours
 
@@ -356,6 +356,102 @@ def drift(pop: Population, flow: FlowField) -> np.ndarray:
         ValueError: If the population is not 2D, or a position is not finite.
     """
     return flow.sample(pop.pos)
+
+
+def sniff(
+    pop: Population,
+    field: Field,
+    angle: float,
+    reach: float,
+    turn: float,
+    rng: np.random.Generator,
+    channel: int = 0,
+) -> np.ndarray:
+    """Turns each agent toward the strongest of three samples of a field ahead of it.
+
+    Each agent samples ``field`` at three points ``reach`` away from it: straight ahead
+    along its velocity, and ``angle`` to its left and to its right. Then, after Jones,
+    "Characteristics of pattern formation and evolution in approximations of Physarum
+    transport networks", Artificial Life 16(2), 2010:
+
+    - the centre is the strongest: it keeps its heading;
+    - the centre is the weakest (both sides are stronger): it turns ``turn`` to the left or
+      to the right, by a coin of its own;
+    - one side is stronger than the other: it turns ``turn`` toward that side;
+    - otherwise, such as on a flat field, it keeps its heading.
+
+    Agents that deposit on the field they sniff and move at a fixed speed grow the
+    branching networks of the slime mould *Physarum polycephalum*::
+
+        pop.vel[:] = agents.sniff(pop, trail, angle=0.35, reach=9.0, turn=0.35, rng=rng)
+        pop.step(dt)
+        trail.deposit(pop.pos, 5.0 * dt)
+        trail.step(dt)
+
+    Speed is kept: the result is each velocity rotated, so an agent that stands still
+    stays still. Angles are in radians, and in Kiln's axes (x right, y down) a positive
+    turn is clockwise on the screen: to the right of the heading. The samples are bilinear
+    between cell centres, like ``Field.sample``, wrapped or clamped at the edges by the
+    field's ``FieldEdge``. One compiled pass over all cores; the first call compiles it
+    (or loads it from numba's cache). The coins are drawn from each agent's id and a key
+    taken from ``rng``, so the same seed gives the same run on any number of cores.
+
+    Deliberately not as in Jones: many agents may share a cell, an agent deposits whether
+    or not it moved (that is the sketch's ``deposit``), and the trail spreads by
+    ``Field.step``'s 5-point diffusion, not by a 3 x 3 mean.
+
+    It is not available inside an ``Agent``'s ``step``: sniff the whole population before
+    ``run``, or write the three samples with ``Field.sample`` yourself.
+
+    Args:
+        pop: The population, in 2D.
+        field: The ``Field`` to sniff.
+        angle: How far to either side of the heading the side samples lie, radians, 0 or more.
+        reach: How far ahead of the agent the three samples lie, world units, above 0.
+        turn: How far an agent turns, radians, 0 or more. With 0, nothing turns.
+        rng: The sketch's random generator, such as ``np.random.default_rng(seed)``. One
+            number is taken from it for each call.
+        channel: Which channel of the field to sniff, from 0.
+
+    Returns:
+        (n, 2) velocities in world units per second, the same lengths as ``pop.vel``.
+
+    Raises:
+        ValueError: If the population is not 2D, ``angle``, ``reach`` or ``turn`` is not
+            finite or is out of its range, or ``channel`` is not a channel of ``field``.
+    """
+    if pop.pos.shape[1] != 2:
+        raise ValueError(f"sniff needs a 2D population, got {pop.pos.shape[1]} dimensions")
+    if not (np.isfinite(angle) and angle >= 0):
+        raise ValueError(f"angle must be finite and 0 or more, got {angle!r}")
+    if not (np.isfinite(reach) and reach > 0):
+        raise ValueError(f"reach must be finite and above 0, got {reach!r}")
+    if not (np.isfinite(turn) and turn >= 0):
+        raise ValueError(f"turn must be finite and 0 or more, got {turn!r}")
+    if isinstance(channel, bool) or int(channel) != channel or not 0 <= channel < field.channels:
+        raise ValueError(
+            f"channel must be a whole number from 0 to {field.channels - 1}, got {channel!r}"
+        )
+    key = rng.integers(2**64, dtype=np.uint64)  # one number a call, as Agent.run takes its key
+    if len(pop) == 0:
+        return np.zeros((0, 2))
+    from kiln.agents import _sniff  # numba loads here, not when kiln.agents does
+    from kiln.agents._cores import _ALL_CORES
+
+    with _ALL_CORES:
+        return _sniff.sniff(
+            pop.pos,
+            pop.vel,
+            pop.id,
+            key,
+            field.values.reshape(*field.shape, -1),
+            int(channel),
+            np.asarray(field.cell),
+            field.edge is FieldEdge.WRAP,
+            float(angle),
+            float(reach),
+            float(turn),
+        )
 
 
 def _ahead(offset: np.ndarray, speed: np.ndarray, max_lead: float | None) -> np.ndarray:
