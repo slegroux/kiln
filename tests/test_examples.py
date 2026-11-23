@@ -824,6 +824,84 @@ def test_example_44_termites(pinned_clock):
 
 @pytest.mark.gpu
 @pytest.mark.gpu_heavy
+def test_example_45_biome(pinned_clock):
+    module = load_example("45_biome.py")
+    app = module.Biome()
+    size = (module.W, module.H)
+    pixels = render_frames(app, frames=600, size=size)
+    assert not_blank(pixels)
+    world = app.world
+    crowds = {
+        "mould": [world.mould],
+        "boids": world.flocks,
+        "particles": [world.particles],
+        "termites": [world.termites],
+    }
+    counts = {"mould": module.MOULD, "boids": module.FLOCKS * module.FLOCK}
+    counts |= {"particles": module.PARTICLES, "termites": module.TERMITES}
+    for name, pops in crowds.items():
+        assert sum(len(pop) for pop in pops) == counts[name]
+        for pop in pops:
+            assert (pop.pos >= 0).all() and (pop.pos < size).all()
+    # Every species is moving, and the fields hold what the species made of them.
+    before = {name: [pop.pos.copy() for pop in pops] for name, pops in crowds.items()}
+    world.step()
+    for name, pops in crowds.items():
+        steps = [
+            np.linalg.norm(pop.pos - old, axis=1).mean()
+            for pop, old in zip(pops, before[name], strict=True)
+        ]
+        assert min(steps) > 0, name
+    assert world.nutrient.values.sum() > 0  # only the particles make it
+    assert (world.walls.values < 0.5).sum() > 100  # the termites have closed some ground
+    assert (world.air < 1).any()  # the boids have breathed some air thin
+    # With the walls as they are, nobody who is in the open steps into a wall (the termites
+    # ignore them, and a wall that grows over an agent lets it walk out).
+    walkers = [world.mould, *world.flocks, world.particles]
+    nx, ny = world.walls.shape
+
+    def inside(pop):
+        cell = np.floor(pop.pos / world.walls.cell).astype(int)
+        return world.walls.values[cell[:, 0] % nx, cell[:, 1] % ny] < 0.5
+
+    open_ground = [~inside(pop) for pop in walkers]
+    world.move()
+    assert (
+        sum(int((inside(pop) & free).sum()) for pop, free in zip(walkers, open_ground, strict=True))
+        == 0
+    )
+    paused = module.Biome()
+    events = [(3, KeyPress(ord(" "))), (4, KeyPress(ord("1")))]
+    render_frames(paused, frames=10, size=size, events=events)
+    assert paused.paused and paused.world.time < 8 * module.DT
+    assert paused.show == [False, True, True, True]
+
+
+@pytest.mark.gpu
+@pytest.mark.gpu_heavy
+@pytest.mark.perf
+def test_biome_update_and_draw_hold_25_ms_a_frame():
+    module = load_example("45_biome.py")
+    app = module.Biome()
+    updates, draws = [], []
+
+    def timed(call, spent):
+        def run():
+            start = time.perf_counter()
+            call()
+            spent.append(time.perf_counter() - start)
+
+        return run
+
+    app.update, app.draw = timed(app.update, updates), timed(app.draw, draws)
+    render_frames(app, frames=160, size=(module.W, module.H), fps=60)
+    frame = (np.median(updates[30:]) + np.median(draws[30:])) * 1e3
+    print(f"\nbiome at {module.MOULD:,} mould agents: update + draw {frame:.1f} ms")
+    assert frame <= 25.0
+
+
+@pytest.mark.gpu
+@pytest.mark.gpu_heavy
 def test_foragers_written_as_a_class_feed_on_the_coal_the_mouse_leads(pinned_clock):
     module = load_example("30_foragers.py")
     app = module.Foragers()
