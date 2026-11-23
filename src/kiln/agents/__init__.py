@@ -7,7 +7,8 @@ functions (``seek``, ``arrive``, ``flee``, ``pursue``, ``evade``, ``wander``,
 ``separate``, ``align``, ``cohere``, ``follow``, ``follow_path``, ``contain``, ``avoid``)
 turn them into forces, ``drift`` gives the velocity a flow carries them at and ``sniff`` the
 velocity that turns them toward a field's strongest sample ahead, and ``primordial`` the
-velocity that turns each by its neighbours' count and side;
+velocity that turns each by its neighbours' count and side, and ``blocked`` the one that
+keeps them out of a field's walls;
 ``pop.step`` moves the agents. A ``Field``
 holds amounts on a grid over the world (food, pheromone, paint) that agents deposit, sample
 and take, and that a flow can carry; a ``FlowField`` holds directions for ``follow`` and
@@ -61,6 +62,7 @@ from kiln.agents.steer import (
     align,
     arrive,
     avoid,
+    blocked,
     cohere,
     contain,
     drift,
@@ -118,6 +120,7 @@ __all__ = [
     "align",
     "arrive",
     "avoid",
+    "blocked",
     "cohere",
     "condition",
     "contain",

@@ -527,6 +527,8 @@ quartodoc:
               package: kiln
             - name: agents.primordial
               package: kiln
+            - name: agents.blocked
+              package: kiln
             - name: agents.pursue
               package: kiln
             - name: agents.evade

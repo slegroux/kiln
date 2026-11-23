@@ -12,6 +12,12 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 
 ### Added
 
+- `agents.blocked(pop, walls, dt, below=0.5)`: the velocities that keep each agent out of the cells
+  of a `Field` of permeability that are walls (under `below`), for `pop.vel[:] = agents.blocked(
+  pop, walls, dt)` before `pop.step`. An agent about to enter a wall slides along it, dropping the
+  blocked axis's component, and stops only in a corner; one already inside a wall keeps its
+  velocity so it can walk out. Example 44 has termites closing the ground under them, and a crowd
+  that routes round what they build.
 - `agents.heard(times, t, n, hold)`: each agent gets a level, 0 to 1, from an event train: agent
   `i` reads train `i % k` of `times`, and its level is 1 at the train's latest event at or
   before `t` and falls as `exp(-(t - last) / hold)`, 0 before the first. It is `kiln.react.Pulse`

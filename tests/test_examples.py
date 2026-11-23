@@ -804,6 +804,26 @@ def test_primordial_update_and_draw_hold_25_ms_a_frame():
 
 @pytest.mark.gpu
 @pytest.mark.gpu_heavy
+def test_example_44_termites(pinned_clock):
+    module = load_example("44_termites.py")
+    app = module.Termites()
+    size = (module.W, module.H)
+    pixels = render_frames(app, frames=300, size=size)
+    assert not_blank(pixels)
+    assert len(app.termites) == module.TERMITES and len(app.walkers) == module.WALKERS
+    for pop in (app.termites, app.walkers):
+        assert (pop.pos >= 0).all() and (pop.pos < size).all()
+    # Seeded: the termites have closed ground, and neither crowd has come to a stop.
+    assert (app.walls.values < 0.5).sum() > 100
+    assert app.termite_speed > 0 and app.walker_speed > 0
+    assert app.level.max() > 0.5  # some train has fired lately
+    paused = module.Termites()
+    render_frames(paused, frames=10, size=size, events=[(3, KeyPress(ord(" ")))])
+    assert paused.paused and paused.time < 8 * module.DT
+
+
+@pytest.mark.gpu
+@pytest.mark.gpu_heavy
 def test_foragers_written_as_a_class_feed_on_the_coal_the_mouse_leads(pinned_clock):
     module = load_example("30_foragers.py")
     app = module.Foragers()
@@ -1247,6 +1267,7 @@ def test_showcase_names_every_public_api():
         "drift": "currents; the panel has none: examples/31_currents.py",
         "sniff": "a trail to follow: examples/42_physarum.py",
         "primordial": "particles that turn with their crowd: examples/43_primordial.py",
+        "blocked": "walls the agents cannot cross; the panel has none: examples/44_termites.py",
         "FlowField": "flow fields; the panel has none: examples/28_flow_field.py",
         "Fluid": "a solved flow; the panel has none: examples/34_fluid.py",
         "follow_path": "paths; the panel has none: examples/27_paths.py",

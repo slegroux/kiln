@@ -38,6 +38,7 @@ from typing import cast
 import numpy as np
 from numpy.typing import ArrayLike
 
+from kiln.agents._range import check_dt
 from kiln.agents._vec import _headings, _norms
 from kiln.agents.fields import Field, FieldEdge, FlowField
 from kiln.agents.population import Population
@@ -537,6 +538,97 @@ def primordial(pop: Population, radius: float, alpha: float, beta: float) -> np.
     return np.column_stack(
         [pop.vel[:, 0] * cos - pop.vel[:, 1] * sin, pop.vel[:, 0] * sin + pop.vel[:, 1] * cos]
     )
+
+
+def _in_wall(solid: np.ndarray, cell: np.ndarray, wrap: bool, pos: np.ndarray) -> np.ndarray:
+    """Which of ``pos`` lie in a solid cell; with ``wrap`` False, the outside is wall."""
+    nx, ny = solid.shape
+    i = np.floor(pos[:, 0] / cell[0]).astype(np.intp)
+    j = np.floor(pos[:, 1] / cell[1]).astype(np.intp)
+    if wrap:
+        return solid[i % nx, j % ny]
+    outside = (i < 0) | (i >= nx) | (j < 0) | (j >= ny)
+    return outside | solid[np.clip(i, 0, nx - 1), np.clip(j, 0, ny - 1)]
+
+
+def blocked(
+    pop: Population, walls: Field, dt: float, below: float = 0.5, channel: int = 0
+) -> np.ndarray:
+    """Keeps each agent out of the cells of a field that are walls, sliding it along them.
+
+    ``walls`` is a field of permeability: 1 where the ground is open and 0 where it is
+    solid. A cell is a wall where its value is under ``below``. Each agent looks at the
+    cell it would reach in ``dt`` seconds, ``pos + vel * dt``:
+
+    - in an open cell, its velocity is unchanged;
+    - in a wall, it tries the move without its x component, then the move without its y
+      component, and keeps the one that lands in an open cell, the one that leaves it more
+      speed if both do (without y on a tie): it slides along the wall;
+    - if neither does, as in a corner, its velocity is zero.
+
+    The result is the velocity to move with, before ``pop.step``::
+
+        pop.vel[:] = agents.blocked(pop, walls, dt)
+        pop.step(dt, max_speed=speed)
+
+    Walls are the cells themselves, not their bilinear blend: a cell is solid or open, so
+    a wall has crisp edges, however the field is drawn. The cell of a position is the one
+    it lies in, wrapped or, when ``walls.edge`` is ``FieldEdge.CLOSED``, with the whole
+    outside of the world counting as wall. An agent that is already in a wall, because it
+    was placed there or the wall grew over it, keeps its velocity, so it can walk out.
+
+    The agent moves ``|vel| * dt`` in a step, and the guarantee holds for a step shorter
+    than a cell: a longer one can jump over a thin wall. A speed cap in ``pop.step`` only
+    shortens the step, so it keeps agents out of walls too, except where it shortens a
+    step past a corner of a cell.
+
+    Args:
+        pop: The population, in 2D.
+        walls: The ``Field`` of permeability.
+        dt: The time of the step the velocities are for, seconds, finite and 0 or more.
+        below: A cell with less than this is a wall, above 0 and finite.
+        channel: Which channel of the field holds the permeability, from 0.
+
+    Returns:
+        (n, 2) velocities in world units per second, the same lengths as ``pop.vel``.
+
+    Raises:
+        ValueError: If the population is not 2D, a position is not finite, ``dt`` is
+            negative or not finite, ``below`` is not finite and above 0, or ``channel``
+            is not a channel of ``walls``.
+    """
+    if pop.pos.shape[1] != 2:
+        raise ValueError(f"blocked needs a 2D population, got {pop.pos.shape[1]} dimensions")
+    if not np.isfinite(pop.pos).all():
+        raise ValueError("positions must be finite to find their cells")
+    check_dt(dt)
+    if not (np.isfinite(below) and below > 0):
+        raise ValueError(f"below must be finite and above 0, got {below!r}")
+    if isinstance(channel, bool) or int(channel) != channel or not 0 <= channel < walls.channels:
+        raise ValueError(
+            f"channel must be a whole number from 0 to {walls.channels - 1}, got {channel!r}"
+        )
+    out = pop.vel.copy()
+    if len(pop) == 0:
+        return out
+    solid = walls.values.reshape(*walls.shape, -1)[..., channel] < below
+    cell, wrap = np.asarray(walls.cell), walls.edge is FieldEdge.WRAP
+    pos, vel = pop.pos, pop.vel
+    # Only the agents about to enter a wall from open ground need the slide.
+    stuck = np.flatnonzero(
+        _in_wall(solid, cell, wrap, pos + vel * dt) & ~_in_wall(solid, cell, wrap, pos)
+    )
+    if len(stuck) == 0:
+        return out
+    p, v = pos[stuck], vel[stuck]
+    keep_y = ~_in_wall(solid, cell, wrap, p + np.column_stack([np.zeros(len(v)), v[:, 1]]) * dt)
+    keep_x = ~_in_wall(solid, cell, wrap, p + np.column_stack([v[:, 0], np.zeros(len(v))]) * dt)
+    # Keeping x drops y; on a tie it wins.
+    take_x = keep_x & (~keep_y | (np.abs(v[:, 0]) >= np.abs(v[:, 1])))
+    take_y = keep_y & ~take_x
+    out[stuck, 0] = np.where(take_x, v[:, 0], 0.0)
+    out[stuck, 1] = np.where(take_y, v[:, 1], 0.0)
+    return out
 
 
 def _ahead(offset: np.ndarray, speed: np.ndarray, max_lead: float | None) -> np.ndarray:
