@@ -125,6 +125,8 @@ website:
             href: tutorials/flows-and-currents.qmd
           - text: "Ecosystems"
             href: tutorials/ecosystems.qmd
+          - text: "Biome"
+            href: tutorials/biome.qmd
           - text: "Multimodal agents"
             href: tutorials/multimodal-agents.qmd
           - text: "Agent minds"

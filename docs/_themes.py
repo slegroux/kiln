@@ -239,6 +239,11 @@ THEMES = {
             "Food `Field`s that agents eat and that grow back; genes, `metabolize`, `reproduce` and `die`, so traits evolve under selection; `rays`, batched `Brains` and `next_generation`, so foragers' brains evolve to find food.",
         ),
         Tutorial(
+            "biome",
+            "Biome",
+            "Four species in one world that meet only through fields: primordial particles make nutrient, a Physarum mould follows its trail and the food, boids hunt and breathe, termites wall the ground; spike trains nudge.",
+        ),
+        Tutorial(
             "multimodal-agents",
             "Multimodal agents",
             "An agent that breathes on screen and in the speakers by one `Rhythm`; `Voices` for the most salient, then thousands heard as voices, partials and a crowd; `Messages` and calls that are heard where they are made.",

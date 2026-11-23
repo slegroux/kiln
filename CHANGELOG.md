@@ -12,6 +12,10 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 
 ### Added
 
+- Example 45, `45_biome.py`, and the Biome tutorial: a slime mould, three flocks of boids, primordial
+  particles and termites share nutrient, oxygen, scent and wall fields and meet only through them.
+  The particles make the nutrient, the mould and the boids eat it, the boids breathe the oxygen, the
+  termites close the ground, and spike trains nudge. `--bench` prints what each species costs a step.
 - `agents.blocked(pop, walls, dt, below=0.5)`: the velocities that keep each agent out of the cells
   of a `Field` of permeability that are walls (under `below`), for `pop.vel[:] = agents.blocked(
   pop, walls, dt)` before `pop.step`. An agent about to enter a wall slides along it, dropping the

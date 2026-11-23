@@ -334,6 +334,35 @@ Run it with `uv run python examples/30_foragers.py`. Source:
 :::
 
 ::: {.gallery-card}
+### Biome
+
+Four species share one window and never see each other, only the fields. Primordial
+particles gather into cells and make the nutrient; a slime mould of 120,000 agents grows a
+net of veins toward it and eats; three flocks of boids hunt the nutrient when they are
+hungry and breathe the oxygen, slowing where they have used it up; and 131 termites wall
+the ground, which everyone else has to go round. Spike trains nudge the termites and the
+mould and steer nothing. Each species keeps the rule it would follow alone.
+
+```{python}
+#| echo: false
+# One and a half seconds that end 31 s in, when the veins, the cells and the flocks have settled (frames 1201 to 1245).
+clip(example("45_biome.py").Biome(), frames=45, start=1200, size=(1280, 720), fps=30, width=480, crf=38, poster="last")
+```
+
+The techniques: [`sniff`](tutorials/biome.qmd#the-mould-follows-the-trail-and-the-food),
+[`primordial`](tutorials/biome.qmd#primordial-particles-make-the-food),
+[`blocked`](tutorials/biome.qmd#termites-wall-the-ground) and
+[`heard`](tutorials/biome.qmd#spikes-nudge) over shared
+[`Field`s](tutorials/ecosystems.qmd#fields-a-world-that-remembers).
+
+**Controls.** `space` pauses, `r` starts again, `h` hides the caption, `1` to `4` hide the
+mould, the boids, the particles and the termites, `esc` quits.
+
+Run it with `uv run python examples/45_biome.py`. Source:
+[`examples/45_biome.py`](https://github.com/slegroux/kiln/blob/main/examples/45_biome.py).
+:::
+
+::: {.gallery-card}
 ### Slow water
 
 Motes and a school of fish drift in a tank of slow water, and the glaze the fish leave

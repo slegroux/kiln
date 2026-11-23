@@ -1,0 +1,166 @@
+---
+title: "Biome: four species in one world"
+---
+
+```{python}
+#| echo: false
+import importlib.util
+import sys
+from pathlib import Path
+
+sys.path.insert(0, "..")
+sys.path.insert(0, "../../examples")
+from _render import clip, compact_video
+
+
+def example(filename):
+    """Imports a file from ../examples."""
+    spec = importlib.util.spec_from_file_location("biome_" + filename[:2], Path("../../examples") / filename)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+compact_video("biome", fps=30)  # videos as light files next to the page
+```
+
+The [Ecosystems](ecosystems.qmd) page let agents eat from a field and breed. This page puts
+four kinds of agent in one world and lets them meet in only one way: through the
+[fields](../reference/fields.qmd). No species looks at another. Each reads some fields,
+writes others, and keeps the rule it would follow alone. What one makes, another finds.
+Events from outside, such as spikes, only *nudge*: an agent that hears one quickens or
+leaves more behind for a moment, and carries on with its own behaviour.
+
+```{python}
+#| echo: false
+biome = example("45_biome.py")
+clip(biome.Biome(), frames=90, start=900, size=(1280, 720), width=720, crf=30, poster="last")
+```
+
+The whole piece is [`examples/45_biome.py`](https://github.com/slegroux/kiln/blob/main/examples/45_biome.py);
+`uv run python examples/45_biome.py --bench` prints what each species costs a step.
+
+## The world
+
+Four fields cover the window. Each one is an `agents.Field`: a grid of amounts that agents
+`deposit` into, `take` from and `sample`, and that spreads, fades and grows back by itself
+each `step`.
+
+| field | made by | read by | what it does |
+|---|---|---|---|
+| `nutrient` | primordial particles | the mould, the boids | spreads and fades; eaten |
+| `oxygen` | the ground, which grows it back everywhere | boids | breathed; thin air slows a boid |
+| `scent` | the mould | the mould | the trail: spreads and fades |
+| `walls` | termites, who close the ground | mould, boids, particles | permeability, 1 open, grows back slowly |
+
+```python
+nutrient = agents.Field(GRID, extent, diffusion=80.0, decay=0.15)
+oxygen = agents.Field(GRID, extent, diffusion=60.0, regrowth=0.1, cap=1.0)
+scent = agents.Field(FINE, extent, diffusion=45.0, decay=6.0)
+walls = agents.Field(GRID, extent, regrowth=0.3, cap=1.0)
+```
+
+The fields have different grids: the trail is finest because the mould draws it; the
+others are coarser, as they only need to carry amounts about. One world step moves the mould, the boids and
+the particles, lets the termites build, then steps every field by the same `dt`, a fixed 1/40 of
+a second: the same run at any frame rate.
+
+## Primordial particles make the food
+
+A speck follows one rule, from Schmickl, Stefanec and Crailsheim: turn by a fixed angle plus
+a little more for every neighbour, away from the more crowded side, then step forward.
+`agents.primordial` returns each speck's new velocity. At the paper's numbers the soup gathers
+itself into spores and cells (see example 43), and those cells are the biome's farms: every
+speck leaves some nutrient where it is, and more where it is crowded, inside a cell.
+
+```python
+ring = sensed(particles)  # the particles, and the ones near an edge copied across it
+particles.vel[:] = agents.primordial(ring, RADIUS, ALPHA, BETA)[:PARTICLES]
+walk(particles, walls, 1.0, rng, speed=STRIDE)  # moves, sliding along walls
+crowded = np.clip(ring.senses.count[:PARTICLES] / CROWD, 0.0, 1.0)
+nutrient.deposit(particles.pos, DT * (MAKE + (MAKE_CROWDED - MAKE) * crowded))
+```
+
+## The mould follows the trail, and the food
+
+Each of 120,000 mould agents samples what is ahead of it on the left, in the centre and on
+the right (`agents.sniff`), turns toward the strongest, moves, and leaves a little trail
+(`Field.deposit`). It is Jones's rule for *Physarum*. The mould is drawn to food by what it
+sniffs: a field that is the trail plus the nutrient, so nutrient smells like trail. It also
+eats a little of the nutrient it finds (`Field.take`), and a mouthful makes it lay more
+trail. So the net grows toward the particles' cells, and thickens where it has fed.
+
+```python
+smell.values[:] = scent.values + SMELL * upsampled(nutrient.values)
+mould.vel[:] = agents.sniff(mould, smell, ANGLE, REACH, TURN, rng)
+walk(mould, walls, DT, rng, speed=SPEED)
+ate = nutrient.take(mould.pos, EAT)
+scent.deposit(mould.pos, lay + FEED * ate)
+```
+
+## Boids flock, hunt and breathe
+
+Three flocks follow Reynolds: `separate`, `align` and `cohere` over their neighbours
+(`pop.sense`). What makes them part of the biome is what they take from the fields. A
+hungry boid, one whose `energy` is low, steers up the nutrient gradient (`Field.gradient`).
+Every step it takes a little nutrient, which feeds it, and a little oxygen, and living costs
+it energy (`agents.metabolize`). Where a flock has breathed the air thin its boids slow, so a
+flock leaves a blue patch behind and the air grows back while it is gone. No boid dies, and the
+loop settles without help.
+
+```python
+force = SEPARATE * agents.separate(flock, SPACE) + ALIGN * agents.align(flock, SIGHT) + ...
+slope = nutrient.gradient(flock.pos)
+force += (HUNT * hunger / (np.linalg.norm(slope, axis=1) + 1e-3))[:, None] * slope
+air = np.clip(oxygen.sample(flock.pos) / THIN, 0.0, 1.0)
+oxygen.take(flock.pos, BREATH)
+flock.energy += GAIN * nutrient.take(flock.pos, BITE)
+```
+
+## Termites wall the ground
+
+Resnick's termites wander, and change the ground they walk on: here each closes the
+permeability in the cell it stands in (`Field.take` on `walls`). The ground opens again by
+itself, by `regrowth`, so a wall stands for a few seconds and the termites build elsewhere.
+Everyone else keeps out of the walls: `agents.blocked` gives the velocity that keeps an
+agent out of the closed cells, sliding it along them. The termites ignore the walls, or they
+would wall themselves in.
+
+```python
+moved = agents.blocked(pop, walls, dt)  # the others' velocity, round the walls
+walls.take(termites.pos, TAKE)  # a termite closes the ground under it
+```
+
+## Spikes nudge
+
+A culture of neurons, recorded or here seeded and synthetic, gives each termite a spike
+train of its own (`agents.heard`: the level, 1 at a spike and fading after it). A
+termite quickens and flashes when its train fires. The mould listens to one of a hundred
+trains and leaves up to four times the trail for a moment. Nothing else changes: with the
+spikes switched off, every species would still do what it does.
+
+```python
+level = agents.heard(termite_trains, time, TERMITES, HOLD)
+termites.pos += termites.vel * (DT * (1.0 + BOOST * level))[:, None]
+```
+
+## Counts
+
+The example holds 25 ms a frame (40 frames a second) on the Mac it was measured on: 120,000 mould agents, 3,000
+boids, 4,500 particles and 131 termites. The mould is most of the cost, a compiled `sniff`
+over all cores and a serial deposit; the boids' neighbour search follows how tightly they
+flock. `--bench` prints the split. For many more agents, the particles of the
+[GPGPU](gpgpu.qmd) page live on the GPU.
+
+## Sources
+
+- Jones, J. (2010). Characteristics of pattern formation and evolution in approximations of
+  *Physarum* transport networks. *Artificial Life* 16(2).
+- Reynolds, C. W. (1987). Flocks, herds and schools: a distributed behavioral model.
+  *Computer Graphics* (SIGGRAPH '87) 21(4).
+- Schmickl, T., Stefanec, M. and Crailsheim, K. (2016). How a life-like system emerges from a
+  simple particle motion law. *Scientific Reports* 6:37969.
+- Resnick, M. (1994). *Turtles, Termites, and Traffic Jams*. MIT Press.
+
+The four-species shared-field arrangement follows Manoudaki, Toka, Paterakis & Flatley,
+*Simulacra Naturae* (IEEE VISAP 2025, arXiv:2509.02924).
