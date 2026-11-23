@@ -270,6 +270,7 @@ def test_example_runs_120_frames_and_exits(filename):
         ("28_flow_field.py", "FlowFieldExample"),
         ("29_3d.py", "Stage"),
         ("40_post.py", "Post"),
+        ("41_live_react.py", "LiveReact"),
         ("abyss.py", "Abyss"),
         ("pilgrim.py", "Pilgrim"),
     ],

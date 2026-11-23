@@ -1,0 +1,208 @@
+---
+title: "Live reactors"
+---
+
+```{python}
+#| echo: false
+import sys
+sys.path.insert(0, "..")
+from _render import still
+```
+
+A sketch that follows a Live Set says the same few things over and over: *this lamp flashes
+on the kick*, *these lights chase on the hi-hat*, *this glow follows the pad*. A reactor is
+one of those sentences as an object. It reads a track of a `kiln.live.Set` once a frame and
+returns a level from 0 to 1, or a row of them, and the drawing uses nothing else. There are
+five, and every one is on the [OSC](../reference/osc.qmd) reference page.
+
+## A Set to react to
+
+`kiln.live.Set(7400)` listens to the Kiln Tap device on the tracks of a running Live Set.
+`kiln.live.Set.replay(path)` plays a recording of one back, with no Ableton, which is how
+this page's pictures are made: two seconds of a five-second take with a kick, chords and
+hi-hats. The sketches below all start from this one, which opens the take, updates it each
+frame and finds a track by its name in Live:
+
+```{python}
+import kiln
+
+TAKE = "../../tests/data/notes.jsonl"
+
+class Take(kiln.App):
+    def setup(self):
+        self.live = kiln.live.Set.replay(TAKE)    # kiln.live.Set(7400) for Live itself
+
+    def update(self):
+        self.live.update(kiln.clock.dt)
+
+    def track(self, name):
+        return next((t for t in self.live.tracks if t.name == name), None)
+```
+
+`track` returns `None` until the track's device has said its name, and every reactor takes
+`None` and stays at rest, so a sketch needs no `if track is None` of its own.
+
+## Pulse: a hit lights it, then it falls
+
+Make the reactor once, update it with its track every frame, after the Set, and draw with
+what it returns:
+
+```{python}
+class Lamp(Take):
+    def setup(self):
+        super().setup()
+        self.lamp = kiln.react.Pulse(fall=0.25)
+        self.glow = 0.0
+
+    def update(self):
+        super().update()
+        self.glow = self.lamp.update(self.track("KICK"), kiln.clock.dt)
+
+    def draw(self):
+        glow = self.glow
+        kiln.background(10, 10, 16)
+        kiln.fill(40 + 215 * glow, 30 + 150 * glow, 30)
+        kiln.circle(150, 75, 40 + 15 * glow)
+```
+
+```{python}
+#| echo: false
+still(Lamp(), frames=122, size=(300, 150))
+```
+
+At a hit the level jumps, and `fall` seconds later 37 % of it is left. How high it jumps is
+how hard the hit was: on a track that sends its notes, a full-velocity note gives 1 and the
+softest 0.37, so ghost notes stay visible; on a track heard only through its audio the hits
+found there give 0.7 to 1. `kiln.react.brightness` is that rule, for a sketch that reads
+`track.hits` itself.
+
+## Step: each hit moves to the next
+
+```{python}
+class Chase(Take):
+    def setup(self):
+        super().setup()
+        self.chase = kiln.react.Step(8)
+        self.levels = []
+
+    def update(self):
+        super().update()
+        self.levels = self.chase.update(self.track("HATS"), kiln.clock.dt)
+
+    def draw(self):
+        kiln.background(10, 10, 16)
+        for i, level in enumerate(self.levels):
+            kiln.fill(40 + 215 * level, 30 + 150 * level, 30)
+            kiln.rect(14 + 34 * i, 50, 28, 50)
+```
+
+```{python}
+#| echo: false
+still(Chase(), frames=118, size=(300, 150))
+```
+
+`Step(8)` returns eight levels, and at most one is lit: each hit puts the lit one out and
+lights the next, round the row. After 1.5 seconds without a hit (`rest`) the next hit starts
+from the first again, so a pattern that pauses always starts in the same place.
+
+## Slot: a pitch picks one
+
+```{python}
+class Keys(Take):
+    def setup(self):
+        super().setup()
+        self.keys = kiln.react.Slot(12)
+        self.levels = []
+
+    def update(self):
+        super().update()
+        self.levels = self.keys.update(self.track("CHORDS"), kiln.clock.dt)
+
+    def draw(self):
+        kiln.background(10, 10, 16)
+        for i, level in enumerate(self.levels):
+            kiln.fill(30 + 60 * level, 30 + 170 * level, 40 + 215 * level)
+            kiln.rect(12 + 23 * i, 50, 19, 50)
+```
+
+```{python}
+#| echo: false
+still(Keys(), frames=118, size=(300, 150))
+```
+
+Each note lights the lamp of its pitch and it falls like a `Pulse`. The lowest pitch the
+track has played is the first lamp, and each semitone above it has a lamp of its own until
+the track's range is wider than the row; then the range is shared out over it. On a track
+with no notes, a hit picks its lamp by how bright it sounds (the track's `centroid`).
+
+## Follow: how loud, against how loud it gets
+
+```{python}
+class Glow(Take):
+    def setup(self):
+        super().setup()
+        self.glow = kiln.react.Follow(ease=0.1)
+        self.level = 0.0
+
+    def update(self):
+        super().update()
+        self.level = self.glow.update(self.track("HATS"), kiln.clock.dt)
+
+    def draw(self):
+        level = self.level
+        kiln.background(10, 10, 16)
+        kiln.fill(30, 30, 40)
+        kiln.rect(14, 60, 272, 30)
+        kiln.fill(90, 200, 255)
+        kiln.rect(14, 60, 272 * level, 30)
+```
+
+```{python}
+#| echo: false
+still(Glow(), frames=106, size=(300, 150))
+```
+
+Loudness from Live is small and differs from one track to the next, so `Follow` learns each
+track's peak and returns the loudness against it: 1 is as loud as *this* track gets. `ease`
+is how long it takes to catch up, in seconds: 0.1 keeps a bass note's swell, 1 or more is a
+slow tide. The picture follows the hi-hats; a pad or a bass is the usual use.
+
+## Hold: a chord stays lit while it sounds
+
+```{python}
+class Pad(Take):
+    def setup(self):
+        super().setup()
+        self.pad = kiln.react.Hold(12, release=0.6)
+        self.levels = []
+
+    def update(self):
+        super().update()
+        self.levels = self.pad.update(self.track("CHORDS"), kiln.clock.dt)
+
+    def draw(self):
+        kiln.background(10, 10, 16)
+        for i, level in enumerate(self.levels):
+            kiln.fill(30 + 60 * level, 30 + 170 * level, 40 + 215 * level)
+            kiln.rect(12 + 23 * i, 50, 19, 50)
+```
+
+```{python}
+#| echo: false
+still(Pad(), frames=126, size=(300, 150))
+```
+
+The notes are placed as `Slot` places them, but they do not fall while the track sounds: a
+chord is held until the track goes quiet or the next chord starts, and then the notes that
+are over fall as a `Pulse` does, to 37 % in `release` seconds. In the picture the brightest
+two are the chord being played and the dimmer ones the chords before it. A track with no
+notes holds nothing: use `Follow` for it.
+
+## All five at once
+
+[`41_live_react.py`](https://github.com/slegroux/kiln/blob/main/examples/41_live_react.py)
+runs the five side by side on the same take, in a loop:
+
+```bash
+uv run python examples/41_live_react.py
+```

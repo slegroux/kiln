@@ -32,6 +32,8 @@ website:
       text: Shader
     - href: reference/post.qmd
       text: Post effects
+    - href: reference/nca.qmd
+      text: Neural cellular automata
     - href: reference/agents.qmd
       text: Agent class
     - href: reference/steering.qmd

@@ -154,6 +154,11 @@ THEMES = {
             "OSC",
             "Receive and send OSC messages, to let music software drive a sketch: a mailbox that lands before `update`, and a bounded queue for floods.",
         ),
+        Tutorial(
+            "live-react",
+            "Live reactors",
+            "Turn a track of an Ableton Live Set into movement, one line per mapping: a flash on a hit, a chase, a key per pitch, a glow that follows the loudness, a chord held while it sounds.",
+        ),
     ],
     "Sound": [
         Tutorial(
