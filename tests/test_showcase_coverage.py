@@ -12,9 +12,10 @@ panels = load_module("docs_showcase_coverage", DOCS / "_showcase.py")
 showcase = load_example("showcase.py")
 
 TAUGHT = {page for panel in panels.PANELS.values() for _, page in panel.tutorials}
-# Tutorials about working with Kiln rather than a feature the showcase can draw, and 3D, OSC
-# and the Live reactors, whose panels wait for the next change to the showcase grid (it is full).
-NO_PANEL = {"dandelion", "3d", "osc", "live-react"}
+# Tutorials about working with Kiln rather than a feature the showcase can draw, and 3D, OSC,
+# the Live reactors and the biome, whose panels wait for the next change to the showcase grid
+# (it is full).
+NO_PANEL = {"dandelion", "3d", "osc", "live-react", "biome"}
 
 
 def test_the_exemptions_are_tutorials_that_exist():
