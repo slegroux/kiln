@@ -14,9 +14,9 @@ only in a corner. They route round what the termites build, and what they build 
 planned. The termites themselves ignore the walls, or they would wall themselves in.
 
 Each termite listens to a spike train of its own, bursts of spikes drawn from a seeded
-random generator (``agents.heard``): it quickens and flashes when its train fires, as if
-a culture of neurons were nudging it. Walls are drawn dark over the ground, termites
-bright.
+random generator (``agents.heard``): it quickens, flashes and takes more ground when its
+train fires, as if a culture of neurons were nudging it. Walls are drawn dark over the
+ground, termites bright.
 
 Keys    space pause   r start again   h caption   esc quit
 
@@ -98,7 +98,7 @@ class Termites(kiln.App):
         steady(termites, TERMITE_SPEED)
         termites.pos += termites.vel * (DT * gain)[:, None]
         np.mod(termites.pos, (W, H), out=termites.pos)
-        self.walls.take(termites.pos, TAKE)
+        self.walls.take(termites.pos, TAKE * gain)  # a firing termite takes more ground
         self.termite_speed = float(np.mean(np.linalg.norm(termites.vel, axis=1) * gain))
         # The walkers: stream to the right, meandering, and slide along the walls.
         walkers = self.walkers
@@ -107,12 +107,11 @@ class Termites(kiln.App):
         walkers.vel += push * DT
         steady(walkers, WALKER_SPEED)
         moved = agents.blocked(walkers, self.walls, DT)
-        # One that follows a wall takes the wall's heading; one boxed in turns at random.
-        sliding = (moved != walkers.vel).any(axis=1)
-        boxed = sliding & ~moved.any(axis=1)
-        walkers.vel[sliding] = moved[sliding]
-        around = self.rng.uniform(0, 2 * np.pi, int(boxed.sum()))
-        walkers.vel[boxed] = np.column_stack([np.cos(around), np.sin(around)])
+        # One that slides takes the wall's heading, and one that was stopped turns at random.
+        walkers.vel[:] = moved
+        stopped = np.flatnonzero(~moved.any(axis=1))
+        around = self.rng.uniform(0, 2 * np.pi, len(stopped))
+        walkers.vel[stopped] = np.column_stack([np.cos(around), np.sin(around)])
         walkers.pos += moved * DT
         np.mod(walkers.pos, (W, H), out=walkers.pos)
         self.walker_speed = float(np.mean(np.linalg.norm(moved, axis=1)))

@@ -1,4 +1,4 @@
-"""Physarum: half a million slime-mould agents find their own transport network.
+"""Physarum: 400,000 slime-mould agents find their own transport network.
 
 Each agent follows one rule, from Jones, "Characteristics of pattern formation and
 evolution in approximations of Physarum transport networks", Artificial Life 16(2), 2010:
@@ -35,7 +35,7 @@ from kiln import agents
 
 W, H = 1280, 720
 GRID = (512, 288)  # the trail's cells: 2.5 points each
-N = 500_000  # a multiple of TRAINS
+N = 400_000  # a multiple of TRAINS
 DT = 1 / 60  # one simulation step a frame
 SPEED = 150.0  # points per second: a cell a step
 ANGLE = np.pi / 4  # how far to either side the sensors look
@@ -50,6 +50,7 @@ BOOST = 1.0  # how much faster an agent moves at the peak of a spike
 LAY = 3.0  # and how much more it deposits
 HOLD = 0.25  # seconds a spike takes to fall to 1/e
 SPIKE_SECONDS = 3600.0  # the length of the spike trains
+assert N % TRAINS == 0  # listen() reshapes the agents into rows of TRAINS
 
 
 def trail_field() -> agents.Field:
@@ -82,7 +83,7 @@ def listen(trains, time) -> np.ndarray:
 
 
 def move(pop, level) -> None:
-    # Not pop.step: its speed cap costs 3 ms more at 500,000, and sniff keeps every speed,
+    # Not pop.step: its speed cap costs milliseconds more at 400,000, and sniff keeps every speed,
     # so there is nothing to cap. The velocity stays as it is, a spike only lengthens the step.
     rows = (-1, TRAINS, 2)
     gain = (DT * (1.0 + BOOST * level))[None, :, None]
@@ -113,9 +114,9 @@ def timed_step(pop, trail, rng, trains, now) -> list[float]:
 def bench() -> None:
     """Prints the milliseconds a step takes, by stage, at four agent counts. No window."""
     rng = np.random.default_rng(42)
-    for n in (100_000, 250_000, 500_000, 1_000_000):
+    for n in (100_000, 250_000, 400_000, 1_000_000):
         pop, trail = scatter(rng, n), trail_field()
-        trains = spike_trains(rng, TRAINS, 10.0)
+        trains = spike_trains(rng, TRAINS, SPIKE_SECONDS)  # as long as the app's
         for step in range(30):  # compiles the kernels and lets the trail form
             timed_step(pop, trail, rng, trains, step * DT)
         ms = np.median(

@@ -36,8 +36,8 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 - `agents.sniff(pop, field, angle, reach, turn, rng)`: each agent samples a `Field` at three
   points ahead of it (left, centre, right) and turns toward the strongest, by Jones's rule for
   Physarum (2010), in one compiled pass on all cores. It returns the new velocities, speeds
-  kept, so `pop.vel[:] = agents.sniff(...)`. Example 42 grows a transport network with half a
-  million agents, and `--bench` times its step at 100,000 to a million.
+  kept, so `pop.vel[:] = agents.sniff(...)`. Example 42 grows a transport network with 400,000
+  agents, and `--bench` times its step at 100,000 to a million.
 - A Live Set in a sketch: `kiln.live.Set(port=7400)` listens for the OSC that a device on each
   Ableton track sends (`/kiln/track` with a name and colour, `/kiln/meter` with a level and 24
   log-spaced frequency bands, each the peak over the packet interval, 62.5 packets a second,
