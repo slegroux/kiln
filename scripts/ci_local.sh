@@ -203,7 +203,7 @@ scope_all() {  # reason: every scoped step runs unscoped
 }
 read_scope() {
   local py=/usr/bin/python3 tree basetree out why="" line step nl=$'\n' p
-  local -a w lines
+  local -a w lines basearg
   [[ -z $unscoped ]] || { scope_all "$unscoped"; return 0; }
   [[ -x $py ]] || py=python3  # stdlib only: it runs before any environment exists
   tree=$(mktemp -d "${TMPDIR:-/tmp}/kiln-ci-scope.XXXXXX") || { scope_all "scoping failed: no temporary directory"; return 0; }
@@ -224,7 +224,9 @@ read_scope() {
         fi
       done
     fi
-    if ! out=$("$py" "$root/scripts/ci_scope.py" --paths-from - --tier "$tier" --repo "$tree" ${basetree:+--base-tree "$basetree"} <<<"$changed"); then
+    # An array, because zsh keeps ${basetree:+--base-tree "$basetree"} as one word and ci_scope.py rejects it.
+    [[ -z $basetree ]] || basearg=(--base-tree "$basetree")
+    if ! out=$("$py" "$root/scripts/ci_scope.py" --paths-from - --tier "$tier" --repo "$tree" $basearg <<<"$changed"); then
       why="ci_scope.py exited nonzero"
     fi
   fi
