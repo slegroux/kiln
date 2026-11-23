@@ -89,7 +89,7 @@ def test_it_senses_for_itself_at_its_radius_and_checks_its_arguments():
     pop = agents.Population(3, pos=pos, vel=np.tile([SPEED, 0.0], (3, 1)))
     unsensed = agents.primordial(pop, RADIUS, 0.5, 0.2)
     assert wrap(heading(unsensed[0])) == pytest.approx(0.5 - 0.2)
-    pop.sense(40.0)  # a larger sense is searched again for the smaller radius
+    pop.sense(40.0)  # a larger sense is filtered down to the smaller radius
     np.testing.assert_allclose(agents.primordial(pop, RADIUS, 0.5, 0.2), unsensed)
     with pytest.raises(ValueError, match="finite"):
         agents.primordial(pop, RADIUS, float("nan"), BETA)

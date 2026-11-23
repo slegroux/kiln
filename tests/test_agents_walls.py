@@ -57,6 +57,22 @@ def test_a_corner_gives_zero():
     np.testing.assert_array_equal(new, [[0.0, 0.0]])
 
 
+@pytest.mark.parametrize("edge", ["wrap", "closed"])
+def test_walls_that_meet_at_a_corner_are_no_way_through_between_them(edge):
+    pinch = [(10, 9), (9, 10)]  # the open cell (10, 10) lies diagonally past the corner
+    walls = walled(edge=edge, solid=pinch)
+    new = agents.blocked(one((9.9, 9.9), (0.2, 0.2)), walls, 1.0)
+    np.testing.assert_array_equal(new, [[0.0, 0.0]])
+    # With one of the two open, the diagonal step is no longer pinched.
+    walls = walled(edge=edge, solid=pinch[:1])
+    pop = one((9.9, 9.9), (0.2, 0.2))
+    np.testing.assert_array_equal(agents.blocked(pop, walls, 1.0), pop.vel)
+    # Nor is a diagonal step past one wall alone: (9, 8) and (10, 8) are open.
+    walls = walled(edge=edge, solid=pinch)
+    pop = one((9.9, 9.1), (0.2, -0.3))  # (10, 8) is open
+    np.testing.assert_array_equal(agents.blocked(pop, walls, 1.0), pop.vel)
+
+
 def test_where_both_slides_are_free_it_keeps_the_faster_one_and_x_on_a_tie():
     walls = walled(solid=[(10, 10)])  # one cell: the diagonal is blocked, both slides open
     from_x = agents.blocked(one((9.5, 9.5), (1.0, 0.5)), walls, 1.0)

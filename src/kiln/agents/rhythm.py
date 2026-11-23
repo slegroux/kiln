@@ -805,7 +805,7 @@ def heard(times: Sequence[ArrayLike], t: float, n: int, hold: float) -> np.ndarr
         times: ``k`` trains, ``k`` 1 or more; each a sequence or 1-D array of finite event
             times in seconds, in order (equal times are allowed), and possibly empty.
         t: The time to read, in seconds, finite.
-        n: The number of agents, 0 or more.
+        n: The number of agents, an int of 0 or more.
         hold: Seconds the level takes to fall to 1/e, above 0 and finite.
 
     Returns:
@@ -813,8 +813,8 @@ def heard(times: Sequence[ArrayLike], t: float, n: int, hold: float) -> np.ndarr
 
     Raises:
         ValueError: If ``times`` has no train, a train is not 1-D, not finite or not in
-            order, ``t`` is not finite, ``n`` is not a whole number of 0 or more, or
-            ``hold`` is not a finite number above 0.
+            order, ``t`` is not finite, ``n`` is negative or a bool, or ``hold`` is not a
+            finite number above 0.
 
     See also: ``Rhythm``, ``kiln.react.Pulse``.
     """

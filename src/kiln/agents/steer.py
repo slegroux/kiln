@@ -540,15 +540,25 @@ def primordial(pop: Population, radius: float, alpha: float, beta: float) -> np.
     )
 
 
-def _in_wall(solid: np.ndarray, cell: np.ndarray, wrap: bool, pos: np.ndarray) -> np.ndarray:
-    """Which of ``pos`` lie in a solid cell; with ``wrap`` False, the outside is wall."""
-    nx, ny = solid.shape
+def _cells(cell: np.ndarray, pos: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The column and row of the cell each of ``pos`` lies in."""
     i = np.floor(pos[:, 0] / cell[0]).astype(np.intp)
     j = np.floor(pos[:, 1] / cell[1]).astype(np.intp)
+    return i, j
+
+
+def _solid_at(solid: np.ndarray, wrap: bool, i: np.ndarray, j: np.ndarray) -> np.ndarray:
+    """Which cells ``(i, j)`` are solid; with ``wrap`` False, the outside is wall."""
+    nx, ny = solid.shape
     if wrap:
         return solid[i % nx, j % ny]
     outside = (i < 0) | (i >= nx) | (j < 0) | (j >= ny)
     return outside | solid[np.clip(i, 0, nx - 1), np.clip(j, 0, ny - 1)]
+
+
+def _in_wall(solid: np.ndarray, cell: np.ndarray, wrap: bool, pos: np.ndarray) -> np.ndarray:
+    """Which of ``pos`` lie in a solid cell; with ``wrap`` False, the outside is wall."""
+    return _solid_at(solid, wrap, *_cells(cell, pos))
 
 
 def blocked(
@@ -560,16 +570,21 @@ def blocked(
     solid. A cell is a wall where its value is under ``below``. Each agent looks at the
     cell it would reach in ``dt`` seconds, ``pos + vel * dt``:
 
-    - in an open cell, its velocity is unchanged;
+    - in an open cell, its velocity is unchanged, unless the step crosses a corner of
+      two wall cells that touch only at a point, which counts as a corner below;
     - in a wall, it tries the move without its x component, then the move without its y
       component, and keeps the one that lands in an open cell, the one that leaves it more
       speed if both do (without y on a tie): it slides along the wall;
-    - if neither does, as in a corner, its velocity is zero.
+    - if neither does, as in a corner, its velocity is zero, and so it has no heading:
+      give it one if it should move off.
 
-    The result is the velocity to move with, before ``pop.step``::
+    The result is the velocity to move with. Cap the speed first and move with the same
+    ``dt``, since a step that is longer or shorter than the one looked at can end
+    elsewhere. ``pop.step(0.0, max_speed=speed)`` caps the velocities and moves nothing::
 
+        pop.step(0.0, max_speed=speed)
         pop.vel[:] = agents.blocked(pop, walls, dt)
-        pop.step(dt, max_speed=speed)
+        pop.pos += pop.vel * dt
 
     Walls are the cells themselves, not their bilinear blend: a cell is solid or open, so
     a wall has crisp edges, however the field is drawn. The cell of a position is the one
@@ -577,10 +592,9 @@ def blocked(
     outside of the world counting as wall. An agent that is already in a wall, because it
     was placed there or the wall grew over it, keeps its velocity, so it can walk out.
 
-    The agent moves ``|vel| * dt`` in a step, and the guarantee holds for a step shorter
-    than a cell: a longer one can jump over a thin wall. A speed cap in ``pop.step`` only
-    shortens the step, so it keeps agents out of walls too, except where it shortens a
-    step past a corner of a cell.
+    The agent moves ``|vel| * dt`` in a step. At any speed, no agent that starts a step
+    outside a wall ends it inside one; but a step longer than a cell can pass over a thin
+    wall, since only where it ends is looked at.
 
     Args:
         pop: The population, in 2D.
@@ -590,7 +604,7 @@ def blocked(
         channel: Which channel of the field holds the permeability, from 0.
 
     Returns:
-        (n, 2) velocities in world units per second, the same lengths as ``pop.vel``.
+        (n, 2) velocities in world units per second, one per agent.
 
     Raises:
         ValueError: If the population is not 2D, a position is not finite, ``dt`` is
@@ -615,9 +629,17 @@ def blocked(
     cell, wrap = np.asarray(walls.cell), walls.edge is FieldEdge.WRAP
     pos, vel = pop.pos, pop.vel
     # Only the agents about to enter a wall from open ground need the slide.
-    stuck = np.flatnonzero(
-        _in_wall(solid, cell, wrap, pos + vel * dt) & ~_in_wall(solid, cell, wrap, pos)
+    i0, j0 = _cells(cell, pos)
+    i1, j1 = _cells(cell, pos + vel * dt)
+    start, end = _solid_at(solid, wrap, i0, j0), _solid_at(solid, wrap, i1, j1)
+    hit = end & ~start
+    # An open diagonal cell between two walls that meet at a corner is no way through.
+    diagonal = np.flatnonzero((i1 != i0) & (j1 != j0) & ~start & ~end)
+    pinched = _solid_at(solid, wrap, i1[diagonal], j0[diagonal]) & _solid_at(
+        solid, wrap, i0[diagonal], j1[diagonal]
     )
+    hit[diagonal[pinched]] = True
+    stuck = np.flatnonzero(hit)
     if len(stuck) == 0:
         return out
     p, v = pos[stuck], vel[stuck]
