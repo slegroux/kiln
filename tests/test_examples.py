@@ -762,6 +762,48 @@ def test_physarum_update_and_draw_hold_25_ms_a_frame():
 
 @pytest.mark.gpu
 @pytest.mark.gpu_heavy
+def test_example_43_primordial(pinned_clock):
+    module = load_example("43_primordial.py")
+    app = module.Primordial()
+    size = (module.W, module.H)
+    pixels = render_frames(app, frames=2, size=size)
+    assert not_blank(pixels)
+    start = app.count.mean()
+    render_frames(app, frames=300, size=size)  # setup runs again: 600 steps from the same seed
+    assert len(app.pop) == module.N
+    assert (app.pop.pos >= 0).all() and (app.pop.pos < size).all()
+    # Seeded: the soup has gathered into cells, as a free soup would not.
+    assert app.count.mean() >= 1.4 * start
+    paused = module.Primordial()
+    render_frames(paused, frames=10, size=size, events=[(3, KeyPress(ord(" ")))])
+    assert paused.paused
+
+
+@pytest.mark.gpu
+@pytest.mark.gpu_heavy
+@pytest.mark.perf
+def test_primordial_update_and_draw_hold_25_ms_a_frame():
+    module = load_example("43_primordial.py")
+    app = module.Primordial()
+    updates, draws = [], []
+
+    def timed(call, spent):
+        def run():
+            start = time.perf_counter()
+            call()
+            spent.append(time.perf_counter() - start)
+
+        return run
+
+    app.update, app.draw = timed(app.update, updates), timed(app.draw, draws)
+    render_frames(app, frames=160, size=(module.W, module.H), fps=60)
+    frame = (np.median(updates[30:]) + np.median(draws[30:])) * 1e3
+    print(f"\nprimordial at {module.N:,} agents: update + draw {frame:.1f} ms")
+    assert frame <= 25.0
+
+
+@pytest.mark.gpu
+@pytest.mark.gpu_heavy
 def test_foragers_written_as_a_class_feed_on_the_coal_the_mouse_leads(pinned_clock):
     module = load_example("30_foragers.py")
     app = module.Foragers()
@@ -1204,6 +1246,7 @@ def test_showcase_names_every_public_api():
         "follow": "flow fields; the panel has none: examples/28_flow_field.py",
         "drift": "currents; the panel has none: examples/31_currents.py",
         "sniff": "a trail to follow: examples/42_physarum.py",
+        "primordial": "particles that turn with their crowd: examples/43_primordial.py",
         "FlowField": "flow fields; the panel has none: examples/28_flow_field.py",
         "Fluid": "a solved flow; the panel has none: examples/34_fluid.py",
         "follow_path": "paths; the panel has none: examples/27_paths.py",

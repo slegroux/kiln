@@ -454,6 +454,82 @@ def sniff(
         )
 
 
+def primordial(pop: Population, alpha: float, beta: float) -> np.ndarray:
+    """Turns each agent by a fixed angle plus a share for every neighbour, away from the crowd.
+
+    After ``pop.sense(radius)``, each agent counts the neighbours it has within the radius,
+    ``N``, and how many of them lie to the right of its heading and how many to the left.
+    It turns by ``alpha``, and by ``beta`` more for each neighbour, in the direction of the
+    side that holds fewer of them: away from the more crowded side. In Kiln's axes (x right,
+    y down), where a positive turn is clockwise on the screen, to the right of the heading as
+    in ``sniff``, an agent turns by::
+
+        alpha + beta * N * sign(L - R)
+
+    with ``L`` its neighbours on the left of its heading and ``R`` those on the right: one
+    neighbour on the right turns it by ``alpha - beta``, one on the left by ``alpha + beta``,
+    and none by ``alpha`` alone. A neighbour exactly ahead, behind or on the same point lies
+    on neither side: it counts in ``N`` and in neither ``L`` nor ``R``.
+
+    This is the motion law of Schmickl, Stefanec and Crailsheim, "How a life-like system
+    emerges from a simple particle motion law", Scientific Reports 6:37969, 2016, their
+    Eq. 1 read in their axes (y up, the heading a counter-clockwise angle). Read literally,
+    their wording that "a positive change of the heading is a turn to the right" mirrors
+    the sign, and the particles then form no cells. With ``alpha`` of 180 degrees, ``beta``
+    of 17 degrees, speed 0.67 per step, a radius of 5 and about 0.08 agents per unit area,
+    a random soup gathers into spores and ring-shaped cells that grow and split::
+
+        pop.sense(5.0)
+        pop.vel[:] = agents.primordial(pop, np.pi, np.radians(17))
+        pop.pos += pop.vel
+        pop.pos %= world_size
+
+    Speed is kept: the result is each velocity rotated, so an agent that stands still stays
+    still. Angles are in radians. The neighbours are those of the last ``pop.sense``, for
+    the radius it was made at, measured again where the agents are now, and ``fov`` in the
+    sense limits who counts. ``sense`` does not wrap around the edges of a world whose
+    positions do, so agents near an edge do not see across it. One vectorised pass over
+    the neighbour pairs. Unlike the paper, which moves the particles one at a time in a
+    random order, all agents turn at once, and the particles still form cells.
+
+    Args:
+        pop: The population, in 2D, after ``pop.sense(radius)``.
+        alpha: The turn every agent makes each step, radians.
+        beta: The turn for each neighbour, radians.
+
+    Returns:
+        (n, 2) velocities in the population's units, the same lengths as ``pop.vel``.
+
+    Raises:
+        ValueError: If the population is not 2D, ``alpha`` or ``beta`` is not finite, or
+            the population has no up-to-date ``pop.senses``.
+    """
+    if pop.pos.shape[1] != 2:
+        raise ValueError(f"primordial needs a 2D population, got {pop.pos.shape[1]} dimensions")
+    if not (np.isfinite(alpha) and np.isfinite(beta)):
+        raise ValueError(f"alpha and beta must be finite, got {alpha!r} and {beta!r}")
+    if len(pop) == 0:
+        return np.zeros((0, 2))
+    senses = pop.senses
+    if senses is None or senses._version != pop._version:
+        raise ValueError("primordial needs the neighbours: call pop.sense(radius) first")
+    src, dst, _, count = neighbours(pop, senses.radius)
+    n = len(pop)
+    heading = pop.vel[src]
+    # Which side of its heading each neighbour lies: the sign of heading x offset. With y
+    # down, a positive cross is clockwise on the screen, to the right.
+    side = heading[:, 0] * (pop.pos[dst, 1] - pop.pos[src, 1]) - heading[:, 1] * (
+        pop.pos[dst, 0] - pop.pos[src, 0]
+    )
+    right = np.bincount(src, side > 0, n)
+    left = np.bincount(src, side < 0, n)
+    angle = alpha + beta * count * np.sign(left - right)
+    cos, sin = np.cos(angle), np.sin(angle)
+    return np.column_stack(
+        [pop.vel[:, 0] * cos - pop.vel[:, 1] * sin, pop.vel[:, 0] * sin + pop.vel[:, 1] * cos]
+    )
+
+
 def _ahead(offset: np.ndarray, speed: np.ndarray, max_lead: float | None) -> np.ndarray:
     """How long, in seconds, each agent takes to cover ``offset`` at ``speed``; 0 if still.
 
