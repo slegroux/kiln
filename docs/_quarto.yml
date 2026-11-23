@@ -637,6 +637,8 @@ quartodoc:
               package: kiln
             - name: agents.Wave
               package: kiln
+            - name: agents.heard
+              package: kiln
             - name: agents.Voices
               package: kiln
     - title: Messages and minds

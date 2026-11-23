@@ -34,7 +34,8 @@ of ``Sequence`` and ``Selector`` composites over its own methods marked ``@agent
 gives every agent a periodic quantity (breathing, a wingbeat) as a rule of time, read
 through a ``Wave`` and drawn by ``rhythm.value()``; ``Voices`` gives the most salient
 agents a voice each that plays the same rule, so what is seen breathing is heard
-breathing, in phase. ``Messages`` carries discrete events
+breathing, in phase; ``heard`` gives every agent a level that an event train lights and
+time dims, ``kiln.react.Pulse`` for many agents. ``Messages`` carries discrete events
 between agents, in topics with payload columns: ``send`` queues them, ``deliver`` turns a
 step's sends into inboxes for the next, and ``count`` and ``inbox`` read them. ``Minds``
 lets a model possess a few agents: off the frame loop, it sets their intent fields from a
@@ -53,7 +54,7 @@ from kiln.agents.life import die, metabolize, reproduce
 from kiln.agents.messages import Inbox, Messages
 from kiln.agents.minds import MindError, Minds
 from kiln.agents.population import Population
-from kiln.agents.rhythm import Rhythm, Wave
+from kiln.agents.rhythm import Rhythm, Wave, heard
 from kiln.agents.senses import Senses
 from kiln.agents.sensors import ray_directions, rays
 from kiln.agents.steer import (
@@ -127,6 +128,7 @@ __all__ = [
     "flee",
     "follow",
     "follow_path",
+    "heard",
     "is_kind",
     "leaf",
     "metabolize",

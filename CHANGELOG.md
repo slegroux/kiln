@@ -12,6 +12,11 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 
 ### Added
 
+- `agents.heard(times, t, n, hold)`: each agent gets a level, 0 to 1, from an event train: agent
+  `i` reads train `i % k` of `times`, and its level is 1 at the train's latest event at or
+  before `t` and falls as `exp(-(t - last) / hold)`, 0 before the first. It is `kiln.react.Pulse`
+  in its per-agent form, for recorded or generated spike trains, and a rule of time like a
+  `Rhythm`: the same `t` gives the same levels at any frame rate.
 - `agents.primordial(pop, alpha, beta)`: after `pop.sense(radius)`, each agent turns by `alpha`
   plus `beta` for every neighbour, toward the side of its heading that holds fewer of them, by
   the motion law of Schmickl, Stefanec and Crailsheim's primordial particle systems (2016). It

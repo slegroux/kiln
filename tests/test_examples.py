@@ -1254,6 +1254,7 @@ def test_showcase_names_every_public_api():
         # examples show them (docs/tutorials/multimodal-agents.qmd).
         "Rhythm": "breathing: the multimodal-agents tutorial and examples/21_breathing.py",
         "Wave": "breathing: the multimodal-agents tutorial and examples/21_breathing.py",
+        "heard": "event trains that quicken agents; the panel has none: kiln.react.Pulse's form",
         "Voices": "heard: the multimodal-agents tutorial, examples/21_breathing.py and 26",
         "Messages": "calls: the multimodal-agents tutorial and examples/26_chorus.py",
         "Inbox": "calls: the multimodal-agents tutorial and examples/26_chorus.py",
