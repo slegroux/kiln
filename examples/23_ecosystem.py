@@ -21,11 +21,11 @@ watch it climb. Size climbs with or without them: a grazer bites a share of the 
 under it, more for a bigger mouth, while a big body costs less than its size.
 
 Both kinds are one class, ``Creature``, and its ``step`` says what one creature does: a
-grazer heads for the moss it saw and runs from the nearest hunter it sees, a hunter
-chases the nearest grazer it sees or prowls, and both meander, by random numbers of their
-own, and keep inside the walls. What the step can't read is found over the arrays before
-the run and kept in the creature's fields: its traits, from its genes, and what it sees of
-the moss, which is a field of the world rather than of the creatures. Eating, paying for
+grazer reads the moss under it and ahead of it (``moss.sample``, the field passed to
+``Creature.run``), heads for the thickest it sees and runs from the nearest hunter it
+sees, a hunter chases the nearest grazer it sees or prowls, and both meander, by random
+numbers of their own, and keep inside the walls. Its traits, from its genes, are found
+over the arrays before the run and kept in the creature's fields. Eating, paying for
 living, dying and breeding stay array code between runs, since they change other
 creatures and the population's size.
 
@@ -76,6 +76,7 @@ LIFESPAN = 90.0  # how long a grazer lives if nothing else kills it, on average,
 MUTATION, SIGMA = 0.1, 0.06  # the odds each gene changes at birth, and by how much
 FORAGE = 3.0  # how hard a grazer steers to the thickest moss it sees
 GRAZE = 0.5  # moss under it at which a grazer stops to eat
+LOOKS = (-0.8, 0.0, 0.8)  # the ways a grazer looks for moss, radians from its heading
 SPACE = 9.0  # how close grazers come to each other
 FEAR = 3.0  # how hard a grazer runs from a hunter it sees
 WANDER = 40.0  # how hard every creature meanders
@@ -128,13 +129,8 @@ class Creature(agents.Agent):
     size: float = 4.5
     speed: float = 65.0
     sight: float = 39.0
-    # What it sees of the moss, found before every run: the moss under it, and the way
-    # to the thickest it sees ahead and to either side.
-    here: float = 0.0
-    aim_x: float = 1.0
-    aim_y: float = 0.0
 
-    def step(self, dt):
+    def step(self, dt, moss):
         """A grazer forages and runs from hunters; a hunter chases or prowls. Both move."""
         v = math.sqrt(self.vel[0] * self.vel[0] + self.vel[1] * self.vel[1])
         hx, hy = 1.0, 0.0  # its heading; a still creature faces right
@@ -149,12 +145,26 @@ class Creature(agents.Agent):
                 tvx, tvy = other.vel[0], other.vel[1]
         wx, wy = agents.wander(self, WANDER)
         if self.kind == GRAZER:
+            # The moss under it, and the way to the thickest it sees ahead and to either
+            # side, half a sight and a sight away, if that is thicker than the moss here.
+            here = moss.sample(self.pos)
+            best, aim_x, aim_y = here + 0.1, hx, hy
+            for turn in LOOKS:
+                c, s = math.cos(turn), math.sin(turn)
+                ux, uy = hx * c - hy * s, hx * s + hy * c
+                for reach in (0.5, 1.0):
+                    px = self.pos[0] + ux * (reach * self.sight)
+                    py = self.pos[1] + uy * (reach * self.sight)
+                    if MARGIN <= px <= WALL[0] and MARGIN <= py <= WALL[1]:  # not past a wall
+                        seen = moss.sample((px, py))
+                        if seen > best:
+                            best, aim_x, aim_y = seen, ux, uy
             # Cross bare ground at full speed toward the moss it saw, and slow to a stop
             # on thick moss; keep a little clear of the others; run from a hunter it sees.
-            pace = self.speed * min(max(1.0 - self.here / GRAZE, 0.15), 1.0)
+            pace = self.speed * min(max(1.0 - here / GRAZE, 0.15), 1.0)
             sx, sy = agents.separate(self, SPACE)
-            ax = FORAGE * (self.aim_x * pace - self.vel[0]) + wx + 2.0 * sx
-            ay = FORAGE * (self.aim_y * pace - self.vel[1]) + wy + 2.0 * sy
+            ax = FORAGE * (aim_x * pace - self.vel[0]) + wx + 2.0 * sx
+            ay = FORAGE * (aim_y * pace - self.vel[1]) + wy + 2.0 * sy
             if near < self.sight:
                 fx, fy = agents.flee(self, (tx, ty), self.speed)
                 ax += FEAR * fx
@@ -254,42 +264,13 @@ class World:
         self.hunting = False
         self.pop.kill(self.pop.kind == HUNTER)
 
-    def look(self):
-        """What every creature sees of the moss, kept in its fields for the step.
-
-        The moss is a field of the world, which a step can't sample, so it is read here,
-        over the arrays, before the run: the moss under each creature (``here``), and the
-        way to the thickest it sees ahead and to either side, half a sight and a sight
-        away (``aim_x``, ``aim_y``), if that is thicker than the moss here.
-        """
-        pop = self.pop
-        v = np.linalg.norm(pop.vel, axis=1, keepdims=True)
-        heading = pop.vel / np.maximum(v, 1e-9)
-        heading[v[:, 0] <= 1e-6] = (1.0, 0.0)  # a still creature faces right
-        here = self.moss.sample(pop.pos)
-        best = here + 0.1
-        aim = heading.copy()
-        for turn in (-0.8, 0.0, 0.8):
-            c, s = np.cos(turn), np.sin(turn)
-            way = heading @ np.array([[c, s], [-s, c]])
-            for reach in (0.5, 1.0):
-                probe = pop.pos + way * (reach * pop.sight)[:, None]
-                seen = self.moss.sample(probe)
-                seen[((probe < MARGIN) | (probe > WALL)).any(axis=1)] = -1.0  # not past a wall
-                better = seen > best
-                best[better] = seen[better]
-                aim[better] = way[better]
-        pop.here[:] = here
-        pop.aim_x[:], pop.aim_y[:] = aim.T
-
     def step(self, dt):
         pop = self.pop
         size, speed, sight = self.traits()
         hunter = pop.kind == HUNTER
         grazer = ~hunter
         pop.sense(SENSE if hunter.any() else SPACE)
-        self.look()
-        Creature.run(pop, dt, rng=self.rng)  # every creature's step, compiled
+        Creature.run(pop, dt, self.moss, rng=self.rng)  # every creature's step, compiled
         self.moss.step(dt)
         if self.steps % 10 == 0:
             self.seasons()

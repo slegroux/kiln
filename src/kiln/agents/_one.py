@@ -20,6 +20,11 @@ count of draws, and pushes with both of the draw's normal numbers.
 they were when ``run`` began (``old_pos``, ``old_vel``), and ``reach``, the radius of the
 last ``pop.sense``, beyond which the lists know no neighbours.
 
+``sample`` and ``gradient`` are ``food.sample(point)`` and ``food.gradient(point)`` on a
+``Field`` passed to ``run``, which reaches them as ``run`` passes it: ``(values, cell
+width, cell height, wraps)``. They read the grid as ``_cell`` does, the code ``agents.sniff``
+runs too.
+
 This module imports numba, so only the compile path imports it.
 """
 
@@ -33,7 +38,7 @@ import numba
 import numpy as np
 from numba.extending import overload, register_jitable
 
-from kiln.agents import _rng
+from kiln.agents import _cell, _rng
 from kiln.agents._rng import gauss, take
 
 _NO_MASK = np.zeros(0, np.bool_)
@@ -374,6 +379,71 @@ def follow(i, pos, vel, flow, max_speed):
 @_kernel
 def drift(i, pos, flow):
     return _flow_at(flow, pos[i, 0], pos[i, 1])
+
+
+def _sampled(values, x, y, cell, wrap):
+    """The field at ``(x, y)``: a number, or for a field of channels an array of one each."""
+    if values.ndim == 2:
+        return _cell.read(values, 0, x, y, cell, wrap)
+    return np.array([_cell.read(values, k, x, y, cell, wrap) for k in range(values.shape[2])])
+
+
+@overload(_sampled, inline="always")
+def _sampled_compiled(values, x, y, cell, wrap):
+    if values.ndim == 2:
+        return lambda values, x, y, cell, wrap: _cell.read(values, 0, x, y, cell, wrap)
+
+    def channels(values, x, y, cell, wrap):
+        out = np.empty(values.shape[2])
+        for k in range(values.shape[2]):
+            out[k] = _cell.read(values, k, x, y, cell, wrap)
+        return out
+
+    return channels
+
+
+def _sloped(values, x, y, cell, wrap):
+    """The field's slope at ``(x, y)``: ``(gx, gy)``, or for channels a (channels, 2) array."""
+    if values.ndim == 2:
+        return _cell.slope(values, 0, x, y, cell, wrap)
+    return np.array([_cell.slope(values, k, x, y, cell, wrap) for k in range(values.shape[2])])
+
+
+@overload(_sloped, inline="always")
+def _sloped_compiled(values, x, y, cell, wrap):
+    if values.ndim == 2:
+        return lambda values, x, y, cell, wrap: _cell.slope(values, 0, x, y, cell, wrap)
+
+    def channels(values, x, y, cell, wrap):
+        out = np.empty((values.shape[2], 2))
+        for k in range(values.shape[2]):
+            out[k, 0], out[k, 1] = _cell.slope(values, k, x, y, cell, wrap)
+        return out
+
+    return channels
+
+
+@_kernel
+def _found(point):
+    """A point's two numbers, refused unless finite: a cell is found for it."""
+    x, y = _point(point)
+    if not (math.isfinite(x) and math.isfinite(y)):
+        _refuse("positions must be finite to find their cells")
+    return x, y
+
+
+@_kernel
+def sample(field, point):
+    values, cw, ch, wrap = field  # a Field, as run() passes it
+    x, y = _found(point)
+    return _sampled(values, x, y, (cw, ch), wrap)
+
+
+@_kernel
+def gradient(field, point):
+    values, cw, ch, wrap = field
+    x, y = _found(point)
+    return _sloped(values, x, y, (cw, ch), wrap)
 
 
 @_kernel

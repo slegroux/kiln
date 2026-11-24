@@ -12,6 +12,10 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 
 ### Added
 
+- A `Field` passed to an agent class's `run` is read in its `step` with the same words as
+  outside it: `food.sample(self.pos)`, a number (an array of one per channel), and `gx, gy =
+  food.gradient(self.pos)`, at the agent's position or any point, compiled, on any number of
+  cores, and in a tree's leaves. Example 23's grazers look for moss in their step.
 - Example 45, `45_biome.py`, and the Biome tutorial: a slime mould, three flocks of boids, primordial
   particles and termites share nutrient, oxygen, scent and wall fields and meet only through them.
   The particles make the nutrient, the mould and the boids eat it, the boids breathe the oxygen, the

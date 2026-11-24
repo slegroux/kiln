@@ -11,8 +11,9 @@ sketch loads it. ``KILN_AGENTS_CACHE=0`` turns that off.
 
 numba's cache knows only the file a function is in, so the loop's name carries what else
 the kernel depends on: the rewritten step, the values of the globals it reads, and the
-source of the steering functions and random draws it calls (``_one``, ``_rng``). A global
-that can't be pinned down that way turns the cache off for that class.
+source of the steering functions, random draws and field reads it calls (``_one``,
+``_rng``, ``_cell``). A global that can't be pinned down that way turns the cache off for
+that class.
 
 This module imports numba, as do ``_one`` (which it imports) and ``_advect`` (which
 ``Field.step`` imports at its first step with a flow); none of them is imported before it
@@ -42,7 +43,7 @@ from numba.core.errors import NumbaIRAssumptionWarning, TypingError
 from numba.core.registry import CPUDispatcher
 from numba.extending import overload
 
-from kiln.agents import _checks, _one, _rng, _tree
+from kiln.agents import _cell, _checks, _one, _rng, _tree
 from kiln.agents._rewrite import (
     COUNT,
     DONE,
@@ -71,13 +72,14 @@ CACHE = os.environ.get("KILN_AGENTS_CACHE", "1").strip().lower() not in ("0", "f
 # Part of every cache key. Bump it when what a cached kernel does changes in a way the
 # rewritten step's text and the loop's source don't show (numba's options, how run passes
 # the columns): tests/test_agents_class.py pins it to the rewrite's and the loop's output.
-VERSION = "12"
+VERSION = "13"
 
-# The steering functions and the random draws for one agent are inlined into the steps that
-# call them, and numba doesn't see them change: their source is part of those steps'
-# fingerprints.
+# The steering functions and the random draws for one agent, and the reads of a field's
+# grid, are inlined into the steps that call them, and numba doesn't see them change: their
+# source is part of those steps' fingerprints.
 _ONE = hashlib.sha1(inspect.getsource(_one).encode()).hexdigest()
 _RNG = hashlib.sha1(inspect.getsource(_rng).encode()).hexdigest()
+_CELL = hashlib.sha1(inspect.getsource(_cell).encode()).hexdigest()
 
 PRANGE = "_kiln_prange"  # numba's prange, in the loop on all cores
 # On all cores numba drops an error raised in a thread (an index out of range): the rest of
@@ -243,7 +245,7 @@ def fingerprint(step: Step) -> str | None:
         text = f"{text}\n_returns={_RETURNS}"
     if text is None or not (step.steers or step.draws):
         return text
-    return f"{text}\n_one={_ONE}\n_rng={_RNG}"
+    return f"{text}\n_one={_ONE}\n_rng={_RNG}\n_cell={_CELL}"
 
 
 def _parallel(space: dict, names: frozenset, seen: set) -> bool:

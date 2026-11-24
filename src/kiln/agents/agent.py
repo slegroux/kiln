@@ -22,7 +22,7 @@ from numpy.typing import ArrayLike
 
 from kiln.agents import _checks, _rewrite, _tree
 from kiln.agents._cores import _ALL_CORES
-from kiln.agents.fields import FieldEdge, FlowField
+from kiln.agents.fields import Field, FieldEdge, FlowField
 from kiln.agents.population import Population
 from kiln.agents.tree import _Node, written_in_class_body
 
@@ -124,6 +124,12 @@ class Agent:
     (fx, fy), 90.0)``, before the step moves it. ``separate``, ``align`` and ``cohere``
     take a radius up to the last ``sense``'s, points are tuples or arrays of two
     numbers, and a ``FlowField`` for ``follow`` or ``drift`` is passed to ``run``.
+
+    A ``Field`` passed to ``run`` is read in the step with the same words as outside it,
+    at one point, such as the agent's own: ``food.sample(self.pos)`` is the amount there,
+    a number (for a field of channels, an array of one per channel), and ``gx, gy =
+    food.gradient(self.pos)`` its slope (a ``(channels, 2)`` array). The step reads the
+    field as it was when ``run`` began, on any number of cores.
 
     ``self.random()`` draws a number in [0, 1) and ``self.normal(mu, sigma)`` one from a
     normal distribution, the agent's own, from the ``rng`` passed to ``run``: the same
@@ -422,6 +428,8 @@ class Agent:
                 fields; ``args`` are not as many as the step's parameters after ``self``,
                 or one of them is a generator; ``rng`` is neither None nor a numpy
                 ``Generator``; the step draws random numbers and ``rng`` is None;
+                the step reads a parameter as a ``Field`` (``food.sample(self.pos)``)
+                and run gets something else for it, or reads one that isn't a parameter;
                 the step writes into an array it can only read (a neighbour's field, or one
                 of the module's arrays), or changes all of one passed to run in place
                 (``arr += 1.0``); it reads a local that an ``if`` before it sets on some of
@@ -476,6 +484,14 @@ class Agent:
                     f"{step.where}: run got a generator for {param}, the step's own "
                     f"parameter{by_name}; inside the step, {step.me}.random() draws from it"
                 )
+        for part in parts:  # a parameter the step reads as a Field is passed one
+            for param, (line, read) in part.grids.items():
+                arg = args[part.params.index(param)]
+                if not isinstance(arg, Field):
+                    raise TypeError(
+                        f"{part.where}, line {line}: `{read}` reads the Field run passes as "
+                        f"{param}; run got a {type(arg).__name__}"
+                    )
         if rng is not None and not isinstance(rng, np.random.Generator):
             raise TypeError(
                 f"{name}.run: rng is a generator, made once with np.random.default_rng(seed); "
@@ -557,6 +573,8 @@ class Agent:
             step.writes = _compile.recorded_writes(step) or None  # a warm start knows
         if {"follow", "drift"} & {*step.steers}:  # a FlowField reaches compiled code as arrays
             args = tuple(_flow(a) for a in args)
+        if {*_rewrite.FIELD_READS} & {*step.steers}:  # and a Field
+            args = tuple(_field(a) for a in args)
         parallel = step.parallel or _compile.passes_parallel(args)  # a helper passed in
         nested = step.nests or any(_holds_tuple(a) for a in args)  # numba's prange can't
         pinned_to_one = step.writes or parallel or step.debug or nested
@@ -911,6 +929,14 @@ def _flow(value):
         return value
     width, height = value.cell
     return value._total(), width, height, value.edge is FieldEdge.WRAP
+
+
+def _field(value):
+    """A ``Field`` as compiled code reads it: its values, cell size and edge."""
+    if not isinstance(value, Field):
+        return value
+    width, height = value.cell
+    return value.values, width, height, value.edge is FieldEdge.WRAP
 
 
 def _holds_tuple(value) -> bool:

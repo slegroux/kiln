@@ -6,7 +6,9 @@ neighbour's row: ``other.vel`` reads a read-only copy of ``vel`` taken when the 
 so every agent sees the others as they were, and ``other.distance`` how far away it was
 sensed. ``agents.seek(self, target, max_speed)`` and the other steering functions called
 with ``self`` first become calls of their versions for one agent (``_one``), given the
-agent's row and the columns they read; ``self.random()`` and ``self.normal(mu, sigma)``
+agent's row and the columns they read, and so do ``food.sample(point)`` and
+``food.gradient(point)`` on a parameter of the step, given what ``run`` passes for the
+``Field``; ``self.random()`` and ``self.normal(mu, sigma)``
 become draws (``_rng``) given the run's key, the agent's id and its row of a counter of
 draws, which the step sets to 0 as it starts. The step reaches them through its
 closure, filled at the first run. The rewritten step takes the row and the columns it reads as
@@ -72,6 +74,10 @@ _READS = {
     "align": ("vel", "~vel", "lists"),
     "cohere": ("pos", "~pos", "lists"),
 }
+
+
+# What a step reads of a Field passed to run, as outside a step: food.sample(self.pos).
+FIELD_READS = ("sample", "gradient")
 
 
 # CPython compiles a call of more than 30 arguments (its STACK_USE_GUIDELINE) as f(*args),
@@ -221,6 +227,9 @@ class Step:
         taints: For a step's mark ``WROTE + 1 + k``, the parameters of ``stored`` it may
             have written by the time of an error: those the lines up to its k-th mark
             store into, and those the lines it didn't mark store into.
+        grids: The parameters it reads a ``Field`` through (``food.sample(self.pos)``), each
+            with the line and the text of its first such read, for messages: ``run``
+            refuses anything but a ``Field`` for them.
     """
 
     one: Callable
@@ -275,6 +284,7 @@ class Step:
     body: tuple[ast.stmt, ...] = ()
     stored: tuple[str, ...] = ()
     taints: tuple[frozenset[str], ...] = ()
+    grids: dict[str, tuple[int, str]] = field(default_factory=dict)
 
 
 class _Rows(ast.NodeTransformer):
@@ -284,8 +294,21 @@ class _Rows(ast.NodeTransformer):
     the field's read-only copy, and ``other.distance`` the sensed distance.
     """
 
-    def __init__(self, me: str, where: str, top: ast.FunctionDef, glob: dict, role: str = "step"):
+    def __init__(
+        self,
+        me: str,
+        where: str,
+        top: ast.FunctionDef,
+        glob: dict,
+        role: str = "step",
+        params: tuple[str, ...] = (),
+    ):
         self.me, self.where, self.top, self.glob, self.role = me, where, top, glob, role
+        self.params = params
+        # The names the step sets: a parameter read as a Field must keep the Field
+        stores = (n for n in ast.walk(top) if isinstance(n, ast.Name))
+        self.set = {n.id for n in stores if not isinstance(n.ctx, ast.Load)}
+        self.grids: dict[str, tuple[int, str]] = {}
         self.ages: list[str] = []
         self.age_lines: dict[str, int] = {}
         self.fields: list[str] = []
@@ -486,7 +509,41 @@ class _Rows(ast.NodeTransformer):
         new = ast.Subscript(ast.Name(age(name), ast.Load()), ast.Name(ROW, ast.Load()), ast.Load())
         return ast.fix_missing_locations(ast.copy_location(new, node))
 
+    def _grid(self, node: ast.Call) -> ast.Call | None:
+        """``food.sample(point)`` or ``food.gradient(point)``, with ``food`` a parameter of
+        the step: the ``Field``'s read at the point (``_one``), given what ``run`` passes
+        for it. None for any other call; a global's is left to ``_checks.calls``."""
+        func = node.func
+        if not (
+            isinstance(func, ast.Attribute)
+            and func.attr in FIELD_READS
+            and isinstance(func.value, ast.Name)
+        ):
+            return None
+        name, read, at = func.value.id, func.attr, f"{self.where}, line {node.lineno}"
+        if name not in self.params and name not in self.set:
+            return None  # np.gradient; a Field in a global is refused at the first run
+        if name not in self.params or name in self.set:
+            raise TypeError(
+                f"{at}: `{ast.unparse(node)}`: a step reads a Field through the parameter run "
+                f"passes it as, as def step({self.me}, ..., food): food.{read}({self.me}.pos), "
+                f"and {name} is {'set in the step' if name in self.params else 'a local'}"
+            )
+        if len(node.args) != 1 or node.keywords or isinstance(node.args[0], ast.Starred):
+            raise TypeError(
+                f"{at}: `{ast.unparse(node)}`: inside a step, {name}.{read} takes one point, "
+                f"as {name}.{read}({self.me}.pos) or {name}.{read}((x, y))"
+            )
+        self.grids.setdefault(name, (node.lineno, ast.unparse(node)))
+        self.steers.add(read)
+        point = self.visit(node.args[0])
+        new = ast.Call(ast.Name(cell(read), ast.Load()), [ast.Name(name, ast.Load()), point], [])
+        return ast.fix_missing_locations(ast.copy_location(new, node))
+
     def visit_Call(self, node):  # f(self): name the call, which is where the mistake is
+        grid = self._grid(node)
+        if grid is not None:  # food.sample(self.pos)
+            return grid
         draw = self._field(node.func)
         if draw in _checks.DRAWS:  # self.random(), self.normal(mu, sigma)
             return self._draw(draw, node)
@@ -771,7 +828,7 @@ def rewrite(
         )
     written = copy.deepcopy(fn)  # before the rewrite changes it
     _checks.forces(fn, where, me, step.__globals__)
-    rows = _Rows(me, where, fn, step.__globals__, role)
+    rows = _Rows(me, where, fn, step.__globals__, role, tuple(extra))
     rows.visit(fn)
     units: list = []  # plain Python stops at its error, with the line: no marks in debug
     if not debug:
@@ -855,4 +912,5 @@ def rewrite(
         body=tuple(fn.body),
         stored=stored,
         taints=_taints(units),
+        grids=rows.grids,
     )

@@ -17,21 +17,7 @@ import math
 
 import numba
 
-
-@numba.njit(cache=True, inline="always")
-def _corners(u, v, nx, ny, wrap):
-    """The cells round grid coordinates ``(u, v)`` and the weights toward the second ones."""
-    if wrap:
-        u, v = u - nx * math.floor(u / nx), v - ny * math.floor(v / ny)  # in range, however far
-        fu, fv = math.floor(u), math.floor(v)
-        i0, j0 = int(fu) % nx, int(fv) % ny
-        return i0, (i0 + 1) % nx, j0, (j0 + 1) % ny, u - fu, v - fv
-    u = min(max(u, 0.0), nx - 1.0)
-    v = min(max(v, 0.0), ny - 1.0)
-    fu = min(math.floor(u), max(nx - 2, 0))
-    fv = min(math.floor(v), max(ny - 2, 0))
-    i0, j0 = int(fu), int(fv)
-    return i0, min(i0 + 1, nx - 1), j0, min(j0 + 1, ny - 1), u - fu, v - fv
+from kiln.agents._cell import corners as _corners
 
 
 @numba.njit(cache=True)

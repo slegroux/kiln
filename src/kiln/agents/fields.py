@@ -447,6 +447,10 @@ class Field(_Grid):
     def sample(self, pos: ArrayLike) -> np.ndarray:
         """The field at each position, interpolated bilinearly between cell centres.
 
+        Inside an ``Agent``'s ``step``, with the field passed to ``run``,
+        ``food.sample(self.pos)`` is the field at one point, compiled: a number, or for a
+        field of channels an array of one per channel.
+
         Args:
             pos: (n, 2) positions in world units.
 
@@ -466,6 +470,10 @@ class Field(_Grid):
         per world unit. ``agents.seek`` toward ``pos + gradient`` climbs toward more food.
         Across the edges, the neighbours are those of the diffusion: wrapped, or with
         closed edges the edge cell itself, so the slope there is half the one-sided one.
+
+        Inside an ``Agent``'s ``step``, with the field passed to ``run``, ``gx, gy =
+        food.gradient(self.pos)`` is the slope at one point, compiled; for a field of
+        channels, a ``(channels, 2)`` array.
 
         Args:
             pos: (n, 2) positions in world units.
