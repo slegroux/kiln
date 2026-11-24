@@ -772,15 +772,15 @@ def test_a_channel_that_is_not_whole_is_refused_on_its_line(monkeypatch, mode):
 def test_the_cached_kernels_that_inline_cell_are_named_after_its_source():
     import hashlib
 
-    from kiln.agents import _advect, _cell, _rng, _sniff
+    from kiln.agents import _advect, _aliases, _cell, _rng, _sniff
 
     def digest(*modules):
         text = "".join(inspect.getsource(m) for m in modules)
         return hashlib.sha1(text.encode()).hexdigest()[:12]
 
-    assert _sniff.sniff.py_func.__qualname__ == f"sniff_{digest(_cell, _rng)}"
+    assert _sniff.sniff.py_func.__qualname__ == f"sniff_{digest(_cell, _aliases, _rng)}"
     for kernel in (_advect.advect, _advect.advect_parallel, _advect._column):
-        assert kernel.py_func.__qualname__.endswith(f"_{digest(_cell)}")
+        assert kernel.py_func.__qualname__.endswith(f"_{digest(_cell, _aliases)}")
 
 
 # food.take(self.pos, amount) in a step: the step stops at the take, run shares the cells out

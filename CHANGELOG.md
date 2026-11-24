@@ -334,6 +334,10 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   again after faders moved while Kiln was closed.
 ### Changed
 
+- Once Kiln first compiles in a process, it corrects numba 0.68's alias search for every
+  function numba compiles after that, Kiln's or not: the search could miss that an array is
+  one of the function's arguments, and numba then deleted stores into it as dead, so a
+  compiled step drew the same random number twice or lost what it had written.
 - Breaking: `rotate`'s first parameter is now called `angle`, not `radians`, because it also takes
   an `axis=` inside a camera. Positional calls such as `kiln.rotate(0.5)` are unaffected; only a
   keyword call, `kiln.rotate(radians=0.5)`, must change to `kiln.rotate(angle=0.5)`.

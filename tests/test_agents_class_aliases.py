@@ -7,9 +7,8 @@ take's last store, so no agent reached the rest of its step. The reference is de
 the same rewritten step run as Python, which draws as ``_rng`` says.
 """
 
+import importlib
 import importlib.util
-import inspect
-import os
 import subprocess
 import sys
 import time
@@ -20,7 +19,7 @@ import pytest
 from numba.core import ir_utils
 
 from kiln import agents
-from kiln.agents import _aliases, _rng
+from kiln.agents import _aliases, _compile, _rng
 from kiln.agents import agent as agent_module
 
 MODES = ["one core", "all cores", "debug"]
@@ -58,7 +57,9 @@ def draws_of(kind, monkeypatch, mode, n=300):
 
 
 def test_a_draw_after_a_gradient_and_a_normal_is_the_next_one(monkeypatch):
-    # numba lost normal's count on (draws[row] = draw + 1): random() drew normal's number
+    # numba lost normal's count on (draws[row] = draw + 1): random() drew normal's number.
+    # Compiled here, not loaded: a kernel cached with the fix passes with the fix taken out
+    monkeypatch.setattr(_compile, "CACHE", False)
     pops = {m: draws_of(GradientNormalRandom, monkeypatch, m) for m in MODES}
     for mode in ("one core", "all cores"):
         assert np.array_equal(pops[mode].a, pops["debug"].a), mode
@@ -73,43 +74,82 @@ def test_numbas_alias_search_is_the_fixed_one():
 
     assert ir_utils.find_potential_aliases is _aliases.find_potential_aliases
     assert numba.parfors.parfor.find_potential_aliases is _aliases.find_potential_aliases
+    numbas = _aliases._FOUND
+    assert not hasattr(numbas, "numbas")  # numba's own, not a patch of it
+    importlib.reload(_aliases)  # loaded again, it wraps numba's search, not its own patch
+    _aliases.install()
+    assert _aliases._FOUND is numbas
+    assert ir_utils.find_potential_aliases is _aliases.find_potential_aliases
 
 
-UNFIXED = f"""
-import numba.parfors.parfor, numpy as np, types
-from numba.core import ir_utils
-from kiln import agents
-from kiln.agents import _aliases, _cell  # _cell installs the fix: undone here
-from kiln.agents import agent as agent_module
-ir_utils.find_potential_aliases = numba.parfors.parfor.find_potential_aliases = _aliases._FOUND
+# numba's fault with no Kiln code in it: an inlined overload splits a block, and the dead-code
+# pass after it drops normal's take's store, so random() draws the same count again. Stock
+# numba returns 3.0; with Kiln's search, 4.0. Also the report for numba upstream.
+REPRO = """
+import sys
+import numba, numpy as np
+from numba.extending import overload
 
-{inspect.getsource(GradientNormalRandom)}
-agent_module._CORES_FROM = 10**12
-pos = np.random.default_rng(13).uniform((0, 0), (400, 240), (300, 2))
-food = agents.Field((40, 24), (400.0, 240.0))
-food.values[:] = np.random.default_rng(4).random(food.values.shape)
-out = []
-debug = types.new_class("D", (GradientNormalRandom,), {{"debug": True}})
-for kind in (GradientNormalRandom, debug):
-    pop = kind.population(300, pos=pos)
-    kind.run(pop, food, rng=np.random.default_rng(6))
-    out.append(pop.b)
-print("same" if np.array_equal(*out) else "lost")
+if sys.argv[1] == "patched":
+    from kiln.agents import _aliases
+    _aliases.install()
+
+def ov(x):
+    pass
+
+@overload(ov, inline="always")
+def _ov(x):
+    def impl(x):
+        y = x
+        for i in range(2):
+            y += 1.0
+        return y
+    return impl
+
+@numba.njit(inline="always")
+def take(draws, row):
+    draw = draws[row]
+    draws[row] = draw + 1
+    return draw
+
+@numba.njit(inline="always")
+def normal(draws, row, s):
+    if s < 0:
+        raise ValueError("neg")
+    return take(draws, row)
+
+@numba.njit(inline="always")
+def random(draws, row):
+    return take(draws, row)
+
+@numba.njit
+def f(draws, row, s):
+    a = ov(1.0)
+    b = normal(draws, row, s)
+    c = random(draws, row)
+    return a + b + c
+
+print(f(np.zeros(3, np.int64), 1, 1.0))
 """
 
 
-@pytest.mark.slow  # a process of its own, compiled uncached
-def test_numbas_own_alias_search_still_loses_the_store(tmp_path):
-    # When this fails, numba finds the aliases itself: _aliases may go (check its release).
-    # In a fresh process: whether the fault shows depends on what numba compiled before.
-    script = tmp_path / "unfixed.py"
-    script.write_text(UNFIXED)
-    env = {**os.environ, "KILN_AGENTS_CACHE": "0"}
+def repro(tmp_path, how: str) -> float:
+    script = tmp_path / "repro.py"
+    script.write_text(REPRO)
     done = subprocess.run(
-        [sys.executable, str(script)], capture_output=True, text=True, env=env, timeout=120
+        [sys.executable, str(script), how], capture_output=True, text=True, timeout=120
     )
     assert done.returncode == 0, done.stderr
-    assert done.stdout.split()[-1] == "lost"
+    return float(done.stdout.split()[-1])
+
+
+def test_numbas_own_alias_search_still_loses_the_store_and_kilns_keeps_it(tmp_path):
+    # A process of its own, so nothing compiled before changes the IR's block order
+    assert repro(tmp_path, "patched") == 4.0
+    assert repro(tmp_path, "stock") == 3.0, (
+        "stock numba no longer loses the store: it finds every alias of an argument itself, "
+        "so kiln/agents/_aliases.py can go (check numba's release notes)"
+    )
 
 
 # --- random step shapes: compiled against debug mode ------------------------------------

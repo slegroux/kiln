@@ -42,8 +42,10 @@ def keyed(*modules: types.ModuleType) -> Callable:
     numba keys a cached kernel on its own file only, and code inlined into it from here
     (or from ``modules``) doesn't change that file: with their digest in its name, an
     edited source misses the cache instead of loading the kernel compiled from the old.
+    ``_aliases``' source is in the digest too: a kernel built under another alias search
+    may have lost stores.
     """
-    sources = [inspect.getsource(m) for m in (sys.modules[__name__], *modules)]
+    sources = [inspect.getsource(m) for m in (sys.modules[__name__], _aliases, *modules)]
     digest = hashlib.sha1("".join(sources).encode()).hexdigest()[:12]
 
     def name(function: Callable) -> Callable:

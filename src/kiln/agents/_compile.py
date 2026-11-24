@@ -43,7 +43,7 @@ from numba.core.errors import NumbaIRAssumptionWarning, TypingError
 from numba.core.registry import CPUDispatcher
 from numba.extending import overload
 
-from kiln.agents import _cell, _checks, _one, _rng, _tree
+from kiln.agents import _aliases, _cell, _checks, _one, _rng, _tree
 from kiln.agents._rewrite import (
     BITS,
     COUNT,
@@ -84,7 +84,8 @@ VERSION = "17"  # 17: a step's takes from several fields share one cut (_kiln_go
 # source is part of those steps' fingerprints.
 _ONE = hashlib.sha1(inspect.getsource(_one).encode()).hexdigest()
 _RNG = hashlib.sha1(inspect.getsource(_rng).encode()).hexdigest()
-_CELL = hashlib.sha1(inspect.getsource(_cell).encode()).hexdigest()
+# _aliases' with _cell's: a step built under another alias search may have lost stores
+_CELL = hashlib.sha1((inspect.getsource(_cell) + inspect.getsource(_aliases)).encode()).hexdigest()
 
 PRANGE = "_kiln_prange"  # numba's prange, in the loop on all cores
 # On all cores numba drops an error raised in a thread (an index out of range): the rest of
