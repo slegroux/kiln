@@ -23,8 +23,9 @@ where numba's dead-code pass and its parfor fusion look the search up (``ir_util
 Kiln's first compile in a process (the first ``run``, ``agents.sniff`` or ``Field.step``
 with a flow). It then holds for every function numba compiles in that process, Kiln's or
 not; one compiled before it, or loaded from numba's cache (whose key doesn't know the
-patch), is as stock numba made it. Kiln's own kernels carry this file's source in their
-cache keys (``_cell.keyed``, ``_compile.fingerprint``), so an edit here compiles them again.
+patch), is as stock numba made it. Kiln's kernels that inline ``_cell`` (compiled steps,
+``_sniff``, ``_advect``) carry this file's source in their cache keys (``_cell.keyed``,
+``_compile.fingerprint``), so an edit here compiles them again.
 """
 
 from __future__ import annotations
