@@ -811,7 +811,7 @@ class AsksByHunger(agents.Agent):
 def test_an_ask_with_a_branch_and_a_draw_takes_as_in_debug_mode(monkeypatch):
     # A normal draw, then a branch and a draw inlined as the take's arguments, with a local
     # kept after the take, lost the ask's last store in numba: no agent reached the rest of
-    # its step (_rewrite._halves works the arguments out first)
+    # its step (numba's alias search missed the array; _aliases completes it)
     pos, _ = crowd()
     got = []
     for mode in MODES:

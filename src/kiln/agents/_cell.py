@@ -29,6 +29,10 @@ import numba
 import numpy as np
 from numba.extending import overload
 
+from kiln.agents import _aliases
+
+_aliases.install()  # before any kernel compiles: numba deleted stores it couldn't see alias
+
 TIE = 2.0  # what ``turn`` gives when the centre is the weakest: the caller's coin decides
 
 

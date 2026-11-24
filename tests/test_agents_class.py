@@ -276,7 +276,7 @@ def test_cache_version_is_pinned_to_the_rewrite():
     # cached by the old one aren't loaded, and pin the new digest and version here.
     text = "\n".join([_compile.loop_source(Forager._step, "loop"), Forager._step.rewritten])
     digest = hashlib.sha1(text.encode()).hexdigest()[:12]
-    assert (digest, _compile.VERSION) == ("6962a7638bc8", "15")
+    assert (digest, _compile.VERSION) == ("6962a7638bc8", "16")
     # Forager's lines run in the loop itself (_compile.spliced), on one core and on all
     spliced = [ast.unparse(_compile.spliced(Forager._step, "loop", c)) for c in (False, True)]
     digests = [hashlib.sha1(loop.encode()).hexdigest()[:12] for loop in spliced]

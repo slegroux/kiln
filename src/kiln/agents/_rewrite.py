@@ -98,7 +98,6 @@ TAKES_FIELDS = (*FIELD_READS, "deposit", "ask", "sniff", "blocked")
 # agents reached the take, their grants and the store, as int64 and as float64.
 KEEP = "_kiln_keep"
 GOT = "_kiln_got"
-AT, ASK = "_kiln_at", "_kiln_ask"  # the take's point and ask, worked out before it
 REACHED, GOTS, BITS, FLOATS = "_kiln_reached", "_kiln_gots", "_kiln_bits", "_kiln_floats"
 # A loop, in which a deposit would be met more often than its records hold.
 _LOOPS = (ast.For, ast.While, ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)
@@ -1078,17 +1077,7 @@ def _halves(
         )
         for j, c in enumerate(carried)
     ]
-    # The point and the ask are worked out on lines of their own, in the order of the call:
-    # a branch inside the arguments (bite if hungry else 0.0) of the inlined ask, followed by
-    # a keep, lost the ask's last store in numba's inliner
-    point, amount = made.args[1], made.args[2]
-    made.args[1:3] = [ast.Name(AT, ast.Load()), ast.Name(ASK, ast.Load())]
-    ends = [
-        ast.Assign([ast.Name(AT, ast.Store())], point),
-        ast.Assign([ast.Name(ASK, ast.Store())], amount),
-        ast.Expr(made),
-        *kept,
-    ]
+    ends = [ast.Expr(made), *kept]
     fn.body = [*first, *(ast.fix_missing_locations(ast.copy_location(e, held)) for e in ends)]
     second = copy.copy(fn)  # its args and name are set with the first half's
     second.body = rest or [ast.copy_location(ast.Pass(), held)]
