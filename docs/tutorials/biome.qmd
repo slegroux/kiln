@@ -83,7 +83,7 @@ nutrient.deposit(particles.pos, DT * (MAKE + (MAKE_CROWDED - MAKE) * crowded))
 
 ## The mould follows the trail, and the food
 
-Each of 120,000 mould agents samples what is ahead of it on the left, in the centre and on
+Each of 100,000 mould agents samples what is ahead of it on the left, in the centre and on
 the right (`agents.sniff`), turns toward the strongest, moves, and leaves a little trail
 (`Field.deposit`). It is Jones's rule for *Physarum*. The mould is drawn to food by what it
 sniffs: a field that is the trail plus the nutrient, so nutrient smells like trail. It also
@@ -146,7 +146,7 @@ termites.pos += termites.vel * (DT * (1.0 + BOOST * level))[:, None]
 
 ## Counts
 
-The example holds 25 ms a frame (40 frames a second) on the Mac it was measured on: 120,000 mould agents, 3,000
+The example holds 25 ms a frame (40 frames a second) on the Mac it was measured on: 100,000 mould agents, 3,000
 boids, 4,500 particles and 131 termites. The mould is most of the cost, a compiled `sniff`
 over all cores and a serial deposit; the boids' neighbour search follows how tightly they
 flock. `--bench` prints the split. For many more agents, the particles of the

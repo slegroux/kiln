@@ -337,7 +337,7 @@ Run it with `uv run python examples/30_foragers.py`. Source:
 ### Biome
 
 Four species share one window and never see each other, only the fields. Primordial
-particles gather into cells and make the nutrient; a slime mould of 120,000 agents grows a
+particles gather into cells and make the nutrient; a slime mould of 100,000 agents grows a
 net of veins toward it and eats; three flocks of boids hunt the nutrient when they are
 hungry and breathe the oxygen, slowing where they have used it up; and 131 termites wall
 the ground, which everyone else has to go round. Spike trains nudge the termites and the

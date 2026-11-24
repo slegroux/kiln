@@ -48,7 +48,7 @@ DT = 1 / 40  # one step a frame, in seconds
 SPIKE_SECONDS = 1200.0  # the length of the spike trains
 
 # Slime mould: the trail, after Jones (2010).
-MOULD = 120_000  # a multiple of TRAINS
+MOULD = 100_000  # a multiple of TRAINS
 TRAINS = 100  # the mould's spike trains: agent i listens to train i % TRAINS
 SPEED = 150.0  # points per second: a cell a step
 ANGLE = np.pi / 4  # how far to either side the sensors look
@@ -60,7 +60,9 @@ EAT = 0.01  # the nutrient a mould agent takes each step
 FEED = 150.0  # the trail a mould agent leaves for each unit of nutrient it took
 SMELL = 30.0  # how much trail a unit of nutrient smells like
 SCENT_DIFFUSION, SCENT_DECAY = 45.0, 6.0
-SCENT_SCALE = 70.0  # the trail amount drawn at 63% of its light
+SCENT_SCALE = 70.0  # the trail amount whose haze is drawn at 63% of its light
+VEIN = (32.0, 58.0)  # the trail where a vein's edge starts, and where it is fully drawn
+HAZE = 0.1  # how much of the trail under a vein's edge still shows, as haze
 
 # Boids: three flocks, after Reynolds (1987).
 FLOCKS, FLOCK = 3, 1000  # flocks, boids in each
@@ -92,15 +94,15 @@ CROWD = 36  # neighbours at which a particle counts as inside a cell body
 MAKE, MAKE_CROWDED = 0.5, 5.0  # the nutrient a particle leaves each second, alone and in a cell
 NUTRIENT_DIFFUSION, NUTRIENT_DECAY = 80.0, 0.15
 NUTRIENT_SCALE = 1.4  # the nutrient drawn at 63% of its light
-WAKE_SCALE = 1.8  # and the boids' wake
-WAKE_DIFFUSION, WAKE_DECAY = 25.0, 2.2  # the wake is only drawn: nobody senses it
+WAKE_SCALE = 2.2  # and the boids' wake
+WAKE_DIFFUSION, WAKE_DECAY = 70.0, 1.6  # the wake is only drawn: nobody senses it
 # What each field glows, as red, green and blue light. Light adds up and saturates toward
 # white (``Field.draw`` of three channels), so where the species meet the picture runs hot.
-OCHRE = (1.25, 0.82, 0.38)  # the mould's trail
-TEAL = (0.06, 0.62, 0.6)  # nutrient
-ICE = (0.5, 0.8, 1.0)  # the boids' wake
+OCHRE = (1.7, 0.9, 0.34)  # the mould's trail
+TEAL = (0.04, 0.4, 0.38)  # nutrient
+ICE = (0.42, 0.52, 0.64)  # the boids' wake
 INDIGO = (0.05, 0.07, 0.22)  # air gone thin
-MOSS = (150, 232, 120)  # the particles
+MOSS = (196, 236, 204)  # the particles
 COLOURS = np.array([INDIGO, TEAL, OCHRE, ICE])  # the glow's layers, in order
 FLOCK_SPREAD = 130.0  # how far a flock starts spread over the world, points
 STREAK = 0.14  # seconds of flight drawn behind each boid
@@ -364,7 +366,7 @@ class Biome(kiln.App):
         kiln.window.title = "Biome"
         kiln.clock.target_fps = 40
         kiln.window.background = GROUND
-        kiln.window.fx = [kiln.Bloom(threshold=0.6, radius=9, strength=0.55)]
+        kiln.window.fx = [kiln.Bloom(threshold=0.6, radius=9, strength=0.25)]
         self.world = World()
         self.paused = False
         self.caption = True
@@ -382,7 +384,10 @@ class Biome(kiln.App):
         glow = world.glow  # one layer per glowing field, each on the fine grid
         glow[..., 0] = fine(np.clip(THIN - world.oxygen.values, 0.0, 1.0))
         glow[..., 1] = fine(world.nutrient.values * (1.0 / NUTRIENT_SCALE))
-        glow[..., 2] = world.scent.values * (show[0] / SCENT_SCALE)
+        # A vein is drawn at one strength from edge to edge, so it reads as a line, not a glow.
+        vein = np.clip((world.scent.values - VEIN[0]) * (1.0 / (VEIN[1] - VEIN[0])), 0.0, 1.0)
+        vein += world.scent.values * (HAZE / SCENT_SCALE)
+        glow[..., 2] = vein * show[0]
         glow[..., 3] = world.wake.values * (show[1] / WAKE_SCALE)
         np.matmul(glow, COLOURS, out=world.light.values)  # layers times colours, in one pass
         with kiln.style():
@@ -392,14 +397,11 @@ class Biome(kiln.App):
             kiln.tint(2, 2, 4)
             world.shade.values[:] = np.clip((0.85 - world.walls.values) / 0.7, 0.0, 1.0)
             world.shade.draw(scale=1.25)
-            if show[1]:
-                kiln.blend(Blend.ADD)
-                kiln.stroke(width=1.0)
-                for flock in world.flocks:
-                    kiln.lines(flock.pos - flock.vel * STREAK, flock.pos, (*ASH, 26))
             if show[2]:
                 kiln.blend(Blend.ALPHA)
-                kiln.circles(world.particles.pos, 1.3, (*MOSS, 235))
+                kiln.fill(None)
+                kiln.stroke(width=1.0)
+                kiln.circles(world.particles.pos, 2.4, (*MOSS, 215))  # each a small ring
             if show[3]:
                 kiln.blend(Blend.ADD)
                 kiln.circles(
