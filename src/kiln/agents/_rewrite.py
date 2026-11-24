@@ -255,6 +255,10 @@ class Step:
         taints: For a step's mark ``WROTE + 1 + k``, the parameters of ``stored`` it may
             have written by the time of an error: those the lines up to its k-th mark
             store into, and those the lines it didn't mark store into.
+        fresh: For a compiled second half, the parameters of ``stored`` it also reads
+            (``self.energy += 2.0 * got``): ``run`` keeps a copy of them as the first half
+            left them, which the replay that finds an error's line starts from, so it
+            doesn't take them as tainted.
         grids: The parameters it reads a ``Field`` through (``food.sample(self.pos)``), each
             with the line and the text of its first such read, for messages: ``run``
             refuses anything but a ``Field`` for them.
@@ -332,6 +336,7 @@ class Step:
     body: tuple[ast.stmt, ...] = ()
     stored: tuple[str, ...] = ()
     taints: tuple[frozenset[str], ...] = ()
+    fresh: tuple[str, ...] = ()
     grids: dict[str, tuple[int, str]] = field(default_factory=dict)
     deposits: dict[str, list[tuple[int, str]]] = field(default_factory=dict)
     members: dict[str, tuple[int, str, str]] = field(default_factory=dict)
@@ -1256,6 +1261,20 @@ def _halves(
     return second, carried
 
 
+def _read_stored(body: list, stored: set) -> tuple[str, ...]:
+    """The arrays of ``stored`` that ``body`` reads too: all but those only stored into, as
+    ``col_x[i] = 1.0`` (``col_x[i] += 1.0`` reads it)."""
+    only = set()  # the array names of plain assignments' targets
+    for node in (n for s in body for n in ast.walk(s)):
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            walked = (t for target in targets for t in ast.walk(target))
+            stores = (t for t in walked if isinstance(t, ast.Subscript))
+            only |= {id(t.value) for t in stores if isinstance(t.ctx, ast.Store)}
+    names = (n for s in body for n in ast.walk(s) if isinstance(n, ast.Name))
+    return tuple(sorted({n.id for n in names if n.id in stored and id(n) not in only}))
+
+
 def _target(held: ast.stmt) -> ast.expr | None:
     """The target of a take's line: None for a bare take."""
     if isinstance(held, ast.Assign):
@@ -1464,6 +1483,7 @@ def rewrite(
         body=tuple(second.body),
         stored=marked[1][0],
         taints=marked[1][1],
+        fresh=_read_stored(second.body, set(marked[1][0])),
         extras=(),
         takes={},
         carried=tuple(carried),

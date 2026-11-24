@@ -1325,7 +1325,8 @@ def replay(
     so its replay starts from where the run left it, not from where it started. Its error
     counts only if the replay read none of the cells the run may have written
     (``Step.taints``) before writing it itself: then it read what the run read, and met
-    the same line. Otherwise it is passed over, whether its replay raised or not.
+    the same line. Otherwise it is passed over, whether its replay raised or not. A second
+    half's ``fresh`` arrays are given as the first half left them, so they aren't tainted.
 
     Where the run started an agent, those it never started aren't replayed: the run's error
     is one of the started ones' (on all cores each of them failed in the run), and an agent
@@ -1378,6 +1379,7 @@ def replay(
             if mark >= WROTE:
                 k = mark - WROTE - 1
                 taint = step.taints[k] if 0 <= k < len(step.taints) else step.stored
+                taint = frozenset(taint) - frozenset(step.fresh)  # given as the half found them
                 given = [_watched(v, log, name in taint)
                          for name, v in zip(names, given, strict=True)]  # fmt: skip
                 if not opaque.isdisjoint(taint):  # np.asarray(arg) would read it unseen

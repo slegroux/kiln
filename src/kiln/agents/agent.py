@@ -1163,6 +1163,10 @@ def _halves(
         def each(row: int) -> tuple:  # an agent's grants and locals, for the replay
             return (*(g[row] for g in grants), *_compile.unload(codes, bits, row))
 
+        if rest.fresh:  # what the second half reads and stores, as the first half left it
+            names = rest.passed[1 : 1 + len(base)]  # after DONE
+            again = [a.copy() if name in rest.fresh else a
+                     for name, a in zip(names, again or base, strict=True)]  # fmt: skip
         took += _launch(cls, rest, second, cores, threads, _compile.FRESH, pop, base, given,
                         shared, (reached, *grants, *stores), marks, each, again)  # fmt: skip
     if not cores:

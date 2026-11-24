@@ -1104,6 +1104,32 @@ def test_an_error_after_the_take_is_replayed_with_the_agents_own_draws(monkeypat
     assert said[0] == said[1] == said[2], said  # one core and all cores: debug's index
 
 
+class EatsThenFails(agents.Agent):
+    """An error after a line that reads and writes a field: the replay starts from where
+    the first half left the field, so it says the line, as debug does."""
+
+    e: float = 0.0
+    sort: int = 0
+
+    def step(self, food, table):
+        self.e += 2.0 * food.take(self.pos, 0.2)
+        self.e += table[self.sort + 3]
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_an_error_after_a_line_that_reads_and_writes_a_field_names_its_line(monkeypatch, mode):
+    kind = in_mode(EatsThenFails, mode, monkeypatch)
+    pos, _ = crowd()
+    sort = np.zeros(N, np.int64)
+    sort[N // 2] = 5  # past the table's end
+    food = field("wrap")
+    before = food.values.copy()
+    at = line_of(EatsThenFails.step, "table[self.sort + 3]")
+    with pytest.raises(IndexError, match=rf"line {at}: .*index 8 is out of bounds"):
+        kind.run(kind.population(N, pos=pos, sort=sort), food, np.zeros(4))
+    assert np.array_equal(food.values, before)
+
+
 class AsksTooLittle(agents.Agent):
     ask: float = 0.2
 
