@@ -422,7 +422,8 @@ class Field(_Grid):
 
         Inside an ``Agent``'s ``step``, with the field passed to ``run``,
         ``trail.deposit(self.pos, amount)`` is this agent's deposit: one point, and a number
-        (for a field of channels, a number for each or an array of one per channel). It is
+        (for a field of channels, one number for every channel, or an array of one per
+        channel). It is
         recorded, and ``run`` adds every agent's after all of them have stepped, in agent
         order, so the field is what this call on the recorded points and amounts would give,
         on any number of cores. Every read in a step sees the field as it was when ``run``
@@ -526,7 +527,9 @@ class Field(_Grid):
         every read in the step, after the take too, sees the field as ``run`` found it. A
         step takes once, on a line of its own at its top level (``got = food.take(...)``,
         ``self.energy += food.take(...)``), not in an ``if`` or a loop: to take only
-        sometimes, ask for 0. An agent whose step returns before the take asks nothing.
+        sometimes, ask for 0. An agent whose step returns before the take asks nothing. A
+        run that raises takes nothing from the field, and the agents keep what their steps
+        did, grants included.
 
         Args:
             pos: (n, 2) positions in world units.

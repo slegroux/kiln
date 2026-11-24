@@ -671,6 +671,39 @@ def test_a_deposit_into_something_else_is_refused_on_its_line():
         LaysNegative.run(LaysNegative.population(3), np.zeros((4, 4)))
 
 
+class LaysTwiceWhereEast(agents.Agent):
+    """Two sites, the first in an if, with amounts of their own: not read from the field."""
+
+    def step(self, trail):
+        if self.pos[0] > 150.0:
+            trail.deposit(self.pos, 2.0)
+        trail.deposit(self.pos, 0.7)
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_two_sites_are_added_in_the_order_of_the_source_to_the_bit(monkeypatch, mode):
+    kind = in_mode(LaysTwiceWhereEast, mode, monkeypatch)
+    pos, _ = crowd()
+    trail, want = (agents.Field(SHAPE, EXTENT, cap=2.5) for _ in range(2))
+    for f in (trail, want):
+        f.values[:] = np.random.default_rng(4).random(f.values.shape)
+    kind.run(kind.population(N, pos=pos), trail)
+    east = pos[:, 0] > 150.0
+    want.deposit(pos[east], 2.0)
+    want.deposit(pos, 0.7)
+    assert np.array_equal(trail.values, want.values)
+    assert (trail.values == 2.5).any() and (trail.values < 2.5).any()  # the cap bit, not all
+
+
+def test_a_tuple_amount_is_refused_in_debug_mode_too(monkeypatch):
+    class LaysATuple(agents.Agent, debug=True):
+        def step(self, paint):
+            paint.deposit(self.pos, (0.1, 0.2, 0.3))
+
+    with pytest.raises(ValueError, match="one number, or an array of one per channel"):
+        LaysATuple.run(LaysATuple.population(3), field("wrap", channels=3))
+
+
 def test_a_deposit_in_a_step_is_held_to_the_fields_cap():
     pos, vel = places()
     trail, want = (agents.Field(SHAPE, EXTENT, cap=0.9) for _ in range(2))
@@ -945,6 +978,26 @@ def test_a_step_that_takes_and_deposits_takes_first_then_adds(monkeypatch, mode)
     assert np.array_equal(trail.values, want_trail.values)
 
 
+@pytest.mark.parametrize("mode", MODES)
+def test_on_a_capped_field_the_take_comes_before_the_deposit(monkeypatch, mode):
+    kind = in_mode(TakesAndLays, mode, monkeypatch)
+    pos, _ = crowd()
+    food, want, trail, want_trail = (agents.Field(SHAPE, EXTENT, cap=0.6) for _ in range(4))
+    for f in (food, want):
+        f.values[:] = np.random.default_rng(0).random(f.values.shape)
+    pop = kind.population(N, pos=pos)
+    kind.run(pop, food, trail)
+    got = want.take(pos, 0.2)
+    want.deposit(pos, 0.05)
+    assert np.array_equal(pop.got, got)
+    assert np.array_equal(food.values, want.values)
+    other = field("wrap", seed=0)  # deposited first, then taken: not the same field
+    other.cap = 0.6
+    other.deposit(pos, 0.05)
+    other.take(pos, 0.2)
+    assert not np.array_equal(other.values, want.values)
+
+
 class TakesIfAwake(agents.Agent):
     awake: bool = True
     got: float = -1.0
@@ -1024,6 +1077,33 @@ def test_a_run_that_raises_takes_nothing_and_names_the_line(monkeypatch, mode, w
     assert np.array_equal(food.values, want.values)
 
 
+class DrawsAcrossAFailure(agents.Agent):
+    bad: int = 0
+    got: float = 0.0
+
+    def step(self, food, table):
+        u = self.random()
+        got = food.take(self.pos, 0.1)
+        v = self.random()
+        k = int(v * 10.0) if self.bad == 1 else 0
+        self.got = got + table[k] + u
+
+
+def test_an_error_after_the_take_is_replayed_with_the_agents_own_draws(monkeypatch):
+    pos, _ = crowd()
+    bad = np.zeros(N, np.int64)
+    bad[N // 3] = 1
+    at = line_of(DrawsAcrossAFailure.step, "table[k]")
+    said = []
+    for mode in MODES:
+        kind = in_mode(DrawsAcrossAFailure, mode, monkeypatch)
+        pop = kind.population(N, pos=pos, bad=bad)
+        with pytest.raises(IndexError, match=rf"line {at}") as error:
+            kind.run(pop, field("wrap"), np.zeros(3), rng=np.random.default_rng(11))
+        said.append(str(error.value).split("line", 1)[1])
+    assert said[0] == said[1] == said[2], said  # one core and all cores: debug's index
+
+
 class AsksTooLittle(agents.Agent):
     ask: float = 0.2
 
@@ -1054,11 +1134,28 @@ class KeepsAnArray(agents.Agent):
         self.x = p[0]
 
 
-def test_a_local_holding_an_array_across_the_take_is_refused_on_the_takes_line():
+@pytest.mark.parametrize("mode", ["one core", "debug"])
+def test_a_local_holding_an_array_across_the_take_is_refused_on_the_takes_line(monkeypatch, mode):
+    kind = in_mode(KeepsAnArray, mode, monkeypatch)
+    says = "p is read after the take, and holds an array: a local carried across a take is"
     at = line_of(KeepsAnArray.step, "food.take")
-    with pytest.raises(TypeError, match=rf"line {at}: .*p is read after the take, and holds "
-                       r"array\(float64"):  # fmt: skip
-        KeepsAnArray.run(KeepsAnArray.population(3), field("wrap"))
+    with pytest.raises(TypeError, match=(rf"line {at}: .*" if mode != "debug" else "") + says):
+        kind.run(kind.population(3), field("wrap"))
+
+
+class KeepsNone(agents.Agent):
+    x: float = 0.0
+
+    def step(self, food):
+        p = None
+        food.take(self.pos, 0.1)
+        self.x = 1.0 if p is None else 0.0
+
+
+def test_a_local_holding_none_across_the_take_is_said_in_words():
+    at = line_of(KeepsNone.step, "food.take")
+    with pytest.raises(TypeError, match=rf"line {at}: .*p is read after the take, and holds None:"):
+        KeepsNone.run(KeepsNone.population(3), field("wrap"))
 
 
 def takes_twice():
@@ -1104,6 +1201,15 @@ def takes_unset():
             self.pos[0] = x
 
 
+def takes_after_a_walrus():
+    class TakesAfterAWalrus(agents.Agent):
+        def step(self, food):
+            if (w := self.pos[0]) > 0:
+                self.pos[1] = 0.0
+            food.take(self.pos, 0.1)
+            self.pos[0] = w
+
+
 def takes_and_writes():
     class TakesAndWrites(agents.Agent):
         def step(self, food, table):
@@ -1120,8 +1226,9 @@ def takes_and_writes():
         (takes_in_a_longer_line, "food.take", "is part of a longer line"),
         (takes_by_name, "food.take", "food.take takes one point and the amount the agent asks"),
         (takes_unset, "food.take", "x is read after the take, and an agent may reach the take"),
+        (takes_after_a_walrus, "food.take", "w is read after the take, and is set with := before"),
     ],
-    ids=["twice", "loop", "if", "longer line", "by name", "unset"],
+    ids=["twice", "loop", "if", "longer line", "by name", "unset", "walrus"],
 )
 def test_a_take_kiln_cannot_split_at_is_refused_on_its_line(make, text, says):
     with pytest.raises(TypeError, match=rf"line {line_of(make, text)}: .*{says}"):

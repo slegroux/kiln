@@ -17,9 +17,10 @@ world's edges and deposits, and Kiln compiles it and runs it for every agent on 
 A deposit in a step is recorded, and ``Mould.run`` adds them all to the trail once every
 agent has stepped, so each agent smells the trail as the run found it. The world's own
 passes stay calls on the world, between runs: the spike trains' levels (``heard``, one per
-train, which each agent reads by its id) and the trail's step. ``--bench`` times those three
-at 100,000 to a million agents, with no window, and prints one line per count; ``N`` below
-is the largest count whose step leaves room to draw within 25 ms (40 frames a second).
+train, which each agent reads by its id) and the trail's step. ``--bench`` times the three:
+``heard``, ``Mould.run`` and the trail's step, at 100,000 to a million agents, with no
+window, and prints one line per count; ``N`` below is the largest count whose step leaves
+room to draw within 25 ms (40 frames a second).
 
 Keys    space pause   r scatter the agents again   h caption   esc quit
 

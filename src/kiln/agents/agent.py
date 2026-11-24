@@ -141,8 +141,8 @@ class Agent:
     as it was when ``run`` began, a read after a deposit too: an agent's own deposit, and
     its neighbours', show from the next run. A step may deposit on several lines, added in
     the order of the source, and inside an ``if`` (an agent that doesn't reach a deposit
-    leaves nothing), but not inside a loop; in a tree, one leaf or the step deposits into a
-    field. A run that raises adds nothing.
+    leaves nothing), but not inside a loop; in a tree, one leaf, condition, halt hook or the
+    step deposits into a field. A run that raises adds nothing.
 
     ``got = food.take(self.pos, bite)`` is what this agent gets of what it asks for, a number
     (for a field of channels, an array of one per channel): the cells are shared out as
@@ -157,7 +157,7 @@ class Agent:
     food.take(...)``), not inside an ``if`` or a loop (to take only sometimes, ask for 0),
     and doesn't write into an array passed to ``run``; an agent whose step returns before
     the take asks nothing. A class with a tree takes between runs. A run that raises takes
-    nothing.
+    nothing from the field, and the agents keep what their steps did, grants included.
 
     ``self.random()`` draws a number in [0, 1) and ``self.normal(mu, sigma)`` one from a
     normal distribution, the agent's own, from the ``rng`` passed to ``run``: the same
@@ -662,7 +662,7 @@ class Agent:
         shared = given if step.writes or step.debug else tuple(_read_only(a) for a in given)
         if shared is not given:  # the records are written, each agent its own row
             shared = tuple(
-                (*a[:4], *g[4:]) if k in deposits or k in takes else a
+                (*a[: _rewrite.LAID], *g[_rewrite.LAID :]) if k in deposits or k in takes else a
                 for k, (a, g) in enumerate(zip(shared, given, strict=True))
             )
         kernel = step.kernel_cores if cores else step.kernel
@@ -674,8 +674,9 @@ class Agent:
                 step.kernel = kernel
         if step.rest is not None:  # a step that takes: two halves, and the grants between
             base = [*columns, *olds, *lists]
-            _halves(cls, step, pop, kernel, cores, threads, pinned, base, given, shared, takes)
-            _add_deposits(deposits)
+            debits = _halves(cls, step, pop, kernel, cores, threads, pinned, base, given, shared,
+                             takes)  # fmt: skip
+            _finish(deposits, debits)
             return None
         out = np.zeros(len(pop), np.int8) if step.role == "tree" else None  # the root's status
         extras = [] if out is None else [out, *kinds]
@@ -712,7 +713,7 @@ class Agent:
                 _raise(cls, step, again, n, _failing(pop, step, done, kept), arrays, args, done)
             step.writes, step.kernel_cores = True, None  # all cores never runs it
             _compile.record_writes(step)
-            _add_deposits(deposits)
+            _finish(deposits)
             return out
         if not cores:
             _timed(step, n, took)
@@ -727,11 +728,11 @@ class Agent:
                     step.kernel(n, done, *arrays, *shared)
             except Exception as error:
                 _raise(cls, step, error, n, _failing(pop, step, done, kept), arrays, args, done)
-            _add_deposits(deposits)
+            _finish(deposits)
             return out
         if cores and not (done == _compile.FINISHED).all():  # an agent's error, dropped by numba
             _raise(cls, step, None, n, _failing(pop, step, done, kept), arrays, args, done)
-        _add_deposits(deposits)
+        _finish(deposits)
         return out
 
 
@@ -1035,11 +1036,14 @@ def _launch(
     tail: tuple = (),
     done: np.ndarray | None = None,
     each=None,
+    again: list | None = None,
 ) -> float:
     """Runs one half of a step that takes on every agent, as ``run`` runs a step: an error
     is said on its line, and a run on all cores in which no agent started (a read numba
     hoisted out of the loop failed) runs again on one core. ``done`` holds the marks, with
-    the agents the half skips marked ``FINISHED``.
+    the agents the half skips marked ``FINISHED``; ``again`` is what the replay that finds
+    an error's line starts from, if not ``arrays`` (the second half's: the agents' draws as
+    the first half left them).
 
     Returns:
         The seconds it took.
@@ -1062,7 +1066,7 @@ def _launch(
                     raise
     except Exception as error:
         rows = _failing(pop, step, done, None)
-        _raise(cls, step, error, n, rows, arrays, given, done, each, tail)
+        _raise(cls, step, error, n, rows, again or arrays, given, done, each, tail)
     if cores and done is not None and todo is not None and todo.any() and not done[todo].any():
         # No agent started: what numba hoisted out of the loop failed; on one core
         if step.kernel is None:
@@ -1072,10 +1076,10 @@ def _launch(
                 step.kernel(n, *marks, *arrays, *shared, *tail)
         except Exception as error:
             rows = _failing(pop, step, done, None)
-            _raise(cls, step, error, n, rows, arrays, given, done, each, tail)
+            _raise(cls, step, error, n, rows, again or arrays, given, done, each, tail)
     elif cores and done is not None and not (done == _compile.FINISHED).all():
         rows = _failing(pop, step, done, None)  # an agent's error, dropped by numba
-        _raise(cls, step, None, n, rows, arrays, given, done, each, tail)
+        _raise(cls, step, None, n, rows, again or arrays, given, done, each, tail)
     return took
 
 
@@ -1091,12 +1095,16 @@ def _halves(
     given: tuple,
     shared: tuple,
     takes: dict,
-) -> None:
+) -> list:
     """Runs a step that takes (``Step.rest``): its first half for every agent, up to its take,
     where it records its ask and keeps the locals the rest reads; then the share of the
     cells, as ``Field.take`` gives it for every agent's point and ask at once; then the
     second half for every agent that reached the take, given its grant. The field loses
-    what was taken only once both halves have run, so a run that raises takes nothing.
+    what was taken only once both halves have run (``_finish``), so a run that raises takes
+    nothing.
+
+    Returns:
+        The debits for ``_finish``: the field, and what its cells keep.
     """
     from kiln.agents import _compile, _one
 
@@ -1106,12 +1114,15 @@ def _halves(
     if step.debug:
         keep: Any = [()] * n  # each agent's carried locals
         bits = np.zeros((0, n), np.int64)
-    else:
+    else:  # one row per number, an agent's column across them: (n, slots) measured slower
         bits = np.empty((_one.SLOTS * len(rest.carried), n), np.int64)
         keep = (bits, bits.view(np.float64))
     done = None if step.debug else np.zeros(n, np.int8)
     took = _launch(cls, step, kernel, cores, threads, pinned, pop, [*base, keep], given, shared,
                    done=done)  # fmt: skip
+    # The replay that finds an error in the second half draws on from where the first
+    # half left each agent's count, not from where the failed run left it
+    again = None if step.drawn is None else [*base[:-1], base[-1].copy()]
     reached = records[:, -1] != 0
     got, left = food._share(records[:, :2], records[:, 2:-1])
     grants = got[:, 0] if food.channels == 1 else got
@@ -1138,15 +1149,19 @@ def _halves(
             return (grants[row], *_compile.unload(codes, bits, row))
 
         took += _launch(cls, rest, second, cores, threads, _compile.FRESH, pop, base, given,
-                        shared, (reached, grants, *stores), marks, each)  # fmt: skip
+                        shared, (reached, grants, *stores), marks, each, again)  # fmt: skip
     if not cores:
         _timed(step, n, took)
-    food._flat()[:] = left
+    return [(food, left)]
 
 
-def _add_deposits(deposits: dict) -> None:
-    """Adds to each field what its deposit sites recorded, site by site in the order of
-    the source, each in agent order: once every agent has finished its step."""
+def _finish(deposits: dict, debits: list | tuple = ()) -> None:
+    """What a run that raised nothing does to the fields, once every agent has finished its
+    step: each field taken from loses what was taken (``debits``: the field and what its
+    cells keep), then each field deposited into gains what its sites recorded, site by
+    site in the order of the source, each in agent order."""
+    for value, left in debits:
+        value._flat()[:] = left
     for value, records in deposits.values():
         for site in records:  # (n, 2 + channels): the points, then the amounts
             value._splat(site[:, :2], site[:, 2:])

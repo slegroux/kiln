@@ -92,6 +92,10 @@ FIELD_READS = ("sample", "gradient")
 # and takes: food.take(self.pos, amount), where the step is split in two (Step.rest).
 FIELD_CALLS = (*FIELD_READS, "deposit", "take")
 # What is given a Field, which run passes as arrays: a step's ask is take's first half.
+# A Field reaches compiled code as (values, cell width, cell height, wraps), then for one a
+# step deposits into or takes from, the deposits' records, then for one it takes from, the
+# take's: their places in that tuple.
+LAID, ASKED = 4, 5
 TAKES_FIELDS = (*FIELD_READS, "deposit", "ask", "sniff", "blocked")
 # A take's two halves: the first one's store of the locals the second reads (_one.keep),
 # and the second one's grant, the value of the take. The second half's loop reads which
@@ -1053,10 +1057,18 @@ def _halves(
     sure = _sure(first, set(extra))
     unsure = [c for c in carried if sure is not None and c not in sure]
     if unsure:
-        raise TypeError(
-            f"{at}: `{text}`: {unsure[0]} is read after the take, and an agent may reach the "
-            f"take without it set; set {unsure[0]} on every path before the take"
+        name = unsure[0]
+        walrus = any(
+            isinstance(n, ast.NamedExpr) and n.target.id == name for s in first for n in ast.walk(s)
         )
+        how = (
+            f"is set with := before it, which Kiln doesn't follow to the take; set {name} on a "
+            f"line of its own, as {name} = ..., before the take"
+            if walrus
+            else f"an agent may reach the take without it set; set {name} on every path "
+            "before the take"
+        )
+        raise TypeError(f"{at}: `{text}`: {name} is read after the take, and {how}")
     if carried:
         rows.steers.add("keep")
     # One call per local: a tuple holding a tuple, as the locals' tuple would, trips the

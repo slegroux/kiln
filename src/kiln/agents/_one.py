@@ -27,9 +27,9 @@ width, cell height, wraps)``. They read the grid as ``_cell`` does, the code ``a
 runs too. ``sniff`` and ``blocked`` take a ``Field`` that way too, and give, as
 ``primordial`` does, the agent's new velocity rather than a force. ``deposit`` is
 ``trail.deposit(point, amount)``: it writes nothing but the agent's own row of the records
-``run`` passes as the tuple's fifth item, which ``run`` adds to the field after the loop.
+``run`` passes as the tuple's fifth item (``LAID``), which ``run`` adds to the field after the loop.
 ``ask`` is the first half of ``food.take(point, amount)``: it records the agent's point and
-ask in its row of the tuple's sixth item, where the step stops. ``keep`` then writes the
+ask in its row of the tuple's sixth item (``ASKED``), where the step stops. ``keep`` then writes the
 agent's locals that the rest of its step reads into its column of the store ``run`` passes,
 each with a number that says its type (``KINDS``), from which ``run`` reads them back for
 the second half, given the agent's grant (``_compile.loads``).
@@ -49,6 +49,7 @@ from numba.core.errors import TypingError
 from numba.extending import overload, register_jitable
 
 from kiln.agents import _cell, _checks, _rng
+from kiln.agents._rewrite import ASKED, LAID
 from kiln.agents._rng import gauss, random, take
 
 _NO_MASK = np.zeros(0, np.bool_)
@@ -132,16 +133,19 @@ def _each_compiled(value, k):
     return lambda value, k: value
 
 
-def _count(value):
-    """How many values an array holds; -1 for one number."""
+def _count(value, arrays_only=False):
+    """How many values an array holds; -1 for one number. With ``arrays_only``, -2 for a
+    tuple or a list, which a compiled step can't read as numbers to deposit or take."""
+    if arrays_only and np.ndim(value) != 0 and not isinstance(value, np.ndarray):
+        return -2
     return -1 if np.ndim(value) == 0 else len(value)
 
 
 @overload(_count, inline="always")
-def _count_compiled(value):
+def _count_compiled(value, arrays_only=False):
     if isinstance(value, numba.types.Array):
-        return lambda value: len(value)
-    return lambda value: -1
+        return lambda value, arrays_only=False: len(value)
+    return lambda value, arrays_only=False: -1
 
 
 def _limit(value):
@@ -421,10 +425,10 @@ def deposit(field, point, amount, row, site):
     """Records the agent's deposit in its ``row`` of the ``site``'s records: the point, then
     the amount for each channel. Nothing is added to the field here: ``run`` adds every
     record after the loop (``Field._splat``)."""
-    values, records = field[0], field[4]
+    values, records = field[0], field[LAID]
     x, y = _found(point)
     channels = _cell.channels(values)
-    count = _count(amount)
+    count = _count(amount, True)
     if count != -1 and count != channels:
         _refuse("a deposit's amount is one number, or an array of one per channel")
     records[site, row, 0] = x
@@ -442,10 +446,10 @@ def ask(field, point, amount, row):
     asked for each channel, then 1, for reached. Nothing is taken here: ``run`` shares the
     cells out between every agent's ask as ``Field.take`` does, once all of them have asked,
     and hands each its grant for the rest of its step."""
-    values, records = field[0], field[5]
+    values, records = field[0], field[ASKED]
     x, y = _found(point)
     channels = _cell.channels(values)
-    count = _count(amount)
+    count = _count(amount, True)
     if count != -1 and count != channels:
         _refuse("a take's amount is one number, or an array of one per channel")
     records[row, 0] = x
@@ -468,10 +472,33 @@ SLOTS = 5  # a carried local's rows in the store: its kind, then its numbers
 def keep(store, row, j, value, name):
     """Keeps the agent's local ``value``, the ``j``-th of those the rest of its step reads,
     for that rest. In debug mode ``store`` is a list, and its ``row`` is the tuple of them
-    kept so far; in the replay that finds an error's line, nothing is kept (no second half
-    runs after it)."""
+    kept so far, refusing what a compiled step can't keep; in the replay that finds an
+    error's line, nothing is kept (no second half runs after it)."""
     if isinstance(store, list):
+        parts = value if isinstance(value, tuple) else (value,)
+        kinds = [
+            np.asarray(p).dtype.name for p in parts if isinstance(p, (bool, int, float, np.generic))
+        ]
+        if len(kinds) != len(parts) or not set(kinds) <= {*KINDS} or not 0 < len(parts) < SLOTS:
+            raise TypeError(_unkept(name, _held(value)))
         store[row] = (*(store[row] if j else ()), value)
+
+
+def _held(value) -> str:
+    """What a local holds, said for ``keep``'s refusal."""
+    if value is None:
+        return "holds None"
+    if isinstance(value, np.ndarray):
+        return "holds an array"
+    return f"holds a {type(value).__name__}"
+
+
+def _unkept(name, held: str) -> str:
+    return (
+        f"{name} is read after the take, and {held}: a local carried across a take is a "
+        f"number, True or False, or a tuple of up to {SLOTS - 1} of them; work it out again "
+        "after the take, or keep it in a field of the class"
+    )
 
 
 @overload(keep, inline="always", prefer_literal=True)
@@ -489,11 +516,14 @@ def _keep_compiled(store, row, j, value, name):
     ids = [kind_of(p) for p in parts]
     if 0 in ids or len(parts) > SLOTS - 1 or (tuple_ and not parts):
         local = getattr(name, "literal_value", "a local")
-        raise TypingError(
-            f"{_checks.MARK}{local} is read after the take, and holds {value}: a local carried "
-            f"across a take is a number, True or False, or a tuple of up to {SLOTS - 1} of "
-            "them; work it out again after the take, or keep it in a field of the class"
-        )
+        held = f"holds {value}"
+        if isinstance(value, numba.types.Optional):
+            held = "may be None"
+        elif isinstance(value, numba.types.NoneType):
+            held = "holds None"
+        elif isinstance(value, numba.types.Array):
+            held = "holds an array"
+        raise TypingError(f"{_checks.MARK}{_unkept(local, held)}")
     code = len(parts) if tuple_ else 0
     for e, kind in enumerate(ids):
         code |= kind << (4 + 4 * e)
