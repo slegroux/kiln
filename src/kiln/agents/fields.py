@@ -420,6 +420,16 @@ class Field(_Grid):
         a deposit takes past its cap is set to its cap. Cells the deposit doesn't reach
         are left as they are, even above their cap.
 
+        Inside an ``Agent``'s ``step``, with the field passed to ``run``,
+        ``trail.deposit(self.pos, amount)`` is this agent's deposit: one point, and a
+        number (for a field of channels, a number for each or an array of one per
+        channel). It is recorded, and ``run`` adds every agent's after all of them have
+        stepped, in agent order, so the field is what this call on the recorded points
+        and amounts would give, on any number of cores. Reads in the step see the field
+        as ``run`` found it: an agent's own deposit, and its neighbours', show from the
+        next run. A step may deposit on several lines, added in the order of the
+        source, inside an ``if`` too, but not inside a loop.
+
         Args:
             pos: (n, 2) positions in world units.
             amount: The amount each position adds: one for all, or (n,). Finite, 0 or
@@ -437,12 +447,24 @@ class Field(_Grid):
         amounts = self._asked(amount, len(pos), "deposit")
         from kiln.agents import _splat  # numba loads here, not when kiln.agents does
 
-        cap = (
-            np.empty(0)
-            if self._cap is None
-            else np.asarray(self._cap, dtype=np.float64).reshape(-1)
-        )
-        _splat.splat(self._flat(), index, weight, amounts, cap)
+        _splat.splat(self._flat(), index, weight, amounts, self._caps())
+
+    def _caps(self) -> np.ndarray:
+        """The cap as ``_splat`` takes it: one for all, one per cell, or empty for none."""
+        if self._cap is None:
+            return np.empty(0)
+        return np.asarray(self._cap, dtype=np.float64).reshape(-1)
+
+    def _add_records(self, records: np.ndarray) -> None:
+        """Adds what a class's step deposited: ``(n, 2 + channels)`` records, each a point
+        and its amount per channel, in agent order, as ``deposit(records[:, :2],
+        records[:, 2:])`` would, to the bit."""
+        from kiln.agents import _splat
+
+        nx, ny = self.shape
+        width, height = self._cell
+        wrap = self._edge is FieldEdge.WRAP
+        _splat.splat_records(self._flat(), records, nx, ny, width, height, wrap, self._caps())
 
     def sample(self, pos: ArrayLike) -> np.ndarray:
         """The field at each position, interpolated bilinearly between cell centres.

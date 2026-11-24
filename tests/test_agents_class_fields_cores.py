@@ -1,0 +1,62 @@
+"""A deposit in a class step gives the same field on one core and on all of them.
+
+The step records each agent's deposit and ``run`` adds them after the loop, in agent order,
+so the thread split can't change a sum. A crowded population (half the agents in 2% of the
+world) that sniffs the trail it lays, run after run, would show a difference of one ulp: a
+sniff turns on the comparison of three reads, and the turned agents lay elsewhere.
+"""
+
+import numpy as np
+import pytest
+
+from kiln import agents
+from kiln.agents import agent as agent_module
+
+W, H = 400.0, 240.0
+N = 40_000
+DT = 1 / 60
+RUNS = 30
+
+
+class Mould(agents.Agent):
+    lay: float = 1.0
+
+    def step(self, dt, trail):
+        self.vel = agents.sniff(self, trail, 0.7, 9.0, 0.4)
+        self.pos += self.vel * dt
+        self.pos[0] %= W
+        self.pos[1] %= H
+        trail.deposit(self.pos, self.lay)
+        if self.pos[0] < W / 2:  # a second site, reached by some agents
+            trail.deposit(self.pos, 0.5 * self.lay)
+
+
+def crowd(seed):
+    rng = np.random.default_rng(seed)
+    pos = rng.uniform((0, 0), (W, H), (N, 2))
+    pos[: N // 2] = rng.uniform((180, 108), (180 + 0.14 * W, 108 + 0.14 * H), (N // 2, 2))
+    around = rng.uniform(0, 2 * np.pi, N)
+    vel = 90.0 * np.column_stack([np.cos(around), np.sin(around)])
+    return pos, vel, rng.uniform(0.5, 1.5, N)
+
+
+def runs(cores, monkeypatch):
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
+    pos, vel, lay = crowd(11)
+    pop = Mould.population(N, pos=pos, vel=vel, lay=lay)
+    trail = agents.Field((160, 96), (W, H), diffusion=20.0, decay=3.0)
+    rng = np.random.default_rng(5)
+    for _ in range(RUNS):
+        Mould.run(pop, DT, trail, rng=rng)
+        trail.step(DT)
+    return trail.values.copy(), pop.pos.copy()
+
+
+@pytest.mark.slow  # compiles the step twice, and 30 runs of 40,000 agents on each
+def test_one_core_and_all_cores_give_the_same_field(monkeypatch):
+    one_field, one_pos = runs(False, monkeypatch)
+    all_field, all_pos = runs(True, monkeypatch)
+    assert Mould._step.kernel_cores is not None
+    assert np.array_equal(one_pos, all_pos)
+    assert np.array_equal(one_field, all_field)
+    assert one_field.max() > 10 * one_field.mean()  # the crowd laid a trail, and it shows

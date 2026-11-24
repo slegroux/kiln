@@ -133,6 +133,16 @@ class Agent:
     a number (for a field of channels, an array of one per channel), and ``gx, gy =
     food.gradient(self.pos)`` its slope (a ``(channels, 2)`` array). The step reads the
     field as it was when ``run`` began, on any number of cores.
+    ``trail.deposit(self.pos, amount)`` leaves this agent's amount there (a number, an
+    expression of its fields, or for a field of channels an array of one per channel). It
+    is recorded, and ``run`` adds every agent's after all of them have stepped, in agent
+    order, as ``Field.deposit`` of the recorded points would: the same field on one core,
+    all cores or ``debug=True``, and the step stays on all cores. So a read later in the
+    same step sees the field as the run found it: an agent's own deposit, and its
+    neighbours', show from the next run. A step may deposit on several lines, added in the
+    order of the source, and inside an ``if`` (an agent that doesn't reach a deposit leaves
+    nothing), but not inside a loop; in a tree, one leaf or the step deposits into a field.
+    A run that raises adds nothing.
 
     ``self.random()`` draws a number in [0, 1) and ``self.normal(mu, sigma)`` one from a
     normal distribution, the agent's own, from the ``rng`` passed to ``run``: the same
@@ -142,8 +152,9 @@ class Agent:
     Once a run would take about a quarter of a millisecond on one core (a flock reaches
     that at a few thousand agents), ``run`` spreads the agents over all cores, each writing
     only its own fields; a step that writes into an array passed to ``run`` runs on one
-    core, in order. ``class Grazer(agents.Agent, debug=True)`` runs the same step as plain
-    Python, slowly, with Python's own tracebacks, on one core.
+    core, in order (a deposit into a ``Field`` is not such a write). ``class
+    Grazer(agents.Agent, debug=True)`` runs the same step as plain Python, slowly, with
+    Python's own tracebacks, on one core.
 
     Instead of a ``step``, a class can decide with a behaviour tree: its ``tree`` is made
     of ``agents.Sequence`` and ``agents.Selector`` and of the class's own leaves, methods
@@ -431,8 +442,9 @@ class Agent:
                 fields; ``args`` are not as many as the step's parameters after ``self``,
                 or one of them is a generator; ``rng`` is neither None nor a numpy
                 ``Generator``; the step draws random numbers and ``rng`` is None;
-                the step reads a parameter as a ``Field`` (``food.sample(self.pos)``)
-                and run gets something else for it, or reads one that isn't a parameter;
+                the step reads or deposits into a parameter as a ``Field``
+                (``food.sample(self.pos)``) and run gets something else for it, or reads
+                one that isn't a parameter;
                 the step writes into an array it can only read (a neighbour's field, or one
                 of the module's arrays), or changes all of one passed to run in place
                 (``arr += 1.0``); it reads a local that an ``if`` before it sets on some of
@@ -576,8 +588,15 @@ class Agent:
             step.writes = _compile.recorded_writes(step) or None  # a warm start knows
         if {"follow", "drift"} & {*step.steers}:  # a FlowField reaches compiled code as arrays
             args = tuple(_flow(a) for a in args)
+        # What each field the step deposits into gets: a record per site and agent, added
+        # after the loop (Field.deposit's docstring), and passed with the field's arrays.
+        deposits = {
+            k: (arg, np.zeros((len(step.deposits[p]), len(pop), 2 + arg.channels)))
+            for k, (p, arg) in enumerate(zip(step.params, args, strict=True))
+            if p in step.deposits
+        }
         if {*_rewrite.TAKES_FIELDS} & {*step.steers}:  # and a Field
-            args = tuple(_field(a) for a in args)
+            args = tuple(_field(a, deposits.get(k)) for k, a in enumerate(args))
         parallel = step.parallel or _compile.passes_parallel(args)  # a helper passed in
         nested = step.nests or any(_holds_tuple(a) for a in args)  # numba's prange can't
         pinned_to_one = step.writes or parallel or step.debug or nested
@@ -604,6 +623,10 @@ class Agent:
         # into is the caller's own array.
         given = args if step.writes else tuple(_unshared(a, columns) for a in args)
         shared = given if step.writes or step.debug else tuple(_read_only(a) for a in given)
+        if shared is not given:  # the records are written, each agent its own row
+            shared = tuple(
+                (*a[:4], deposits[k][1]) if k in deposits else a for k, a in enumerate(shared)
+            )
         kernel = step.kernel_cores if cores else step.kernel
         if kernel is None:
             kernel = _compile.build(step, cores, pinned)
@@ -646,6 +669,7 @@ class Agent:
                 _raise(cls, step, again, n, _failing(pop, step, done, kept), arrays, args, done)
             step.writes, step.kernel_cores = True, None  # all cores never runs it
             _compile.record_writes(step)
+            _add_deposits(deposits)
             return out
         if not cores:
             _timed(step, n, took)
@@ -660,9 +684,11 @@ class Agent:
                     step.kernel(n, done, *arrays, *shared)
             except Exception as error:
                 _raise(cls, step, error, n, _failing(pop, step, done, kept), arrays, args, done)
+            _add_deposits(deposits)
             return out
         if cores and not (done == _compile.FINISHED).all():  # an agent's error, dropped by numba
             _raise(cls, step, None, n, _failing(pop, step, done, kept), arrays, args, done)
+        _add_deposits(deposits)
         return out
 
 
@@ -934,12 +960,23 @@ def _flow(value):
     return value._total(), width, height, value.edge is FieldEdge.WRAP
 
 
-def _field(value):
-    """A ``Field`` as compiled code reads it: its values, cell size and edge."""
+def _field(value, deposits=None):
+    """A ``Field`` as compiled code reads it: its values, cell size and edge, and for one
+    the step deposits into, the records its deposits write (``deposits``, the field and
+    them)."""
     if not isinstance(value, Field):
         return value
     width, height = value.cell
-    return value.values, width, height, value.edge is FieldEdge.WRAP
+    arrays = value.values, width, height, value.edge is FieldEdge.WRAP
+    return arrays if deposits is None else (*arrays, deposits[1])
+
+
+def _add_deposits(deposits: dict) -> None:
+    """Adds to each field what its deposit sites recorded, site by site in the order of
+    the source, each in agent order: once every agent has finished its step."""
+    for value, records in deposits.values():
+        for site in records:
+            value._add_records(site)
 
 
 def _holds_tuple(value) -> bool:

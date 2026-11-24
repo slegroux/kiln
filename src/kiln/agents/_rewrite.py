@@ -1,21 +1,22 @@
 """An agent class's ``step``, rewritten as the function of one agent of a population.
 
 ``self`` is not an object: ``self.energy`` reads row ``i`` of the population's ``energy``
-and ``self.pos[0]`` reads ``pos[i, 0]``. In ``for other in self.neighbours:``, ``other`` is a
-neighbour's row: ``other.vel`` reads a read-only copy of ``vel`` taken when the run began,
-so every agent sees the others as they were, and ``other.distance`` how far away it was
-sensed. ``agents.seek(self, target, max_speed)`` and the other steering functions called
-with ``self`` first become calls of their versions for one agent (``_one``), given the
-agent's row and the columns they read, and so do ``food.sample(point)`` and
+and ``self.pos[0]`` reads ``pos[i, 0]``. In ``for other in self.neighbours:``, ``other``
+is a neighbour's row: ``other.vel`` reads a read-only copy of ``vel`` taken when the run
+began, so every agent sees the others as they were, and ``other.distance`` how far away it
+was sensed. ``agents.seek(self, target, max_speed)`` and the other steering functions
+called with ``self`` first become calls of their versions for one agent (``_one``), given
+the agent's row and the columns they read, and so do ``food.sample(point)`` and
 ``food.gradient(point)`` on a parameter of the step, given what ``run`` passes for the
-``Field``; ``self.random()`` and ``self.normal(mu, sigma)``
-become draws (``_rng``) given the run's key, the agent's id and its row of a counter of
-draws, which the step sets to 0 as it starts. The step reaches them through its
-closure, filled at the first run. The rewritten step takes the row and the columns it reads as
-parameters, so ``return`` ends that one agent's step wherever it is, and a loop
-(``_compile``) calls it for every agent. Every name the rewrite adds starts with
-``_kiln_``, so it can't clash with the user's names. The step keeps the source's file and
-line numbers, so errors point at the line the user wrote, and it reads the module's
+``Field``, and ``trail.deposit(point, amount)``, which records the agent's deposit in its
+row of the site's records, for ``run`` to add after the loop; ``self.random()`` and
+``self.normal(mu, sigma)`` become draws (``_rng``) given the run's key, the agent's id and
+its row of a counter of draws, which the step sets to 0 as it starts. The step reaches
+them through its closure, filled at the first run. The rewritten step takes the row and
+the columns it reads as parameters, so ``return`` ends that one agent's step wherever it
+is, and a loop (``_compile``) calls it for every agent. Every name the rewrite adds starts
+with ``_kiln_``, so it can't clash with the user's names. The step keeps the source's file
+and line numbers, so errors point at the line the user wrote, and it reads the module's
 globals as they are when it runs, not as they were when the class was made.
 
 Nothing here imports numba: defining a class costs a rewrite, and compiling waits for the
@@ -81,7 +82,11 @@ _READS = {
 
 # What a step reads of a Field passed to run, as outside a step: food.sample(self.pos).
 FIELD_READS = ("sample", "gradient")
-TAKES_FIELDS = (*FIELD_READS, "sniff", "blocked")  # and what else is given one: run passes it
+# And what it adds: trail.deposit(self.pos, amount), recorded per agent, added after the run.
+FIELD_CALLS = (*FIELD_READS, "deposit")
+TAKES_FIELDS = (*FIELD_CALLS, "sniff", "blocked")  # and what else is given one: run passes it
+# A loop, in which a deposit would be met more often than its records hold.
+_LOOPS = (ast.For, ast.While, ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)
 
 
 # CPython compiles a call of more than 30 arguments (its STACK_USE_GUIDELINE) as f(*args),
@@ -234,6 +239,10 @@ class Step:
         grids: The parameters it reads a ``Field`` through (``food.sample(self.pos)``), each
             with the line and the text of its first such read, for messages: ``run``
             refuses anything but a ``Field`` for them.
+        deposits: The parameters it deposits into (``trail.deposit(self.pos, amount)``),
+            each with its deposit sites in the order of the source, a line and text each:
+            site ``k`` records each agent's point and amounts in row ``k`` of the
+            records ``run`` passes with the field, and ``run`` adds them after the loop.
     """
 
     one: Callable
@@ -289,6 +298,7 @@ class Step:
     stored: tuple[str, ...] = ()
     taints: tuple[frozenset[str], ...] = ()
     grids: dict[str, tuple[int, str]] = field(default_factory=dict)
+    deposits: dict[str, list[tuple[int, str]]] = field(default_factory=dict)
 
 
 class _Rows(ast.NodeTransformer):
@@ -313,6 +323,15 @@ class _Rows(ast.NodeTransformer):
         stores = (n for n in ast.walk(top) if isinstance(n, ast.Name))
         self.set = {n.id for n in stores if not isinstance(n.ctx, ast.Load)}
         self.grids: dict[str, tuple[int, str]] = {}
+        self.deposits: dict[str, list[tuple[int, str]]] = {}
+        # The calls inside a loop of the step: a deposit there is refused
+        self.looped = {
+            id(n)
+            for loop in ast.walk(top)
+            if isinstance(loop, _LOOPS)
+            for n in ast.walk(loop)
+            if isinstance(n, ast.Call)
+        }
         self.ages: list[str] = []
         self.age_lines: dict[str, int] = {}
         self.fields: list[str] = []
@@ -516,11 +535,12 @@ class _Rows(ast.NodeTransformer):
     def _grid(self, node: ast.Call) -> ast.Call | None:
         """``food.sample(point)`` or ``food.gradient(point)``, with ``food`` a parameter of
         the step: the ``Field``'s read at the point (``_one``), given what ``run`` passes
-        for it. None for any other call; a global's is left to ``_checks.calls``."""
+        for it; ``trail.deposit(point, amount)``: the agent's deposit, recorded at its site.
+        None for any other call; a global's is left to ``_checks.calls``."""
         func = node.func
         if not (
             isinstance(func, ast.Attribute)
-            and func.attr in FIELD_READS
+            and func.attr in FIELD_CALLS
             and isinstance(func.value, ast.Name)
         ):
             return None
@@ -533,6 +553,8 @@ class _Rows(ast.NodeTransformer):
                 f"passes it as, as def step({self.me}, ..., food): food.{read}({self.me}.pos), "
                 f"and {name} is {'set in the step' if name in self.params else 'a local'}"
             )
+        if read == "deposit":
+            return self._deposit(name, node)
         if len(node.args) != 1 or node.keywords or isinstance(node.args[0], ast.Starred):
             raise TypeError(
                 f"{at}: `{ast.unparse(node)}`: inside a step, {name}.{read} takes one point, "
@@ -542,6 +564,35 @@ class _Rows(ast.NodeTransformer):
         self.steers.add(read)
         point = self.visit(node.args[0])
         new = ast.Call(ast.Name(cell(read), ast.Load()), [ast.Name(name, ast.Load()), point], [])
+        return ast.fix_missing_locations(ast.copy_location(new, node))
+
+    def _deposit(self, name: str, node: ast.Call) -> ast.Call:
+        """``trail.deposit(point, amount)``: this agent's point and amounts, recorded in its
+        row of the next site's records (``_one.deposit``), which ``run`` adds after the loop."""
+        at, text = f"{self.where}, line {node.lineno}", ast.unparse(node)
+        args = node.args
+        if len(args) != 2 or node.keywords or any(isinstance(a, ast.Starred) for a in args):
+            raise TypeError(
+                f"{at}: `{text}`: inside a step, {name}.deposit takes one point and the "
+                f"amount the agent leaves there, as {name}.deposit({self.me}.pos, 1.0)"
+            )
+        if id(node) in self.looped:
+            raise TypeError(
+                f"{at}: `{text}` is inside a loop; a step deposits once per line, as Kiln "
+                "keeps one point and amount per agent for each deposit it writes, and adds them "
+                "after the run: add up the amount in the loop and deposit it once, after it"
+            )
+        self.grids.setdefault(name, (node.lineno, text))
+        sites = self.deposits.setdefault(name, [])
+        sites.append((node.lineno, text))
+        self.steers.add("deposit")
+        point, amount = self.visit(args[0]), self.visit(args[1])
+        site = ast.Constant(len(sites) - 1)
+        new = ast.Call(
+            ast.Name(cell("deposit"), ast.Load()),
+            [ast.Name(name, ast.Load()), point, amount, _passed_row(), site],
+            [],
+        )
         return ast.fix_missing_locations(ast.copy_location(new, node))
 
     def visit_Call(self, node):  # f(self): name the call, which is where the mistake is
@@ -917,4 +968,5 @@ def rewrite(
         stored=stored,
         taints=_taints(units),
         grids=rows.grids,
+        deposits=rows.deposits,
     )

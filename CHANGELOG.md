@@ -20,6 +20,10 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   `agents.primordial(self, radius, alpha, beta)` in a class's step give this agent's new velocity,
   `(vx, vy)`, as their array forms give its row: `self.vel = agents.sniff(...)`. `sniff`'s coin
   is the agent's own random number, so a tie may turn the other way from the array form's.
+- `trail.deposit(self.pos, amount)` in a class's step, on a `Field` passed to `run`: each agent's
+  deposit is recorded, and `run` adds them all after the agents have stepped, in agent order, so
+  the field is what `Field.deposit` of the recorded points gives, the same on one core or all, and
+  the step stays on all cores. Reads in the step see the field as the run found it.
 - Example 45, `45_biome.py`, and the Biome tutorial: a slime mould, three flocks of boids, primordial
   particles and termites share nutrient, oxygen, scent and wall fields and meet only through them.
   The particles make the nutrient, the mould and the boids eat it, the boids breathe the oxygen, the

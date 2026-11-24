@@ -430,3 +430,241 @@ def test_sniff_without_rng_is_refused():
     pop = Sniffs.population(4)
     with pytest.raises(TypeError, match=r"draws random numbers, so run needs a generator"):
         Sniffs.run(pop, dome("wrap"))
+
+
+# -- deposit: recorded per agent, added after the run --------------------------------------
+
+
+class Lays(agents.Agent):
+    """Moves, then deposits where it lands: an amount of its own, an expression."""
+
+    lay: float = 1.0
+
+    def step(self, dt, trail):
+        self.pos += self.vel * dt
+        trail.deposit(self.pos, self.lay * (1.0 + 0.5 * self.vel[0] ** 2 / 900.0))
+
+
+class LaysWhereRich(agents.Agent):
+    """Deposits only where the field is rich (an if), at two sites, one of them ahead."""
+
+    def step(self, dt, trail):
+        here = trail.sample(self.pos)
+        if here > 0.5:
+            trail.deposit(self.pos, 2.0 * here)
+        trail.deposit((self.pos[0] + self.vel[0] * dt, self.pos[1] + self.vel[1] * dt), 0.25)
+        self.pos += self.vel * dt
+
+
+class LaysColour(agents.Agent):
+    red: float = 0.0
+
+    def step(self, paint):
+        paint.deposit(self.pos, np.array([self.red, 0.0, 1.0]))
+
+
+class LaysGrey(agents.Agent):
+    def step(self, paint):
+        paint.deposit(self.pos, 0.5)
+
+
+class LaysThenFails(agents.Agent):
+    tag: int = 0
+
+    def step(self, trail, table):
+        trail.deposit(self.pos, 1.0)
+        self.tag = table[self.tag]
+
+
+class LaysNegative(agents.Agent):
+    lay: float = 1.0
+
+    def step(self, trail):
+        trail.deposit(self.pos, self.lay)
+
+
+class LaysInALeaf(agents.Agent):
+    @agents.condition
+    def east(self, trail):
+        return self.pos[0] > 150.0
+
+    @agents.leaf
+    def lay(self, trail):
+        trail.deposit(self.pos, 3.0)
+        return agents.SUCCESS
+
+    tree = agents.Sequence(east, lay)
+
+
+def moved(pos, vel, dt):
+    """Positions after ``Lays``' move, as the compiled ``self.pos += self.vel * dt`` gives them."""
+    out = pos.copy()
+    out += vel * dt
+    return out
+
+
+def same(got, want, exact=True):
+    """The field's cells to 1e-12 and its total to 1e-9; bit for bit where the amounts are
+    the same numbers (``exact``)."""
+    assert np.abs(got.values - want.values).max() <= 1e-12
+    assert abs(got.values.sum() - want.values.sum()) <= 1e-9
+    assert np.array_equal(got.values, want.values) or not exact
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("edge", ["wrap", "closed"])
+def test_a_deposit_in_a_step_adds_what_field_deposit_adds_at_the_recorded_points(
+    monkeypatch, edge, mode
+):
+    kind = in_mode(Lays, mode, monkeypatch)
+    pos, vel = places()
+    lay = np.random.default_rng(8).uniform(0.0, 2.0, N)
+    trail, want = field(edge), field(edge)
+    pop = kind.population(N, pos=pos, vel=vel, lay=lay)
+    kind.run(pop, 0.5, trail)
+    at = moved(pos, vel, 0.5)
+    assert np.array_equal(pop.pos, at)
+    want.deposit(at, lay * (1.0 + 0.5 * vel[:, 0] ** 2 / 900.0))
+    same(trail, want)
+    if mode == "all cores":
+        assert Lays._step.kernel_cores is not None  # deposits keep the step on all cores
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_deposits_in_an_if_and_at_two_sites_are_added_in_the_order_of_the_source(monkeypatch, mode):
+    kind = in_mode(LaysWhereRich, mode, monkeypatch)
+    pos, vel = places()
+    trail, want = field("wrap"), field("wrap")
+    pop = kind.population(N, pos=pos, vel=vel)
+    kind.run(pop, 0.5, trail)
+    here = want.sample(pos)  # read as run found the field: before either deposit
+    rich = here > 0.5
+    assert 0 < rich.sum() < N
+    want.deposit(pos[rich], 2.0 * here[rich])
+    want.deposit(pos + vel * 0.5, 0.25)
+    same(trail, want, exact=False)  # the step's sample equals Field.sample to 1e-12
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_a_deposit_into_a_field_of_channels_takes_one_amount_each_or_one_for_all(monkeypatch, mode):
+    pos, _ = places()
+    red = np.random.default_rng(9).uniform(0.0, 2.0, N)
+    for agent, amount in (
+        (LaysColour, np.column_stack([red, np.zeros(N), np.ones(N)])),
+        (LaysGrey, 0.5),
+    ):
+        kind = in_mode(agent, mode, monkeypatch)
+        paint, want = field("closed", channels=3), field("closed", channels=3)
+        pop = kind.population(N, pos=pos)
+        if agent is LaysColour:
+            pop.red[:] = red
+        kind.run(pop, paint)
+        want.deposit(pos, amount)
+        same(paint, want)
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_a_leaf_of_a_tree_deposits(monkeypatch, mode):
+    kind = in_mode(LaysInALeaf, mode, monkeypatch)
+    pos, _ = places()
+    trail, want = field("wrap"), field("wrap")
+    kind.run(kind.population(N, pos=pos), trail)
+    east = pos[:, 0] > 150.0
+    want.deposit(pos[east], 3.0)
+    same(trail, want)
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_a_run_that_raises_leaves_the_field_as_it_was(monkeypatch, mode):
+    kind = in_mode(LaysThenFails, mode, monkeypatch)
+    pos, _ = places()
+    trail = field("wrap")
+    before = trail.values.copy()
+    tag = np.zeros(N, np.int64)
+    tag[N // 2] = 9  # past the table's end: this agent raises after it deposited
+    pop = kind.population(N, pos=pos, tag=tag)
+    at = line_of(LaysThenFails.step, "table[self.tag]")
+    with pytest.raises(IndexError, match=rf"line {at}"):
+        kind.run(pop, trail, np.zeros(3, np.int64))
+    assert np.array_equal(trail.values, before)
+    pop.tag[N // 2] = 0  # mended, the next run adds each agent's deposit once
+    kind.run(pop, trail, np.zeros(3, np.int64))
+    want = field("wrap")
+    want.deposit(pos, 1.0)
+    same(trail, want)
+
+
+def test_a_negative_amount_is_refused_on_its_line_and_nothing_is_added():
+    pos, _ = places()
+    lay = np.ones(N)
+    lay[11] = -1.0
+    trail = field("wrap")
+    before = trail.values.copy()
+    at = line_of(LaysNegative.step, "trail.deposit")
+    with pytest.raises(ValueError, match=rf"line {at}: .*finite and 0 or more"):
+        LaysNegative.run(LaysNegative.population(N, pos=pos, lay=lay), trail)
+    assert np.array_equal(trail.values, before)
+
+
+def test_one_core_and_all_cores_record_the_same_deposits(monkeypatch):
+    pos, vel = places()
+    got = []
+    for cores in (10**12, 1):
+        monkeypatch.setattr(agent_module, "_CORES_FROM", cores)
+        trail = field("wrap")
+        pop = Lays.population(N, pos=pos, vel=vel)
+        for _ in range(5):  # each run reads what the last one deposited
+            Lays.run(pop, 0.5, trail)
+        got.append(trail.values.copy())
+    assert np.array_equal(got[0], got[1])
+
+
+def test_a_deposit_in_a_loop_or_with_a_keyword_is_refused_where_the_class_is_made():
+    with pytest.raises(TypeError, match=r"line \d+: `trail.deposit\(self.pos, 1.0\)` is inside "
+                       r"a loop; a step deposits once per line"):  # fmt: skip
+
+        class LaysInALoop(agents.Agent):
+            def step(self, trail):
+                for _ in range(3):
+                    trail.deposit(self.pos, 1.0)
+
+    with pytest.raises(TypeError, match=r"inside a step, trail.deposit takes one point and the "
+                       r"amount the agent leaves there"):  # fmt: skip
+
+        class LaysByName(agents.Agent):
+            def step(self, trail):
+                trail.deposit(self.pos, amount=1.0)
+
+
+def test_two_parts_of_a_tree_depositing_into_one_field_are_refused():
+    with pytest.raises(TypeError, match=r"deposits into trail, which another part of the tree "
+                       r"deposits into too"):  # fmt: skip
+
+        class LaysTwice(agents.Agent):
+            @agents.leaf
+            def one(self, trail):
+                trail.deposit(self.pos, 1.0)
+                return agents.SUCCESS
+
+            @agents.leaf
+            def two(self, trail):
+                trail.deposit(self.pos, 2.0)
+                return agents.SUCCESS
+
+            tree = agents.Sequence(one, two)
+
+
+def test_a_deposit_into_something_else_is_refused_on_its_line():
+    at = line_of(LaysNegative.step, "trail.deposit")
+    with pytest.raises(TypeError, match=rf"line {at}: `trail.deposit\(self.pos, self.lay\)` "
+                       r"reads the Field run passes as trail; run got a ndarray"):  # fmt: skip
+        LaysNegative.run(LaysNegative.population(3), np.zeros((4, 4)))
+
+
+def test_a_deposit_in_a_step_is_held_to_the_fields_cap():
+    pos, vel = places()
+    trail, want = (agents.Field(SHAPE, EXTENT, cap=0.9) for _ in range(2))
+    Lays.run(Lays.population(N, pos=pos, vel=vel), 0.5, trail)
+    want.deposit(moved(pos, vel, 0.5), 1.0 + 0.5 * vel[:, 0] ** 2 / 900.0)
+    same(trail, want)
+    assert trail.values.max() == 0.9

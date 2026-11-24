@@ -25,7 +25,9 @@ last ``pop.sense``, beyond which the lists know no neighbours.
 ``Field`` passed to ``run``, which reaches them as ``run`` passes it: ``(values, cell
 width, cell height, wraps)``. They read the grid as ``_cell`` does, the code ``agents.sniff``
 runs too. ``sniff`` and ``blocked`` take a ``Field`` that way too, and give, as
-``primordial`` does, the agent's new velocity rather than a force.
+``primordial`` does, the agent's new velocity rather than a force. ``deposit`` is
+``trail.deposit(point, amount)``: it writes nothing but the agent's own row of the records
+``run`` passes as the tuple's fifth item, which ``run`` adds to the field after the loop.
 
 This module imports numba, so only the compile path imports it.
 """
@@ -395,16 +397,37 @@ def _found(point):
 
 @_kernel
 def sample(field, point):
-    values, cw, ch, wrap = field  # a Field, as run() passes it
+    # a Field, as run() passes it; one the step deposits into holds its records last
+    values, cw, ch, wrap = field[0], field[1], field[2], field[3]
     x, y = _found(point)
     return _cell.sampled(values, x, y, (cw, ch), wrap)
 
 
 @_kernel
 def gradient(field, point):
-    values, cw, ch, wrap = field
+    values, cw, ch, wrap = field[0], field[1], field[2], field[3]
     x, y = _found(point)
     return _cell.sloped(values, x, y, (cw, ch), wrap)
+
+
+@_kernel
+def deposit(field, point, amount, row, site):
+    """Records the agent's deposit in its ``row`` of the ``site``'s records: the point, then
+    the amount for each channel. Nothing is added to the field here: ``run`` adds every
+    record after the loop (``Field._add_records``)."""
+    values, records = field[0], field[4]
+    x, y = _found(point)
+    channels = _cell.channels(values)
+    count = _count(amount)
+    if count != -1 and count != channels:
+        _refuse("a deposit's amount is one number, or an array of one per channel")
+    records[site, row, 0] = x
+    records[site, row, 1] = y
+    for k in range(channels):
+        a = np.float64(_each(amount, k))
+        if not (math.isfinite(a) and a >= 0):
+            _refuse("amounts to deposit must be finite and 0 or more")
+        records[site, row, 2 + k] = a
 
 
 @_kernel
@@ -416,7 +439,7 @@ def _channel(values, channel):
 
 @_kernel
 def sniff(i, pos, vel, key, ident, draws, row, field, angle, reach, turn, channel=0):
-    values, cw, ch, wrap = field
+    values, cw, ch, wrap = field[0], field[1], field[2], field[3]
     if not (math.isfinite(angle) and angle >= 0):
         _refuse("angle must be finite and 0 or more")
     if not (math.isfinite(reach) and reach > 0):
@@ -449,7 +472,7 @@ def _solid(values, channel, below, i, j, wrap):
 
 @_kernel
 def blocked(i, pos, vel, walls, dt, below=0.5, channel=0):
-    values, cw, ch, wrap = walls
+    values, cw, ch, wrap = walls[0], walls[1], walls[2], walls[3]
     if not (math.isfinite(dt) and dt >= 0):
         _refuse("dt must be 0 or more and finite")
     if not (math.isfinite(below) and below > 0):
