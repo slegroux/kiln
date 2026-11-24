@@ -243,6 +243,8 @@ class Step:
             each with its deposit sites in the order of the source, a line and text each:
             site ``k`` records each agent's point and amounts in row ``k`` of the
             records ``run`` passes with the field, and ``run`` adds them after the loop.
+        members: Each parameter's first attribute other than ``sample``, ``gradient`` and
+            ``deposit`` (line, name, text): ``run`` refuses it on a ``Field``.
     """
 
     one: Callable
@@ -299,6 +301,7 @@ class Step:
     taints: tuple[frozenset[str], ...] = ()
     grids: dict[str, tuple[int, str]] = field(default_factory=dict)
     deposits: dict[str, list[tuple[int, str]]] = field(default_factory=dict)
+    members: dict[str, tuple[int, str, str]] = field(default_factory=dict)
 
 
 class _Rows(ast.NodeTransformer):
@@ -324,6 +327,16 @@ class _Rows(ast.NodeTransformer):
         self.set = {n.id for n in stores if not isinstance(n.ctx, ast.Load)}
         self.grids: dict[str, tuple[int, str]] = {}
         self.deposits: dict[str, list[tuple[int, str]]] = {}
+        # Each parameter's first attribute other than a Field's calls in a step, for run to
+        # refuse on a Field (food.values, food.take)
+        self.members: dict[str, tuple[int, str, str]] = {}
+        for n in ast.walk(top):
+            if not (isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name)):
+                continue
+            name = n.value.id
+            if name in params and n.attr not in FIELD_CALLS:
+                if name not in self.members or n.lineno < self.members[name][0]:
+                    self.members[name] = (n.lineno, n.attr, ast.unparse(n))
         # The calls inside a loop of the step: a deposit there is refused
         self.looped = {
             id(n)
@@ -548,10 +561,11 @@ class _Rows(ast.NodeTransformer):
         if name not in self.params and name not in self.set:
             return None  # np.gradient; a Field in a global is refused at the first run
         if name not in self.params or name in self.set:
+            what = "set in the step" if name in self.params else "a local"
             raise TypeError(
-                f"{at}: `{ast.unparse(node)}`: a step reads a Field through the parameter run "
-                f"passes it as, as def step({self.me}, ..., food): food.{read}({self.me}.pos), "
-                f"and {name} is {'set in the step' if name in self.params else 'a local'}"
+                f"{at}: `{ast.unparse(node)}`: inside a step, a Field is used through the "
+                f"parameter run passes it to, as food in def step({self.me}, ..., food): "
+                f"food.{read}(...); {name} is {what}"
             )
         if read == "deposit":
             return self._deposit(name, node)
@@ -969,4 +983,5 @@ def rewrite(
         taints=_taints(units),
         grids=rows.grids,
         deposits=rows.deposits,
+        members=rows.members,
     )

@@ -432,9 +432,10 @@ def deposit(field, point, amount, row, site):
 
 @_kernel
 def _channel(values, channel):
-    """Refuses a channel the field doesn't have."""
-    if not 0 <= channel < _cell.channels(values):
+    """The channel, as a whole number; refuses one the field doesn't have, or a fraction."""
+    if not 0 <= channel < _cell.channels(values) or channel != math.floor(channel):
         _refuse("channel must be a whole number from 0 to the field's channels less one")
+    return int(channel)
 
 
 @_kernel
@@ -446,11 +447,11 @@ def sniff(i, pos, vel, key, ident, draws, row, field, angle, reach, turn, channe
         _refuse("reach must be finite and above 0")
     if not (math.isfinite(turn) and turn >= 0):
         _refuse("turn must be finite and 0 or more")
-    _channel(values, channel)
+    k = _channel(values, channel)
     x, y = _found(pos[i])
     vx, vy = vel[i, 0], vel[i, 1]
     ca, sa = math.cos(angle), math.sin(angle)
-    side = _cell.turn(values, channel, x, y, vx, vy, reach, ca, sa, (cw, ch), wrap)
+    side = _cell.turn(values, k, x, y, vx, vy, reach, ca, sa, (cw, ch), wrap)
     if side == _cell.TIE:  # the centre is the weakest: the agent's own coin
         side = 1.0 if random(key, ident, draws, row) < 0.5 else -1.0
     if side == 0.0:
@@ -477,24 +478,22 @@ def blocked(i, pos, vel, walls, dt, below=0.5, channel=0):
         _refuse("dt must be 0 or more and finite")
     if not (math.isfinite(below) and below > 0):
         _refuse("below must be finite and above 0")
-    _channel(values, channel)
+    k = _channel(values, channel)
     x, y = _found(pos[i])
     vx, vy = vel[i, 0], vel[i, 1]
     # The cell it is in and the one it would reach; the move without y ends in (i1, j0),
     # the move without x in (i0, j1).
     i0, j0 = math.floor(x / cw), math.floor(y / ch)
     i1, j1 = math.floor((x + vx * dt) / cw), math.floor((y + vy * dt) / ch)
-    start = _solid(values, channel, below, i0, j0, wrap)
-    end = _solid(values, channel, below, i1, j1, wrap)
+    start = _solid(values, k, below, i0, j0, wrap)
+    end = _solid(values, k, below, i1, j1, wrap)
     hit = end and not start
     if not hit and i1 != i0 and j1 != j0 and not start:  # two walls that meet at a corner
-        hit = _solid(values, channel, below, i1, j0, wrap) and _solid(
-            values, channel, below, i0, j1, wrap
-        )
+        hit = _solid(values, k, below, i1, j0, wrap) and _solid(values, k, below, i0, j1, wrap)
     if not hit:
         return vx, vy
-    keep_x = not _solid(values, channel, below, i1, j0, wrap)
-    keep_y = not _solid(values, channel, below, i0, j1, wrap)
+    keep_x = not _solid(values, k, below, i1, j0, wrap)
+    keep_y = not _solid(values, k, below, i0, j1, wrap)
     take_x = keep_x and (not keep_y or abs(vx) >= abs(vy))  # keeping x drops y; on a tie it wins
     take_y = keep_y and not take_x
     return (vx if take_x else 0.0), (vy if take_y else 0.0)

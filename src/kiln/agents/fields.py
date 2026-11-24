@@ -494,7 +494,7 @@ class Field(_Grid):
 
         Inside an ``Agent``'s ``step``, with the field passed to ``run``, ``gx, gy =
         food.gradient(self.pos)`` is the slope at one point, compiled; for a field of
-        channels, a ``(channels, 2)`` array.
+        channels, ``food.gradient(self.pos)[k]`` is channel ``k``'s ``(gx, gy)``.
 
         Args:
             pos: (n, 2) positions in world units.

@@ -181,7 +181,7 @@ def test_a_field_parameter_passed_something_else_is_refused_on_its_line():
     pop = PassedSomethingElse.population(3)
     with pytest.raises(
         TypeError, match=rf"line {at}: `food.sample\(self.pos\)` reads the Field run passes as "
-        r"food; run got a ndarray"
+        r"food; run got an ndarray"
     ):  # fmt: skip
         PassedSomethingElse.run(pop, np.zeros((4, 4)))
 
@@ -204,8 +204,8 @@ def test_a_field_in_a_global_says_to_pass_it_to_run():
 
 
 def test_a_field_read_through_a_local_is_refused_where_the_class_is_made():
-    with pytest.raises(TypeError, match=r"line \d+: `f.sample\(self.pos\)`: a step reads a Field "
-                       "through the parameter run passes it as.*f is a local"):  # fmt: skip
+    with pytest.raises(TypeError, match=r"line \d+: `f.sample\(self.pos\)`: inside a step, a Field "
+                       "is used through the parameter run passes it to.*f is a local"):  # fmt: skip
 
         class Aliased(agents.Agent):
             amount: float = 0.0
@@ -223,13 +223,15 @@ def test_a_field_read_through_a_local_is_refused_where_the_class_is_made():
                 self.gx = food.gradient(self.pos, 2.0)[0]
 
 
-def test_a_position_that_is_not_finite_is_refused_on_its_line():
+@pytest.mark.parametrize("mode", ["one core", "all cores"])
+def test_a_position_that_is_not_finite_is_refused_on_its_line(monkeypatch, mode):
+    kind = in_mode(Reads, mode, monkeypatch)
     pos, _ = places()
     pos[7] = np.nan
-    pop = Reads.population(N, pos=pos)
+    pop = kind.population(N, pos=pos)
     at = line_of(Reads.step, "food.sample")
     with pytest.raises(ValueError, match=rf"line {at}: .*positions must be finite"):
-        Reads.run(pop, field("wrap"))
+        kind.run(pop, field("wrap"))
 
 
 def test_cache_key_holds_the_field_reads_source(monkeypatch):
@@ -665,7 +667,7 @@ def test_two_parts_of_a_tree_depositing_into_one_field_are_refused():
 def test_a_deposit_into_something_else_is_refused_on_its_line():
     at = line_of(LaysNegative.step, "trail.deposit")
     with pytest.raises(TypeError, match=rf"line {at}: `trail.deposit\(self.pos, self.lay\)` "
-                       r"reads the Field run passes as trail; run got a ndarray"):  # fmt: skip
+                       r"reads the Field run passes as trail; run got an ndarray"):  # fmt: skip
         LaysNegative.run(LaysNegative.population(3), np.zeros((4, 4)))
 
 
@@ -690,3 +692,67 @@ def test_a_read_after_a_deposit_in_the_same_step_sees_the_field_as_run_found_it(
     same(trail, want)
     kind.run(pop, trail)  # the next run reads them
     assert np.abs(pop.amount - want.sample(pos)).max() <= 1e-12
+
+
+class ReadsTheShape(agents.Agent):
+    amount: float = 0.0
+
+    def step(self, food):
+        self.amount = food.shape[0]
+
+
+class Takes(agents.Agent):
+    amount: float = 0.0
+
+    def step(self, food):
+        self.amount = food.take(self.pos, 1.0)
+
+
+def test_another_attribute_of_a_field_is_refused_on_its_line_naming_what_a_step_uses():
+    take = r"; food.take isn't in a step yet: call food.take\(pop.pos, amount\)"
+    for kind, text, more in ((ReadsTheShape, "food.shape", ""), (Takes, "food.take", take)):
+        at = line_of(kind.step, text)
+        with pytest.raises(TypeError, match=rf"line {at}: `{text}`: inside a step, a Field passed "
+                           r"to run is used through food.sample\(point\), food.gradient\(point\) "
+                           rf"and food.deposit\(point, amount\){more}"):  # fmt: skip
+            kind.run(kind.population(3), field("wrap"))
+    pop = ReadsTheShape.population(3)
+    ReadsTheShape.run(pop, np.zeros((7, 2)))  # an array keeps its attributes
+    assert (pop.amount == 7.0).all()
+
+
+class SniffsAFraction(agents.Agent):
+    def step(self, trail, channel):
+        self.vel = agents.sniff(self, trail, ANGLE, REACH, TURN, channel=channel)
+
+
+class BlockedByAFraction(agents.Agent):
+    def step(self, walls, channel):
+        self.vel = agents.blocked(self, walls, 0.5, channel=channel)
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_a_channel_that_is_not_whole_is_refused_on_its_line(monkeypatch, mode):
+    for agent, call in ((SniffsAFraction, "agents.sniff"), (BlockedByAFraction, "agents.blocked")):
+        kind = in_mode(agent, mode, monkeypatch)
+        at = line_of(agent.step, call)
+        for channels in (1, 2):
+            pop = kind.population(4, pos=np.full((4, 2), 50.0), vel=np.ones((4, 2)))
+            where = "" if mode == "debug" else rf"line {at}: .*"  # debug: Python's traceback
+            with pytest.raises(ValueError, match=rf"{where}channel must be a whole number"):
+                kind.run(pop, dome("closed", channels), 0.5, rng=np.random.default_rng(0))
+        kind.run(pop, dome("closed", 2), 1.0, rng=np.random.default_rng(0))  # 1.0 is whole
+
+
+def test_the_cached_kernels_that_inline_cell_are_named_after_its_source():
+    import hashlib
+
+    from kiln.agents import _advect, _cell, _rng, _sniff
+
+    def digest(*modules):
+        text = "".join(inspect.getsource(m) for m in modules)
+        return hashlib.sha1(text.encode()).hexdigest()[:12]
+
+    assert _sniff.sniff.py_func.__qualname__ == f"sniff_{digest(_cell, _rng)}"
+    for kernel in (_advect.advect, _advect.advect_parallel, _advect._column):
+        assert kernel.py_func.__qualname__.endswith(f"_{digest(_cell)}")

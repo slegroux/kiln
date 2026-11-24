@@ -8,23 +8,45 @@ or ``(nx, ny, channels)``; ``cell`` is the cell's width and height.
 
 Each function is ``@numba.njit(inline="always")``, so the kernels that call them (the
 array ``sniff``, ``Field.step``'s advection, an agent class's step) hold their code, and
-none of them keeps a copy of its own. numba's cache of a kernel saved with this code
-doesn't see it change: after an edit here, clear the cache (``__pycache__``) of
-``_sniff.py`` and ``_advect.py``. An agent class's step holds this file's source in its
-cache key (``_compile.fingerprint``).
+none of them keeps a copy of its own. numba's cache of a kernel knows only the kernel's
+own file, so the kernels of ``_sniff`` and ``_advect`` are named after this file's source
+(``keyed``): after an edit here they miss the cache and compile again. An agent class's
+step holds this file's source in its cache key (``_compile.fingerprint``).
 
 This module imports numba, so only the compile path imports it.
 """
 
 from __future__ import annotations
 
+import hashlib
+import inspect
 import math
+import sys
+import types
+from collections.abc import Callable
 
 import numba
 import numpy as np
 from numba.extending import overload
 
 TIE = 2.0  # what ``turn`` gives when the centre is the weakest: the caller's coin decides
+
+
+def keyed(*modules: types.ModuleType) -> Callable:
+    """Names a function for numba's cache after this file's source and ``modules``'.
+
+    numba keys a cached kernel on its own file only, and code inlined into it from here
+    (or from ``modules``) doesn't change that file: with their digest in its name, an
+    edited source misses the cache instead of loading the kernel compiled from the old.
+    """
+    sources = [inspect.getsource(m) for m in (sys.modules[__name__], *modules)]
+    digest = hashlib.sha1("".join(sources).encode()).hexdigest()[:12]
+
+    def name(function: Callable) -> Callable:
+        function.__qualname__ = f"{function.__qualname__}_{digest}"
+        return function
+
+    return name
 
 
 @numba.njit(cache=True, inline="always")

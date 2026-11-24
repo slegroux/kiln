@@ -21,12 +21,13 @@ import numba
 
 from kiln.agents import _cell, _rng
 
-# Linked into the cached kernel below: after an edit to ``_rng.py`` or ``_cell.py``, clear
-# numba's cache.
+# Linked into the cached kernel below, which is named after ``_rng``'s and ``_cell``'s
+# source (``_cell.keyed``): an edit there misses the cache.
 _units = numba.njit(_rng._units_u64)
 
 
 @numba.njit(cache=True, parallel=True)
+@_cell.keyed(_rng)
 def sniff(pos, vel, ident, key, values, channel, cell, wrap, angle, reach, turn):
     """The new velocities (n, 2) of agents at ``pos`` with ``vel``, after sensing
     ``values`` (nx, ny, c) at ``reach`` ahead, ``angle`` to either side, and turning by

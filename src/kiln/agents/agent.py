@@ -131,7 +131,8 @@ class Agent:
     A ``Field`` passed to ``run`` is read in the step with the same words as outside it, at
     one point, such as the agent's own: ``food.sample(self.pos)`` is the amount there, a
     number (for a field of channels, an array of one per channel), and ``gx, gy =
-    food.gradient(self.pos)`` its slope (a ``(channels, 2)`` array), on any number of cores.
+    food.gradient(self.pos)`` its slope (for a field of channels,
+    ``food.gradient(self.pos)[k]`` is channel ``k``'s ``(gx, gy)``), on any number of cores.
     ``trail.deposit(self.pos, amount)`` leaves this agent's amount there (a number, an
     expression of its fields, or for a field of channels an array of one per channel). It is
     recorded, and ``run`` adds every agent's after all of them have stepped, in agent order,
@@ -502,9 +503,24 @@ class Agent:
             for param, (line, read) in part.grids.items():
                 arg = args[part.params.index(param)]
                 if not isinstance(arg, Field):
+                    kind = type(arg).__name__
+                    an = kind[0].lower() in "aeiou" or kind == "ndarray"  # an en-dee-array
                     raise TypeError(
                         f"{part.where}, line {line}: `{read}` reads the Field run passes as "
-                        f"{param}; run got a {type(arg).__name__}"
+                        f"{param}; run got {'an' if an else 'a'} {kind}"
+                    )
+            for param, (line, member, text) in part.members.items():
+                if isinstance(args[part.params.index(param)], Field):
+                    later = (
+                        f"; {param}.take isn't in a step yet: call {param}.take(pop.pos, "
+                        "amount) on the population between runs"
+                        if member == "take"
+                        else ""
+                    )
+                    raise TypeError(
+                        f"{part.where}, line {line}: `{text}`: inside a step, a Field passed "
+                        f"to run is used through {param}.sample(point), "
+                        f"{param}.gradient(point) and {param}.deposit(point, amount){later}"
                     )
         if rng is not None and not isinstance(rng, np.random.Generator):
             raise TypeError(

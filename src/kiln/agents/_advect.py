@@ -18,9 +18,11 @@ import math
 import numba
 
 from kiln.agents._cell import corners as _corners
+from kiln.agents._cell import keyed
 
 
 @numba.njit(cache=True)
+@keyed()  # it inlines _cell's corners: named after their source, for the cache
 def _column(i, values, out, flow, flow_cell, flow_wrap, cell, wrap, dt, keep):
     """Writes into ``out`` the column ``i`` of cells: one backtrace and one set of
     weights per cell, applied to all the channels."""
@@ -70,6 +72,7 @@ def _column(i, values, out, flow, flow_cell, flow_wrap, cell, wrap, dt, keep):
 
 
 @numba.njit(cache=True)
+@keyed()
 def advect(values, out, flow, flow_cell, flow_wrap, cell, wrap, dt, keep):
     """Writes into ``out`` the (nx, ny, c) ``values`` carried ``dt`` seconds on ``flow``,
     times ``keep``, serial.
@@ -83,6 +86,7 @@ def advect(values, out, flow, flow_cell, flow_wrap, cell, wrap, dt, keep):
 
 
 @numba.njit(cache=True, parallel=True)
+@keyed()
 def advect_parallel(values, out, flow, flow_cell, flow_wrap, cell, wrap, dt, keep):
     """``advect`` on all cores, a column of cells each: the same values.
 
