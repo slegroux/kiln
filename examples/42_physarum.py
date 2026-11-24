@@ -3,20 +3,23 @@
 Each agent follows one rule, from Jones, "Characteristics of pattern formation and
 evolution in approximations of Physarum transport networks", Artificial Life 16(2), 2010:
 smell the trail ahead of you on the left, in the centre and on the right (``agents.sniff``),
-turn toward the strongest, step forward, and leave a little trail behind (``Field.deposit``).
-The trail spreads and fades on its own (``Field.step``). Nothing draws a line: agents seed
-a few bright paths, the paths draw more agents in, and the thin ones starve, until the
-sheet is a net of veins that keeps rearranging itself.
+turn toward the strongest, step forward, and leave a little trail behind
+(``trail.deposit``). The trail spreads and fades on its own (``Field.step``). Nothing
+draws a line: agents seed a few bright paths, the paths draw more agents in, and the thin
+ones starve, until the sheet is a net of veins that keeps rearranging itself.
 
 Outside events nudge it. Each agent listens to one of 100 spike trains, bursts of spikes
 from a seeded random generator (``agents.heard``), and for a moment after its train fires
 it moves faster and lays more trail, as if a culture of neurons were prodding the mould.
 
-A step is five vectorised calls, each one pass over every agent or cell: the spikes
-(``heard``), ``sniff`` (compiled on all cores), the move, the deposit and the trail's step.
-``--bench`` times them at 100,000 to a million agents, with no window, and prints one line
-per count; ``N`` below is the largest count whose step leaves room to draw within 25 ms
-(40 frames a second).
+The rule is written for one agent, in ``Mould.step``: it sniffs, moves, wraps round the
+world's edges and deposits, and Kiln compiles it and runs it for every agent on all cores.
+A deposit in a step is recorded, and ``Mould.run`` adds them all to the trail once every
+agent has stepped, so each agent smells the trail as the run found it. The world's own
+passes stay calls on the world, between runs: the spike trains' levels (``heard``, one per
+train, which each agent reads by its id) and the trail's step. ``--bench`` times those three
+at 100,000 to a million agents, with no window, and prints one line per count; ``N`` below
+is the largest count whose step leaves room to draw within 25 ms (40 frames a second).
 
 Keys    space pause   r scatter the agents again   h caption   esc quit
 
@@ -35,7 +38,7 @@ from kiln import agents
 
 W, H = 1280, 720
 GRID = (512, 288)  # the trail's cells: 2.5 points each
-N = 400_000  # a multiple of TRAINS
+N = 400_000
 DT = 1 / 60  # one simulation step a frame
 SPEED = 150.0  # points per second: a cell a step
 ANGLE = np.pi / 4  # how far to either side the sensors look
@@ -45,66 +48,51 @@ DEPOSIT = 1.0  # what an agent leaves in its cell each step
 DIFFUSION = 45.0  # how fast the trail spreads, points squared per second
 DECAY = 6.0  # and fades, per second: about a tenth a step
 SCALE = 225.0  # the trail amount drawn fully lit
-TRAINS = 100  # spike trains: agent i listens to train i % TRAINS; N is a multiple of it
+TRAINS = 100  # spike trains: agent i listens to train i % TRAINS
 BOOST = 1.0  # how much faster an agent moves at the peak of a spike
 LAY = 3.0  # and how much more it deposits
 HOLD = 0.25  # seconds a spike takes to fall to 1/e
 SPIKE_SECONDS = 3600.0  # the length of the spike trains
-assert N % TRAINS == 0  # listen() reshapes the agents into rows of TRAINS
 
 
 def trail_field() -> agents.Field:
     return agents.Field(GRID, (W, H), diffusion=DIFFUSION, decay=DECAY)
 
 
+class Mould(agents.Agent):
+    """One agent of the mould: Jones's rule, with a spike's nudge."""
+
+    def step(self, dt, trail, levels):
+        lit = levels[self.id % TRAINS]  # how lit its spike train is, 0 to 1
+        self.vel = agents.sniff(self, trail, ANGLE, REACH, TURN)  # keeps its speed
+        self.pos += self.vel * (dt * (1.0 + BOOST * lit))  # a spike only lengthens the step
+        self.pos[0] %= W  # the world wraps round its edges
+        self.pos[1] %= H
+        trail.deposit(self.pos, DEPOSIT * (1.0 + LAY * lit))
+
+
 def scatter(rng: np.random.Generator, n: int) -> agents.Population:
     """``n`` agents spread over the world, each heading a random way."""
     around = rng.uniform(0, 2 * np.pi, n)
-    return agents.Population(
+    return Mould.population(
         n,
         pos=rng.uniform((0, 0), (W, H), (n, 2)),
         vel=SPEED * np.column_stack([np.cos(around), np.sin(around)]),
     )
 
 
-def sense(pop, trail, rng) -> None:
-    pop.vel[:] = agents.sniff(pop, trail, ANGLE, REACH, TURN, rng)
-
-
 def listen(trains, time) -> np.ndarray:
-    """How lit each spike train is at ``time``, 0 to 1: the level of agents ``i % TRAINS``.
-
-    Asking ``heard`` for as many agents as there are trains gives one level per train, and
-    the agents go in rows of ``TRAINS`` (agent ``i`` is in column ``i % TRAINS``), so the
-    move and the deposit below broadcast these over the rows instead of gathering a level
-    for every agent.
-    """
+    """How lit each spike train is at ``time``, 0 to 1: asking ``heard`` for as many agents
+    as there are trains gives one level per train, which agent ``i`` reads at ``i % TRAINS``."""
     return agents.heard(trains, time, TRAINS, HOLD)
 
 
-def move(pop, level) -> None:
-    # Not pop.step: its speed cap costs milliseconds more at 400,000, and sniff keeps every speed,
-    # so there is nothing to cap. The velocity stays as it is, a spike only lengthens the step.
-    rows = (-1, TRAINS, 2)
-    gain = (DT * (1.0 + BOOST * level))[None, :, None]
-    pop.pos.reshape(rows)[:] += pop.vel.reshape(rows) * gain
-    np.mod(pop.pos, (W, H), out=pop.pos)  # the world wraps round its edges
-
-
-def deposit(pop, trail, level) -> None:
-    trail.deposit(pop.pos, np.tile(DEPOSIT * (1.0 + LAY * level), len(pop) // TRAINS))
-
-
 def timed_step(pop, trail, rng, trains, now) -> list[float]:
-    """One step at time ``now``, and the milliseconds each of its five stages took."""
+    """One step at time ``now``, and the milliseconds each of its three stages took."""
     marks = [time.perf_counter()]
-    level = listen(trains, now)
+    levels = listen(trains, now)
     marks.append(time.perf_counter())
-    sense(pop, trail, rng)
-    marks.append(time.perf_counter())
-    move(pop, level)
-    marks.append(time.perf_counter())
-    deposit(pop, trail, level)
+    Mould.run(pop, DT, trail, levels, rng=rng)
     marks.append(time.perf_counter())
     trail.step(DT)
     marks.append(time.perf_counter())
@@ -123,8 +111,8 @@ def bench() -> None:
             [timed_step(pop, trail, rng, trains, (30 + step) * DT) for step in range(20)], axis=0
         )
         print(
-            f"{n:>9,} agents: heard {ms[0]:.2f} ms, sniff {ms[1]:.2f} ms, move {ms[2]:.2f} ms, "
-            f"deposit {ms[3]:.2f} ms, field step {ms[4]:.2f} ms, total {ms.sum():.2f} ms"
+            f"{n:>9,} agents: heard {ms[0]:.2f} ms, Mould.run {ms[1]:.2f} ms, "
+            f"field step {ms[2]:.2f} ms, total {ms.sum():.2f} ms"
         )
 
 
@@ -145,10 +133,7 @@ class Physarum(kiln.App):
         if self.paused:
             return
         self.time += DT
-        level = listen(self.trains, self.time)
-        sense(self.pop, self.trail, self.rng)
-        move(self.pop, level)
-        deposit(self.pop, self.trail, level)
+        Mould.run(self.pop, DT, self.trail, listen(self.trains, self.time), rng=self.rng)
         self.trail.step(DT)
 
     def draw(self):
