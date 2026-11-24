@@ -42,7 +42,7 @@ The whole piece is [`examples/45_biome.py`](https://github.com/slegroux/kiln/blo
 
 ## The world
 
-Four fields cover the window. Each one is an `agents.Field`: a grid of amounts that agents
+Four fields carry the meeting. Each one is an `agents.Field`: a grid of amounts that agents
 `deposit` into, `take` from and `sample`, and that spreads, fades and grows back by itself
 each `step`.
 
@@ -60,10 +60,13 @@ scent = agents.Field(FINE, extent, diffusion=45.0, decay=6.0)
 walls = agents.Field(GRID, extent, regrowth=0.3, cap=1.0)
 ```
 
-The fields have different grids: the trail is finest because the mould draws it; the
-others are coarser, as they only need to carry amounts about. One world step moves the mould, the boids and
-the particles, lets the termites build, then steps every field by the same `dt`, a fixed 1/40 of
-a second: the same run at any frame rate.
+The fields have different grids: the trail is finest, because the mould sniffs it and it is
+drawn as veins; the others are coarser, as they only carry amounts about. Three more fields
+exist only for the picture and no agent reads them: `wake`, where the boids have been,
+`body`, where the particles keep being, and `light`, the colour all the glowing fields are
+mixed into. One world step moves the mould, the boids and the particles, lets the termites
+build, then steps every field by the same `dt`, a fixed 1/40 of a second: the same run at any
+frame rate.
 
 ## Primordial particles make the food
 
@@ -91,7 +94,7 @@ eats a little of the nutrient it finds (`Field.take`), and a mouthful makes it l
 trail. So the net grows toward the particles' cells, and thickens where it has fed.
 
 ```python
-smell.values[:] = scent.values + SMELL * upsampled(nutrient.values)
+smell.values[:] = scent.values + SMELL * fine(nutrient.values)
 mould.vel[:] = agents.sniff(mould, smell, ANGLE, REACH, TURN, rng)
 walk(mould, walls, DT, rng, speed=SPEED)
 ate = nutrient.take(mould.pos, EAT)
@@ -144,10 +147,28 @@ level = agents.heard(termite_trains, time, TERMITES, HOLD)
 termites.pos += termites.vel * (DT * (1.0 + BOOST * level))[:, None]
 ```
 
+## Drawing
+
+The glowing fields are mixed into one three-channel light `Field`: every layer (the thin
+air, the nutrient, the veins, the boids' wake, the particles' bodies) times its colour, in a
+single `np.matmul`, then `Field.draw`. Light adds, and what piles up saturates toward white,
+so where the species meet the picture runs hot. The veins and the particle bodies are drawn
+with an edge, a threshold on the field, so they read as lines and as bodies rather than as
+glow. A particle turns about every step, so drawn as a dot it would flicker: it is drawn as
+the field of where it keeps being. The boids are drawn as their wake. The walls are cut out
+of the light as dark, and `kiln.Bloom` adds a little glow.
+
+```python
+glow[..., 2] = vein * show[0]  # each field is one layer
+np.matmul(glow, COLOURS, out=light.values)  # layers times colours, in one pass
+light.draw()
+```
+
 ## Counts
 
-The example holds 25 ms a frame (40 frames a second) on the Mac it was measured on: 100,000 mould agents, 3,000
-boids, 4,500 particles and 131 termites. The mould is most of the cost, a compiled `sniff`
+The example takes about 22 ms of CPU a frame against a 25 ms target (40 frames a second) on
+the Mac it was measured on: 100,000 mould agents, 3,000 boids, 4,500 particles and 131
+termites. The mould is most of the cost, a compiled `sniff`
 over all cores and a serial deposit; the boids' neighbour search follows how tightly they
 flock. `--bench` prints the split. For many more agents, the particles of the
 [GPGPU](gpgpu.qmd) page live on the GPU.
