@@ -1,0 +1,361 @@
+---
+title: "How Kiln models agents"
+---
+
+```{python}
+#| echo: false
+import sys
+
+sys.path.insert(0, "..")
+from _render import still
+```
+
+Most agent code keeps one object per agent. Kiln keeps one array per field, and you write a
+class for one agent. This page says why, what goes in the class and what stays a call on the
+world, how a `Field` differs from a `FlowField`, the three ways agents affect each other, and
+what the class does not reach yet. You know Python and a little numpy; the pages it links to
+teach each part at length.
+
+## Three ways to hold agents: objects, arrays, a class over arrays
+
+Take one small behaviour: an agent loses energy every step, and once it is hungry it heads
+for home. Here it is three ways, run on the same 200 agents for two seconds.
+
+One object per agent, as in Mesa-style code. A Python loop steps them one at a time:
+
+```{python}
+import math
+
+import numpy as np
+from kiln import agents
+
+HOME = (200.0, 150.0)  # where a hungry agent heads
+SPEED = 30.0
+N, STEPS, DT = 200, 120, 1 / 60
+rng = np.random.default_rng(2)
+start = rng.uniform((0, 0), (400, 300), (N, 2))
+fed = rng.uniform(0.4, 1.0, N)  # how much energy each starts with
+
+
+class Mover:
+    def __init__(self, x, y, energy):
+        self.x, self.y, self.vx, self.vy, self.energy = x, y, 0.0, 0.0, energy
+
+    def step(self, dt):
+        self.energy -= 0.1 * dt  # living costs energy
+        if self.energy < 0.5:  # hungry: head for home
+            dx, dy = HOME[0] - self.x, HOME[1] - self.y
+            d = math.hypot(dx, dy) + 1e-9
+            self.vx, self.vy = SPEED * dx / d, SPEED * dy / d
+        self.x += self.vx * dt
+        self.y += self.vy * dt
+
+
+movers = [Mover(x, y, e) for (x, y), e in zip(start, fed)]
+for _ in range(STEPS):
+    for m in movers:  # one agent at a time
+        m.step(DT)
+```
+
+One array per field, which is a `Population` without the class. Every line works on all the
+agents at once, and the agent has become a row. A hungry agent is picked by a mask:
+
+```{python}
+pos, vel, energy = start.copy(), np.zeros((N, 2)), fed.copy()
+for _ in range(STEPS):
+    energy -= 0.1 * DT
+    hungry = energy < 0.5  # a mask: which rows are hungry
+    to_home = np.array(HOME) - pos[hungry]
+    vel[hungry] = SPEED * to_home / (np.linalg.norm(to_home, axis=1, keepdims=True) + 1e-9)
+    pos += vel * DT
+```
+
+Kiln's choice: you write the class for one agent, as in the first version, and Kiln keeps the
+second version's arrays underneath and runs your `step` over every row, compiled by
+[numba](https://numba.pydata.org). `self.energy` is one row of the energy array.
+
+```{python}
+class Hungry(agents.Agent):
+    energy: float = 1.0
+
+    def step(self, dt):
+        self.energy -= 0.1 * dt
+        if self.energy < 0.5:
+            dx = HOME[0] - self.pos[0]
+            dy = HOME[1] - self.pos[1]
+            d = math.hypot(dx, dy) + 1e-9
+            self.vel[0] = SPEED * dx / d
+            self.vel[1] = SPEED * dy / d
+        self.pos[0] += self.vel[0] * dt
+        self.pos[1] += self.vel[1] * dt
+
+
+pop = Hungry.population(N, pos=start, energy=fed)
+for _ in range(STEPS):
+    Hungry.run(pop, DT)  # every agent's step, compiled
+
+by_objects = np.array([[m.x, m.y] for m in movers])
+print("hungry after two seconds:", (pop.energy < 0.5).sum(), "of", N)
+print("objects and arrays agree:", np.allclose(by_objects, pos))
+print("arrays and class agree:  ", np.allclose(pos, pop.pos))
+```
+
+The three give the same agents. The class reads like the objects and runs like the arrays, and
+the arrays are what its world-level passes use. At 10,000 flocking agents the objects take
+75 ms a step and the class under 2 ms; the table is in
+[Performance](performance.qmd#why-arrays-not-objects).
+
+What the class costs: its first `run` compiles the step, in a second to a few seconds, and the
+compiled step is kept on disk for the next launch. A step can use numbers, tuples, `math`,
+numpy arrays passed to `run` and the steering functions, not other objects, except a
+`FlowField` for `follow` and `drift`. The error names
+the line. [An agent is a class](agents.qmd#an-agent-is-a-class) has the list.
+
+## What goes in `step`, and what is a call on the world
+
+One rule. What one agent senses, decides and does is written in its class. What happens to the
+world as a whole is a method call on a world object, between runs.
+
+| What | Where | Why |
+|---|---|---|
+| Its own fields, `self.pos`, `self.vel` | in the step | an agent changes only itself |
+| Steering, `agents.seek(self, ...)`, `separate`, `align`, `cohere` (after Reynolds, 1987) | in the step | each gives this agent's force; `self` goes first |
+| Its neighbours, `for other in self.neighbours` | in the step | each is read as it was when `run` began, so the order of rows changes nothing |
+| Its own random numbers, `self.random()` | in the step | the same seed gives the same run on one core or all |
+| Following a `FlowField` passed to `run`, `agents.follow(self, flow, ...)`, `agents.drift` | in the step | the flow reaches the step as arrays it reads |
+| `pop.sense(radius)` | before `run` | finds every agent's neighbours once, so all of them see the same world |
+| `field.step(dt)`, `flow.step(dt)` | between runs | a grid spreads, fades and grows back as a whole |
+| `field.take`, `deposit`, `sample`, `gradient`; `flow.stir`, `drag` | between runs | they work on the whole population; `take` shares a cell's food among all the agents in it |
+| `reproduce`, `die`; `pop.spawn`, `pop.kill` | between runs | they change how many rows there are, and an agent changes only its own fields |
+| `agents.metabolize` | between runs | a call from the agents module, which a step cannot make; in a step write `self.energy -= cost * dt` |
+| `Brains.forward`, `agents.rays` | between runs | `Brains.forward` runs every network in one batched pass; `rays` casts every agent's rays in one |
+| `Messages.send`, `deliver`, `count`, `inbox` | between runs | sends queue up and are delivered once per step |
+
+The order of one simulation step follows from the table: sense, run every agent's step, let the
+world answer, then move every field on. Here it is for walkers that follow a wind, eat, pay for
+living, die and have children:
+
+```{python}
+W, H = 400, 300
+rng = np.random.default_rng(4)
+wind = agents.FlowField((20, 15), (W, H))
+wind.fill_noise(0.01)
+food = agents.Field((40, 30), (W, H), diffusion=20.0, regrowth=0.3, cap=1.0)
+food.values[:] = 1.0
+
+
+class Walker(agents.Agent):
+    energy: float = 1.0
+
+    def step(self, dt, wind):
+        fx, fy = agents.follow(self, wind, 40.0)  # the flow passed to run
+        sx, sy = agents.separate(self, 12)  # the neighbours pop.sense found
+        self.vel[0] += (fx + 4 * sx) * dt
+        self.vel[1] += (fy + 4 * sy) * dt
+        speed = math.hypot(self.vel[0], self.vel[1])
+        if speed > 40.0:
+            self.vel[0] *= 40.0 / speed
+            self.vel[1] *= 40.0 / speed
+        self.pos[0] = (self.pos[0] + self.vel[0] * dt) % W
+        self.pos[1] = (self.pos[1] + self.vel[1] * dt) % H
+
+
+n = 120
+walkers = Walker.population(n, pos=rng.uniform((0, 0), (W, H), (n, 2)), energy=rng.uniform(0.1, 1.2, n))
+
+for tick in range(1, 361):
+    walkers.sense(20)  # 1. perceive: every agent's neighbours, once
+    Walker.run(walkers, DT, wind, rng=rng)  # 2. act: every agent's step, compiled
+    wind.drag(walkers.pos, walkers.vel, DT)  # 3. the world answers: wakes in the wind,
+    walkers.energy += food.take(walkers.pos, 0.5 * DT)  # food eaten,
+    agents.metabolize(walkers, DT, cost=0.45)  # the cost of living,
+    agents.die(walkers, walkers.energy <= 0, leave=food, amount=0.2)  # the dead feeding the ground,
+    agents.reproduce(walkers, walkers.energy > 1.1, rng=rng)  # and the fed having children
+    food.step(DT)  # 4. then every field moves on
+    wind.step(DT)
+    if tick % 120 == 0:
+        print(f"{tick / 60:.0f} s: {len(walkers)} walkers, food left {food.values.mean():.2f}")
+```
+
+Sketches loop this inside `kiln.clock.fixed_steps(60)`, which runs it sixty times a second
+however fast the frames come ([Interaction](interaction.qmd) teaches it).
+
+## `Field` and `FlowField`
+
+Both are a grid laid over the world, and both wrap round the edges by default or are walled
+in with `edge="closed"`. They hold different things.
+
+| | `Field` | `FlowField` |
+|---|---|---|
+| Holds | an amount per cell: food, scent, walls, paint | a direction per cell: wind, a current |
+| Agents act on it with | `deposit`, `take` | `stir`, `drag` (wakes) |
+| Agents read it with | `sample`, `gradient` | `agents.follow` (a force) and `agents.drift` (a velocity) in a step, or `sample` |
+| `step(dt)` | spreads it, fades it, grows it back toward `cap` | moves a current on; spreads and fades the wakes |
+| Draw it with | `field.draw()`, as a stain, or as light with three channels | lines or arrows of your own |
+| Where | [Ecosystems](ecosystems.qmd#fields-a-world-that-remembers) | [Flows and currents](flows-and-currents.qmd#flow-fields) |
+
+A `Field` holds what is there. An agent leaves some, another takes some, and the field
+spreads and fades it by itself. `sample` is the amount at a point, interpolated between cells;
+`gradient` is which way it rises, so beside the spot it points back toward it.
+
+```{python}
+food = agents.Field((40, 30), (400, 300), diffusion=60.0, decay=0.2)
+spot = np.array([[105.0, 155.0]])  # the centre of a cell
+food.deposit(spot, 5.0)  # an agent leaves 5 there
+print("at the spot:", food.sample(spot)[0].round(2), " total:", food.values.sum().round(2))
+print("slope one cell to the right of it:", food.gradient(spot + (10, 0))[0].round(3))
+print("an agent takes:", food.take(spot, 2.0)[0], " left:", food.values.sum().round(2))
+food.step(1.0)  # one second: it spreads and fades
+print("a second later:", food.sample(spot)[0].round(2), " total:", food.values.sum().round(2))
+```
+
+A `FlowField` holds where things move. `follow` steers an agent along the direction where it
+stands, and `drift` is the velocity the flow carries it at. Agents also push back: `stir` adds
+a push, and `drag` pulls the flow along with swimmers, as a wake that `step` spreads and fades.
+A `Fluid` is a `FlowField` that is also solved, so wakes curl into eddies
+([A real fluid](flows-and-currents.qmd#a-real-fluid)).
+
+```{python}
+wind = agents.FlowField((40, 30), (400, 300))
+wind.vectors[..., 0] = 30.0  # a wind blowing right, 30 units a second
+print("the wind at the spot:", wind.sample(spot)[0])
+wind.stir(spot, (0.0, -50.0))  # a push up, as a swimmer leaves
+print("after a push:        ", wind.sample(spot)[0])
+wind.step(1.0)  # the wake spreads and fades
+print("a second later:      ", wind.sample(spot)[0].round(1))
+```
+
+The two meet in one place: a `FlowField` can carry a `Field`. `smoke.step(dt, flow=wind)`
+moves the smoke on the wind before it fades.
+
+```{python}
+smoke = agents.Field((40, 30), (400, 300))
+smoke.deposit(spot, 1.0)
+across = (np.arange(40) + 0.5) * 10  # each column's x
+
+
+def centre():  # where the smoke's weight is, along x
+    return (smoke.values.sum(axis=1) * across).sum() / smoke.values.sum()
+
+
+print("smoke at x =", centre().round(1), end=" -> ")
+for _ in range(60):
+    smoke.step(1 / 60, flow=wind)  # a second, carried
+print(centre().round(1))  # the wind moved it about 30 units right
+```
+
+Smoke on a noise wind, with the wind's directions drawn over it:
+
+```{python}
+import kiln
+
+W, H = 400, 300
+current = agents.FlowField((16, 12), (W, H))
+current.fill_noise(0.002)
+current.vectors[...] *= 40.0  # unit directions to 40 units a second
+smoke = agents.Field((200, 150), (W, H), diffusion=15.0, decay=0.15)
+sources = np.array([[60.0, 60.0], [60.0, 240.0], [60.0, 150.0]])
+for _ in range(480):  # eight seconds
+    smoke.deposit(sources, 4.0 / 60)
+    smoke.step(1 / 60, flow=current)
+
+cx, cy = np.meshgrid((np.arange(16) + 0.5) * W / 16, (np.arange(12) + 0.5) * H / 12, indexing="ij")
+centres = np.column_stack([cx.ravel(), cy.ravel()])
+arrows = current.vectors.reshape(-1, 2) * 0.25
+
+
+def draw():
+    kiln.background(14, 16, 24)
+    kiln.tint(255, 190, 120)
+    smoke.draw(scale=0.08)  # a Field, as a stain
+    kiln.stroke(width=1.2)
+    kiln.lines(centres - arrows, centres + arrows, (110, 170, 255, 190))  # a FlowField, as lines
+    kiln.circles(centres + arrows, 1.8, (180, 215, 255, 230))  # with a dot at the head
+
+
+still(draw, size=(W, H))
+```
+
+## Three ways agents affect each other
+
+**Direct sensing.** An agent reads the others near it now: `pop.sense(radius)` finds everyone's
+neighbours, and a step loops over them or calls `separate`, `align`, `cohere` and `pursue`.
+Use it when agents react to each other within a radius, as a flock or a hunter and its prey do.
+Its cost grows with how many neighbours each agent has.
+[Agents](agents.qmd#senses-look-once-per-step) teaches it.
+
+**Fields.** An agent leaves something in the world and another reads it later, so neither
+looks at the other. The four species of the [Biome](biome.qmd) meet only this way: what one
+makes, another eats, breathes or follows. Use it for what lasts, spreads and fades: food,
+scent, walls. Its cost follows the grid and the number of agents, not how many neighbours each
+has. [Ecosystems](ecosystems.qmd#fields-a-world-that-remembers) teaches it.
+
+**Messages.** An agent sends a discrete event to the agents within a radius or to agents by
+id, and they find it in their inbox on the next step. Use it for what happens at a moment, a
+call or an alarm, where a field holds what is there all the time.
+[Multimodal agents](multimodal-agents.qmd#messages-discrete-events-between-agents) teaches it.
+
+## Where the class does not reach yet
+
+A `Field` cannot be used inside a `step` today. Only a `FlowField` can, because it reaches the
+step as arrays. A step cannot call `food.take`, `food.sample`, `food.gradient` or
+`trail.deposit`: the compiler refuses a `Field`. (`food.values` can be passed to `run` as a
+plain array and indexed by hand, without interpolation or the sharing `take` does; that is a
+workaround, not how Kiln writes it.) So eating (`pop.energy += food.take(pop.pos, bite)`),
+following a scent and laying a trail are calls on the whole population, between runs.
+
+The same goes for `agents.sniff`, `agents.primordial`, `agents.blocked` and `agents.heard`.
+Each works on the whole population at once, and Kiln refuses it inside a step with an error
+that says so. That is why the Physarum, primordial, termite and biome examples
+(`examples/42` to `45`) are written over arrays: their agents move, sniff, eat and lay trail
+through whole-population calls, with no class `step`. [Living patterns](living-patterns.qmd)
+teaches the four rules behind them.
+
+The idiom today is the class for what one agent does on its own, which is moving, and array
+lines for the rest. When a step needs something from a field, such as the slope of the food
+where it stands, the sketch writes it into a field of the class before the run.
+
+```{python}
+rng = np.random.default_rng(5)
+food = agents.Field((40, 30), (W, H), diffusion=15.0, regrowth=0.3, cap=1.0)
+food.values[:] = 1.0
+trail = agents.Field((80, 60), (W, H), diffusion=30.0, decay=1.0)
+
+
+class Grazer(agents.Agent):
+    energy: float = 0.0
+    up_x: float = 0.0  # the slope of the food where it stands: a step can't read a Field,
+    up_y: float = 0.0  # so the sketch writes it in before every run
+
+    def step(self, dt):  # what one grazer does: it moves
+        wx, wy = agents.wander(self, 60.0)
+        self.vel[0] += (wx + 200 * self.up_x) * dt
+        self.vel[1] += (wy + 200 * self.up_y) * dt
+        speed = math.hypot(self.vel[0], self.vel[1])
+        if speed > 40.0:
+            self.vel[0] *= 40.0 / speed
+            self.vel[1] *= 40.0 / speed
+        self.pos[0] = (self.pos[0] + self.vel[0] * dt) % W
+        self.pos[1] = (self.pos[1] + self.vel[1] * dt) % H
+
+
+n = 100
+pop = Grazer.population(n, pos=rng.uniform((0, 0), (W, H), (n, 2)))
+for _ in range(180):  # three seconds
+    pop.up_x[:], pop.up_y[:] = food.gradient(pop.pos).T  # arrays: what the step needs
+    Grazer.run(pop, DT, rng=rng)  # the class: where each grazer goes
+    pop.energy += food.take(pop.pos, 0.5 * DT)  # arrays, after the run: eating
+    trail.deposit(pop.pos, 2.0 * DT)  # and laying trail
+    food.step(DT)
+    trail.step(DT)
+
+print("eaten:", pop.energy.sum().round(1), " food left:", food.values.sum().round(1))
+print("trail in the world:", trail.values.sum().round(1))
+```
+
+Kiln plans to let a step make these calls; until then, use the idiom above.
+
+## Sources
+
+- Reynolds, C. W. (1987). Flocks, herds and schools: a distributed behavioral model.
+  *Computer Graphics* (SIGGRAPH '87) 21(4).

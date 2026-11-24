@@ -26,6 +26,12 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   the step stays on all cores. Reads in the step see the field as the run found it. Example 42's
   mould is a class, `Mould`, whose step sniffs, moves and deposits: 13.9 ms a step at 400,000
   agents against 16.2 ms for the array calls.
+- The tutorial "Living patterns": `agents.sniff`, `agents.primordial`, `agents.blocked` and `agents.heard`
+  one at a time, each with its rule, what each parameter does to the pattern, a small run, the pitfalls
+  and the paper.
+- The tutorial "How Kiln models agents": one object per agent, one array per field and a class
+  over arrays side by side; what goes in a `step` and what is a call on the world; `Field` and
+  `FlowField`; direct sensing, fields and messages; and why a `Field` cannot be used in a step yet.
 - Example 45, `45_biome.py`, and the Biome tutorial: a slime mould, three flocks of boids, primordial
   particles and termites share nutrient, oxygen, scent and wall fields and meet only through them.
   The particles make the nutrient, the mould and the boids eat it, the boids breathe the oxygen, the
@@ -45,8 +51,7 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   plus `beta` for every neighbour within `radius`, toward the side of its heading that holds fewer of them, by
   the motion law of Schmickl, Stefanec and Crailsheim's primordial particle systems (2016). It
   returns the new velocities, speeds kept, so `pop.vel[:] = agents.primordial(...)`. Example 43
-  runs the paper's regime: a soup of identical particles that gathers into spores and ring-shaped
-  cells.
+  runs the paper's regime: a soup of identical particles that gathers into colonies.
 - `agents.sniff(pop, field, angle, reach, turn, rng)`: each agent samples a `Field` at three
   points ahead of it (left, centre, right) and turns toward the strongest, by Jones's rule for
   Physarum (2010), in one compiled pass on all cores. It returns the new velocities, speeds

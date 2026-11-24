@@ -90,7 +90,8 @@ the gaps. Name an agent later by its id, and find its row now with `index_of`.
 
 Running one `step` over every row, compiled, is why a class steps a flock tens of times
 faster than one object per agent would; [Performance](performance.qmd#why-arrays-not-objects)
-has the benchmark and the design behind it. What that means for you:
+has the benchmark and the design behind it, and [How Kiln models agents](modelling.qmd)
+sets the class beside one object per agent and one array per field. What that means for you:
 
 - Write one agent, and don't loop over agents in the sketch: `Dot.run(pop, dt)` is the loop.
   The loop over an agent's neighbours is in the step (see [Senses](#senses-look-once-per-step)).
