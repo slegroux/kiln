@@ -990,8 +990,8 @@ def _add_deposits(deposits: dict) -> None:
     """Adds to each field what its deposit sites recorded, site by site in the order of
     the source, each in agent order: once every agent has finished its step."""
     for value, records in deposits.values():
-        for site in records:
-            value._add_records(site)
+        for site in records:  # (n, 2 + channels): the points, then the amounts
+            value._splat(site[:, :2], site[:, 2:])
 
 
 def _holds_tuple(value) -> bool:

@@ -24,8 +24,9 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   deposit is recorded, and `run` adds them all after the agents have stepped, in agent order, so
   the field is what `Field.deposit` of the recorded points gives, the same on one core or all, and
   the step stays on all cores. Reads in the step see the field as the run found it. Example 42's
-  mould is a class, `Mould`, whose step sniffs, moves and deposits: 13.9 ms a step at 400,000
-  agents against 16.2 ms for the array calls.
+  mould is a class, `Mould`, whose step sniffs, moves and deposits: 10.6 ms a step at 400,000
+  agents against 16.2 ms for the array calls. `Field.deposit` runs the same compiled pass, which
+  finds each position's cells itself: half the time at 400,000 points, the same field to the bit.
 - The tutorial "Living patterns": `agents.sniff`, `agents.primordial`, `agents.blocked` and `agents.heard`
   one at a time, each with its rule, what each parameter does to the pattern, a small run, the pitfalls
   and the paper.

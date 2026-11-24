@@ -443,27 +443,19 @@ class Field(_Grid):
                 negative, not finite or of another shape.
         """
         pos = self._points(pos)
-        index, weight = self._corners(pos)
-        amounts = self._asked(amount, len(pos), "deposit")
+        self._splat(pos, self._asked(amount, len(pos), "deposit"))
+
+    def _splat(self, pos: np.ndarray, amounts: np.ndarray) -> None:
+        """Adds checked ``amounts`` (n, channels) at checked positions (n, 2), in order:
+        ``deposit``, and what a class's step deposited (``Agent.run``), whose amounts are 0
+        for an agent that didn't reach the deposit."""
         from kiln.agents import _splat  # numba loads here, not when kiln.agents does
 
-        _splat.splat(self._flat(), index, weight, amounts, self._caps())
-
-    def _caps(self) -> np.ndarray:
-        """The cap as ``_splat`` takes it: one for all, one per cell, or empty for none."""
-        if self._cap is None:
-            return np.empty(0)
-        return np.asarray(self._cap, dtype=np.float64).reshape(-1)
-
-    def _add_records(self, records: np.ndarray) -> None:
-        """Adds what a class's step deposited: ``(n, 2 + channels)`` records, each a point
-        and its amount per channel, in agent order, through ``deposit``'s own cells and
-        splat. The step checked the points and amounts; a row of amounts 0 (an agent that
-        didn't reach the deposit) adds nothing."""
-        from kiln.agents import _splat
-
-        index, weight = self._corners(records[:, :2])
-        _splat.splat(self._flat(), index, weight, records[:, 2:], self._caps())
+        nx, ny = self.shape
+        width, height = self._cell
+        wrap = self._edge is FieldEdge.WRAP
+        cap = np.empty(0) if self._cap is None else np.asarray(self._cap, np.float64).reshape(-1)
+        _splat.splat(self._flat(), pos, amounts, nx, ny, width, height, wrap, cap)
 
     def sample(self, pos: ArrayLike) -> np.ndarray:
         """The field at each position, interpolated bilinearly between cell centres.

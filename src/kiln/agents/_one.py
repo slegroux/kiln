@@ -414,7 +414,7 @@ def gradient(field, point):
 def deposit(field, point, amount, row, site):
     """Records the agent's deposit in its ``row`` of the ``site``'s records: the point, then
     the amount for each channel. Nothing is added to the field here: ``run`` adds every
-    record after the loop (``Field._add_records``)."""
+    record after the loop (``Field._splat``)."""
     values, records = field[0], field[4]
     x, y = _found(point)
     channels = _cell.channels(values)
