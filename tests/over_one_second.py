@@ -20,6 +20,10 @@ ALLOWED: dict[str, str] = {
     "tests/test_agents_class_cache.py::*two_threads_running*": "two threads share compiled cores",
     "tests/test_agents_class_cache.py::*import_and_class_load*": "a fresh Python imports and loads",
     "tests/test_agents_class_cache.py::*a_cell_numba*": "a class from a cell is compiled uncached",
+    "tests/test_agents_class_aliases.py::*is_the_next_one": "compiles its step uncached on purpose:"
+    " a kernel from the cache would hide numba's lost store",
+    "tests/test_agents_class_aliases.py::*still_loses_the_store*": "two fresh Pythons, stock numba"
+    " and Kiln's patch",
     "tests/test_agents_primordial.py::*gathers_into_clusters": "1000 steps of a wrapped soup:"
     " cells only form in one handedness of the turn, and only show after hundreds of steps",
     "tests/test_agents_class_cache.py::test_a_warm_first_step_is_fast": "two fresh Pythons, timed",
