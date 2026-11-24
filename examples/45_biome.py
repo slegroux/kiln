@@ -107,7 +107,6 @@ BODY = (1.5, 2.8)  # the bodies' field where a body's edge starts, and where it 
 BODY_DIFFUSION, BODY_DECAY = 4.0, 2.5  # it is only drawn: it holds where particles keep being
 COLOURS = np.array([INDIGO, TEAL, OCHRE, ICE, MOSS])  # the glow's layers, in order
 FLOCK_SPREAD = 130.0  # how far a flock starts spread over the world, points
-STREAK = 0.14  # seconds of flight drawn behind each boid
 
 # Termites: after Resnick (1994).
 TERMITES = 131
@@ -135,13 +134,25 @@ def fine(coarse: np.ndarray) -> np.ndarray:
     return np.repeat(np.repeat(coarse, 2, axis=0), 2, axis=1)
 
 
+def wrap(pos: np.ndarray) -> np.ndarray:
+    """``pos`` wrapped into the window; ``np.mod`` of a tiny negative gives exactly W, so 0."""
+    wrapped = np.mod(pos, (W, H))
+    return np.where(wrapped < (W, H), wrapped, 0.0)
+
+
 def steady(pop: agents.Population, speed: float) -> None:
     """Sets every speed to ``speed``, keeping the headings."""
     norm = np.linalg.norm(pop.vel, axis=1, keepdims=True)
     pop.vel *= speed / np.where(norm > 0, norm, 1.0)
 
 
-def walk(pop, walls, dt, rng, speed=None) -> None:
+def walk(
+    pop: agents.Population,
+    walls: agents.Field,
+    dt: float,
+    rng: np.random.Generator,
+    speed: float | None = None,
+) -> None:
     """Moves ``pop`` by its velocity for ``dt``, round the walls, and wraps it.
 
     An agent that meets a wall slides along it (``agents.blocked``). With a ``speed`` it
@@ -162,7 +173,7 @@ def walk(pop, walls, dt, rng, speed=None) -> None:
     pop.pos += moved * dt
     x, y = pop.pos[:, 0], pop.pos[:, 1]
     out = np.flatnonzero((x < 0) | (x >= W) | (y < 0) | (y >= H))  # a few cross an edge a step
-    pop.pos[out] = np.mod(pop.pos[out], (W, H))
+    pop.pos[out] = wrap(pop.pos[out])
 
 
 def sensed(pop: agents.Population) -> agents.Population:
@@ -222,7 +233,7 @@ class World:
         self.termite_trains = spike_trains(rng, TERMITES, SPIKE_SECONDS)
         self.time = 0.0
         self.level = np.zeros(TERMITES)  # how lit each termite's spike train is
-        self.air = np.ones(FLOCKS * FLOCK)  # the share of the oxygen each boid asked for it got
+        self.air = np.ones(FLOCKS * FLOCK)  # how much air each boid has, 1 at THIN or more
         self.ms: dict[str, float] = {}  # the milliseconds each part of the last step took
         self._lap = time.perf_counter()
 
@@ -234,7 +245,7 @@ class World:
         centre = rng.uniform((0, 0), (W, H))
         return agents.Population(
             n,
-            pos=np.mod(centre + spread, (W, H)),
+            pos=wrap(centre + spread),
             vel=CRUISE * np.column_stack([np.cos(around), np.sin(around)]),
             energy=rng.uniform(0.3, FULL, n),
         )
@@ -265,7 +276,7 @@ class World:
     def crawl(self) -> None:
         """The mould: smells the trail and the nutrient ahead, turns, moves, eats, lays trail."""
         mould, rng = self.mould, self.rng
-        level = agents.heard(self.mould_trains, self.time, TRAINS, HOLD)
+        level = agents.heard(self.mould_trains, self.time % SPIKE_SECONDS, TRAINS, HOLD)
         self.smell.values[:] = self.scent.values + SMELL * fine(self.nutrient.values)
         self.lap("mould spikes")
         mould.vel[:] = agents.sniff(mould, self.smell, ANGLE, REACH, TURN, rng)
@@ -307,8 +318,7 @@ class World:
             flock.vel += force * DT
             speed = np.linalg.norm(flock.vel, axis=1, keepdims=True)
             flock.vel *= 1.0 + min(EASE * DT, 1.0) * (top[:, None] / np.maximum(speed, 1e-9) - 1.0)
-            fast = np.linalg.norm(flock.vel, axis=1, keepdims=True) > MAX_SPEED
-            flock.vel *= np.where(fast, MAX_SPEED / np.maximum(speed, 1e-9), 1.0)
+            flock.step(0.0, max_speed=MAX_SPEED)  # caps the speed, moves nothing
             self.lap("boid steer")
             walk(flock, self.walls, DT, rng)
             self.wake.deposit(flock.pos, 1.0)
@@ -331,11 +341,11 @@ class World:
     def build(self) -> None:
         """The termites: meander, quicken when their train fires, close the ground under them."""
         termites = self.termites
-        self.level = agents.heard(self.termite_trains, self.time, TERMITES, HOLD)
+        self.level = agents.heard(self.termite_trains, self.time % SPIKE_SECONDS, TERMITES, HOLD)
         termites.vel += agents.wander(termites, TERMITE_WANDER, self.rng) * DT
         steady(termites, TERMITE_SPEED)
         termites.pos += termites.vel * (DT * (1.0 + BOOST * self.level))[:, None]
-        np.mod(termites.pos, (W, H), out=termites.pos)
+        termites.pos[:] = wrap(termites.pos)
         self.walls.take(termites.pos, TAKE)
         self.lap("termites")
 

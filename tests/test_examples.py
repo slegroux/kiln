@@ -852,7 +852,9 @@ def test_example_45_biome(pinned_clock):
             for pop, old in zip(pops, before[name], strict=True)
         ]
         assert min(steps) > 0, name
-    assert world.nutrient.values.sum() > 0  # only the particles make it
+    moved = np.linalg.norm(world.mould.pos - before["mould"][0], axis=1)
+    assert (abs(moved - module.SPEED * module.DT) < 0.1 * module.SPEED * module.DT).mean() >= 0.9
+    assert world.nutrient.values.sum() > 0
     assert (world.walls.values < 0.5).sum() > 100  # the termites have closed some ground
     assert (world.air < 1).any()  # the boids have breathed some air thin
     # With the walls as they are, nobody who is in the open steps into a wall (the termites
@@ -870,6 +872,14 @@ def test_example_45_biome(pinned_clock):
         sum(int((inside(pop) & free).sum()) for pop, free in zip(walkers, open_ground, strict=True))
         == 0
     )
+    # Only the particles make nutrient: with their deposit zeroed none appears.
+    made = module.MAKE, module.MAKE_CROWDED
+    module.MAKE = module.MAKE_CROWDED = 0.0
+    barren = module.World()
+    for _ in range(5):
+        barren.step()
+    assert barren.nutrient.values.sum() == 0
+    module.MAKE, module.MAKE_CROWDED = made
     paused = module.Biome()
     events = [(3, KeyPress(ord(" "))), (4, KeyPress(ord("1")))]
     render_frames(paused, frames=10, size=size, events=events)
@@ -883,19 +893,22 @@ def test_example_45_biome(pinned_clock):
 def test_biome_update_and_draw_hold_25_ms_a_frame():
     module = load_example("45_biome.py")
     app = module.Biome()
-    updates, draws = [], []
+    frames, update = [], []
+    update_call, draw_call = app.update, app.draw
 
-    def timed(call, spent):
-        def run():
-            start = time.perf_counter()
-            call()
-            spent.append(time.perf_counter() - start)
+    def timed_update():
+        start = time.perf_counter()
+        update_call()
+        update[:] = [time.perf_counter() - start]
 
-        return run
+    def timed_draw():
+        start = time.perf_counter()
+        draw_call()
+        frames.append(update[0] + time.perf_counter() - start)
 
-    app.update, app.draw = timed(app.update, updates), timed(app.draw, draws)
+    app.update, app.draw = timed_update, timed_draw
     render_frames(app, frames=160, size=(module.W, module.H), fps=60)
-    frame = (np.median(updates[30:]) + np.median(draws[30:])) * 1e3
+    frame = np.median(frames[30:]) * 1e3
     print(f"\nbiome at {module.MOULD:,} mould agents: update + draw {frame:.1f} ms")
     assert frame <= 25.0
 
