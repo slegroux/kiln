@@ -39,12 +39,17 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   `Field.take` would. `Field.take` runs the same compiled share: 0.6 ms at 100,000 agents
   where it took 1.2 ms, the same grants and field to the bit. The first `Field.take` or
   `Field.deposit` in a process loads numba, about 0.2 s once.
+- The Agents tutorial's section "Fields in a step": a class that reads (`gradient`), eats (`take`)
+  and marks (`deposit`) a `Field` passed to `run`, and the rules that make the result the same on
+  any number of cores. The Living patterns, Biome and Ecosystems tutorials write their species as
+  classes, and "How Kiln models agents" says what is still outside a step.
 - The tutorial "Living patterns": `agents.sniff`, `agents.primordial`, `agents.blocked` and `agents.heard`
   one at a time, each with its rule, what each parameter does to the pattern, a small run, the pitfalls
   and the paper.
 - The tutorial "How Kiln models agents": one object per agent, one array per field and a class
   over arrays side by side; what goes in a `step` and what is a call on the world; `Field` and
-  `FlowField`; direct sensing, fields and messages; and why a `Field` cannot be used in a step yet.
+  `FlowField`; direct sensing, fields and messages; and what a step can do with a field and what is still
+  outside it.
 - Example 45, `45_biome.py`, and the Biome tutorial: a slime mould, three flocks of boids, primordial
   particles and termites share nutrient, oxygen, scent and wall fields and meet only through them.
   The particles make the nutrient, the mould and the boids eat it, the boids breathe the oxygen, the

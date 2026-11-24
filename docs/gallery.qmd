@@ -336,11 +336,11 @@ Run it with `uv run python examples/30_foragers.py`. Source:
 ::: {.gallery-card}
 ### Physarum
 
-Four hundred thousand specks of slime mould spread over a dark sheet and leave a glowing
-trail that fades and spreads by itself. Each speck smells the trail ahead of it, on its left,
+Four hundred thousand mould agents spread over a dark sheet and leave a glowing
+trail that fades and spreads by itself. Each agent smells the trail ahead of it, on its left,
 in the centre and on its right, turns toward the strongest and steps on. Nobody draws a line:
-a few bright paths draw more specks in, the thin ones starve, and the sheet settles into a net
-of veins that keeps rearranging itself. Every speck also listens to one of a hundred spike
+a few bright paths draw more agents in, the thin ones starve, and the sheet settles into a net
+of veins that keeps rearranging itself. Every agent also listens to one of a hundred spike
 trains and, for a moment after its train fires, moves faster and lays more trail. It is after
 Jones's model of the slime mould *Physarum* (2010).
 
@@ -352,9 +352,9 @@ clip(example("42_physarum.py").Physarum(), frames=45, start=600, size=(1280, 720
 
 The techniques: [`agents.sniff`](tutorials/living-patterns.qmd#trail-following-agents.sniff)
 reads a [`Field`](tutorials/ecosystems.qmd#fields-a-world-that-remembers) at three points
-ahead of each speck in one compiled pass, `Field.deposit` leaves the trail, and
+ahead of each agent in its compiled step, `trail.deposit` leaves the trail there, and
 [`agents.heard`](tutorials/living-patterns.qmd#nudges-from-events-agents.heard) turns spike
-trains into a level for each speck.
+trains into a level for each agent.
 
 **Controls.** `space` pauses, `r` scatters the specks again, `h` hides the caption, `esc`
 quits.
@@ -382,8 +382,8 @@ clip(example("43_primordial.py").Primordial(), frames=45, start=300, size=(1280,
 ```
 
 The techniques: [`agents.primordial`](tutorials/living-patterns.qmd#primordial-particles-agents.primordial)
-returns every speck's new velocity from the neighbours `pop.sense` found, and the window's
-edges wrap because each step senses the specks near an edge once more on the far side.
+returns one speck's new velocity in its step, from the neighbours `pop.sense` found, and the
+window's edges wrap because each step senses the specks near an edge once more on the far side.
 
 **Controls.** `space` pauses, `r` scatters the specks again, `h` hides the caption, `esc`
 quits.
@@ -431,7 +431,7 @@ mould and steer nothing. Each species keeps the rule it would follow alone.
 
 ```{python}
 #| echo: false
-# One and a half seconds that end 31 s in, when the veins, the cells and the flocks have settled (frames 1201 to 1245).
+# One and a half seconds that end 31 s in, when the veins, the colonies and the flocks have settled (frames 1201 to 1245).
 clip(example("45_biome.py").Biome(), frames=45, start=1200, size=(1280, 720), fps=30, width=480, crf=38, poster="last")
 ```
 

@@ -17,11 +17,14 @@ find its way round what they build. Spike trains nudge agents without steering t
 page teaches the four one at a time, with a small run of each that you can change. The
 [Biome](biome.qmd) puts them in one world.
 
-All four are whole-population calls. `agents.sniff`, `agents.primordial` and `agents.blocked`
-take the population and return a new velocity for each agent; `agents.heard` takes the number
-of agents and returns a level for each. You apply them between runs. A class `step` cannot make these calls yet, and [How Kiln models agents](modelling.qmd#where-the-class-does-not-reach-yet)
-says why. The runs below are small, a few thousand to forty thousand agents, so the page
-renders in seconds; the examples run the same rules at a larger scale.
+Each rule is written for one agent, in its class `step`. `agents.sniff`, `agents.primordial`
+and `agents.blocked` called with `self` return this agent's new velocity, and a `Field` they
+read is passed to `run`. Called with a population instead, each returns a new velocity for
+every agent, for a pass over the whole world. `agents.heard` takes the number of agents and
+returns a level for each, so it stays a call on the world between runs: you pass its levels
+to `run`, and a step reads its own. [How Kiln models agents](modelling.qmd) has the rule. The
+runs below are small, a few thousand to forty thousand agents, so the page renders in
+seconds; the examples run the same rules at a larger scale.
 
 ## Trail following: `agents.sniff`
 
@@ -43,21 +46,33 @@ its velocity, and `angle` to its left and to its right. The samples are bilinear
 
 Two samples count as equal when they differ by no more than rounding. `sniff` returns each
 velocity rotated, so speeds are kept and an agent that stands still stays still. Angles are
-in radians, and in Kiln's axes (y down) a positive turn is clockwise on the screen. The coins
-come from each agent's id and one number taken from your `rng`, so the same seed gives the
-same run on any number of cores.
+in radians, and in Kiln's axes (y down) a positive turn is clockwise on the screen. In a step
+the coins are the agent's own random numbers, from the `rng` passed to `run`; on a whole
+population they come from each agent's id and one number taken from the `rng` you pass to
+`sniff`. Either way the same seed gives the same run on any number of cores.
 
 Where Kiln differs from the paper, on purpose: many agents may share a cell, an agent deposits
 whether or not it moved, and the trail spreads by `Field.step`'s five-point diffusion, not by
 a three by three mean.
 
 ```{python}
+import math
+
 import numpy as np
 import kiln
 from kiln import agents
 
 W, H, DT = 480, 300, 1 / 60
 GRID = (192, 120)  # the trail's cells, 2.5 points each
+
+
+class Mould(agents.Agent):
+    def step(self, dt, trail, angle, reach, turn, deposit):
+        self.vel = agents.sniff(self, trail, angle, reach, turn)  # turn toward the trail
+        self.pos += self.vel * dt  # move: a cell a step
+        self.pos[0] %= W  # the world wraps round its edges
+        self.pos[1] %= H
+        trail.deposit(self.pos, deposit)  # leave trail
 
 
 def mould(n=40_000, angle=np.pi / 4, reach=22.5, turn=np.pi / 8, deposit=1.0,
@@ -71,13 +86,10 @@ def mould(n=40_000, angle=np.pi / 4, reach=22.5, turn=np.pi / 8, deposit=1.0,
         pos = np.column_stack([W / 2 + r * np.cos(a), H / 2 + r * np.sin(a)])
     else:
         pos = rng.uniform((0, 0), (W, H), (n, 2))
-    pop = agents.Population(n, pos=pos, vel=150 * np.column_stack([np.cos(heading), np.sin(heading)]))
+    pop = Mould.population(n, pos=pos, vel=150 * np.column_stack([np.cos(heading), np.sin(heading)]))
     for _ in range(steps):
-        pop.vel[:] = agents.sniff(pop, trail, angle, reach, turn, rng)  # turn toward the trail
-        pop.pos += pop.vel * DT  # move: a cell a step
-        np.mod(pop.pos, (W, H), out=pop.pos)  # the world wraps round its edges
-        trail.deposit(pop.pos, deposit)  # leave trail
-        trail.step(DT)  # it spreads and fades
+        Mould.run(pop, DT, trail, angle, reach, turn, deposit, rng=rng)  # every agent's step
+        trail.step(DT)  # the world: it spreads and fades
     return trail
 
 
@@ -147,13 +159,14 @@ want to draw.
 
 **Pitfalls.**
 
-- `sniff` returns velocities; it moves no one. Assign them, then move the agents yourself.
+- `sniff` returns a velocity; it moves no one. Assign it to `self.vel`, then move the agent in
+  your step.
 - `angle=0`, `turn=0`, a flat field and an agent with no velocity all turn no one. A speed
   of 0 stays 0: give agents a heading.
 - The start matters: a disc of agents collapses to a ring that then holds still, while a
   uniform start grows a net. Scatter the agents over the world.
-- It cannot be called inside a `step`. Sniff the whole population before `run`, or write
-  the three samples with `Field.sample` yourself.
+- The trail is a `Field` passed to `run`, and what the agents deposit is added to it once the
+  step has run for all of them, so the sniffs of one step all see the trail as it was.
 
 The example runs 400,000 agents on a 512 by 288 trail, and `--bench` times it. The paper is
 Jones, J. (2010), *Characteristics of pattern formation and evolution in approximations of
@@ -193,18 +206,31 @@ points is 2.8 points a unit, so the speed is 0.67 * 2.8 = 1.9 points a step and 
 **Neighbours across an edge.** `pop.sense` and `primordial` look in plain space: a speck near
 the right edge does not see the specks just across the wrap at the left. The example senses a
 tiling instead: after the specks, a copy of each one within `radius` of an edge, shifted a
-world across to where its neighbours on the far side can see it. `primordial` then gets that
-larger population and the first `len(pop)` results are the specks' own.
+world across to where its neighbours on the far side can see it. The copies are `ghost`
+specks: they are there to be sensed, and their step does nothing. The class runs over that
+larger population and the first `len(pop)` rows are the specks' own.
 
 ```{python}
+class Speck(agents.Agent):
+    ghost: bool = False  # a copy across an edge, there only to be sensed
+
+    def step(self, dt, reach, alpha, beta, size):
+        if self.ghost:
+            return
+        self.vel = agents.primordial(self, reach, alpha, beta)  # turn by the crowd,
+        self.pos += self.vel * dt  # step forward,
+        self.pos[0] %= size  # and wrap round the world
+        self.pos[1] %= size
+
+
 def soup(beta=np.radians(17), alpha=np.pi, size=200.0, reach=5.0, speed=0.67,
          density=0.08, steps=1000, seed=7, tile=True):
     """Runs the soup in the paper's own units; returns the specks and each one's neighbour count."""
     rng = np.random.default_rng(seed)
     n = round(density * size * size)
     heading = rng.uniform(0, 2 * np.pi, n)
-    pop = agents.Population(n, pos=rng.uniform(0, size, (n, 2)),
-                            vel=speed * np.column_stack([np.cos(heading), np.sin(heading)]))
+    pop = Speck.population(n, pos=rng.uniform(0, size, (n, 2)),
+                           vel=speed * np.column_stack([np.cos(heading), np.sin(heading)]))
 
     def sensed():  # the specks, and copies of those near an edge, shifted across it
         pos, vel = [pop.pos], [pop.vel]
@@ -212,18 +238,20 @@ def soup(beta=np.radians(17), alpha=np.pi, size=200.0, reach=5.0, speed=0.67,
             for dy in (-size, 0, size):
                 if tile and (dx or dy):
                     moved = pop.pos + (dx, dy)
-                    near = np.flatnonzero(((moved > -reach) & (moved < size + reach)).all(axis=1))
+                    near = ((moved > -reach) & (moved < size + reach)).all(axis=1)
                     pos.append(moved[near])
                     vel.append(pop.vel[near])
-        ring = agents.Population(sum(len(p) for p in pos), pos=np.vstack(pos), vel=np.vstack(vel))
-        ring.sense(reach)
-        return ring
+        total = sum(len(p) for p in pos)
+        copies = Speck.population(total, pos=np.vstack(pos), vel=np.vstack(vel),
+                                  ghost=np.arange(total) >= n)
+        copies.sense(reach)
+        return copies
 
     for _ in range(steps):
-        ring = sensed()
-        pop.vel[:] = agents.primordial(ring, reach, alpha, beta)[:n]  # turn by the crowd,
-        pop.pos += pop.vel  # step forward,
-        np.mod(pop.pos, size, out=pop.pos)  # and wrap round the world
+        copies = sensed()
+        Speck.run(copies, 1.0, reach, alpha, beta, size)  # a step of 1: the speed is a step
+        pop.pos[:] = copies.pos[:n]  # the copies are dropped; the specks are the first rows
+        pop.vel[:] = copies.vel[:n]
     return pop, sensed().senses.count[:n]
 
 
@@ -291,7 +319,7 @@ speed and density keep the same ratios.
   If you port code from y-up axes, mirror the sign or the specks form nothing.
 - The tiling for a wrapped world, as above. Without it the specks near an edge sense half a
   crowd.
-- It changes headings, not positions: move the agents by `pop.pos += pop.vel` yourself.
+- It changes headings, not positions: move the agent by `self.pos += self.vel * dt` in your step.
 - At the example's scale the specks gather into loose colonies, round, oblong or merged, that
   grow and merge. The paper's tight ring-shaped cells that split in two are not reproduced
   yet, neither in the example's 1280 by 800 window nor in the paper's own units above.
@@ -322,6 +350,12 @@ Walls are the cells, not their bilinear blend: a wall has crisp edges however th
 drawn. With `edge="closed"` the whole outside of the world counts as wall.
 
 ```{python}
+class Slide(agents.Agent):
+    def step(self, dt, walls):
+        self.vel = agents.blocked(self, walls, dt)  # keep out of the closed cells
+        self.pos += self.vel * dt
+
+
 walls = agents.Field((10, 10), (10.0, 10.0))  # ten cells a side, a unit each
 walls.values[:] = 1.0
 walls.values[5, :] = 0.0  # the column from x = 5 to 6 is a wall
@@ -329,8 +363,9 @@ walls.values[5, :] = 0.0  # the column from x = 5 to 6 is a wall
 
 def move(pos, vel, dt=1.0, field=walls):
     """The velocity `blocked` gives one agent."""
-    pop = agents.Population(1, pos=[pos], vel=[vel])
-    return agents.blocked(pop, field, dt)[0]
+    pop = Slide.population(1, pos=[pos], vel=[vel])
+    Slide.run(pop, dt, field)
+    return pop.vel[0]
 
 
 print("in the open:       ", move((2.5, 2.5), (1.0, 0.5)))
@@ -344,13 +379,15 @@ corner.values[5, 3] = corner.values[4, 4] = 0.0  # two walls that touch at one p
 print("through a corner:  ", move((4.5, 3.5), (1.0, 1.0), field=corner))
 ```
 
-**What it guarantees.** Cap the speed first and move with the same `dt`:
+**What it guarantees.** Cap the speed first and move with the same `dt`, as `Slide` does:
 
 ```python
-pop.step(0.0, max_speed=speed)  # caps the velocities, moves nothing
-pop.vel[:] = agents.blocked(pop, walls, dt)
-pop.pos += pop.vel * dt
+self.vel = agents.blocked(self, walls, dt)  # in the step, after the speed is capped
+self.pos += self.vel * dt
 ```
+
+On a whole population the same call is `agents.blocked(pop, walls, dt)`, for a pass over the
+world.
 
 At any speed, no agent that starts a step outside a wall ends it inside one. But only where a
 step ends is looked at, so a step longer than a cell can pass over a thin wall: the line
@@ -370,15 +407,14 @@ def in_wall(pos):
 for speed in (0.3, 1.0, 5.0, 30.0):  # cells a step
     n = 20_000
     heading = rng.uniform(0, 2 * np.pi, n)
-    pop = agents.Population(n, pos=rng.uniform((0, 0), (40, 30), (n, 2)),
-                            vel=speed * np.column_stack([np.cos(heading), np.sin(heading)]))
+    pop = Slide.population(n, pos=rng.uniform((0, 0), (40, 30), (n, 2)),
+                           vel=speed * np.column_stack([np.cos(heading), np.sin(heading)]))
     outside = ~in_wall(pop.pos)
-    pop.vel[:] = agents.blocked(pop, ground, 1.0)
-    pop.pos += pop.vel
+    Slide.run(pop, 1.0, ground)
     print(f"speed {speed:>4}: {outside.sum()} started outside, {(outside & in_wall(pop.pos)).sum()} ended inside")
 ```
 
-**Building.** A termite wanders, and as it goes it closes the ground under it: `walls.take(pos,
+**Building.** A termite wanders, and as it goes it closes the ground under it: `walls.take(self.pos,
 amount)` removes permeability from the cell each termite stands in (and, as for food, shares
 what a cell has among the termites in it). The termites ignore the walls, or they would wall
 themselves in. The ground opens again by itself: the walls field has `regrowth` and a `cap`
@@ -391,38 +427,59 @@ GROUND = (96, 60)  # the ground's cells, 5 points each, over a 480 by 300 world
 TERMITES, WALKERS, STEP = 24, 600, 1 / 40
 
 
+class Termite(agents.Agent):
+    def step(self, dt, walls):
+        wx, wy = agents.wander(self, 40.0)  # meander,
+        self.vel[0] += wx * dt
+        self.vel[1] += wy * dt
+        speed = math.hypot(self.vel[0], self.vel[1])
+        if speed > 0.0:  # a push only turns it
+            self.vel[0] *= 25.0 / speed
+            self.vel[1] *= 25.0 / speed
+        self.pos += self.vel * dt
+        self.pos[0] %= W
+        self.pos[1] %= H
+        walls.take(self.pos, 0.25)  # and close the ground under it
+
+
+class Walker(agents.Agent):
+    def step(self, dt, walls, slide):
+        wx, wy = agents.wander(self, 25.0)
+        self.vel[0] += (wx + 30.0) * dt  # the walkers stream to the right
+        self.vel[1] += wy * dt
+        speed = math.hypot(self.vel[0], self.vel[1])
+        if speed > 0.0:
+            self.vel[0] *= 60.0 / speed
+            self.vel[1] *= 60.0 / speed
+        vx, vy = self.vel[0], self.vel[1]
+        if slide:
+            vx, vy = agents.blocked(self, walls, dt)  # slide along walls
+        if vx == 0.0 and vy == 0.0:  # one stopped in a corner has no heading:
+            around = 2.0 * math.pi * self.random()  # it turns at random
+            self.vel[0] = math.cos(around)
+            self.vel[1] = math.sin(around)
+        else:
+            self.vel[0] = vx
+            self.vel[1] = vy
+        self.pos[0] = (self.pos[0] + vx * dt) % W
+        self.pos[1] = (self.pos[1] + vy * dt) % H
+
+
 def colony(regrowth=0.1, seconds=15, seed=3, slide=True):
     rng = np.random.default_rng(seed)
 
-    def scatter(n, speed):
+    def scatter(kind, n, speed):
         a = rng.uniform(0, 2 * np.pi, n)
-        return agents.Population(n, pos=rng.uniform((0, 0), (W, H), (n, 2)),
-                                 vel=speed * np.column_stack([np.cos(a), np.sin(a)]))
+        return kind.population(n, pos=rng.uniform((0, 0), (W, H), (n, 2)),
+                               vel=speed * np.column_stack([np.cos(a), np.sin(a)]))
 
-    def steady(pop, speed):  # keeps the headings, sets every speed
-        pop.vel *= speed / np.maximum(np.linalg.norm(pop.vel, axis=1, keepdims=True), 1e-9)
-
-    termites, walkers = scatter(TERMITES, 25.0), scatter(WALKERS, 60.0)
+    termites, walkers = scatter(Termite, TERMITES, 25.0), scatter(Walker, WALKERS, 60.0)
     ground = agents.Field(GROUND, (W, H), regrowth=regrowth, cap=1.0)
     ground.values[:] = 1.0
     for _ in range(int(seconds / STEP)):
-        termites.vel += agents.wander(termites, 40.0, rng) * STEP  # meander,
-        steady(termites, 25.0)
-        termites.pos += termites.vel * STEP
-        np.mod(termites.pos, (W, H), out=termites.pos)
-        ground.take(termites.pos, 0.25)  # and close the ground under it
-        push = agents.wander(walkers, 25.0, rng)
-        push[:, 0] += 30.0  # the walkers stream to the right
-        walkers.vel += push * STEP
-        steady(walkers, 60.0)
-        moved = agents.blocked(walkers, ground, STEP) if slide else walkers.vel.copy()  # slide along walls
-        stopped = np.flatnonzero(~moved.any(axis=1))  # one stopped in a corner has no heading:
-        a = rng.uniform(0, 2 * np.pi, len(stopped))
-        walkers.vel[:] = moved
-        walkers.vel[stopped] = np.column_stack([np.cos(a), np.sin(a)])  # it turns at random
-        walkers.pos += moved * STEP
-        np.mod(walkers.pos, (W, H), out=walkers.pos)
-        ground.step(STEP)
+        Termite.run(termites, STEP, ground, rng=rng)  # the termites close the ground,
+        Walker.run(walkers, STEP, ground, slide, rng=rng)  # and the walkers find it as it is now
+        ground.step(STEP)  # the world: the ground opens again
     return ground, walkers, termites
 
 
@@ -456,11 +513,11 @@ still(draw, size=(W, H))
 ```
 
 Without `blocked`, the same walkers drive straight through the walls: the last line above
-counts the walkers inside a wall after 15 seconds, 92 of 600 for walkers that simply move
-by `walkers.pos += walkers.vel * STEP` and 1 with `blocked`. That one is a walker a wall grew
+counts the walkers inside a wall after 15 seconds, 83 of 600 for walkers whose step does not
+call `blocked` (`slide=False`) and 1 with it. That one is a walker a wall grew
 over; it keeps its velocity and walks out. The `regrowth` lines show how much of the ground
-is wall after 15 seconds: with none the termites keep closing it (29 percent), at 0.1 a closed cell
-is half open again after about seven seconds and 14 percent is closed at a time, and at 0.5 the ground opens almost
+is wall after 15 seconds: with none the termites keep closing it (30 percent), at 0.1 a closed cell
+is half open again after about seven seconds and 15 percent is closed at a time, and at 0.5 the ground opens almost
 as fast as it closes (3 percent).
 
 **Pitfalls.**
@@ -496,17 +553,25 @@ print("t     agents 0 to 3 (they listen to trains 0, 1, 0, 1)")
 for t in (0.5, 1.0, 1.2, 1.7, 2.0, 3.0, 5.0):
     print(f"{t:<5} {agents.heard(trains, t, 4, hold=0.5).round(2)}")
 
+
 # A nudge: the agent keeps its heading, an event only lengthens its step.
-pop = agents.Population(4, vel=[[10.0, 0.0]] * 4)
-level = agents.heard(trains, 1.2, 4, hold=0.5)
-gain = 1.0
-print("distance moved in a second at t = 1.2:", (pop.vel[:, 0] * (1 + gain * level)).round(1))
+class Nudged(agents.Agent):
+    def step(self, dt, levels, gain):
+        self.pos[0] += self.vel[0] * dt * (1.0 + gain * levels[self.id])  # its own level
+
+
+pop = Nudged.population(4, vel=[[10.0, 0.0]] * 4)
+level = agents.heard(trains, 1.2, 4, hold=0.5)  # a call on the world, between runs
+Nudged.run(pop, 1.0, level, 1.0)  # a second, with the levels passed in and a gain of 1
+print("distance moved in a second at t = 1.2:", pop.pos[:, 0].round(1))
 ```
 
 The level is `exp(-(t - last) / hold)`: at t = 1.7, half a second after the event at 1.2, the
-level is 1/e = 0.37. What a level does is up to you. Example 42 multiplies the speed by `1 +
-BOOST * level` and the deposit by `1 + LAY * level`, so a firing agent moves faster and lays more trail
-for a moment. Example 44's termites quicken and take more ground.
+level is 1/e = 0.37. `heard` works on the whole set of trains, so you call it between runs,
+once a step, and pass the levels to `run`; each agent's step reads its own, `levels[self.id]`.
+What a level does is up to you. Example 42 multiplies the speed by `1 + BOOST * level` and
+the deposit by `1 + LAY * level`, so a firing agent moves faster and lays more trail for a
+moment. Example 44's termites quicken and take more ground.
 
 **Parameters.** `hold` is how long a nudge lasts: short holds make a flicker, long ones a
 glow. `k` is how many trains there are: with one, every agent flashes together; with as many
@@ -535,5 +600,5 @@ agents at once, every event lights to 1 and the tail is never cut to 0.
 The [Biome](biome.qmd) runs all four in one world: the mould follows a trail that the
 particles' nutrient feeds, the termites build walls everyone else keeps out of, and spike
 trains nudge the mould and the termites. [How Kiln models agents](modelling.qmd) has the
-other half of the picture, why these rules are calls on the whole population and what a
-class `step` takes.
+other half of the picture, which part of a rule is the agent's own, in its class, and which is
+a call on the world.
