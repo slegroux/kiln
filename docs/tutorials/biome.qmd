@@ -78,7 +78,7 @@ runs: `pop.sense`, `agents.heard`, building what the mould smells, and each fiel
 The species run one after another: mould, boids, particles, termites. A step reads a field as
 `run` found it, and what its agents take and deposit is applied once the run is over, so
 what one species eats or leaves shows to the next species, not to itself.
-[How Kiln models agents](modelling.qmd) has the rule.
+[Fields in a step](agents.qmd#fields-in-a-step) has the rule.
 
 ## Primordial particles make the food
 

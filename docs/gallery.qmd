@@ -352,11 +352,11 @@ clip(example("42_physarum.py").Physarum(), frames=45, start=600, size=(1280, 720
 
 The techniques: [`agents.sniff`](tutorials/living-patterns.qmd#trail-following-agents.sniff)
 reads a [`Field`](tutorials/ecosystems.qmd#fields-a-world-that-remembers) at three points
-ahead of each agent in its compiled step, `trail.deposit` leaves the trail there, and
+ahead of each agent in its compiled step, `trail.deposit` leaves trail where each agent stands, and
 [`agents.heard`](tutorials/living-patterns.qmd#nudges-from-events-agents.heard) turns spike
 trains into a level for each agent.
 
-**Controls.** `space` pauses, `r` scatters the specks again, `h` hides the caption, `esc`
+**Controls.** `space` pauses, `r` scatters the agents again, `h` hides the caption, `esc`
 quits.
 
 Run it with `uv run python examples/42_physarum.py`; add `--bench` to time the step with no

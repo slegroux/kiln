@@ -292,6 +292,9 @@ The rules, which make the result the same on one core or all of them:
   grass.take(...)`, or `self.energy += grass.take(...)`), not inside an `if` or a loop. To
   take only sometimes, ask for 0. Takes from several fields go on consecutive lines.
 - A step may deposit on several lines and inside an `if`, but not inside a loop.
+- A step that takes doesn't write into an array passed to `run`: keep what it writes in a
+  field of the class. What it works out before a take and uses after it is a number, `True`
+  or `False`, or a tuple of up to four; work an array out again after the take.
 - The field must be passed to `run`. Kiln's error names the line of a field it is not given.
 
 `agents.sniff(self, trail, ...)`, `agents.blocked(self, walls, dt)` and `agents.primordial(self,
@@ -308,7 +311,8 @@ as a step is. A `Sequence` runs its children in order and stops at the first tha
 is running: "if this is true, do that". A `Selector` stops at the first that succeeds or is
 running: "try this, else that". A leaf is a method marked `@agents.leaf`; it acts, and
 returns `agents.SUCCESS`, `agents.FAILURE` or `agents.RUNNING`. A method marked
-`@agents.condition` is a leaf that only tests, and returns `True` or `False`.
+`@agents.condition` is a leaf that only tests, and returns `True` or `False`. A class with a
+tree takes between runs.
 
 The class's `tree = ...` puts them together. `run` ticks every agent's tree and then runs
 its step: the tree decides and the step moves. A leaf records what it decided in the

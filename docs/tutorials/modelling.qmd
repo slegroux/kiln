@@ -124,7 +124,7 @@ world as a whole is a method call on a world object, between runs.
 | Its own random numbers, `self.random()` | in the step | the same seed gives the same run on one core or all |
 | Following a `FlowField` passed to `run`, `agents.follow(self, flow, ...)`, `agents.drift` | in the step | the flow reaches the step as arrays it reads |
 | Reading a `Field` passed to `run`, `food.sample(self.pos)`, `food.gradient(self.pos)` | in the step | a read sees the field as `run` found it |
-| Eating and marking, `got = food.take(self.pos, bite)`, `trail.deposit(self.pos, amount)` | in the step | the field changes after the whole run, in agent order, so the result is the same on any number of cores; a take is shared out as `Field.take` shares a crowded cell |
+| Eating and marking, `got = food.take(self.pos, bite)`, `trail.deposit(self.pos, amount)` | in the step | the field changes after the whole run: takes are shared out as `Field.take` shares a crowded cell, deposits added in agent order, so the result is the same on any number of cores |
 | `pop.sense(radius)` | before `run` | finds every agent's neighbours once, so all of them see the same world |
 | `field.step(dt)`, `flow.step(dt)` | between runs | a grid spreads, fades and grows back as a whole |
 | `field.take`, `deposit`, `sample`, `gradient` on a whole population; `flow.stir`, `drag` | between runs | one array call for the world; `flow.stir` and `drag` push the flow once for all the agents |
@@ -355,8 +355,10 @@ What still happens between runs, as a call on the world:
 - Birth and death: `reproduce`, `die`, `pop.spawn` and `pop.kill` change how many rows there
   are, and an agent changes only its own.
 - Brains and messages: `Brains.forward` and `Messages` work on all agents at once.
-- A take inside a behaviour tree, an `if` or a loop, and a deposit inside a loop. Ask for 0
-  instead of using an `if`; Kiln's error names the line.
+
+Not in a step: a take in a class with a behaviour tree (take between runs), a take inside an
+`if` or a loop (ask for 0), and a deposit inside a loop (add the amount up, deposit once).
+Kiln's error names the line.
 
 What one agent senses, decides and does is written in its class. What happens to the world as
 a whole is a call on a world object.

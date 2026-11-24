@@ -195,7 +195,7 @@ grows this into a Meadow: fertile patches drift with the seasons (the moss's `ca
 one value per cell), grazers carry genes for size, speed and sight and look ahead for thicker
 moss, and the meadow is walled. Press `p` and hunters come in, a second kind of the one class
 `Creature` (`kinds = ("grazer", "hunter")`) with the same genes scaled up: grazers flee the
-hunters they see, hunters eat the smaller grazers they catch, and now speed pays its way. Here
+hunters they see, hunters eat the smaller grazers they catch, and speed may pay its way. Here
 the same meadow, from the same seed, runs twice for 100 seconds, headless: with the hunters
 let in after 20 seconds, and with none. The video is the run with hunters; the histograms on
 the right are the grazers' genes, with red dashes where they started.
@@ -229,7 +229,7 @@ clip(Later(), frames=120, size=(1280, 800), width=720, crf=28)
 Speed climbs in both runs, and a little more with hunters: to 0.59 against 0.54. Size climbs
 either way, to 0.63 and 0.59: in the Meadow a big body costs less than its size
 (`size ** 0.85`), so it pays with or without hunters. Sight, which costs energy every second,
-falls to 0.44 with hunters and stays near where it started without them, 0.52, against 0.49
+falls to 0.44 with hunters and rises a little without them, to 0.52, against 0.49
 at the start. These are the numbers of one seed. Run it with `uv run python examples/23_ecosystem.py`.
 
 ## Brains

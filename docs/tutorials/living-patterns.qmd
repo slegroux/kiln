@@ -19,8 +19,7 @@ page teaches the four one at a time, with a small run of each that you can chang
 
 Each rule is written for one agent, in its class `step`. `agents.sniff`, `agents.primordial`
 and `agents.blocked` called with `self` return this agent's new velocity, and a `Field` they
-read is passed to `run`. Called with a population instead, each returns a new velocity for
-every agent, for a pass over the whole world. `agents.heard` takes the number of agents and
+read is passed to `run`. `agents.heard` takes the number of agents and
 returns a level for each, so it stays a call on the world between runs: you pass its levels
 to `run`, and a step reads its own. [How Kiln models agents](modelling.qmd) has the rule. The
 runs below are small, a few thousand to forty thousand agents, so the page renders in
@@ -300,7 +299,7 @@ number is the average neighbours a speck has, to set against 6.3 for a random so
 
 | change | what you see |
 |---|---|
-| `beta` 4 degrees (10.0) | tiny spores in a scatter of lone specks |
+| `beta` 4 degrees (10.0) | tiny clumps in a scatter of lone specks |
 | `beta` 10 degrees (16.0) | separate round colonies |
 | `beta` 17 degrees, the paper's (11.9) | bigger colonies, round, oblong or merged |
 | `beta` 30 degrees (7.1) | loose, broad patches with little gathering |
@@ -379,15 +378,12 @@ corner.values[5, 3] = corner.values[4, 4] = 0.0  # two walls that touch at one p
 print("through a corner:  ", move((4.5, 3.5), (1.0, 1.0), field=corner))
 ```
 
-**What it guarantees.** Cap the speed first and move with the same `dt`, as `Slide` does:
+**What it guarantees.** Cap the speed first, then move with the same `dt` you gave `blocked`:
 
 ```python
 self.vel = agents.blocked(self, walls, dt)  # in the step, after the speed is capped
 self.pos += self.vel * dt
 ```
-
-On a whole population the same call is `agents.blocked(pop, walls, dt)`, for a pass over the
-world.
 
 At any speed, no agent that starts a step outside a wall ends it inside one. But only where a
 step ends is looked at, so a step longer than a cell can pass over a thin wall: the line
