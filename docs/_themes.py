@@ -244,6 +244,11 @@ THEMES = {
             "Four species in one world that meet only through fields: primordial particles make nutrient, a Physarum mould follows its trail and the food, boids hunt and breathe, termites wall the ground; spike trains nudge.",
         ),
         Tutorial(
+            "modelling",
+            "How Kiln models agents",
+            "One object per agent, one array per field, or a class over arrays; what goes in a `step` and what is a call on the world; `Field` beside `FlowField`; direct sensing, fields and messages; and where the class does not reach yet.",
+        ),
+        Tutorial(
             "multimodal-agents",
             "Multimodal agents",
             "An agent that breathes on screen and in the speakers by one `Rhythm`; `Voices` for the most salient, then thousands heard as voices, partials and a crowd; `Messages` and calls that are heard where they are made.",

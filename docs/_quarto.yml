@@ -127,6 +127,8 @@ website:
             href: tutorials/ecosystems.qmd
           - text: "Biome"
             href: tutorials/biome.qmd
+          - text: "How Kiln models agents"
+            href: tutorials/modelling.qmd
           - text: "Multimodal agents"
             href: tutorials/multimodal-agents.qmd
           - text: "Agent minds"

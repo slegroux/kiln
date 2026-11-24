@@ -68,6 +68,10 @@ mixed into. One world step moves the mould, the boids and the particles, lets th
 build, then steps every field by the same `dt`, a fixed 1/40 of a second: the same run at any
 frame rate.
 
+The species below are written over whole arrays, not as one class each: sniffing, eating and
+laying trail are calls on the whole population, which a class `step` cannot make yet.
+[How Kiln models agents](modelling.qmd#where-the-class-does-not-reach-yet) says why.
+
 ## Primordial particles make the food
 
 A speck follows one rule, from Schmickl, Stefanec and Crailsheim: turn by a fixed angle plus
