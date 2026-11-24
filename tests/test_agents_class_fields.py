@@ -483,6 +483,14 @@ class LaysNegative(agents.Agent):
         trail.deposit(self.pos, self.lay)
 
 
+class LaysThenReads(agents.Agent):
+    amount: float = 0.0
+
+    def step(self, trail):
+        trail.deposit(self.pos, 5.0)
+        self.amount = trail.sample(self.pos)
+
+
 class LaysInALeaf(agents.Agent):
     @agents.condition
     def east(self, trail):
@@ -668,3 +676,17 @@ def test_a_deposit_in_a_step_is_held_to_the_fields_cap():
     want.deposit(moved(pos, vel, 0.5), 1.0 + 0.5 * vel[:, 0] ** 2 / 900.0)
     same(trail, want)
     assert trail.values.max() == 0.9
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_a_read_after_a_deposit_in_the_same_step_sees_the_field_as_run_found_it(monkeypatch, mode):
+    kind = in_mode(LaysThenReads, mode, monkeypatch)
+    pos, _ = places()
+    trail, want = field("wrap"), field("wrap")
+    pop = kind.population(N, pos=pos)
+    kind.run(pop, trail)
+    assert np.abs(pop.amount - want.sample(pos)).max() <= 1e-12  # not its own 5.0, nor others'
+    want.deposit(pos, 5.0)
+    same(trail, want)
+    kind.run(pop, trail)  # the next run reads them
+    assert np.abs(pop.amount - want.sample(pos)).max() <= 1e-12

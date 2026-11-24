@@ -128,21 +128,20 @@ class Agent:
     vy)``, with a ``Field`` for ``sniff`` and ``blocked`` passed to ``run``, and
     ``primordial``'s radius up to the last ``sense``'s.
 
-    A ``Field`` passed to ``run`` is read in the step with the same words as outside it,
-    at one point, such as the agent's own: ``food.sample(self.pos)`` is the amount there,
-    a number (for a field of channels, an array of one per channel), and ``gx, gy =
-    food.gradient(self.pos)`` its slope (a ``(channels, 2)`` array). The step reads the
-    field as it was when ``run`` began, on any number of cores.
+    A ``Field`` passed to ``run`` is read in the step with the same words as outside it, at
+    one point, such as the agent's own: ``food.sample(self.pos)`` is the amount there, a
+    number (for a field of channels, an array of one per channel), and ``gx, gy =
+    food.gradient(self.pos)`` its slope (a ``(channels, 2)`` array), on any number of cores.
     ``trail.deposit(self.pos, amount)`` leaves this agent's amount there (a number, an
-    expression of its fields, or for a field of channels an array of one per channel). It
-    is recorded, and ``run`` adds every agent's after all of them have stepped, in agent
-    order, as ``Field.deposit`` of the recorded points would: the same field on one core,
-    all cores or ``debug=True``, and the step stays on all cores. So a read later in the
-    same step sees the field as the run found it: an agent's own deposit, and its
-    neighbours', show from the next run. A step may deposit on several lines, added in the
-    order of the source, and inside an ``if`` (an agent that doesn't reach a deposit leaves
-    nothing), but not inside a loop; in a tree, one leaf or the step deposits into a field.
-    A run that raises adds nothing.
+    expression of its fields, or for a field of channels an array of one per channel). It is
+    recorded, and ``run`` adds every agent's after all of them have stepped, in agent order,
+    as ``Field.deposit`` of the recorded points would: the same field on one core, all cores
+    or ``debug=True``, and the step stays on all cores. Every read in a step sees the field
+    as it was when ``run`` began, a read after a deposit too: an agent's own deposit, and
+    its neighbours', show from the next run. A step may deposit on several lines, added in
+    the order of the source, and inside an ``if`` (an agent that doesn't reach a deposit
+    leaves nothing), but not inside a loop; in a tree, one leaf or the step deposits into a
+    field. A run that raises adds nothing.
 
     ``self.random()`` draws a number in [0, 1) and ``self.normal(mu, sigma)`` one from a
     normal distribution, the agent's own, from the ``rng`` passed to ``run``: the same

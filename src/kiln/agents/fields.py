@@ -421,13 +421,13 @@ class Field(_Grid):
         are left as they are, even above their cap.
 
         Inside an ``Agent``'s ``step``, with the field passed to ``run``,
-        ``trail.deposit(self.pos, amount)`` is this agent's deposit: one point, and a
-        number (for a field of channels, a number for each or an array of one per
-        channel). It is recorded, and ``run`` adds every agent's after all of them have
-        stepped, in agent order, so the field is what this call on the recorded points
-        and amounts would give, on any number of cores. Reads in the step see the field
-        as ``run`` found it: an agent's own deposit, and its neighbours', show from the
-        next run. A step may deposit on several lines, added in the order of the
+        ``trail.deposit(self.pos, amount)`` is this agent's deposit: one point, and a number
+        (for a field of channels, a number for each or an array of one per channel). It is
+        recorded, and ``run`` adds every agent's after all of them have stepped, in agent
+        order, so the field is what this call on the recorded points and amounts would give,
+        on any number of cores. Every read in a step sees the field as it was when ``run``
+        began, a read after a deposit too: an agent's own deposit, and its neighbours', show
+        from the next run. A step may deposit on several lines, added in the order of the
         source, inside an ``if`` too, but not inside a loop.
 
         Args:
@@ -457,14 +457,13 @@ class Field(_Grid):
 
     def _add_records(self, records: np.ndarray) -> None:
         """Adds what a class's step deposited: ``(n, 2 + channels)`` records, each a point
-        and its amount per channel, in agent order, as ``deposit(records[:, :2],
-        records[:, 2:])`` would, to the bit."""
+        and its amount per channel, in agent order, through ``deposit``'s own cells and
+        splat. The step checked the points and amounts; a row of amounts 0 (an agent that
+        didn't reach the deposit) adds nothing."""
         from kiln.agents import _splat
 
-        nx, ny = self.shape
-        width, height = self._cell
-        wrap = self._edge is FieldEdge.WRAP
-        _splat.splat_records(self._flat(), records, nx, ny, width, height, wrap, self._caps())
+        index, weight = self._corners(records[:, :2])
+        _splat.splat(self._flat(), index, weight, records[:, 2:], self._caps())
 
     def sample(self, pos: ArrayLike) -> np.ndarray:
         """The field at each position, interpolated bilinearly between cell centres.
