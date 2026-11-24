@@ -1209,6 +1209,15 @@ def takes_apart():
             self.pos[1] += nutrient.take(self.pos, 0.1)
 
 
+def takes_third_apart():
+    class TakesThirdApart(agents.Agent):
+        def step(self, oxygen, nutrient, water):
+            self.vel[0] += oxygen.take(self.pos, 0.1)
+            self.vel[1] += nutrient.take(self.pos, 0.1)  # second
+            self.pos[0] = 0.0
+            self.vel[1] += water.take(self.pos, 0.1)
+
+
 def takes_with_a_grant():
     class TakesWithAGrant(agents.Agent):
         def step(self, oxygen, nutrient):
@@ -1247,7 +1256,12 @@ def takes_and_writes():
             r"isn't next to the take on line \d+; .* put the takes "
             "next to each other",
         ),
-        (takes_with_a_grant, "nutrient.take", "reads air, which the take before it gives"),
+        (
+            takes_third_apart,
+            "water.take",
+            rf"isn't next to the take on line {line_of(takes_third_apart, '# second')}; ",
+        ),
+        (takes_with_a_grant, "nutrient.take", r"reads air, which the take on line \d+ gives"),
         (takes_in_a_loop, "food.take", "is inside a loop; a step takes on a line of its own"),
         (takes_in_an_if, "food.take", r"is inside an if; .* To take only sometimes, ask for 0"),
         (
@@ -1260,7 +1274,18 @@ def takes_and_writes():
         (takes_unset, "food.take", "x is read after the take, and an agent may reach the take"),
         (takes_after_a_walrus, "food.take", "w is read after the take, and is set with := before"),
     ],
-    ids=["twice", "apart", "a grant", "loop", "if", "longer line", "by name", "unset", "walrus"],
+    ids=[
+        "twice",
+        "apart",
+        "third apart",
+        "a grant",
+        "loop",
+        "if",
+        "longer line",
+        "by name",
+        "unset",
+        "walrus",
+    ],
 )
 def test_a_take_kiln_cannot_split_at_is_refused_on_its_line(make, text, says):
     with pytest.raises(TypeError, match=rf"line {line_of(make, text)}: .*{says}"):
@@ -1355,3 +1380,102 @@ def test_the_same_field_for_two_takes_is_refused_at_the_run():
                        "step takes from both"):  # fmt: skip
         BreathesBlindly.run(BreathesBlindly.population(3), food, food)
     assert np.array_equal(food.values, before)
+
+
+# -- a local view of a column, written by one take and read by the next ---------------------
+
+
+def views_the_velocity(debug):
+    class ViewsTheVelocity(agents.Agent, debug=debug):
+        e: float = 0.0
+
+        def step(self, food, oxygen):
+            v = self.vel
+            self.vel[0] += 10.0 * food.take(self.pos, BITE)
+            self.e = oxygen.take(self.pos, 0.01 * abs(v[0]))  # second
+
+
+def slices_the_velocity(debug):
+    class SlicesTheVelocity(agents.Agent, debug=debug):
+        e: float = 0.0
+
+        def step(self, food, oxygen):
+            v, p = self.vel[:1], self.pos
+            w = v
+            self.vel[0] += 10.0 * food.take(p, BITE)
+            self.e = oxygen.take(self.pos, 0.01 * abs(w[0]))  # second
+
+
+def writes_through_a_view(debug):
+    class WritesThroughAView(agents.Agent, debug=debug):
+        e: float = 0.0
+
+        def step(self, food, oxygen):
+            v = self.vel
+            v[0] += 10.0 * food.take(self.pos, BITE)
+            self.e = oxygen.take(self.pos, 0.01 * abs(self.vel[0]))  # second
+
+
+@pytest.mark.parametrize("debug", [False, True], ids=["compiled", "debug"])
+@pytest.mark.parametrize(
+    ("make", "says"),
+    [
+        (views_the_velocity, r"reads v, a view of self.vel, which the take on line \d+ writes"),
+        (slices_the_velocity, r"reads w, a view of self.vel, which the take on line \d+ writes"),
+        (writes_through_a_view, r"reads self.vel, which the take on line \d+ writes"),
+    ],
+    ids=["view", "slice of a view", "write through a view"],
+)
+def test_a_take_reading_a_column_an_earlier_take_writes_through_a_view_is_refused(
+    make, says, debug
+):
+    at = line_of(make, "# second")
+    with pytest.raises(TypeError, match=rf"line {at}: .*{says}; Kiln shares out"):
+        make(debug)
+
+
+class CopiesTheVelocity(agents.Agent):
+    """A number copied before the takes, and a view bound after them: as plain Python."""
+
+    e: float = 0.0
+    x: float = 0.0
+
+    def step(self, food, oxygen):
+        vx = self.vel[0]
+        self.vel[0] += 10.0 * food.take(self.pos, BITE)
+        self.e = oxygen.take(self.pos, 0.01 * abs(vx))
+        v = self.vel
+        self.x = v[0]
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_a_copy_before_the_takes_and_a_view_after_them_read_as_in_python(monkeypatch, mode):
+    kind = in_mode(CopiesTheVelocity, mode, monkeypatch)
+    pos, vel = crowd()
+    food, oxygen, want_food, want_oxygen = (field("wrap", seed=s) for s in (3, 4, 3, 4))
+    pop = kind.population(N, pos=pos, vel=vel)
+    kind.run(pop, food, oxygen)
+    moved_x = vel[:, 0] + 10.0 * want_food.take(pos, BITE)
+    assert np.array_equal(pop.e, want_oxygen.take(pos, 0.01 * np.abs(vel[:, 0])))
+    assert np.array_equal(pop.vel[:, 0], moved_x)
+    assert np.array_equal(pop.x, moved_x)
+    assert np.array_equal(food.values, want_food.values)
+    assert np.array_equal(oxygen.values, want_oxygen.values)
+
+
+class KeepsAView(agents.Agent):
+    x: float = 0.0
+
+    def step(self, food):
+        v = self.vel
+        self.vel[0] += food.take(self.pos, 0.1)
+        self.x = v[0]
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_a_view_of_a_column_across_the_take_is_refused_as_an_array(monkeypatch, mode):
+    kind = in_mode(KeepsAView, mode, monkeypatch)
+    says = "v is read after the take, and holds an array: a local carried across a take is"
+    at = line_of(KeepsAView.step, "food.take")
+    with pytest.raises(TypeError, match=(rf"line {at}: .*" if mode != "debug" else "") + says):
+        kind.run(kind.population(3), field("wrap"))

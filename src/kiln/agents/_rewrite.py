@@ -1035,6 +1035,92 @@ def _written(target: ast.expr | None) -> set:
     return {root} if root is not None else set()
 
 
+_COLUMN = column("")
+# What hands back a view of the array it is called on or given: v.reshape(2), np.asarray(v)
+_VIEWING = ("view", "reshape", "ravel", "squeeze", "transpose", "swapaxes", "asarray")
+
+
+def _seen(name: str, me: str) -> str:
+    """A rewritten name as the step wrote it: ``self.vel`` for ``_kiln_col_vel``."""
+    return f"{me}.{name[len(_COLUMN) :]}" if name.startswith(_COLUMN) else name
+
+
+def _viewed(value: ast.expr, views: dict, tupled: set) -> set:
+    """The columns ``value`` may be a view of, given each local's (``views``) and the locals
+    bound to a tuple (``tupled``): ``self.vel`` and ``self.vel[:1]`` are, ``self.vel[0]``
+    and ``self.energy`` are numbers (a class's own fields are numbers; pos and vel, rows)."""
+    if isinstance(value, ast.Name):
+        return views.get(value.id, set())
+    if isinstance(value, (ast.Tuple, ast.List)):
+        return set().union(*(_viewed(e, views, tupled) for e in value.elts))
+    if isinstance(value, (ast.Starred, ast.NamedExpr)):
+        return _viewed(value.value, views, tupled)
+    if isinstance(value, ast.IfExp):
+        return _viewed(value.body, views, tupled) | _viewed(value.orelse, views, tupled)
+    if isinstance(value, ast.BoolOp):
+        return set().union(*(_viewed(e, views, tupled) for e in value.values))
+    if isinstance(value, ast.Attribute):  # v.T
+        return _viewed(value.value, views, tupled) if value.attr in ("T", "real", "imag") else set()
+    if isinstance(value, ast.Call):
+        f = value.func
+        if not (isinstance(f, ast.Attribute) and f.attr in _VIEWING):
+            return set()
+        on = [] if isinstance(f.value, ast.Name) and f.value.id not in views else [f.value]
+        return set().union(*(_viewed(e, views, tupled) for e in [*on, *value.args]))
+    if not isinstance(value, ast.Subscript):
+        return set()
+    index = value.slice.elts if isinstance(value.slice, ast.Tuple) else [value.slice]
+    sliced = any(
+        isinstance(i, ast.Slice) or (isinstance(i, ast.Constant) and i.value in (None, ...))
+        for i in index
+    )
+    inner = value.value
+    if isinstance(inner, ast.Name) and inner.id.startswith(_COLUMN):  # col_vel[i], col_vel[i, 0]
+        whole = len(index) == 1 and inner.id[len(_COLUMN) :] in _MOVES
+        return {inner.id} if whole or sliced else set()
+    if sliced or (isinstance(inner, ast.Name) and inner.id in tupled):  # v[:1]; (v, w)[0]
+        return _viewed(inner, views, tupled)
+    return set()  # v[0] of a row: a number
+
+
+def _views(body: list) -> dict:
+    """Each local ``body`` binds to what may be a view of columns, anywhere in it: those
+    columns (``v = self.vel``, ``a, b = self.vel, self.pos``, ``w = v[:1]``)."""
+    views: dict = {}
+    tupled: set = set()
+    binds = []  # (target, value) pairs
+    for node in (n for s in body for n in ast.walk(s)):
+        if isinstance(node, ast.Assign):
+            binds += [(t, node.value) for t in node.targets]
+        elif isinstance(node, (ast.AnnAssign, ast.NamedExpr)) and node.value is not None:
+            binds.append((node.target, node.value))
+        elif isinstance(node, ast.For) and isinstance(node.iter, (ast.Tuple, ast.List)):
+            binds += [(node.target, e) for e in node.iter.elts]  # for v in (self.vel, w):
+    for target, value in binds:
+        if isinstance(target, ast.Name) and isinstance(value, (ast.Tuple, ast.List)):
+            tupled.add(target.id)
+    grew = True
+    while grew:  # a view of a view, bound in any order: until nothing more is found
+        grew = False
+        pairs = list(binds)
+        while pairs:
+            target, value = pairs.pop()
+            if isinstance(target, (ast.Tuple, ast.List)):
+                if isinstance(value, (ast.Tuple, ast.List)) and len(value.elts) == len(target.elts):
+                    pairs += zip(target.elts, value.elts, strict=True)
+                elif isinstance(value, ast.Name) and value.id in tupled:  # a, b = t
+                    pairs += [(t, value) for t in target.elts]
+                continue
+            if isinstance(target, ast.Starred):
+                continue  # *rest = ...: a list of numbers
+            if isinstance(target, ast.Name):
+                seen = _viewed(value, views, tupled)
+                if not seen <= views.get(target.id, set()):
+                    views[target.id] = views.get(target.id, set()) | seen
+                    grew = True
+    return views
+
+
 def _halves(
     fn: ast.FunctionDef, rows: _Rows, where: str, extra: list
 ) -> tuple[ast.FunctionDef, list[str]]:
@@ -1052,7 +1138,8 @@ def _halves(
     me = rows.me
     at_take = [f"{where}, line {line}" for _, line, _, _ in rows.takes]
     lines: list[int] = []
-    for (name, _, text, made), at in zip(rows.takes, at_take, strict=True):
+    views: dict = {}
+    for t, ((name, _, text, made), at) in enumerate(zip(rows.takes, at_take, strict=True)):
         k = next(j for j, s in enumerate(fn.body) if any(n is made for n in ast.walk(s)))
         held = fn.body[k]
         targets = held.targets if isinstance(held, ast.Assign) else [getattr(held, "target", None)]
@@ -1076,17 +1163,33 @@ def _halves(
             )
         if lines and k != lines[-1] + 1:
             raise TypeError(
-                f"{at}: `{text}` isn't next to the take on line {rows.takes[0][1]}; Kiln stops "
-                "every agent's step at its takes, all at once: put the takes next to each "
-                "other, on consecutive lines"
+                f"{at}: `{text}` isn't next to the take on line {rows.takes[t - 1][1]}; Kiln "
+                "stops every agent's step at its takes, all at once: put the takes next to "
+                "each other, on consecutive lines"
             )
-        given = set().union(*(_written(_target(fn.body[j])) for j in lines))
-        read = _reads(ast.Tuple(made.args[1:3], ast.Load())) & given
-        if read:
+        if len(lines) == 1:  # the locals before the takes that may be views of a column
+            views = _views(fn.body[: lines[0]])
+        given: dict[str, int] = {}  # what the takes before this one write: each one's line
+        for j, (_, line, _, _) in zip(lines, rows.takes, strict=False):
+            for g in _written(_target(fn.body[j])):  # v[0] += ... writes self.vel too
+                given.update(dict.fromkeys({g, *views.get(g, ())} - given.keys(), line))
+        args = _reads(ast.Tuple(made.args[1:3], ast.Load()))
+        read = sorted(args & given.keys())
+        seen = sorted(a for a in args if views.get(a, set()) & given.keys())
+        if read or seen:
+            if read:
+                does = "writes" if read[0].startswith(_COLUMN) else "gives"
+                what = f"{_seen(read[0], me)}, which the take on line {given[read[0]]} {does}"
+            else:
+                col = sorted(views[seen[0]] & given.keys())[0]
+                what = (
+                    f"{seen[0]}, a view of {_seen(col, me)}, which the take on line "
+                    f"{given[col]} writes"
+                )
             raise TypeError(
-                f"{at}: `{text}` reads {sorted(read)[0]}, which the take before it gives; "
-                "Kiln shares out a step's takes all at once, so one's point and amount can't "
-                "use another's grant: work them out from what the agent had before the takes"
+                f"{at}: `{text}` reads {what}; Kiln shares out a step's takes all at once, so "
+                "one's point and amount can't use another's grant: work them out from what "
+                f"the agent had before the takes, as numbers (vx = {me}.vel[0])"
             )
         lines.append(k)
     written = sorted(_writes(fn, set(extra)))
