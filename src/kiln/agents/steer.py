@@ -38,8 +38,9 @@ from typing import cast
 import numpy as np
 from numpy.typing import ArrayLike
 
+from kiln.agents._range import check_dt
 from kiln.agents._vec import _headings, _norms
-from kiln.agents.fields import FlowField
+from kiln.agents.fields import Field, FieldEdge, FlowField
 from kiln.agents.population import Population
 from kiln.agents.senses import current, neighbour_pairs, neighbours
 
@@ -356,6 +357,300 @@ def drift(pop: Population, flow: FlowField) -> np.ndarray:
         ValueError: If the population is not 2D, or a position is not finite.
     """
     return flow.sample(pop.pos)
+
+
+def sniff(
+    pop: Population,
+    field: Field,
+    angle: float,
+    reach: float,
+    turn: float,
+    rng: np.random.Generator,
+    channel: int = 0,
+) -> np.ndarray:
+    """Turns each agent toward the strongest of three samples of a field ahead of it.
+
+    Each agent samples ``field`` at three points ``reach`` away from it: straight ahead
+    along its velocity, and ``angle`` to its left and to its right. Then, after Jones,
+    "Characteristics of pattern formation and evolution in approximations of Physarum
+    transport networks", Artificial Life 16(2), 2010:
+
+    - the centre is the strongest: it keeps its heading;
+    - the centre is the weakest (both sides are stronger): it turns ``turn`` to the left or
+      to the right, by a coin of its own;
+    - one side is stronger than the other: it turns ``turn`` toward that side;
+    - otherwise, such as on a flat field, it keeps its heading.
+
+    Two samples are equal when they differ by no more than rounding (one part in a billion
+    of their sum), so a flat field turns no one, though bilinear reads of it differ in the
+    last digits.
+
+    Agents that deposit on the field they sniff and move at a fixed speed grow the
+    branching networks of the slime mould *Physarum polycephalum*::
+
+        pop.vel[:] = agents.sniff(pop, trail, angle=0.35, reach=9.0, turn=0.35, rng=rng)
+        pop.step(dt, max_speed=speed)
+        pop.pos %= extent
+        trail.deposit(pop.pos, 5.0 * dt)
+        trail.step(dt)
+
+    Speed is kept: the result is each velocity rotated, so an agent that stands still
+    stays still. Angles are in radians, and in Kiln's axes (x right, y down) a positive
+    turn is clockwise on the screen: to the right of the heading. The samples are bilinear
+    between cell centres, like ``Field.sample``, wrapped or clamped at the edges by the
+    field's ``FieldEdge``. One compiled pass over all cores; the first call compiles it
+    (or loads it from numba's cache). The coins are drawn from each agent's id and a key
+    taken from ``rng``, so the same seed gives the same run on any number of cores.
+
+    Deliberately not as in Jones: many agents may share a cell, an agent deposits whether
+    or not it moved (that is the sketch's ``deposit``), and the trail spreads by
+    ``Field.step``'s 5-point diffusion, not by a 3 x 3 mean.
+
+    It is not available inside an ``Agent``'s ``step``: sniff the whole population before
+    ``run``, or write the three samples with ``Field.sample`` yourself.
+
+    Args:
+        pop: The population, in 2D.
+        field: The ``Field`` to sniff.
+        angle: How far to either side of the heading the side samples lie, radians, 0 or more.
+        reach: How far ahead of the agent the three samples lie, world units, above 0.
+        turn: How far an agent turns, radians, 0 or more. With 0, nothing turns.
+        rng: The sketch's random generator, such as ``np.random.default_rng(seed)``. One
+            number is taken from it for each call.
+        channel: Which channel of the field to sniff, from 0.
+
+    Returns:
+        (n, 2) velocities in world units per second, the same lengths as ``pop.vel``.
+
+    Raises:
+        ValueError: If the population is not 2D, a position is not finite, ``angle``,
+            ``reach`` or ``turn`` is not finite or is out of its range, or ``channel`` is
+            not a channel of ``field``.
+    """
+    if pop.pos.shape[1] != 2:
+        raise ValueError(f"sniff needs a 2D population, got {pop.pos.shape[1]} dimensions")
+    if not np.isfinite(pop.pos).all():
+        raise ValueError("positions must be finite to sniff")
+    if not (np.isfinite(angle) and angle >= 0):
+        raise ValueError(f"angle must be finite and 0 or more, got {angle!r}")
+    if not (np.isfinite(reach) and reach > 0):
+        raise ValueError(f"reach must be finite and above 0, got {reach!r}")
+    if not (np.isfinite(turn) and turn >= 0):
+        raise ValueError(f"turn must be finite and 0 or more, got {turn!r}")
+    if isinstance(channel, bool) or int(channel) != channel or not 0 <= channel < field.channels:
+        raise ValueError(
+            f"channel must be a whole number from 0 to {field.channels - 1}, got {channel!r}"
+        )
+    key = rng.integers(2**64, dtype=np.uint64)  # one number a call, as Agent.run takes its key
+    if len(pop) == 0:
+        return np.zeros((0, 2))
+    from kiln.agents import _sniff  # numba loads here, not when kiln.agents does
+    from kiln.agents._cores import _ALL_CORES
+
+    with _ALL_CORES:
+        return _sniff.sniff(
+            pop.pos,
+            pop.vel,
+            pop.id,
+            key,
+            field.values.reshape(*field.shape, -1),
+            int(channel),
+            np.asarray(field.cell),
+            field.edge is FieldEdge.WRAP,
+            float(angle),
+            float(reach),
+            float(turn),
+        )
+
+
+def primordial(pop: Population, radius: float, alpha: float, beta: float) -> np.ndarray:
+    """Turns each agent by a fixed angle plus a share for every neighbour, away from the crowd.
+
+    Each agent counts the neighbours it has within ``radius``, ``N``, and how many of them
+    lie to the right of its heading and how many to the left. It turns by ``alpha``, and by
+    ``beta`` more for each neighbour, in the direction of the side that holds fewer of them:
+    away from the more crowded side. In Kiln's axes (x right, y down), where a positive turn
+    is clockwise on the screen, to the right of the heading as in ``sniff``, an agent turns
+    by::
+
+        alpha + beta * N * sign(L - R)
+
+    with ``L`` its neighbours on the left of its heading and ``R`` those on the right: one
+    neighbour on the right turns it by ``alpha - beta``, one on the left by ``alpha + beta``,
+    and none by ``alpha`` alone. A neighbour exactly ahead, behind or on the same point lies
+    on neither side: it counts in ``N`` and in neither ``L`` nor ``R``.
+
+    This is the motion law of Schmickl, Stefanec and Crailsheim, "How a life-like system
+    emerges from a simple particle motion law", Scientific Reports 6:37969, 2016, their
+    Eq. 1 read in their axes (y up, the heading a counter-clockwise angle). Read literally,
+    their wording that "a positive change of the heading is a turn to the right" mirrors
+    the sign, and the particles then form no cells. With ``alpha`` of 180 degrees, ``beta``
+    of 17 degrees, speed 0.67 per step, a radius of 5 and about 0.08 agents per unit area,
+    a random soup gathers into spores and ring-shaped cells that grow and split::
+
+        pop.vel[:] = agents.primordial(pop, 5.0, np.pi, np.radians(17))
+        pop.pos += pop.vel
+        pop.pos %= world_size
+
+    Speed is kept: the result is each velocity rotated, so an agent that stands still stays
+    still. Angles are in radians. The neighbours are those of the last ``pop.sense`` when it
+    was made at this radius or a larger one, measured again where the agents are now, with
+    the sense's ``fov`` limiting who counts; otherwise they are searched afresh, as for
+    ``separate``. They are found in plain space, so in the snippet above an agent near an
+    edge does not see the neighbours across it: for a wrapped world, sense a tiling of it,
+    as ``examples/43_primordial.py`` does. One vectorised pass over the neighbour pairs.
+    Unlike the paper, which moves the particles one at a time in a random order, all agents
+    turn at once, and the particles still form cells.
+
+    Args:
+        pop: The population, in 2D.
+        radius: How far a neighbour may be, world units, above 0.
+        alpha: The turn every agent makes each step, radians.
+        beta: The turn for each neighbour, radians.
+
+    Returns:
+        (n, 2) velocities in the population's units, the same lengths as ``pop.vel``.
+
+    Raises:
+        ValueError: If the population is not 2D, ``radius`` is not finite and above 0, or
+            ``alpha`` or ``beta`` is not finite.
+    """
+    if pop.pos.shape[1] != 2:
+        raise ValueError(f"primordial needs a 2D population, got {pop.pos.shape[1]} dimensions")
+    if not (np.isfinite(radius) and radius > 0):
+        raise ValueError(f"radius must be finite and above 0, got {radius!r}")
+    if not (np.isfinite(alpha) and np.isfinite(beta)):
+        raise ValueError(f"alpha and beta must be finite, got {alpha!r} and {beta!r}")
+    if len(pop) == 0:
+        return np.zeros((0, 2))
+    src, dst, _, count = neighbours(pop, radius)
+    n = len(pop)
+    heading = pop.vel[src]
+    # Which side of its heading each neighbour lies: the sign of heading x offset. With y
+    # down, a positive cross is clockwise on the screen, to the right.
+    side = heading[:, 0] * (pop.pos[dst, 1] - pop.pos[src, 1]) - heading[:, 1] * (
+        pop.pos[dst, 0] - pop.pos[src, 0]
+    )
+    right = np.bincount(src, side > 0, n)
+    left = np.bincount(src, side < 0, n)
+    angle = alpha + beta * count * np.sign(left - right)
+    cos, sin = np.cos(angle), np.sin(angle)
+    return np.column_stack(
+        [pop.vel[:, 0] * cos - pop.vel[:, 1] * sin, pop.vel[:, 0] * sin + pop.vel[:, 1] * cos]
+    )
+
+
+def _cells(cell: np.ndarray, pos: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The column and row of the cell each of ``pos`` lies in."""
+    i = np.floor(pos[:, 0] / cell[0]).astype(np.intp)
+    j = np.floor(pos[:, 1] / cell[1]).astype(np.intp)
+    return i, j
+
+
+def _solid_at(solid: np.ndarray, wrap: bool, i: np.ndarray, j: np.ndarray) -> np.ndarray:
+    """Which cells ``(i, j)`` are solid; with ``wrap`` False, the outside is wall."""
+    nx, ny = solid.shape
+    if wrap:
+        return solid[i % nx, j % ny]
+    outside = (i < 0) | (i >= nx) | (j < 0) | (j >= ny)
+    return outside | solid[np.clip(i, 0, nx - 1), np.clip(j, 0, ny - 1)]
+
+
+def _in_wall(solid: np.ndarray, cell: np.ndarray, wrap: bool, pos: np.ndarray) -> np.ndarray:
+    """Which of ``pos`` lie in a solid cell; with ``wrap`` False, the outside is wall."""
+    return _solid_at(solid, wrap, *_cells(cell, pos))
+
+
+def blocked(
+    pop: Population, walls: Field, dt: float, below: float = 0.5, channel: int = 0
+) -> np.ndarray:
+    """Keeps each agent out of the cells of a field that are walls, sliding it along them.
+
+    ``walls`` is a field of permeability: 1 where the ground is open and 0 where it is
+    solid. A cell is a wall where its value is under ``below``. Each agent looks at the
+    cell it would reach in ``dt`` seconds, ``pos + vel * dt``:
+
+    - in an open cell, its velocity is unchanged, unless the step crosses a corner of
+      two wall cells that touch only at a point, which counts as a corner below;
+    - in a wall, it tries the move without its x component, then the move without its y
+      component, and keeps the one that lands in an open cell, the one that leaves it more
+      speed if both do (without y on a tie): it slides along the wall;
+    - if neither does, as in a corner, its velocity is zero, and so it has no heading:
+      give it one if it should move off.
+
+    The result is the velocity to move with. Cap the speed first and move with the same
+    ``dt``, since a step that is longer or shorter than the one looked at can end
+    elsewhere. ``pop.step(0.0, max_speed=speed)`` caps the velocities and moves nothing::
+
+        pop.step(0.0, max_speed=speed)
+        pop.vel[:] = agents.blocked(pop, walls, dt)
+        pop.pos += pop.vel * dt
+
+    Walls are the cells themselves, not their bilinear blend: a cell is solid or open, so
+    a wall has crisp edges, however the field is drawn. The cell of a position is the one
+    it lies in, wrapped or, when ``walls.edge`` is ``FieldEdge.CLOSED``, with the whole
+    outside of the world counting as wall. An agent that is already in a wall, because it
+    was placed there or the wall grew over it, keeps its velocity, so it can walk out.
+
+    The agent moves ``|vel| * dt`` in a step. At any speed, no agent that starts a step
+    outside a wall ends it inside one; but a step longer than a cell can pass over a thin
+    wall, since only where it ends is looked at.
+
+    Args:
+        pop: The population, in 2D.
+        walls: The ``Field`` of permeability.
+        dt: The time of the step the velocities are for, seconds, finite and 0 or more.
+        below: A cell with less than this is a wall, above 0 and finite.
+        channel: Which channel of the field holds the permeability, from 0.
+
+    Returns:
+        (n, 2) velocities in world units per second, one per agent.
+
+    Raises:
+        ValueError: If the population is not 2D, a position is not finite, ``dt`` is
+            negative or not finite, ``below`` is not finite and above 0, or ``channel``
+            is not a channel of ``walls``.
+    """
+    if pop.pos.shape[1] != 2:
+        raise ValueError(f"blocked needs a 2D population, got {pop.pos.shape[1]} dimensions")
+    if not np.isfinite(pop.pos).all():
+        raise ValueError("positions must be finite to find their cells")
+    check_dt(dt)
+    if not (np.isfinite(below) and below > 0):
+        raise ValueError(f"below must be finite and above 0, got {below!r}")
+    if isinstance(channel, bool) or int(channel) != channel or not 0 <= channel < walls.channels:
+        raise ValueError(
+            f"channel must be a whole number from 0 to {walls.channels - 1}, got {channel!r}"
+        )
+    out = pop.vel.copy()
+    if len(pop) == 0:
+        return out
+    solid = walls.values.reshape(*walls.shape, -1)[..., channel] < below
+    cell, wrap = np.asarray(walls.cell), walls.edge is FieldEdge.WRAP
+    pos, vel = pop.pos, pop.vel
+    # Only the agents about to enter a wall from open ground need the slide.
+    i0, j0 = _cells(cell, pos)
+    i1, j1 = _cells(cell, pos + vel * dt)
+    start, end = _solid_at(solid, wrap, i0, j0), _solid_at(solid, wrap, i1, j1)
+    hit = end & ~start
+    # An open diagonal cell between two walls that meet at a corner is no way through.
+    diagonal = np.flatnonzero((i1 != i0) & (j1 != j0) & ~start & ~end)
+    pinched = _solid_at(solid, wrap, i1[diagonal], j0[diagonal]) & _solid_at(
+        solid, wrap, i0[diagonal], j1[diagonal]
+    )
+    hit[diagonal[pinched]] = True
+    stuck = np.flatnonzero(hit)
+    if len(stuck) == 0:
+        return out
+    p, v = pos[stuck], vel[stuck]
+    keep_y = ~_in_wall(solid, cell, wrap, p + np.column_stack([np.zeros(len(v)), v[:, 1]]) * dt)
+    keep_x = ~_in_wall(solid, cell, wrap, p + np.column_stack([v[:, 0], np.zeros(len(v))]) * dt)
+    # Keeping x drops y; on a tie it wins.
+    take_x = keep_x & (~keep_y | (np.abs(v[:, 0]) >= np.abs(v[:, 1])))
+    take_y = keep_y & ~take_x
+    out[stuck, 0] = np.where(take_x, v[:, 0], 0.0)
+    out[stuck, 1] = np.where(take_y, v[:, 1], 0.0)
+    return out
 
 
 def _ahead(offset: np.ndarray, speed: np.ndarray, max_lead: float | None) -> np.ndarray:

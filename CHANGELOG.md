@@ -12,6 +12,32 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 
 ### Added
 
+- Example 45, `45_biome.py`, and the Biome tutorial: a slime mould, three flocks of boids, primordial
+  particles and termites share nutrient, oxygen, scent and wall fields and meet only through them.
+  The particles make the nutrient, the mould and the boids eat it, the boids breathe the oxygen, the
+  termites close the ground, and spike trains nudge. `--bench` prints what each species costs a step.
+- `agents.blocked(pop, walls, dt, below=0.5)`: the velocities that keep each agent out of the cells
+  of a `Field` of permeability that are walls (under `below`), for `pop.vel[:] = agents.blocked(
+  pop, walls, dt)` before `pop.step`. An agent about to enter a wall slides along it, dropping the
+  blocked axis's component, and stops only in a corner; one already inside a wall keeps its
+  velocity so it can walk out. Example 44 has termites closing the ground under them, and a crowd
+  that routes round what they build.
+- `agents.heard(times, t, n, hold)`: each agent gets a level, 0 to 1, from an event train: agent
+  `i` reads train `i % k` of `times`, and its level is 1 at the train's latest event at or
+  before `t` and falls as `exp(-(t - last) / hold)`, 0 before the first. It is `kiln.react.Pulse`
+  in its per-agent form, for recorded or generated spike trains, and a rule of time like a
+  `Rhythm`: the same `t` gives the same levels at any frame rate.
+- `agents.primordial(pop, radius, alpha, beta)`: each agent turns by `alpha`
+  plus `beta` for every neighbour within `radius`, toward the side of its heading that holds fewer of them, by
+  the motion law of Schmickl, Stefanec and Crailsheim's primordial particle systems (2016). It
+  returns the new velocities, speeds kept, so `pop.vel[:] = agents.primordial(...)`. Example 43
+  runs the paper's regime: a soup of identical particles that gathers into spores and ring-shaped
+  cells.
+- `agents.sniff(pop, field, angle, reach, turn, rng)`: each agent samples a `Field` at three
+  points ahead of it (left, centre, right) and turns toward the strongest, by Jones's rule for
+  Physarum (2010), in one compiled pass on all cores. It returns the new velocities, speeds
+  kept, so `pop.vel[:] = agents.sniff(...)`. Example 42 grows a transport network with 400,000
+  agents, and `--bench` times its step at 100,000 to a million.
 - A Live Set in a sketch: `kiln.live.Set(port=7400)` listens for the OSC that a device on each
   Ableton track sends (`/kiln/track` with a name and colour, `/kiln/meter` with a level and 24
   log-spaced frequency bands, each the peak over the packet interval, 62.5 packets a second,

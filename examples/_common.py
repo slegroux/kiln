@@ -3,6 +3,8 @@
 import argparse
 import os
 
+import numpy as np
+
 import kiln
 
 
@@ -48,3 +50,28 @@ def midi_or_fake(kind: str):
 
     print(f"no MIDI {kind} found (or no midi extra): using a fake one that plays itself")
     return install()
+
+
+def spike_trains(
+    rng: np.random.Generator,
+    k: int,
+    seconds: float,
+    bursts: float = 0.4,
+    spikes: int = 4,
+    gap: float = 0.12,
+) -> list[np.ndarray]:
+    """``k`` seeded spike trains of ``seconds`` each, for ``agents.heard``: bursts of spikes.
+
+    Each train starts a burst at random, ``bursts`` of them a second on average (a Poisson
+    process), and each burst is ``spikes`` spikes about ``gap`` seconds apart: the bursting
+    of a neuron culture, standing in for a recording. The same ``rng`` state gives the same
+    trains.
+    """
+    trains = []
+    for _ in range(k):
+        starts = np.cumsum(rng.exponential(1 / bursts, int(bursts * seconds * 1.5) + 16))
+        starts = starts[starts < seconds]
+        inside = starts[:, None] + np.cumsum(rng.exponential(gap, (len(starts), spikes)), axis=1)
+        times = np.sort(inside.ravel())
+        trains.append(times[times < seconds])
+    return trains

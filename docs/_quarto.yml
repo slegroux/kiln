@@ -125,6 +125,8 @@ website:
             href: tutorials/flows-and-currents.qmd
           - text: "Ecosystems"
             href: tutorials/ecosystems.qmd
+          - text: "Biome"
+            href: tutorials/biome.qmd
           - text: "Multimodal agents"
             href: tutorials/multimodal-agents.qmd
           - text: "Agent minds"
@@ -523,6 +525,12 @@ quartodoc:
               package: kiln
             - name: agents.drift
               package: kiln
+            - name: agents.sniff
+              package: kiln
+            - name: agents.primordial
+              package: kiln
+            - name: agents.blocked
+              package: kiln
             - name: agents.pursue
               package: kiln
             - name: agents.evade
@@ -632,6 +640,8 @@ quartodoc:
             - name: agents.Rhythm
               package: kiln
             - name: agents.Wave
+              package: kiln
+            - name: agents.heard
               package: kiln
             - name: agents.Voices
               package: kiln
