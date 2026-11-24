@@ -11,7 +11,7 @@ fields do the rest.
   finds the air thin slows down.
 - ``scent`` is the Physarum trail: every mould agent leaves some, and sniffs for it ahead
   (``agents.sniff``), with the nutrient smelling like trail. So the net grows toward the
-  primordial cells and thickens where it has eaten.
+  primordial colonies and thickens where it has eaten.
 - ``walls`` is permeability, 1 open ground and 0 solid. The termites close the ground under
   them, and it opens again by itself. Everyone else keeps out of the walls
   (``agents.blocked``); the termites ignore them.

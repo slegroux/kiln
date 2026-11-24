@@ -80,8 +80,8 @@ laying trail are calls on the whole population, which a class `step` cannot make
 A speck follows one rule, from Schmickl, Stefanec and Crailsheim: turn by a fixed angle plus
 a little more for every neighbour, away from the more crowded side, then step forward.
 `agents.primordial` returns each speck's new velocity. At the paper's numbers the soup gathers
-itself into spores and cells (see example 43), and those cells are the biome's farms: every
-speck leaves some nutrient where it is, and more where it is crowded, inside a cell.
+itself into colonies (see example 43), and those colonies are the biome's farms: every
+speck leaves some nutrient where it is, and more where it is crowded, inside a colony.
 
 ```python
 ring = sensed(particles)  # the particles, and the ones near an edge copied across it

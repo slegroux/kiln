@@ -107,7 +107,8 @@ the arrays are what its world-level passes use. At 10,000 flocking agents the ob
 
 What the class costs: its first `run` compiles the step, in a second to a few seconds, and the
 compiled step is kept on disk for the next launch. A step can use numbers, tuples, `math`,
-numpy arrays passed to `run` and the steering functions, not other objects. The error names
+numpy arrays passed to `run` and the steering functions, not other objects, except a
+`FlowField` for `follow` and `drift`. The error names
 the line. [An agent is a class](agents.qmd#an-agent-is-a-class) has the list.
 
 ## What goes in `step`, and what is a call on the world
@@ -118,15 +119,16 @@ world as a whole is a method call on a world object, between runs.
 | What | Where | Why |
 |---|---|---|
 | Its own fields, `self.pos`, `self.vel` | in the step | an agent changes only itself |
-| Steering, `agents.seek(self, ...)`, `separate`, `align`, `cohere` | in the step | each gives this agent's force; `self` goes first |
+| Steering, `agents.seek(self, ...)`, `separate`, `align`, `cohere` (after Reynolds, 1987) | in the step | each gives this agent's force; `self` goes first |
 | Its neighbours, `for other in self.neighbours` | in the step | each is read as it was when `run` began, so the order of rows changes nothing |
 | Its own random numbers, `self.random()` | in the step | the same seed gives the same run on one core or all |
 | Following a `FlowField` passed to `run`, `agents.follow(self, flow, ...)`, `agents.drift` | in the step | the flow reaches the step as arrays it reads |
 | `pop.sense(radius)` | before `run` | finds every agent's neighbours once, so all of them see the same world |
 | `field.step(dt)`, `flow.step(dt)` | between runs | a grid spreads, fades and grows back as a whole |
 | `field.take`, `deposit`, `sample`, `gradient`; `flow.stir`, `drag` | between runs | they work on the whole population; `take` shares a cell's food among all the agents in it |
-| `agents.metabolize`, `reproduce`, `die`; `pop.spawn`, `pop.kill` | between runs | they change how many rows there are, and an agent changes only its own fields |
-| `Brains.forward`, `agents.rays` | between runs | every network runs in one batched pass |
+| `reproduce`, `die`; `pop.spawn`, `pop.kill` | between runs | they change how many rows there are, and an agent changes only its own fields |
+| `agents.metabolize` | between runs | a call from the agents module, which a step cannot make; in a step write `self.energy -= cost * dt` |
+| `Brains.forward`, `agents.rays` | between runs | `Brains.forward` runs every network in one batched pass; `rays` casts every agent's rays in one |
 | `Messages.send`, `deliver`, `count`, `inbox` | between runs | sends queue up and are delivered once per step |
 
 The order of one simulation step follows from the table: sense, run every agent's step, let the
@@ -302,11 +304,12 @@ plain array and indexed by hand, without interpolation or the sharing `take` doe
 workaround, not how Kiln writes it.) So eating (`pop.energy += food.take(pop.pos, bite)`),
 following a scent and laying a trail are calls on the whole population, between runs.
 
-The same goes for `agents.sniff`, `agents.primordial` and `agents.blocked`. Each works on
-the whole population at once, and Kiln refuses it inside a step with an error that says so. That is why the Physarum, primordial, termite and biome examples
+The same goes for `agents.sniff`, `agents.primordial`, `agents.blocked` and `agents.heard`.
+Each works on the whole population at once, and Kiln refuses it inside a step with an error
+that says so. That is why the Physarum, primordial, termite and biome examples
 (`examples/42` to `45`) are written over arrays: their agents move, sniff, eat and lay trail
-through whole-population calls, with no class `step`. [Living patterns](living-patterns.qmd) teaches
-the four rules behind them.
+through whole-population calls, with no class `step`. [Living patterns](living-patterns.qmd)
+teaches the four rules behind them.
 
 The idiom today is the class for what one agent does on its own, which is moving, and array
 lines for the rest. When a step needs something from a field, such as the slope of the food
@@ -350,5 +353,9 @@ print("eaten:", pop.energy.sum().round(1), " food left:", food.values.sum().roun
 print("trail in the world:", trail.values.sum().round(1))
 ```
 
-Moving these calls into `step` is planned. This page does not say when, or how it will be
-spelled.
+Kiln plans to let a step make these calls; until then, use the idiom above.
+
+## Sources
+
+- Reynolds, C. W. (1987). Flocks, herds and schools: a distributed behavioral model.
+  *Computer Graphics* (SIGGRAPH '87) 21(4).

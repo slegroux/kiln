@@ -484,9 +484,10 @@ def primordial(pop: Population, radius: float, alpha: float, beta: float) -> np.
     emerges from a simple particle motion law", Scientific Reports 6:37969, 2016, their
     Eq. 1 read in their axes (y up, the heading a counter-clockwise angle). Read literally,
     their wording that "a positive change of the heading is a turn to the right" mirrors
-    the sign, and the particles then form no cells. With ``alpha`` of 180 degrees, ``beta``
+    the sign, and the particles then do not gather. With ``alpha`` of 180 degrees, ``beta``
     of 17 degrees, speed 0.67 per step, a radius of 5 and about 0.08 agents per unit area,
-    a random soup gathers into spores and ring-shaped cells that grow and split::
+    a random soup gathers into colonies, round, oblong or merged, that grow and merge (the
+    paper's ring-shaped cells that split are not reproduced yet)::
 
         pop.vel[:] = agents.primordial(pop, 5.0, np.pi, np.radians(17))
         pop.pos += pop.vel
@@ -500,7 +501,7 @@ def primordial(pop: Population, radius: float, alpha: float, beta: float) -> np.
     edge does not see the neighbours across it: for a wrapped world, sense a tiling of it,
     as ``examples/43_primordial.py`` does. One vectorised pass over the neighbour pairs.
     Unlike the paper, which moves the particles one at a time in a random order, all agents
-    turn at once, and the particles still form cells.
+    turn at once, and the particles still gather.
 
     Args:
         pop: The population, in 2D.

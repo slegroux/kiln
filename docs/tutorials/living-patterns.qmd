@@ -17,9 +17,9 @@ find its way round what they build. Spike trains nudge agents without steering t
 page teaches the four one at a time, with a small run of each that you can change. The
 [Biome](biome.qmd) puts them in one world.
 
-All four are whole-population calls: `agents.sniff`, `agents.primordial`, `agents.blocked`
-and `agents.heard` take the population and return one value per agent, and you apply them
-between runs. A class `step` cannot make these calls yet, and [How Kiln models agents](modelling.qmd#where-the-class-does-not-reach-yet)
+All four are whole-population calls. `agents.sniff`, `agents.primordial` and `agents.blocked`
+take the population and return a new velocity for each agent; `agents.heard` takes the number
+of agents and returns a level for each. You apply them between runs. A class `step` cannot make these calls yet, and [How Kiln models agents](modelling.qmd#where-the-class-does-not-reach-yet)
 says why. The runs below are small, a few thousand to forty thousand agents, so the page
 renders in seconds; the examples run the same rules at a larger scale.
 
@@ -27,7 +27,7 @@ renders in seconds; the examples run the same rules at a larger scale.
 
 Each agent looks a little ahead, on its left, in the centre and on its right, and turns
 toward where the trail is strongest. It leaves some trail where it is. The trail spreads and
-fades by itself. That is the whole of Jones's model of *Physarum*, and from it a net of veins
+fades by itself. That is the core of Jones's model of *Physarum*, and from it a net of veins
 grows: the thick ones draw more agents, the thin ones starve. The example is
 [`examples/42_physarum.py`](https://github.com/slegroux/kiln/blob/main/examples/42_physarum.py).
 
@@ -101,7 +101,7 @@ def empty_regions(trail):
 
 
 panels = [
-    ("turn 22 degrees", mould()),
+    ("turn 22.5 degrees", mould()),
     ("turn 45 degrees", mould(turn=np.pi / 4)),
     ("decay 20", mould(decay=20.0)),
     ("started in a disc", mould(disc=True)),
@@ -123,14 +123,14 @@ def draw():
 still(draw, size=(W, H))
 ```
 
-What each parameter does, from runs like the ones above (three seeds each, at the numbers the
-example uses, in a 480 by 300 world). The count is how many separate patches of bare ground
+What each parameter does, from runs like the ones above (three seeds each, at the example's
+angle, reach, turn, diffusion and decay, in a 480 by 300 world). The count is how many separate patches of bare ground
 the veins divide the world into: 1 means the veins divide nothing, and a net of loops makes
 several.
 
 | parameter | raise it | lower it |
 |---|---|---|
-| `turn` | at 45 degrees open lines: 1 patch in every seed | at 22 degrees a net, 3 to 5 patches; at 11 degrees open lines again, 1 patch in every seed |
+| `turn` | at 45 degrees open lines: 1 patch in every seed | at 11 degrees open lines again, 1 patch in every seed (the default 22.5 degrees grows the net, 3 to 5 patches) |
 | `angle` | at 90 degrees the net breaks into fragments: 1 or 2 patches | at 22 degrees the agents gather on a few lines: 1 or 2 patches |
 | `reach` | at 45 points (18 cells) a net like the default's: 3 to 5 patches | at 9 points or less, short lone loops and no net: 1 or 2 patches (at 2.5 points, a cell, they are tiny worms) |
 | `decay` | at 20 a fine mesh, 13 to 20 patches against 3 to 5 at 6 | at 2 a few long veins, 3 patches |
@@ -265,7 +265,7 @@ A random soup of that density has about 0.08 * π * 5² = 6.3 neighbours a speck
 run prints 6.2. With the copies, the specks within 5 of an edge count 5.8 neighbours, the
 figure a brute-force count on a wrapped world gives; without them they count 4.7, missing the
 specks across the wrap. At the paper's 17 degrees the specks gather and average about 12.
-Mirroring the sign gives 5.8, a soup spread as evenly as the random one.
+Mirroring the sign gives 5.8, a soup spread about as evenly as the random one.
 
 What each parameter does, from the runs above (one seed, 200 by 200 units, 1,000 steps; the
 number is the average neighbours a speck has, to set against 6.3 for a random soup):
@@ -278,7 +278,7 @@ number is the average neighbours a speck has, to set against 6.3 for a random so
 | `beta` 30 degrees (7.1) | loose, broad patches with little gathering |
 | `alpha` 90 degrees (8.4) | loose clumps |
 | `radius` 10 (34.2, against 25 for a random soup) | bigger colonies, some with hollow middles |
-| density 0.04 (8.8) | a few small round colonies |
+| density 0.04 (8.8, against 3.1 for a random soup) | a few small round colonies |
 | density 0.16 (12.8, against 12.6 for a random soup) | specks fill most of the ground, with bare holes |
 
 A speck in a thin soup has little to turn by, so the density rows say how many specks the
@@ -301,10 +301,10 @@ simple particle motion law. *Scientific Reports* 6:37969.
 
 ## Walls: `agents.blocked`
 
-Resnick's termites build without a plan: each wanders and changes the ground it stands on,
-and everyone walks where the ground lets them. Here the ground is a `Field` of permeability,
-1 where it is open and 0 where it is solid. `agents.blocked` makes agents keep out of the
-closed cells, sliding along them. The example is
+After Resnick's termites, which build with no plan, each termite here wanders and closes
+the ground it stands on, and everyone walks where the ground lets them. Here the ground is
+a `Field` of permeability, 1 where it is open and 0 where it is solid. `agents.blocked` makes
+agents keep out of the closed cells, sliding along them. The example is
 [`examples/44_termites.py`](https://github.com/slegroux/kiln/blob/main/examples/44_termites.py).
 
 **The rule.** A cell is a wall where its value is under `below` (0.5 unless you say). Each
@@ -429,6 +429,7 @@ def colony(regrowth=0.1, seconds=15, seed=3, slide=True):
 for regrowth in (0.0, 0.1, 0.5):
     ground_, walkers_, _ = colony(regrowth=regrowth)
     print(f"regrowth {regrowth:>3}: {(ground_.values < 0.5).mean():5.1%} of the ground is wall after 15 s")
+
 
 def walkers_in_walls(ground, walkers):
     i, j = np.floor(walkers.pos / ground.cell).astype(int).T

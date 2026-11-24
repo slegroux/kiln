@@ -37,8 +37,7 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   plus `beta` for every neighbour within `radius`, toward the side of its heading that holds fewer of them, by
   the motion law of Schmickl, Stefanec and Crailsheim's primordial particle systems (2016). It
   returns the new velocities, speeds kept, so `pop.vel[:] = agents.primordial(...)`. Example 43
-  runs the paper's regime: a soup of identical particles that gathers into spores and ring-shaped
-  cells.
+  runs the paper's regime: a soup of identical particles that gathers into colonies.
 - `agents.sniff(pop, field, angle, reach, turn, rng)`: each agent samples a `Field` at three
   points ahead of it (left, centre, right) and turns toward the strongest, by Jones's rule for
   Physarum (2010), in one compiled pass on all cores. It returns the new velocities, speeds
