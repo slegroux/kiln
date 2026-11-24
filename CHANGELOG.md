@@ -31,8 +31,12 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   gets what `Field.take` would give it if it were called once with every agent's point and ask,
   to the bit, on one core, all cores or `debug=True`. Kiln runs the step in two halves around the
   take, carrying the agent's locals and random numbers across it; the field loses what was taken
-  after the whole step, before its deposits. A step takes once, on a line of its own at its top
-  level; Kiln's error names the line of a take it can't split at.
+  after the whole step, before its deposits. A step takes once from a field, on a line of its own
+  at its top level (`got = food.take(...)`, `self.energy += GAIN * food.take(...)`); Kiln's error
+  names the line of a take it can't split at.
+- A step takes from several fields at once, on consecutive lines: `air = oxygen.take(self.pos,
+  BREATH)` then `got = nutrient.take(self.pos, BITE)`, each field shared out as its own
+  `Field.take` would, and a take whose grant isn't used (`oxygen.take(self.pos, BREATH)`) works.
 - The tutorial "Living patterns": `agents.sniff`, `agents.primordial`, `agents.blocked` and `agents.heard`
   one at a time, each with its rule, what each parameter does to the pattern, a small run, the pitfalls
   and the paper.

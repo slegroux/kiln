@@ -10,12 +10,12 @@ the agent's row and the columns they read, and so do ``food.sample(point)`` and
 ``food.gradient(point)`` on a parameter of the step, given what ``run`` passes for the
 ``Field``, and ``trail.deposit(point, amount)``, which records the agent's deposit in its
 row of the site's records, for ``run`` to add after the loop. A step with
-``food.take(point, amount)`` is cut in two at the take (``_halves``, ``Step.rest``): the
-first half ends recording the agent's ask and keeping the locals the second half reads,
-which that half takes as parameters, after the grant ``run`` shares out between the
-halves. ``self.random()`` and ``self.normal(mu, sigma)`` become draws (``_rng``) given
-the run's key, the agent's id and its row of a counter of draws, which the step sets to 0
-as it starts. The step reaches
+``food.take(point, amount)`` is cut in two at the take, or at its takes from several fields
+on consecutive lines (``_halves``, ``Step.rest``): the first half ends recording the
+agent's asks and keeping the locals the second half reads, which that half takes as
+parameters, after the grants ``run`` shares out between the halves. ``self.random()``
+and ``self.normal(mu, sigma)`` become draws (``_rng``) given the run's key, the agent's id
+and its row of a counter of draws, which the step sets to 0 as it starts. The step reaches
 them through its closure, filled at the first run. The rewritten step takes the row and
 the columns it reads as parameters, so ``return`` ends that one agent's step wherever it
 is, and a loop (``_compile``) calls it for every agent. Every name the rewrite adds starts
@@ -98,8 +98,9 @@ FIELD_CALLS = (*FIELD_READS, "deposit", "take")
 LAID, ASKED = 4, 5
 TAKES_FIELDS = (*FIELD_READS, "deposit", "ask", "sniff", "blocked")
 # A take's two halves: the first one's store of the locals the second reads (_one.keep),
-# and the second one's grant, the value of the take. The second half's loop reads which
-# agents reached the take, their grants and the store, as int64 and as float64.
+# and the second one's grants, the values of the takes (GOT + "_0", ...). The second half's
+# loop reads which agents reached the takes, their grants and the store, as int64 and as
+# float64.
 KEEP = "_kiln_keep"
 GOT = "_kiln_got"
 REACHED, GOTS, BITS, FLOATS = "_kiln_reached", "_kiln_gots", "_kiln_bits", "_kiln_floats"
@@ -263,17 +264,18 @@ class Step:
             records ``run`` passes with the field, and ``run`` adds them after the loop.
         members: Each parameter's first attribute other than ``sample``, ``gradient``,
             ``deposit`` and ``take`` (line, name, text): ``run`` refuses it on a ``Field``.
-        takes: The parameter it takes from (``got = food.take(self.pos, amount)``), with the
-            take's line and text; the step is then split at the take, and this is its first
-            half, which records each agent's ask and keeps its locals (``KEEP``, the one item
-            of ``extras``).
-        rest: For a step that takes, its second half: from the take, given the agent's grant
-            (``GOT``) and the locals it reads (``carried``), which ``run`` runs once every
-            agent has asked.
+        takes: The parameters it takes from (``got = food.take(self.pos, amount)``), in the
+            order of the source, each with its take's line and text; the step is then split
+            at its takes, and this is its first half, which records each agent's asks and
+            keeps its locals (``KEEP``, the one item of ``extras``).
+        rest: For a step that takes, its second half: from the takes, given the agent's
+            grants (``GOT``) and the locals it reads (``carried``), which ``run`` runs once
+            every agent has asked.
         carried: For a second half, the locals of the first half it reads, in order: what
-            ``_one.keep`` keeps, after the grant in its parameters (``tail``).
-        tail: For a second half, its parameters after the step's own: the grant, then the
-            carried locals, which its loop gives each agent (``_compile.loop_source``).
+            ``_one.keep`` keeps, after the grants in its parameters (``tail``).
+        tail: For a second half, its parameters after the step's own: a grant per take,
+            then the carried locals, which its loop gives each agent
+            (``_compile.loop_source``).
         loads: For a second half, how its loop reads each carried local back from the store,
             as source, once a run has found their types (``_compile.loads``).
     """
@@ -359,8 +361,8 @@ class _Rows(ast.NodeTransformer):
     ):
         self.me, self.where, self.top, self.glob, self.role = me, where, top, glob, role
         self.params, self.alone = params, alone
-        # The take, once met: its field, line, text, and the call it became (_take)
-        self.take: tuple[str, int, str, ast.Call] | None = None
+        # The takes, as met: each one's field, line, text, and the call it became (_take)
+        self.takes: list[tuple[str, int, str, ast.Call]] = []
         # The names the step sets: a parameter read as a Field must keep the Field
         stores = (n for n in ast.walk(top) if isinstance(n, ast.Name))
         self.set = {n.id for n in stores if not isinstance(n.ctx, ast.Load)}
@@ -666,11 +668,12 @@ class _Rows(ast.NodeTransformer):
                 "stops each agent's step at it; a tree's tick doesn't stop, so a class with a "
                 f"tree takes between runs, as {name}.take(pop.pos, amount)"
             )
-        if self.take is not None:
+        before = next((t for t in self.takes if t[0] == name), None)
+        if before is not None:
             raise TypeError(
-                f"{at}: `{text}`: a step takes once, and this one takes on line "
-                f"{self.take[1]} already (`{self.take[2]}`); add up what the agent asks for "
-                "and take it once, or take from the other field between runs"
+                f"{at}: `{text}`: a step takes once from a field, and this one takes from "
+                f"{name} on line {before[1]} already (`{before[2]}`); add up what the agent "
+                "asks for and take it once"
             )
         self.grids.setdefault(name, (node.lineno, text))
         self.steers.add("ask")
@@ -681,7 +684,7 @@ class _Rows(ast.NodeTransformer):
             [],
         )
         new = ast.fix_missing_locations(ast.copy_location(new, node))
-        self.take = (name, node.lineno, text, new)
+        self.takes.append((name, node.lineno, text, new))
         return new
 
     def visit_Call(self, node):  # f(self): name the call, which is where the mistake is
@@ -1003,61 +1006,112 @@ _HELD = {
 }
 
 
+def _path(value: ast.expr, made: ast.Call) -> bool:
+    """Whether ``made`` is ``value`` or reached from it through arithmetic only (``2.0 * x``,
+    ``-x``), with nothing else on the way that calls, draws or binds: the line's other terms
+    may then be worked out after the take, in the second half."""
+    if value is made:
+        return True
+    if isinstance(value, ast.UnaryOp):
+        return _path(value.operand, made)
+    if not isinstance(value, ast.BinOp):
+        return False
+    inside, other = (value.left, value.right)
+    if not any(n is made for n in ast.walk(inside)):
+        inside, other = other, inside
+    plain = not any(isinstance(n, (ast.Call, ast.NamedExpr, ast.Await)) for n in ast.walk(other))
+    return plain and _path(inside, made)
+
+
+def _written(target: ast.expr | None) -> set:
+    """The names an assignment's target writes: ``x``, ``x, y``, or the array of ``a[i]``."""
+    if target is None:
+        return set()
+    if isinstance(target, (ast.Tuple, ast.List)):
+        return set().union(*map(_written, target.elts))
+    if isinstance(target, ast.Starred):
+        return _written(target.value)
+    root = _root(target)
+    return {root} if root is not None else set()
+
+
 def _halves(
     fn: ast.FunctionDef, rows: _Rows, where: str, extra: list
 ) -> tuple[ast.FunctionDef, list[str]]:
-    """Splits a rewritten step that takes at its take: ``fn`` keeps the lines before it and
-    ends recording the agent's ask and keeping its locals; the second half, returned with
-    the locals it reads from the first (``carried``), starts with the take's line, given
-    the grant (``GOT``).
+    """Splits a rewritten step that takes at its takes, on consecutive lines of its top level:
+    ``fn`` keeps the lines before them and ends recording the agent's asks and keeping its
+    locals; the second half, returned with the locals it reads from the first
+    (``carried``), starts with the takes' lines, each given its grant (``GOT_<k>``).
 
     Raises:
-        TypeError: If the take isn't a line of its own at the step's top level, the step
-            writes into an array passed to run, or a local the second half reads may be
-            unset where an agent reaches the take.
+        TypeError: If a take isn't on a line of its own at the step's top level, the takes
+            aren't next to each other, one's point or amount reads another's grant, the step
+            writes into an array passed to run, or a local the second half reads may be unset
+            where an agent reaches the takes.
     """
-    name, line, text, made = cast(tuple, rows.take)
-    at, me = f"{where}, line {line}", rows.me
-    k = next(j for j, s in enumerate(fn.body) if any(n is made for n in ast.walk(s)))
-    held = fn.body[k]
-    targets = held.targets if isinstance(held, ast.Assign) else [getattr(held, "target", None)]
-    alone = (
-        isinstance(held, (ast.Expr, ast.Assign, ast.AugAssign, ast.AnnAssign))
-        and held.value is made
-        and len(targets) == 1
-        and not any(isinstance(n, ast.Call) for t in targets if t for n in ast.walk(t))
-    )
-    if not alone:
-        kind = next((w for t, w in _HELD.items() if isinstance(held, t)), None)
-        if kind is None and hasattr(ast, "TryStar") and isinstance(held, ast.TryStar):
-            kind = "inside a try"
-        raise TypeError(
-            f"{at}: `{text}` is {kind or 'part of a longer line'}; a step takes on a line of "
-            f"its own, at its top level, as got = {name}.take({me}.pos, bite) or "
-            f"{me}.energy += {name}.take({me}.pos, bite): Kiln stops every agent's step there "
-            "until all of them have asked. To take only sometimes, ask for 0, as "
-            f"{name}.take({me}.pos, bite if hungry else 0.0)"
+    me = rows.me
+    at_take = [f"{where}, line {line}" for _, line, _, _ in rows.takes]
+    lines: list[int] = []
+    for (name, _, text, made), at in zip(rows.takes, at_take, strict=True):
+        k = next(j for j, s in enumerate(fn.body) if any(n is made for n in ast.walk(s)))
+        held = fn.body[k]
+        targets = held.targets if isinstance(held, ast.Assign) else [getattr(held, "target", None)]
+        alone = (
+            isinstance(held, (ast.Expr, ast.Assign, ast.AugAssign, ast.AnnAssign))
+            and held.value is not None
+            and _path(held.value, made)
+            and len(targets) == 1
+            and not any(isinstance(n, ast.Call) for t in targets if t for n in ast.walk(t))
         )
+        if not alone:
+            kind = next((w for t, w in _HELD.items() if isinstance(held, t)), None)
+            if kind is None and hasattr(ast, "TryStar") and isinstance(held, ast.TryStar):
+                kind = "inside a try"
+            raise TypeError(
+                f"{at}: `{text}` is {kind or 'part of a longer line'}; a step takes on a line "
+                f"of its own, at its top level, as got = {name}.take({me}.pos, bite), then uses "
+                f"got on the next line, or as {me}.energy += 2.0 * {name}.take({me}.pos, bite): "
+                "Kiln stops every agent's step there until all of them have asked. To take only "
+                f"sometimes, ask for 0, as {name}.take({me}.pos, bite if hungry else 0.0)"
+            )
+        if lines and k != lines[-1] + 1:
+            raise TypeError(
+                f"{at}: `{text}` isn't next to the take on line {rows.takes[0][1]}; Kiln stops "
+                "every agent's step at its takes, all at once: put the takes next to each "
+                "other, on consecutive lines"
+            )
+        given = set().union(*(_written(_target(fn.body[j])) for j in lines))
+        read = _reads(ast.Tuple(made.args[1:3], ast.Load())) & given
+        if read:
+            raise TypeError(
+                f"{at}: `{text}` reads {sorted(read)[0]}, which the take before it gives; "
+                "Kiln shares out a step's takes all at once, so one's point and amount can't "
+                "use another's grant: work them out from what the agent had before the takes"
+            )
+        lines.append(k)
     written = sorted(_writes(fn, set(extra)))
     if written:
         raise TypeError(
-            f"{where}: the step takes from {name}, and writes into {', '.join(written)}, "
-            "passed to run; a step that writes into an array passed to run runs on one core, "
-            "in order, which a step that takes can't: every agent asks before any gets. "
-            "Keep what it writes in a field of the class"
+            f"{where}: the step takes from {rows.takes[0][0]}, and writes into "
+            f"{', '.join(written)}, passed to run; a step that writes into an array passed to "
+            "run runs on one core, in order, which a step that takes can't: every agent asks "
+            "before any gets. Keep what it writes in a field of the class"
         )
-    first = fn.body[:k]
+    first = fn.body[: lines[0]]
     rest: list[ast.stmt] = []
-    if isinstance(held, (ast.Assign, ast.AugAssign, ast.AnnAssign)):  # else a bare take
-        held.value = ast.copy_location(ast.Name(GOT, ast.Load()), made)
-        rest = [held]
-    rest += fn.body[k + 1 :]
+    for t, ((_, _, _, made), k) in enumerate(zip(rows.takes, lines, strict=True)):
+        held = fn.body[k]
+        if isinstance(held, (ast.Assign, ast.AugAssign, ast.AnnAssign)):  # else a bare take
+            got = ast.copy_location(ast.Name(f"{GOT}_{t}", ast.Load()), made)
+            held.value = _replaced(cast(ast.expr, held.value), made, got)
+            rest.append(held)
+    rest += fn.body[lines[-1] + 1 :]
     bound = set().union(*map(_bound, first))
     carried = sorted(_live(rest, set()) & bound)
     sure = _sure(first, set(extra))
     unsure = [c for c in carried if sure is not None and c not in sure]
     if unsure:
-        name = unsure[0]
+        name, text, at = unsure[0], rows.takes[0][2], at_take[0]
         walrus = any(
             isinstance(n, ast.NamedExpr) and n.target.id == name for s in first for n in ast.walk(s)
         )
@@ -1089,11 +1143,33 @@ def _halves(
         )
         for j, c in enumerate(carried)
     ]
-    ends = [ast.Expr(made), *kept]
-    fn.body = [*first, *(ast.fix_missing_locations(ast.copy_location(e, held)) for e in ends)]
+    last = fn.body[lines[-1]]
+    asks = [ast.copy_location(ast.Expr(made), fn.body[k])
+            for (_, _, _, made), k in zip(rows.takes, lines, strict=True)]  # fmt: skip
+    ends = [*asks, *(ast.copy_location(e, last) for e in kept)]
+    fn.body = [*first, *(ast.fix_missing_locations(e) for e in ends)]
     second = copy.copy(fn)  # its args and name are set with the first half's
-    second.body = rest or [ast.copy_location(ast.Pass(), held)]
+    second.body = rest or [ast.copy_location(ast.Pass(), last)]
     return second, carried
+
+
+def _target(held: ast.stmt) -> ast.expr | None:
+    """The target of a take's line: None for a bare take."""
+    if isinstance(held, ast.Assign):
+        return held.targets[0]
+    return getattr(held, "target", None)
+
+
+def _replaced(value: ast.expr, made: ast.Call, got: ast.Name) -> ast.expr:
+    """``value`` with the take's call ``made`` in it replaced by its grant ``got``."""
+    if value is made:
+        return got
+    for name, child in ast.iter_fields(value):
+        if child is made:
+            setattr(value, name, got)
+        elif isinstance(child, ast.expr):
+            _replaced(child, made, got)
+    return value
 
 
 NO_SOURCE = (
@@ -1172,7 +1248,7 @@ def rewrite(
     rows = _Rows(me, where, fn, step.__globals__, role, tuple(extra), alone)
     rows.visit(fn)
     # A step that takes runs in two halves, split at the take: each is a function of its own
-    second, carried = _halves(fn, rows, where, extra) if rows.take is not None else (None, [])
+    second, carried = _halves(fn, rows, where, extra) if rows.takes else (None, [])
     halves = [fn] if second is None else [fn, second]
     marked: list[tuple[tuple[str, ...], tuple[frozenset[str], ...]]] = []
     for half in halves:
@@ -1191,7 +1267,8 @@ def rewrite(
     ]
     # The second half takes a parameter that the first one sets again as a carried local
     shadowed = [p if p not in carried else f"_kiln_shadow_{p}" for p in extra]
-    tails = [list(extra)] if second is None else [[KEEP, *extra], [*shadowed, GOT, *carried]]
+    gots = [f"{GOT}_{t}" for t in range(len(rows.takes))]
+    tails = [list(extra)] if second is None else [[KEEP, *extra], [*shadowed, *gots, *carried]]
     passes = [
         [*((DONE,) if stored else ()), *reads, *tail]
         for (stored, _), tail in zip(marked, tails, strict=True)
@@ -1272,10 +1349,10 @@ def rewrite(
         deposits=rows.deposits,
         members=rows.members,
     )
-    if second is None or rows.take is None:  # a step that doesn't take
+    if second is None:  # a step that doesn't take
         return made_step
     made_step.extras = (KEEP,)
-    made_step.takes = {rows.take[0]: rows.take[1:3]}
+    made_step.takes = {name: (line, text) for name, line, text, _ in rows.takes}
     made_step.rest = dataclasses.replace(
         made_step,
         one=ones[1],
@@ -1287,7 +1364,7 @@ def rewrite(
         extras=(),
         takes={},
         carried=tuple(carried),
-        tail=(GOT, *carried),
+        tail=(*gots, *carried),
         checked=set(),
     )
     return made_step

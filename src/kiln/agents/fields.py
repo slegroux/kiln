@@ -525,11 +525,12 @@ class Field(_Grid):
         out, and runs the rest of the step with the grant; the cells lose what was taken
         once every agent has finished its step, before the step's deposits are added, so
         every read in the step, after the take too, sees the field as ``run`` found it. A
-        step takes once, on a line of its own at its top level (``got = food.take(...)``,
-        ``self.energy += food.take(...)``), not in an ``if`` or a loop: to take only
-        sometimes, ask for 0. An agent whose step returns before the take asks nothing. A
-        run that raises takes nothing from the field, and the agents keep what their steps
-        did, grants included.
+        step takes once from a field, on a line of its own at its top level (``got =
+        food.take(...)``, ``self.energy += 2.0 * food.take(...)``), not in an ``if`` or a
+        loop: to take only sometimes, ask for 0. Takes from several fields go on consecutive
+        lines, each shared out as its own ``take`` would. An agent whose step returns before
+        the take asks nothing. A run that raises takes nothing from the field, and the agents
+        keep what their steps did, grants included.
 
         Args:
             pos: (n, 2) positions in world units.

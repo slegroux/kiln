@@ -1183,7 +1183,7 @@ def takes_in_an_if():
 def takes_in_a_longer_line():
     class TakesInALongerLine(agents.Agent):
         def step(self, food):
-            self.pos[0] += 2.0 * food.take(self.pos, 0.1)
+            self.pos[0] += min(food.take(self.pos, 0.1), 0.05)
 
 
 def takes_by_name():
@@ -1199,6 +1199,21 @@ def takes_unset():
                 x = 1.0
             food.take(self.pos, 0.1)
             self.pos[0] = x
+
+
+def takes_apart():
+    class TakesApart(agents.Agent):
+        def step(self, oxygen, nutrient):
+            air = oxygen.take(self.pos, 0.1)
+            self.pos[0] += air
+            self.pos[1] += nutrient.take(self.pos, 0.1)
+
+
+def takes_with_a_grant():
+    class TakesWithAGrant(agents.Agent):
+        def step(self, oxygen, nutrient):
+            air = oxygen.take(self.pos, 0.1)
+            self.pos[1] += nutrient.take(self.pos, 0.2 - air)
 
 
 def takes_after_a_walrus():
@@ -1220,15 +1235,32 @@ def takes_and_writes():
 @pytest.mark.parametrize(
     ("make", "text", "says"),
     [
-        (takes_twice, "# second", r"a step takes once, and this one takes on line \d+ already"),
+        (
+            takes_twice,
+            "# second",
+            r"a step takes once from a field, and this one takes from "
+            r"food on line \d+ already",
+        ),
+        (
+            takes_apart,
+            "nutrient.take",
+            r"isn't next to the take on line \d+; .* put the takes "
+            "next to each other",
+        ),
+        (takes_with_a_grant, "nutrient.take", "reads air, which the take before it gives"),
         (takes_in_a_loop, "food.take", "is inside a loop; a step takes on a line of its own"),
         (takes_in_an_if, "food.take", r"is inside an if; .* To take only sometimes, ask for 0"),
-        (takes_in_a_longer_line, "food.take", "is part of a longer line"),
+        (
+            takes_in_a_longer_line,
+            "food.take",
+            r"is part of a longer line; .* as got = food.take"
+            r"\(self.pos, bite\), then uses got on the next line",
+        ),
         (takes_by_name, "food.take", "food.take takes one point and the amount the agent asks"),
         (takes_unset, "food.take", "x is read after the take, and an agent may reach the take"),
         (takes_after_a_walrus, "food.take", "w is read after the take, and is set with := before"),
     ],
-    ids=["twice", "loop", "if", "longer line", "by name", "unset", "walrus"],
+    ids=["twice", "apart", "a grant", "loop", "if", "longer line", "by name", "unset", "walrus"],
 )
 def test_a_take_kiln_cannot_split_at_is_refused_on_its_line(make, text, says):
     with pytest.raises(TypeError, match=rf"line {line_of(make, text)}: .*{says}"):
@@ -1251,3 +1283,75 @@ def test_a_tree_that_takes_is_refused_where_the_class_is_made():
                 return agents.SUCCESS
 
             tree = agents.Sequence(eat)
+
+
+# -- several takes at one cut: from distinct fields, on consecutive lines -------------------
+
+
+class BreathesAndEats(agents.Agent):
+    asked: float = 0.0
+    air: float = 0.0
+    got: float = 0.0
+    energy: float = 1.0
+
+    def step(self, dt, oxygen, nutrient):
+        self.pos += self.vel * dt
+        self.asked = BITE * (0.5 + self.random())
+        air = oxygen.take(self.pos, 0.05)
+        got = nutrient.take(self.pos, self.asked)
+        self.air = air
+        self.got = got
+        self.energy += 2.0 * got - air
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("edge", ["wrap", "closed"])
+def test_two_takes_from_two_fields_give_two_field_takes_at_the_moved_points(
+    monkeypatch, edge, mode
+):
+    kind = in_mode(BreathesAndEats, mode, monkeypatch)
+    pos, vel = crowd()
+    oxygen, nutrient, want_oxygen, want_nutrient = (field(edge, seed=s) for s in (3, 4, 3, 4))
+    pop = kind.population(N, pos=pos, vel=vel)
+    kind.run(pop, 0.5, oxygen, nutrient, rng=np.random.default_rng(7))
+    at = moved(pos, vel, 0.5)
+    air = want_oxygen.take(at, 0.05)
+    got = want_nutrient.take(at, pop.asked)
+    assert np.array_equal(pop.air, air)
+    assert np.array_equal(pop.got, got)
+    assert np.array_equal(pop.energy, 1.0 + (2.0 * got - air))
+    assert np.array_equal(oxygen.values, want_oxygen.values)
+    assert np.array_equal(nutrient.values, want_nutrient.values)
+    assert (got < pop.asked).mean() > 0.3  # contested
+
+
+class BreathesBlindly(agents.Agent):
+    """A take whose grant isn't used, next to one on an arithmetic line."""
+
+    energy: float = 0.0
+
+    def step(self, oxygen, nutrient):
+        oxygen.take(self.pos, 0.05)
+        self.energy += 2.0 * nutrient.take(self.pos, BITE)
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_a_take_as_a_statement_and_a_take_in_arithmetic_take_as_field_take(monkeypatch, mode):
+    kind = in_mode(BreathesBlindly, mode, monkeypatch)
+    pos, _ = crowd()
+    oxygen, nutrient, want_oxygen, want_nutrient = (field("wrap", seed=s) for s in (3, 4, 3, 4))
+    pop = kind.population(N, pos=pos)
+    kind.run(pop, oxygen, nutrient)
+    want_oxygen.take(pos, 0.05)
+    assert np.array_equal(pop.energy, 2.0 * want_nutrient.take(pos, BITE))
+    assert np.array_equal(oxygen.values, want_oxygen.values)
+    assert np.array_equal(nutrient.values, want_nutrient.values)
+
+
+def test_the_same_field_for_two_takes_is_refused_at_the_run():
+    food = field("wrap")
+    before = food.values.copy()
+    with pytest.raises(TypeError, match="run got the same Field for oxygen and nutrient, which the "
+                       "step takes from both"):  # fmt: skip
+        BreathesBlindly.run(BreathesBlindly.population(3), food, food)
+    assert np.array_equal(food.values, before)

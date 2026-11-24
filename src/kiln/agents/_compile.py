@@ -77,7 +77,7 @@ CACHE = os.environ.get("KILN_AGENTS_CACHE", "1").strip().lower() not in ("0", "f
 # Part of every cache key. Bump it when what a cached kernel does changes in a way the
 # rewritten step's text and the loop's source don't show (numba's options, how run passes
 # the columns): tests/test_agents_class.py pins it to the rewrite's and the loop's output.
-VERSION = "16"  # 16: numba's dead-code pass sees every alias of an argument (_aliases)
+VERSION = "17"  # 17: a step's takes from several fields share one cut (_kiln_got_<k>)
 
 # The steering functions and the random draws for one agent, and the reads of a field's
 # grid, are inlined into the steps that call them, and numba doesn't see them change: their
@@ -429,20 +429,22 @@ def {name}({header}):
 
 def _rest_source(step: Step, name: str, cores: bool, passed: list) -> str:
     """The loop of a step's second half (``Step.rest``): for every agent that reached the
-    take, the rest of its step, given its grant and its carried locals.
+    takes, the rest of its step, given its grants and its carried locals.
 
     Compiled, the locals are read back from the store as ``loads`` says, and the agents
     that didn't reach the take are marked ``FINISHED`` before the loop; in debug mode the
     store is a list of each agent's tuple of them.
     """
+    gots = [f"{GOTS}_{t}" for t in range(len(step.tail) - len(step.carried))]  # one per take
+    grants = [f"{g}[{ROW}]" for g in gots]
     if step.debug:
-        stores = [REACHED, GOTS, KEEP]
-        given = ", ".join([ROW, *passed, f"{GOTS}[{ROW}]", f"*{KEEP}[{ROW}]"])
+        stores = [REACHED, *gots, KEEP]
+        given = ", ".join([ROW, *passed, *grants, f"*{KEEP}[{ROW}]"])
         body = f"            {ONE}({given})"
     else:
-        stores = [REACHED, GOTS, BITS, FLOATS]
+        stores = [REACHED, *gots, BITS, FLOATS]
         marks = [DONE] if step.stored else []
-        args = [ROW, *marks, *passed, f"{GOTS}[{ROW}]", *step.loads]
+        args = [ROW, *marks, *passed, *grants, *step.loads]
         body = f"            {call(ONE, args, step.passed[-1])}"
     return _REST.format(
         name=name,

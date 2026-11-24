@@ -152,11 +152,13 @@ class Agent:
     the rest reads (numbers, True or False, tuples of up to four of them) and the agent's
     random numbers go on where they were. The cells lose what was taken once every agent's
     step has run, before the deposits are added, so a read after the take, like every read
-    in a step, sees the field as ``run`` found it. A step takes once, from one field, on a
-    line of its own at its top level (``got = food.take(...)``, ``self.energy +=
+    in a step, sees the field as ``run`` found it. A step takes once from a field, on a line
+    of its own at its top level (``got = food.take(...)``, ``self.energy += 2.0 *
     food.take(...)``), not inside an ``if`` or a loop (to take only sometimes, ask for 0),
-    and doesn't write into an array passed to ``run``; an agent whose step returns before
-    the take asks nothing. A class with a tree takes between runs. A run that raises takes
+    and doesn't write into an array passed to ``run``; takes from several fields go on
+    consecutive lines (``air = oxygen.take(...)``, then ``got = nutrient.take(...)``), each
+    shared out on its own, none asking with another's grant. An agent whose step returns
+    before its takes asks nothing. A class with a tree takes between runs. A run that raises takes
     nothing from the field, and the agents keep what their steps did, grants included.
 
     ``self.random()`` draws a number in [0, 1) and ``self.normal(mu, sigma)`` one from a
@@ -538,6 +540,15 @@ class Agent:
                 f"{name}.run: rng is a generator, made once with np.random.default_rng(seed); "
                 f"got {type(rng).__name__}"
             )
+        taken = [(p, args[step.params.index(p)]) for p in step.takes]
+        for j, (param, arg) in enumerate(taken):  # one cut can't take twice from one field
+            twin = next((q for q, other in taken[:j] if other is arg), None)
+            if twin is not None:
+                raise TypeError(
+                    f"{step.where}: run got the same Field for {twin} and {param}, which the step "
+                    "takes from both; a step takes once from a field: add up what the agent asks "
+                    "for and take it once"
+                )
         if step.drawn is not None and rng is None:
             drawer = next(p for p in parts if p.drawn is not None)
             raise TypeError(
@@ -623,13 +634,14 @@ class Agent:
             for k, (p, arg) in enumerate(zip(step.params, args, strict=True))
             if p in step.deposits
         }
-        # And the field a step takes from: each agent's point, ask per channel and whether it
-        # reached the take, from which run shares the cells out between the two halves.
-        takes = {
-            k: (arg, np.zeros((len(pop), 3 + arg.channels)))
-            for k, (p, arg) in enumerate(zip(step.params, args, strict=True))
-            if p in step.takes and isinstance(arg, Field)
-        }
+        # And the fields a step takes from, in the order of its takes: each agent's point,
+        # ask per channel and whether it reached the take, from which run shares the cells
+        # out between the two halves.
+        takes = {}
+        for p in step.takes:
+            k = step.params.index(p)
+            if isinstance(args[k], Field):
+                takes[k] = (args[k], np.zeros((len(pop), 3 + args[k].channels)))
         if {*_rewrite.TAKES_FIELDS} & {*step.steers}:  # and a Field
             args = tuple(
                 _field(a, deposits.get(k), takes.get(k), len(pop)) for k, a in enumerate(args)
@@ -1104,13 +1116,13 @@ def _halves(
     nothing.
 
     Returns:
-        The debits for ``_finish``: the field, and what its cells keep.
+        The debits for ``_finish``, in the order of the takes: each field, and what its
+        cells keep.
     """
     from kiln.agents import _compile, _one
 
     rest = cast(_rewrite.Step, step.rest)
     n = len(pop)
-    ((food, records),) = takes.values()
     if step.debug:
         keep: Any = [()] * n  # each agent's carried locals
         bits = np.zeros((0, n), np.int64)
@@ -1123,9 +1135,12 @@ def _halves(
     # The replay that finds an error in the second half draws on from where the first
     # half left each agent's count, not from where the failed run left it
     again = None if step.drawn is None else [*base[:-1], base[-1].copy()]
-    reached = records[:, -1] != 0
-    got, left = food._share(records[:, :2], records[:, 2:-1])
-    grants = got[:, 0] if food.channels == 1 else got
+    reached = next(iter(takes.values()))[1][:, -1] != 0  # an agent reaches all or none
+    grants, debits = [], []
+    for food, records in takes.values():  # each field its own share, in the takes' order
+        got, left = food._share(records[:, :2], records[:, 2:-1])
+        grants.append(got[:, 0] if food.channels == 1 else got)
+        debits.append((food, left))
     if reached.any():
         codes: tuple[int, ...] = ()
         if not step.debug and rest.carried:  # the types the first half's locals had
@@ -1145,14 +1160,14 @@ def _halves(
         if not step.debug:
             marks = np.where(reached, 0, _compile.FINISHED).astype(np.int8)
 
-        def each(row: int) -> tuple:  # an agent's grant and locals, for the replay
-            return (grants[row], *_compile.unload(codes, bits, row))
+        def each(row: int) -> tuple:  # an agent's grants and locals, for the replay
+            return (*(g[row] for g in grants), *_compile.unload(codes, bits, row))
 
         took += _launch(cls, rest, second, cores, threads, _compile.FRESH, pop, base, given,
-                        shared, (reached, grants, *stores), marks, each, again)  # fmt: skip
+                        shared, (reached, *grants, *stores), marks, each, again)  # fmt: skip
     if not cores:
         _timed(step, n, took)
-    return [(food, left)]
+    return debits
 
 
 def _finish(deposits: dict, debits: list | tuple = ()) -> None:
