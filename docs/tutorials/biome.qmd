@@ -37,6 +37,9 @@ biome = example("45_biome.py")
 clip(biome.Biome(), frames=90, start=900, size=(1280, 720), width=720, crf=30, poster="last")
 ```
 
+[Living patterns](living-patterns.qmd) teaches the four rules one at a time, with the papers and what each
+parameter does; this page puts them in one world.
+
 The whole piece is [`examples/45_biome.py`](https://github.com/slegroux/kiln/blob/main/examples/45_biome.py);
 `uv run python examples/45_biome.py --bench` prints what each species costs a step.
 
@@ -68,13 +71,17 @@ mixed into. One world step moves the mould, the boids and the particles, lets th
 build, then steps every field by the same `dt`, a fixed 1/40 of a second: the same run at any
 frame rate.
 
+The species below are written over whole arrays, not as one class each: sniffing, eating and
+laying trail are calls on the whole population, which a class `step` cannot make yet.
+[How Kiln models agents](modelling.qmd#where-the-class-does-not-reach-yet) says why.
+
 ## Primordial particles make the food
 
 A speck follows one rule, from Schmickl, Stefanec and Crailsheim: turn by a fixed angle plus
 a little more for every neighbour, away from the more crowded side, then step forward.
 `agents.primordial` returns each speck's new velocity. At the paper's numbers the soup gathers
-itself into spores and cells (see example 43), and those cells are the biome's farms: every
-speck leaves some nutrient where it is, and more where it is crowded, inside a cell.
+itself into colonies (see example 43), and those colonies are the biome's farms: every
+speck leaves some nutrient where it is, and more where it is crowded, inside a colony.
 
 ```python
 ring = sensed(particles)  # the particles, and the ones near an edge copied across it

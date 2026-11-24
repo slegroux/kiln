@@ -1,4 +1,4 @@
-"""Primordial particles: a soup of identical specks that gathers itself into cells.
+"""Primordial particles: a soup of identical specks that gathers itself into colonies.
 
 Every speck follows one rule, from Schmickl, Stefanec and Crailsheim, "How a life-like
 system emerges from a simple particle motion law", Scientific Reports 6:37969, 2016: turn
@@ -7,14 +7,14 @@ side of your heading that holds fewer of them, then step forward a fixed distanc
 (``agents.primordial``). A speck alone turns back every step and stays where it is. Nothing
 else is told: no field, no memory, no kinds. Yet at the paper's numbers (a half turn, 17
 degrees a neighbour, a reach of 5 and 0.08 specks per unit of area) the soup gathers into
-spores of about eighteen specks, the spores open into rings, and the rings swell, split in
-two and die, a few hundred steps at a time.
+colonies, round, oblong or merged, that grow and merge; the paper's spores and ring-shaped
+cells that split are not reproduced yet.
 
 The world is the window, scaled so that the paper's reach of 5 is ``REACH`` points and its
 density holds: ``N`` follows from the window. The window wraps round its edges, but
 ``pop.sense`` does not, so each step senses the specks along an edge once more on the far
 side of it. A speck is lit by how many neighbours it has: dim when it floats free, orange
-in a spore or a ring, white-hot in the thick of a big cell.
+in a small colony, white-hot in the thick of a big one.
 
 Keys    space pause   r scatter the specks again   h caption   esc quit
 
@@ -111,7 +111,7 @@ class Primordial(kiln.App):
         if self.caption:
             caption(
                 "Primordial particles",
-                f"{N:,} specks turn by their neighbours: spores and cells gather from the soup",
+                f"{N:,} specks turn by their neighbours: colonies gather from the soup",
                 "after Schmickl, Stefanec and Crailsheim (2016), agents.primordial",
             )
 

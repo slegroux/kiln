@@ -334,10 +334,96 @@ Run it with `uv run python examples/30_foragers.py`. Source:
 :::
 
 ::: {.gallery-card}
+### Physarum
+
+Four hundred thousand specks of slime mould spread over a dark sheet and leave a glowing
+trail that fades and spreads by itself. Each speck smells the trail ahead of it, on its left,
+in the centre and on its right, turns toward the strongest and steps on. Nobody draws a line:
+a few bright paths draw more specks in, the thin ones starve, and the sheet settles into a net
+of veins that keeps rearranging itself. Every speck also listens to one of a hundred spike
+trains and, for a moment after its train fires, moves faster and lays more trail. It is after
+Jones's model of the slime mould *Physarum* (2010).
+
+```{python}
+#| echo: false
+# One and a half seconds that end 21 s in, when the veins have settled (frames 601 to 645).
+clip(example("42_physarum.py").Physarum(), frames=45, start=600, size=(1280, 720), fps=30, width=480, crf=38, poster="last")
+```
+
+The techniques: [`agents.sniff`](tutorials/living-patterns.qmd#trail-following-agents.sniff)
+reads a [`Field`](tutorials/ecosystems.qmd#fields-a-world-that-remembers) at three points
+ahead of each speck in one compiled pass, `Field.deposit` leaves the trail, and
+[`agents.heard`](tutorials/living-patterns.qmd#nudges-from-events-agents.heard) turns spike
+trains into a level for each speck.
+
+**Controls.** `space` pauses, `r` scatters the specks again, `h` hides the caption, `esc`
+quits.
+
+Run it with `uv run python examples/42_physarum.py`; add `--bench` to time the step with no
+window. Source:
+[`examples/42_physarum.py`](https://github.com/slegroux/kiln/blob/main/examples/42_physarum.py).
+:::
+
+::: {.gallery-card}
+### Primordial particles
+
+Ten thousand identical specks on a dark ground, with one rule and nothing else: turn half a
+circle, plus a little more for every neighbour within reach, toward the side of your heading
+that holds fewer of them, then step forward. There is no field, no memory and no kinds. Yet
+from a random soup the specks gather into colonies, round, oblong or merged, that grow and
+merge as the specks drift. A speck is dim when it floats free, orange in a small colony and
+white-hot in the thick of a big one. It is after Schmickl, Stefanec and Crailsheim (2016); the
+rings that split in their paper are not reproduced yet.
+
+```{python}
+#| echo: false
+# One and a half seconds that end 10 s in, once the colonies have formed (frames 301 to 345).
+clip(example("43_primordial.py").Primordial(), frames=45, start=300, size=(1280, 800), fps=30, width=480, crf=38, poster="last")
+```
+
+The techniques: [`agents.primordial`](tutorials/living-patterns.qmd#primordial-particles-agents.primordial)
+returns every speck's new velocity from the neighbours `pop.sense` found, and the window's
+edges wrap because each step senses the specks near an edge once more on the far side.
+
+**Controls.** `space` pauses, `r` scatters the specks again, `h` hides the caption, `esc`
+quits.
+
+Run it with `uv run python examples/43_primordial.py`. Source:
+[`examples/43_primordial.py`](https://github.com/slegroux/kiln/blob/main/examples/43_primordial.py).
+:::
+
+::: {.gallery-card}
+### Termites
+
+A hundred and thirty-one termites wander over the ground and, as they go, close it a little
+under them, so dark walls grow along their paths. The ground opens again by itself, so a wall
+stands for about seven seconds and then dissolves, and the termites build somewhere else. Four
+thousand walkers stream across toward the right and route round whatever the termites have
+built, sliding along a wall when they meet one. No wall is planned. A termite flashes and
+takes more ground when its spike train fires. It is after Resnick's termites (1994).
+
+```{python}
+#| echo: false
+# One and a half seconds that end 14 s in, once the walls stand (frames 401 to 445).
+clip(example("44_termites.py").Termites(), frames=45, start=400, size=(1280, 720), fps=30, width=480, crf=38, poster="last")
+```
+
+The techniques: the ground is a [`Field`](tutorials/ecosystems.qmd#fields-a-world-that-remembers)
+of permeability that `Field.take` closes and `regrowth` opens, and
+[`agents.blocked`](tutorials/living-patterns.qmd#walls-agents.blocked) keeps the walkers out
+of the closed cells.
+
+**Controls.** `space` pauses, `r` starts again, `h` hides the caption, `esc` quits.
+
+Run it with `uv run python examples/44_termites.py`. Source:
+[`examples/44_termites.py`](https://github.com/slegroux/kiln/blob/main/examples/44_termites.py).
+:::
+
+::: {.gallery-card}
 ### Biome
 
 Four species share one window and never see each other, only the fields. Primordial
-particles gather into cells and make the nutrient; a slime mould of 100,000 agents grows a
+particles gather into colonies and make the nutrient; a slime mould of 100,000 agents grows a
 net of veins toward it and eats; three flocks of boids hunt the nutrient when they are
 hungry and breathe the oxygen, slowing where they have used it up; and 131 termites wall
 the ground, which everyone else has to go round. Spike trains nudge the termites and the
