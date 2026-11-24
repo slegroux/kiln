@@ -24,10 +24,11 @@ Both kinds are one class, ``Creature``, and its ``step`` says what one creature 
 grazer reads the moss under it and ahead of it (``moss.sample``, the field passed to
 ``Creature.run``), heads for the thickest it sees and runs from the nearest hunter it
 sees, a hunter chases the nearest grazer it sees or prowls, and both meander, by random
-numbers of their own, and keep inside the walls. Its traits, from its genes, are found
-over the arrays before the run and kept in the creature's fields. Eating, paying for
-living, dying and breeding stay array code between runs, since they change other
-creatures and the population's size.
+numbers of their own, and keep inside the walls. After it moves, a grazer eats: it bites
+the moss under it (``moss.take``, a hunter asks for none) and what it gets is its energy.
+Its traits, from its genes, are found over the arrays before the run and kept in the
+creature's fields. A hunter catching a grazer, paying for living, dying and breeding stay
+array code between runs, since they change other creatures and the population's size.
 
 The meadow is walled (``FieldEdge.CLOSED``, with ``agents.contain``) rather than wrapped,
 because ``pop.sense`` does not wrap: in a walled world a hunter sees everything near it,
@@ -184,6 +185,12 @@ class Creature(agents.Agent):
             self.vel[1] *= self.speed / v
         self.pos[0] += self.vel[0] * dt
         self.pos[1] += self.vel[1] * dt
+        # Eat: a grazer bites a share of the moss under it, more for a bigger mouth; a hunter
+        # asks for none. The moss is shared out between those who ask for the same cell.
+        bite = 0.0
+        if self.kind == GRAZER:
+            bite = BITE * self.size * moss.sample(self.pos) * dt
+        self.energy += moss.take(self.pos, bite)
 
 
 class World:
@@ -268,16 +275,13 @@ class World:
         pop = self.pop
         size, speed, sight = self.traits()
         hunter = pop.kind == HUNTER
-        grazer = ~hunter
         pop.sense(SENSE if hunter.any() else SPACE)
         Creature.run(pop, dt, self.moss, rng=self.rng)  # every creature's step, compiled
         self.moss.step(dt)
         if self.steps % 10 == 0:
             self.seasons()
             self.moss.cap = self.fertile  # the field keeps a copy, so give it the new one
-        # Eat: grazers bite the moss, hunters catch the grazers they reach.
-        bite = BITE * size[grazer] * self.moss.sample(pop.pos[grazer]) * dt
-        pop.energy[grazer] += self.moss.take(pop.pos[grazer], bite)
+        # Hunters catch the grazers they reach.
         caught = np.zeros(len(pop), bool)
         if hunter.any():
             # A hunter catches a grazer it touches, if the grazer is smaller than it: the
