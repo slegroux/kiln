@@ -73,11 +73,15 @@ _READS = {
     "separate": ("pos", "~pos", "lists"),
     "align": ("vel", "~vel", "lists"),
     "cohere": ("pos", "~pos", "lists"),
+    "sniff": (*_MOVES, "draw"),
+    "blocked": _MOVES,
+    "primordial": (*_MOVES, "~pos", "lists"),
 }
 
 
 # What a step reads of a Field passed to run, as outside a step: food.sample(self.pos).
 FIELD_READS = ("sample", "gradient")
+TAKES_FIELDS = (*FIELD_READS, "sniff", "blocked")  # and what else is given one: run passes it
 
 
 # CPython compiles a call of more than 30 arguments (its STACK_USE_GUIDELINE) as f(*args),

@@ -13,9 +13,10 @@ that numba inlines where it is called, so a step that calls several costs what t
 lines written out would. They write nothing but their own locals, so they run on all cores.
 
 ``wander`` takes the agent's next random draw (``_rng``): the run's key, its id and its
-count of draws, and pushes with both of the draw's normal numbers.
+count of draws, and pushes with both of the draw's normal numbers. ``sniff`` takes the
+same, and draws only for its coin, when the centre is the weakest of its three samples.
 
-``separate``, ``align`` and ``cohere`` read the agent's neighbour lists: ``start``,
+``separate``, ``align``, ``cohere`` and ``primordial`` read the agent's neighbour lists: ``start``,
 ``nbr`` and ``dist`` as ``_compile.neighbour_lists`` makes them, the neighbours' fields as
 they were when ``run`` began (``old_pos``, ``old_vel``), and ``reach``, the radius of the
 last ``pop.sense``, beyond which the lists know no neighbours.
@@ -23,7 +24,8 @@ last ``pop.sense``, beyond which the lists know no neighbours.
 ``sample`` and ``gradient`` are ``food.sample(point)`` and ``food.gradient(point)`` on a
 ``Field`` passed to ``run``, which reaches them as ``run`` passes it: ``(values, cell
 width, cell height, wraps)``. They read the grid as ``_cell`` does, the code ``agents.sniff``
-runs too.
+runs too. ``sniff`` and ``blocked`` take a ``Field`` that way too, and give, as
+``primordial`` does, the agent's new velocity rather than a force.
 
 This module imports numba, so only the compile path imports it.
 """
@@ -39,7 +41,7 @@ import numpy as np
 from numba.extending import overload, register_jitable
 
 from kiln.agents import _cell, _rng
-from kiln.agents._rng import gauss, take
+from kiln.agents._rng import gauss, random, take
 
 _NO_MASK = np.zeros(0, np.bool_)
 _KERNELS: list[Callable] = []  # every function below made with _kernel, for compiled()
@@ -99,6 +101,7 @@ def compiled(function: Callable, typed: bool = False) -> Callable:
             # the globals are read when numba splices the twin in: the later twins too
             space[plain.__name__] = made[plain] = make(code)
         mine["gauss"], mine["take"] = made[_rng.gauss], made[_rng.take]
+        mine["random"] = made[_rng.random]
         twins.update(made)
     return twins.get(function, function)
 
@@ -381,48 +384,6 @@ def drift(i, pos, flow):
     return _flow_at(flow, pos[i, 0], pos[i, 1])
 
 
-def _sampled(values, x, y, cell, wrap):
-    """The field at ``(x, y)``: a number, or for a field of channels an array of one each."""
-    if values.ndim == 2:
-        return _cell.read(values, 0, x, y, cell, wrap)
-    return np.array([_cell.read(values, k, x, y, cell, wrap) for k in range(values.shape[2])])
-
-
-@overload(_sampled, inline="always")
-def _sampled_compiled(values, x, y, cell, wrap):
-    if values.ndim == 2:
-        return lambda values, x, y, cell, wrap: _cell.read(values, 0, x, y, cell, wrap)
-
-    def channels(values, x, y, cell, wrap):
-        out = np.empty(values.shape[2])
-        for k in range(values.shape[2]):
-            out[k] = _cell.read(values, k, x, y, cell, wrap)
-        return out
-
-    return channels
-
-
-def _sloped(values, x, y, cell, wrap):
-    """The field's slope at ``(x, y)``: ``(gx, gy)``, or for channels a (channels, 2) array."""
-    if values.ndim == 2:
-        return _cell.slope(values, 0, x, y, cell, wrap)
-    return np.array([_cell.slope(values, k, x, y, cell, wrap) for k in range(values.shape[2])])
-
-
-@overload(_sloped, inline="always")
-def _sloped_compiled(values, x, y, cell, wrap):
-    if values.ndim == 2:
-        return lambda values, x, y, cell, wrap: _cell.slope(values, 0, x, y, cell, wrap)
-
-    def channels(values, x, y, cell, wrap):
-        out = np.empty((values.shape[2], 2))
-        for k in range(values.shape[2]):
-            out[k, 0], out[k, 1] = _cell.slope(values, k, x, y, cell, wrap)
-        return out
-
-    return channels
-
-
 @_kernel
 def _found(point):
     """A point's two numbers, refused unless finite: a cell is found for it."""
@@ -436,14 +397,107 @@ def _found(point):
 def sample(field, point):
     values, cw, ch, wrap = field  # a Field, as run() passes it
     x, y = _found(point)
-    return _sampled(values, x, y, (cw, ch), wrap)
+    return _cell.sampled(values, x, y, (cw, ch), wrap)
 
 
 @_kernel
 def gradient(field, point):
     values, cw, ch, wrap = field
     x, y = _found(point)
-    return _sloped(values, x, y, (cw, ch), wrap)
+    return _cell.sloped(values, x, y, (cw, ch), wrap)
+
+
+@_kernel
+def _channel(values, channel):
+    """Refuses a channel the field doesn't have."""
+    if not 0 <= channel < _cell.channels(values):
+        _refuse("channel must be a whole number from 0 to the field's channels less one")
+
+
+@_kernel
+def sniff(i, pos, vel, key, ident, draws, row, field, angle, reach, turn, channel=0):
+    values, cw, ch, wrap = field
+    if not (math.isfinite(angle) and angle >= 0):
+        _refuse("angle must be finite and 0 or more")
+    if not (math.isfinite(reach) and reach > 0):
+        _refuse("reach must be finite and above 0")
+    if not (math.isfinite(turn) and turn >= 0):
+        _refuse("turn must be finite and 0 or more")
+    _channel(values, channel)
+    x, y = _found(pos[i])
+    vx, vy = vel[i, 0], vel[i, 1]
+    ca, sa = math.cos(angle), math.sin(angle)
+    side = _cell.turn(values, channel, x, y, vx, vy, reach, ca, sa, (cw, ch), wrap)
+    if side == _cell.TIE:  # the centre is the weakest: the agent's own coin
+        side = 1.0 if random(key, ident, draws, row) < 0.5 else -1.0
+    if side == 0.0:
+        return vx, vy
+    ct, s = math.cos(turn), side * math.sin(turn)
+    return vx * ct - vy * s, vx * s + vy * ct
+
+
+@_kernel
+def _solid(values, channel, below, i, j, wrap):
+    """Whether cell ``(i, j)`` is a wall; with ``wrap`` False, the outside is wall."""
+    nx, ny = values.shape[0], values.shape[1]
+    if wrap:
+        return _cell.value(values, i % nx, j % ny, channel) < below
+    if i < 0 or i >= nx or j < 0 or j >= ny:
+        return True
+    return _cell.value(values, i, j, channel) < below
+
+
+@_kernel
+def blocked(i, pos, vel, walls, dt, below=0.5, channel=0):
+    values, cw, ch, wrap = walls
+    if not (math.isfinite(dt) and dt >= 0):
+        _refuse("dt must be 0 or more and finite")
+    if not (math.isfinite(below) and below > 0):
+        _refuse("below must be finite and above 0")
+    _channel(values, channel)
+    x, y = _found(pos[i])
+    vx, vy = vel[i, 0], vel[i, 1]
+    # The cell it is in and the one it would reach; the move without y ends in (i1, j0),
+    # the move without x in (i0, j1).
+    i0, j0 = math.floor(x / cw), math.floor(y / ch)
+    i1, j1 = math.floor((x + vx * dt) / cw), math.floor((y + vy * dt) / ch)
+    start = _solid(values, channel, below, i0, j0, wrap)
+    end = _solid(values, channel, below, i1, j1, wrap)
+    hit = end and not start
+    if not hit and i1 != i0 and j1 != j0 and not start:  # two walls that meet at a corner
+        hit = _solid(values, channel, below, i1, j0, wrap) and _solid(
+            values, channel, below, i0, j1, wrap
+        )
+    if not hit:
+        return vx, vy
+    keep_x = not _solid(values, channel, below, i1, j0, wrap)
+    keep_y = not _solid(values, channel, below, i0, j1, wrap)
+    take_x = keep_x and (not keep_y or abs(vx) >= abs(vy))  # keeping x drops y; on a tie it wins
+    take_y = keep_y and not take_x
+    return (vx if take_x else 0.0), (vy if take_y else 0.0)
+
+
+@_kernel
+def primordial(i, pos, vel, old_pos, start, nbr, dist, reach, radius, alpha, beta):
+    radius = _radius(radius, reach)
+    if not (math.isfinite(alpha) and math.isfinite(beta)):
+        _refuse("alpha and beta must be finite")
+    x, y, vx, vy = pos[i, 0], pos[i, 1], vel[i, 0], vel[i, 1]
+    count = left = right = 0
+    for k in range(start[i], start[i + 1]):
+        if dist[k] < radius:
+            j = nbr[k]
+            # Which side of its heading the neighbour lies: with y down, right if above 0.
+            side = vx * (old_pos[j, 1] - y) - vy * (old_pos[j, 0] - x)
+            count += 1
+            if side > 0:
+                right += 1
+            elif side < 0:
+                left += 1
+    away = 1.0 if left > right else -1.0 if left < right else 0.0
+    angle = alpha + beta * count * away
+    c, s = math.cos(angle), math.sin(angle)
+    return vx * c - vy * s, vx * s + vy * c
 
 
 @_kernel

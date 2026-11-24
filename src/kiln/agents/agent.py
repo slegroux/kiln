@@ -124,6 +124,9 @@ class Agent:
     (fx, fy), 90.0)``, before the step moves it. ``separate``, ``align`` and ``cohere``
     take a radius up to the last ``sense``'s, points are tuples or arrays of two
     numbers, and a ``FlowField`` for ``follow`` or ``drift`` is passed to ``run``.
+    ``sniff``, ``blocked`` and ``primordial`` give this agent's new velocity, ``(vx,
+    vy)``, with a ``Field`` for ``sniff`` and ``blocked`` passed to ``run``, and
+    ``primordial``'s radius up to the last ``sense``'s.
 
     A ``Field`` passed to ``run`` is read in the step with the same words as outside it,
     at one point, such as the agent's own: ``food.sample(self.pos)`` is the amount there,
@@ -573,7 +576,7 @@ class Agent:
             step.writes = _compile.recorded_writes(step) or None  # a warm start knows
         if {"follow", "drift"} & {*step.steers}:  # a FlowField reaches compiled code as arrays
             args = tuple(_flow(a) for a in args)
-        if {*_rewrite.FIELD_READS} & {*step.steers}:  # and a Field
+        if {*_rewrite.TAKES_FIELDS} & {*step.steers}:  # and a Field
             args = tuple(_field(a) for a in args)
         parallel = step.parallel or _compile.passes_parallel(args)  # a helper passed in
         nested = step.nests or any(_holds_tuple(a) for a in args)  # numba's prange can't

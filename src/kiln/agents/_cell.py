@@ -21,6 +21,7 @@ from __future__ import annotations
 import math
 
 import numba
+import numpy as np
 from numba.extending import overload
 
 TIE = 2.0  # what ``turn`` gives when the centre is the weakest: the caller's coin decides
@@ -40,6 +41,18 @@ def corners(u, v, nx, ny, wrap):
     fv = min(math.floor(v), max(ny - 2, 0))
     i0, j0 = int(fu), int(fv)
     return i0, min(i0 + 1, nx - 1), j0, min(j0 + 1, ny - 1), u - fu, v - fv
+
+
+def channels(values):
+    """How many channels the field's array holds: 1 for ``(nx, ny)``."""
+    return 1 if values.ndim == 2 else values.shape[2]
+
+
+@overload(channels, inline="always")
+def _channels_compiled(values):
+    if values.ndim == 2:
+        return lambda values: 1
+    return lambda values: values.shape[2]
 
 
 def value(values, i, j, k):
@@ -128,3 +141,45 @@ def turn(values, channel, x, y, vx, vy, reach, ca, sa, cell, wrap):
     if left - right > tol:
         return -1.0
     return 0.0
+
+
+def sampled(values, x, y, cell, wrap):
+    """The field at ``(x, y)``: a number, or for a field of channels an array of one each."""
+    if values.ndim == 2:
+        return read(values, 0, x, y, cell, wrap)
+    return np.array([read(values, k, x, y, cell, wrap) for k in range(values.shape[2])])
+
+
+@overload(sampled, inline="always")
+def _sampled_compiled(values, x, y, cell, wrap):
+    if values.ndim == 2:
+        return lambda values, x, y, cell, wrap: read(values, 0, x, y, cell, wrap)
+
+    def each(values, x, y, cell, wrap):
+        out = np.empty(values.shape[2])
+        for k in range(values.shape[2]):
+            out[k] = read(values, k, x, y, cell, wrap)
+        return out
+
+    return each
+
+
+def sloped(values, x, y, cell, wrap):
+    """The field's slope at ``(x, y)``: ``(gx, gy)``, or for channels a (channels, 2) array."""
+    if values.ndim == 2:
+        return slope(values, 0, x, y, cell, wrap)
+    return np.array([slope(values, k, x, y, cell, wrap) for k in range(values.shape[2])])
+
+
+@overload(sloped, inline="always")
+def _sloped_compiled(values, x, y, cell, wrap):
+    if values.ndim == 2:
+        return lambda values, x, y, cell, wrap: slope(values, 0, x, y, cell, wrap)
+
+    def each(values, x, y, cell, wrap):
+        out = np.empty((values.shape[2], 2))
+        for k in range(values.shape[2]):
+            out[k, 0], out[k, 1] = slope(values, k, x, y, cell, wrap)
+        return out
+
+    return each

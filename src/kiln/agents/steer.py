@@ -406,8 +406,12 @@ def sniff(
     or not it moved (that is the sketch's ``deposit``), and the trail spreads by
     ``Field.step``'s 5-point diffusion, not by a 3 x 3 mean.
 
-    It is not available inside an ``Agent``'s ``step``: sniff the whole population before
-    ``run``, or write the three samples with ``Field.sample`` yourself.
+    Inside an ``Agent``'s ``step``, ``vx, vy = agents.sniff(self, trail, angle, reach,
+    turn)`` gives this agent's new velocity, as a tuple, with the ``Field`` passed to
+    ``run``. Its coin is the agent's own next random number, drawn as ``self.random()``
+    draws it, only when the centre is the weakest: on such a tie it may turn the other way
+    from the array form's, whose coin is drawn from the call's key, though the same seed
+    gives the same turns on one core or all of them. Elsewhere the two agree.
 
     Args:
         pop: The population, in 2D.
@@ -502,6 +506,11 @@ def primordial(pop: Population, radius: float, alpha: float, beta: float) -> np.
     Unlike the paper, which moves the particles one at a time in a random order, all agents
     turn at once, and the particles still form cells.
 
+    Inside an ``Agent``'s ``step``, ``vx, vy = agents.primordial(self, radius, alpha,
+    beta)`` gives this agent's new velocity, as a tuple, for a radius up to the last
+    ``pop.sense``'s, from the neighbours where they were when ``run`` began, as
+    ``separate`` reads them.
+
     Args:
         pop: The population, in 2D.
         radius: How far a neighbour may be, world units, above 0.
@@ -595,6 +604,10 @@ def blocked(
     The agent moves ``|vel| * dt`` in a step. At any speed, no agent that starts a step
     outside a wall ends it inside one; but a step longer than a cell can pass over a thin
     wall, since only where it ends is looked at.
+
+    Inside an ``Agent``'s ``step``, ``vx, vy = agents.blocked(self, walls, dt)`` gives this
+    agent's velocity, as a tuple, with the ``Field`` passed to ``run``: cap the speed and
+    move with it in the same step.
 
     Args:
         pop: The population, in 2D.
