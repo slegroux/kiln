@@ -12,12 +12,44 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 
 ### Added
 
+- A `Field` passed to an agent class's `run` is read in its `step` with the same words as
+  outside it: `food.sample(self.pos)`, a number (an array of one per channel), and `gx, gy =
+  food.gradient(self.pos)`, at the agent's position or any point, compiled, on any number of
+  cores, and in a tree's leaves. Example 23's grazers look for moss in their step.
+- `agents.sniff(self, trail, angle, reach, turn)`, `agents.blocked(self, walls, dt)` and
+  `agents.primordial(self, radius, alpha, beta)` in a class's step give this agent's new velocity,
+  `(vx, vy)`, as their array forms give its row: `self.vel = agents.sniff(...)`. `sniff`'s coin
+  is the agent's own random number, so a tie may turn the other way from the array form's.
+- `trail.deposit(self.pos, amount)` in a class's step, on a `Field` passed to `run`: each agent's
+  deposit is recorded, and `run` adds them all after the agents have stepped, in agent order, so
+  the field is what `Field.deposit` of the recorded points gives, the same on one core or all, and
+  the step stays on all cores. Reads in the step see the field as the run found it. Example 42's
+  mould is a class, `Mould`, whose step sniffs, moves and deposits: 10.6 ms a step at 400,000
+  agents against 16.2 ms for the array calls. `Field.deposit` runs the same compiled pass, which
+  finds each position's cells itself: half the time at 400,000 points, the same field to the bit.
+- `got = food.take(self.pos, bite)` in a class's step, on a `Field` passed to `run`: each agent
+  gets what `Field.take` would give it if it were called once with every agent's point and ask,
+  to the bit, on one core, all cores or `debug=True`. Kiln runs the step in two halves around the
+  take, carrying the agent's locals and random numbers across it; the field loses what was taken
+  after the whole step, before its deposits. A step takes once from a field, on a line of its own
+  at its top level (`got = food.take(...)`, `self.energy += GAIN * food.take(...)`); Kiln's error
+  names the line of a take it can't split at.
+- A step takes from several fields at once, on consecutive lines: `air = oxygen.take(self.pos,
+  BREATH)` then `got = nutrient.take(self.pos, BITE)`, each field shared out as its own
+  `Field.take` would. `Field.take` runs the same compiled share: 0.6 ms at 100,000 agents
+  where it took 1.2 ms, the same grants and field to the bit. The first `Field.take` or
+  `Field.deposit` in a process loads numba, about 0.2 s once.
+- The Agents tutorial's section "Fields in a step": a class that reads (`gradient`), eats (`take`)
+  and marks (`deposit`) a `Field` passed to `run`, and the rules that make the result the same on
+  any number of cores. The Living patterns, Biome and Ecosystems tutorials write their species as
+  classes, and "How Kiln models agents" says what is still outside a step.
 - The tutorial "Living patterns": `agents.sniff`, `agents.primordial`, `agents.blocked` and `agents.heard`
   one at a time, each with its rule, what each parameter does to the pattern, a small run, the pitfalls
   and the paper.
 - The tutorial "How Kiln models agents": one object per agent, one array per field and a class
   over arrays side by side; what goes in a `step` and what is a call on the world; `Field` and
-  `FlowField`; direct sensing, fields and messages; and why a `Field` cannot be used in a step yet.
+  `FlowField`; direct sensing, fields and messages; and what a step can do with a field and what is still
+  outside it.
 - Example 45, `45_biome.py`, and the Biome tutorial: a slime mould, three flocks of boids, primordial
   particles and termites share nutrient, oxygen, scent and wall fields and meet only through them.
   The particles make the nutrient, the mould and the boids eat it, the boids breathe the oxygen, the
@@ -393,6 +425,10 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 
 ### Fixed
 
+- Once Kiln first compiles in a process, it corrects numba 0.68's alias search for every
+  function numba compiles after that, Kiln's or not: the search could miss that an array is
+  one of the function's arguments, and numba then deleted stores into it as dead, so a
+  compiled step drew the same random number twice or lost what it had written.
 - A capture of a window with a transparent background no longer has dark edges: `read_pixels`,
   `save_screen` and `Image.grab_screen` returned the anti-aliased edge of a white circle as grey
   (the window stores blended colour times its coverage, as an Fbo does, but only the Fbo's

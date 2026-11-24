@@ -511,7 +511,7 @@ def test_random_cache_key_holds_the_generators_source(monkeypatch):
     digest = hashlib.sha1(inspect.getsource(_rng).encode()).hexdigest()
     Draws.run(Draws.population(4), 0.0, 1.0, rng=np.random.default_rng(0))
     step = Draws._step
-    assert _compile.fingerprint(step).endswith(f"_rng={digest}")
+    assert f"_rng={digest}" in _compile.fingerprint(step).splitlines()
     monkeypatch.setattr(_compile, "CACHE", True)  # the key holds the fingerprint only then
     name = _compile.build(step).py_func.__name__
     monkeypatch.setattr(_compile, "_RNG", "edited")

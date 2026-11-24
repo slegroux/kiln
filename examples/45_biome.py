@@ -5,7 +5,7 @@ a window. None of them sees another: each reads and writes the world's fields, a
 fields do the rest.
 
 - ``nutrient`` is made by the primordial particles alone: each leaves a little where it is,
-  and more where it is crowded, inside a cell. It spreads and fades. The slime mould and the
+  and more where it is crowded, inside a colony. It spreads and fades. The slime mould and the
   boids eat it.
 - ``oxygen`` grows back everywhere, slowly. Boids breathe it (``Field.take``); a boid that
   finds the air thin slows down.
@@ -22,14 +22,24 @@ in examples 42 to 44 and 16. Spike trains nudge, and never steer: a termite quic
 flashes when its train fires (``agents.heard``), and the mould lays more trail. The boids
 live on: a hungry one climbs the nutrient, a breathless one slows, and nobody dies.
 
+Each species is a class, and its ``step`` says what one of them does, with the fields passed
+to ``run``: it senses (``oxygen.sample``, ``nutrient.gradient``, ``agents.sniff``), moves
+round the walls and eats or marks (``nutrient.take``, ``scent.deposit``), and Kiln compiles
+it and runs it for every agent. The world's own passes stay calls on the world, in
+``World.step``: the spike trains' levels (``heard``), what the mould smells (built from
+``scent`` and ``nutrient``), who is near whom (``pop.sense``) and every field's step. The
+species run one after another, mould, boids, particles, termites, and each one's eating and
+marking show to the next one, not to itself.
+
 The world steps at a fixed 40 a second, one step a frame, so a run is the same at any speed.
-``--bench`` prints, once, the milliseconds each species and the fields take in a step.
+``--bench`` prints, once, the milliseconds each species' run and the fields take in a step.
 
 Keys    space pause   r start again   h caption   1 mould   2 boids   3 particles   4 termites
 
 Run: uv run python examples/45_biome.py [--frames N] [--still PATH] [--bench]
 """
 
+import math
 import sys
 import time
 
@@ -90,8 +100,8 @@ RADIUS = 5.0 * UNIT  # the paper's reach of 5, in points
 STRIDE = 0.67 * UNIT  # points a step
 ALPHA = np.pi  # the turn every particle makes each step
 BETA = np.radians(17)  # and the turn each neighbour adds
-CROWD = 36  # neighbours at which a particle counts as inside a cell body
-MAKE, MAKE_CROWDED = 0.5, 5.0  # the nutrient a particle leaves each second, alone and in a cell
+CROWD = 36  # neighbours at which a particle counts as inside a colony
+MAKE, MAKE_CROWDED = 0.5, 5.0  # the nutrient a particle leaves each second, alone and in a colony
 NUTRIENT_DIFFUSION, NUTRIENT_DECAY = 80.0, 0.15
 NUTRIENT_SCALE = 1.4  # the nutrient drawn at 63% of its light
 WAKE_SCALE = 2.2  # and the boids' wake
@@ -118,10 +128,140 @@ BOOST = 2.5  # how much faster a termite goes at the peak of a spike
 HOLD = 0.35  # seconds a spike takes to fall to 1/e
 
 
-def scatter(rng: np.random.Generator, n: int, speed: float, **fields) -> agents.Population:
-    """``n`` agents spread over the world, each heading a random way at ``speed``."""
+class Mould(agents.Agent):
+    """One agent of the mould: smells the trail and the nutrient ahead, turns, moves, eats.
+
+    ``step`` gets the step ``dt``, ``smell`` (what it sniffs), ``walls``, ``nutrient`` (eaten),
+    ``scent`` (the trail it lays) and ``levels`` (each spike train's level).
+    """
+
+    def step(self, dt, smell, walls, nutrient, scent, levels):
+        lit = levels[self.id % TRAINS]  # how lit its spike train is, 0 to 1
+        self.vel = agents.sniff(self, smell, ANGLE, REACH, TURN)  # keeps its speed
+        mx, my = agents.blocked(self, walls, dt)  # round the walls, sliding along them
+        # blocked returns the velocity unchanged, bit for bit, when nothing is in the way
+        if mx != self.vel[0] or my != self.vel[1]:  # it met a wall
+            norm = math.hypot(mx, my)
+            if norm > 0.0:  # it heads off along the wall at full speed
+                self.vel[0] = mx * (SPEED / norm)
+                self.vel[1] = my * (SPEED / norm)
+            else:  # boxed in: a random heading
+                around = 2.0 * math.pi * self.random()
+                self.vel[0] = SPEED * math.cos(around)
+                self.vel[1] = SPEED * math.sin(around)
+        self.pos[0] = (self.pos[0] + mx * dt) % W  # the world wraps round its edges
+        self.pos[1] = (self.pos[1] + my * dt) % H
+        ate = nutrient.take(self.pos, EAT)
+        scent.deposit(self.pos, DEPOSIT * (1.0 + LAY * lit) + FEED * ate)
+
+
+class Boid(agents.Agent):
+    """One boid: flocks, climbs the nutrient when hungry, breathes, eats, burns, slows if winded.
+
+    ``step`` gets the step ``dt``, ``nutrient`` (climbed and eaten), ``oxygen`` (breathed),
+    ``walls`` and ``wake`` (the trail it leaves, only drawn).
+    """
+
+    energy: float = FULL
+    air: float = 1.0  # how much air it has, 1 at THIN or more
+
+    def step(self, dt, nutrient, oxygen, walls, wake):
+        sx, sy = agents.separate(self, SPACE)
+        ax, ay = agents.align(self, SIGHT)
+        cx, cy = agents.cohere(self, SIGHT)
+        wx, wy = agents.wander(self, WANDER)
+        fx = SEPARATE * sx + ALIGN * ax + COHERE * cx + wx
+        fy = SEPARATE * sy + ALIGN * ay + COHERE * cy + wy
+        # A hungry boid steers up the nutrient gradient, the hungrier the harder.
+        hunger = min(max(1.0 - self.energy / FULL, 0.0), 1.0)
+        gx, gy = nutrient.gradient(self.pos)
+        pull = HUNT * hunger / (math.hypot(gx, gy) + 1e-3)
+        fx += pull * gx
+        fy += pull * gy
+        # Breathe, and eat. With thin air a boid's top speed falls toward WINDED of it.
+        self.air = min(max(oxygen.sample(self.pos) / THIN, 0.0), 1.0)
+        oxygen.take(self.pos, BREATH)
+        got = nutrient.take(self.pos, BITE)
+        speed = math.hypot(self.vel[0], self.vel[1])
+        burn = (LIVE + 4e-6 * speed**2) * dt
+        self.energy = min(max(self.energy + GAIN * got - burn, 0.0), FULL)
+        top = CRUISE * (WINDED + (1.0 - WINDED) * self.air)
+        self.vel[0] += fx * dt
+        self.vel[1] += fy * dt
+        speed = math.hypot(self.vel[0], self.vel[1])
+        ease = 1.0 + min(EASE * dt, 1.0) * (top / max(speed, 1e-9) - 1.0)
+        self.vel[0] *= ease
+        self.vel[1] *= ease
+        speed = math.hypot(self.vel[0], self.vel[1])
+        if speed > MAX_SPEED:
+            self.vel[0] *= MAX_SPEED / speed
+            self.vel[1] *= MAX_SPEED / speed
+        self.vel = agents.blocked(self, walls, dt)  # it keeps the slower velocity of a slide
+        self.pos += self.vel * dt
+        self.pos[0] %= W
+        self.pos[1] %= H
+        wake.deposit(self.pos, 1.0)
+
+
+class Particle(agents.Agent):
+    """One particle: turns by its neighbours, moves, and makes nutrient where crowded.
+
+    ``step`` gets ``dt`` (1: a step of velocity is a step), ``walls``, ``nutrient`` (made) and
+    ``body`` (where it keeps being, only drawn).
+    """
+
+    ghost: bool = False  # a copy across an edge, there only to be sensed: it does nothing
+
+    def step(self, dt, walls, nutrient, body):
+        if self.ghost:
+            return
+        crowd = 0
+        for _ in self.neighbours:  # how many are within reach (``pop.sense(RADIUS)``)
+            crowd += 1
+        self.vel = agents.primordial(self, RADIUS, ALPHA, BETA)  # keeps its speed
+        mx, my = agents.blocked(self, walls, dt)  # a step of velocity is a step: dt is 1
+        # blocked returns the velocity unchanged, bit for bit, when nothing is in the way
+        if mx != self.vel[0] or my != self.vel[1]:  # it met a wall
+            norm = math.hypot(mx, my)
+            if norm > 0.0:  # it heads off along the wall at full speed
+                self.vel[0] = mx * (STRIDE / norm)
+                self.vel[1] = my * (STRIDE / norm)
+            else:  # boxed in: a random heading
+                around = 2.0 * math.pi * self.random()
+                self.vel[0] = STRIDE * math.cos(around)
+                self.vel[1] = STRIDE * math.sin(around)
+        self.pos[0] = (self.pos[0] + mx * dt) % W
+        self.pos[1] = (self.pos[1] + my * dt) % H
+        crowded = min(crowd / CROWD, 1.0)
+        nutrient.deposit(self.pos, DT * (MAKE + (MAKE_CROWDED - MAKE) * crowded))
+        body.deposit(self.pos, 1.0)
+
+
+class Termite(agents.Agent):
+    """One termite: meanders, quickens when its spike train fires, closes the ground under it.
+
+    ``step`` gets ``dt``, ``levels`` (each termite's spike train level) and ``walls`` (closed).
+    """
+
+    def step(self, dt, levels, walls):
+        gain = 1.0 + BOOST * levels[self.id]  # its train's level, 0 to 1
+        wx, wy = agents.wander(self, TERMITE_WANDER)
+        self.vel[0] += wx * dt
+        self.vel[1] += wy * dt
+        speed = math.hypot(self.vel[0], self.vel[1])
+        if speed > 0.0:  # a push only turns it
+            self.vel[0] *= TERMITE_SPEED / speed
+            self.vel[1] *= TERMITE_SPEED / speed
+        self.pos += self.vel * (dt * gain)
+        self.pos[0] %= W
+        self.pos[1] %= H
+        walls.take(self.pos, TAKE)  # termites ignore the walls, and build them
+
+
+def scatter(rng: np.random.Generator, kind: type, n: int, speed: float, **fields):
+    """``n`` agents of ``kind`` spread over the world, each heading a random way at ``speed``."""
     around = rng.uniform(0, 2 * np.pi, n)
-    return agents.Population(
+    return kind.population(
         n,
         pos=rng.uniform((0, 0), (W, H), (n, 2)),
         vel=speed * np.column_stack([np.cos(around), np.sin(around)]),
@@ -134,61 +274,20 @@ def fine(coarse: np.ndarray) -> np.ndarray:
     return np.repeat(np.repeat(coarse, 2, axis=0), 2, axis=1)
 
 
-def wrap(pos: np.ndarray) -> np.ndarray:
-    """``pos`` wrapped into the window; ``np.mod`` of a tiny negative gives exactly W, so 0."""
-    wrapped = np.mod(pos, (W, H))
-    return np.where(wrapped < (W, H), wrapped, 0.0)
-
-
-def steady(pop: agents.Population, speed: float) -> None:
-    """Sets every speed to ``speed``, keeping the headings."""
-    norm = np.linalg.norm(pop.vel, axis=1, keepdims=True)
-    pop.vel *= speed / np.where(norm > 0, norm, 1.0)
-
-
-def walk(
-    pop: agents.Population,
-    walls: agents.Field,
-    dt: float,
-    rng: np.random.Generator,
-    speed: float | None = None,
-) -> None:
-    """Moves ``pop`` by its velocity for ``dt``, round the walls, and wraps it.
-
-    An agent that meets a wall slides along it (``agents.blocked``). With a ``speed`` it
-    then heads off along the wall at that speed, and one boxed in takes a random heading;
-    without, it keeps the slower velocity of its slide and its forces speed it up again.
-    """
-    moved = agents.blocked(pop, walls, dt)
-    # (Comparing the two columns one at a time is several times faster than any(axis=1).)
-    sliding = np.flatnonzero((moved[:, 0] != pop.vel[:, 0]) | (moved[:, 1] != pop.vel[:, 1]))
-    if len(sliding):
-        slid = moved[sliding]
-        if speed is not None:
-            norm = np.linalg.norm(slid, axis=1, keepdims=True)
-            around = rng.uniform(0, 2 * np.pi, len(sliding))
-            random = np.column_stack([np.cos(around), np.sin(around)])
-            slid = np.where(norm > 0, slid / np.where(norm > 0, norm, 1.0), random) * speed
-        pop.vel[sliding] = slid
-    pop.pos += moved * dt
-    x, y = pop.pos[:, 0], pop.pos[:, 1]
-    out = np.flatnonzero((x < 0) | (x >= W) | (y < 0) | (y >= H))  # a few cross an edge a step
-    pop.pos[out] = wrap(pop.pos[out])
-
-
 def sensed(pop: agents.Population) -> agents.Population:
     """The particles, and after them a copy of each one within reach of an edge.
 
     The copy is shifted a window across, to where its neighbours on the far side can see it,
     so sensing this population gives the first ``len(pop)`` particles the neighbours they
-    have on a wrapped world (``pop.sense`` itself does not wrap).
+    have on a wrapped world (``pop.sense`` itself does not wrap). The copies are ``ghost``
+    particles: they are sensed and do nothing else.
     """
     pos, vel = [pop.pos], [pop.vel]
     for dx in (-W, 0, W):
         for dy in (-H, 0, H):
             if dx or dy:
                 shifted = pop.pos + (dx, dy)
-                near = np.flatnonzero(
+                near = (
                     (shifted[:, 0] > -RADIUS)
                     & (shifted[:, 0] < W + RADIUS)
                     & (shifted[:, 1] > -RADIUS)
@@ -196,9 +295,12 @@ def sensed(pop: agents.Population) -> agents.Population:
                 )
                 pos.append(shifted[near])
                 vel.append(pop.vel[near])
-    ring = agents.Population(sum(len(p) for p in pos), pos=np.vstack(pos), vel=np.vstack(vel))
-    ring.sense(RADIUS)
-    return ring
+    total = sum(len(p) for p in pos)
+    copies = Particle.population(
+        total, pos=np.vstack(pos), vel=np.vstack(vel), ghost=np.arange(total) >= len(pop)
+    )
+    copies.sense(RADIUS)
+    return copies
 
 
 class World:
@@ -224,16 +326,14 @@ class World:
         self.light = agents.Field(FINE, extent, channels=3)  # every glowing field, as colour
         self.body = agents.Field(FINE, extent, diffusion=BODY_DIFFUSION, decay=BODY_DECAY)
         self.glow = np.zeros((*FINE, 5))  # the layers the light is mixed from
-        self.mould = scatter(rng, MOULD, SPEED)
+        self.mould = scatter(rng, Mould, MOULD, SPEED)
         self.flocks = [self.gather(FLOCK) for _ in range(FLOCKS)]
-        self.particles = scatter(rng, PARTICLES, STRIDE)
-        self.crowd = np.zeros(PARTICLES, int)  # each particle's neighbours, last step
-        self.termites = scatter(rng, TERMITES, TERMITE_SPEED)
+        self.particles = scatter(rng, Particle, PARTICLES, STRIDE)
+        self.termites = scatter(rng, Termite, TERMITES, TERMITE_SPEED)
         self.mould_trains = spike_trains(rng, TRAINS, SPIKE_SECONDS)
         self.termite_trains = spike_trains(rng, TERMITES, SPIKE_SECONDS)
         self.time = 0.0
         self.level = np.zeros(TERMITES)  # how lit each termite's spike train is
-        self.air = np.ones(FLOCKS * FLOCK)  # how much air each boid has, 1 at THIN or more
         self.ms: dict[str, float] = {}  # the milliseconds each part of the last step took
         self._lap = time.perf_counter()
 
@@ -243,12 +343,17 @@ class World:
         around = rng.uniform(0, 2 * np.pi) + rng.normal(0.0, 0.3, n)
         spread = rng.normal(0.0, FLOCK_SPREAD, (n, 2))
         centre = rng.uniform((0, 0), (W, H))
-        return agents.Population(
+        return Boid.population(
             n,
-            pos=wrap(centre + spread),
+            pos=np.mod(centre + spread, (W, H)),  # wrapped, as a step wraps
             vel=CRUISE * np.column_stack([np.cos(around), np.sin(around)]),
             energy=rng.uniform(0.3, FULL, n),
         )
+
+    @property
+    def air(self) -> np.ndarray:
+        """How much air each boid has, 1 at THIN or more: flock after flock."""
+        return np.concatenate([flock.air for flock in self.flocks])
 
     def lap(self, name: str) -> None:
         """Adds the time since the last lap to ``name``."""
@@ -275,78 +380,45 @@ class World:
 
     def crawl(self) -> None:
         """The mould: smells the trail and the nutrient ahead, turns, moves, eats, lays trail."""
-        mould, rng = self.mould, self.rng
         level = agents.heard(self.mould_trains, self.time % SPIKE_SECONDS, TRAINS, HOLD)
         self.smell.values[:] = self.scent.values + SMELL * fine(self.nutrient.values)
         self.lap("mould spikes")
-        mould.vel[:] = agents.sniff(mould, self.smell, ANGLE, REACH, TURN, rng)
-        self.lap("mould sniff")
-        walk(mould, self.walls, DT, rng, speed=SPEED)
-        self.lap("mould move")
-        ate = self.nutrient.take(mould.pos, EAT)
-        self.lap("mould eat")
-        # Agent i is in column i % TRAINS of rows of TRAINS: a spike's level broadcasts over rows.
-        lay = np.tile(DEPOSIT * (1.0 + LAY * level), len(mould) // TRAINS)
-        self.scent.deposit(mould.pos, lay + FEED * ate)
-        self.lap("mould trail")
+        Mould.run(
+            self.mould,
+            DT,
+            self.smell,
+            self.walls,
+            self.nutrient,
+            self.scent,
+            level,
+            rng=self.rng,
+        )
+        self.lap("mould run")
 
     def fly(self) -> None:
         """The boids: flock, climb the nutrient when hungry, breathe, eat, burn."""
-        rng = self.rng
-        for k, flock in enumerate(self.flocks):
+        for flock in self.flocks:
             flock.sense(SIGHT)
-            force = (
-                SEPARATE * agents.separate(flock, SPACE)
-                + ALIGN * agents.align(flock, SIGHT)
-                + COHERE * agents.cohere(flock, SIGHT)
-                + agents.wander(flock, WANDER, rng)
-            )
             self.lap("boid sense")
-            # Hungry boids steer up the nutrient gradient, the hungrier the harder.
-            hunger = np.clip(1.0 - flock.energy / FULL, 0.0, 1.0)
-            slope = self.nutrient.gradient(flock.pos)
-            force += (HUNT * hunger / (np.linalg.norm(slope, axis=1) + 1e-3))[:, None] * slope
-            # Breathe, and eat. With thin air a boid's top speed falls toward WINDED of it.
-            air = np.clip(self.oxygen.sample(flock.pos) / THIN, 0.0, 1.0)
-            self.air[k * FLOCK : (k + 1) * FLOCK] = air
-            self.oxygen.take(flock.pos, BREATH)
-            flock.energy += GAIN * self.nutrient.take(flock.pos, BITE)
-            speed = np.linalg.norm(flock.vel, axis=1)
-            agents.metabolize(flock, DT, LIVE + 4e-6 * speed**2)
-            np.clip(flock.energy, 0.0, FULL, out=flock.energy)
-            top = CRUISE * (WINDED + (1.0 - WINDED) * air)
-            flock.vel += force * DT
-            speed = np.linalg.norm(flock.vel, axis=1, keepdims=True)
-            flock.vel *= 1.0 + min(EASE * DT, 1.0) * (top[:, None] / np.maximum(speed, 1e-9) - 1.0)
-            flock.step(0.0, max_speed=MAX_SPEED)  # caps the speed, moves nothing
-            self.lap("boid steer")
-            walk(flock, self.walls, DT, rng)
-            self.wake.deposit(flock.pos, 1.0)
-            self.lap("boid move")
+            Boid.run(flock, DT, self.nutrient, self.oxygen, self.walls, self.wake, rng=self.rng)
+            self.lap("boid run")
 
     def drift(self) -> None:
         """The particles: turn by their neighbours, move, and make nutrient where crowded."""
         particles = self.particles
-        ring = sensed(particles)
+        copies = sensed(particles)
         self.lap("particle sense")
-        particles.vel[:] = agents.primordial(ring, RADIUS, ALPHA, BETA)[:PARTICLES]
-        self.crowd = ring.senses.count[:PARTICLES]
-        walk(particles, self.walls, 1.0, self.rng, speed=STRIDE)  # a step of velocity is a step
-        self.lap("particle move")
-        crowded = np.clip(self.crowd / CROWD, 0.0, 1.0)
-        self.nutrient.deposit(particles.pos, DT * (MAKE + (MAKE_CROWDED - MAKE) * crowded))
-        self.body.deposit(particles.pos, 1.0)
-        self.lap("particle nutrient")
+        # A step of velocity is a step, so dt is 1. The copies are dropped; the particles are
+        # the first rows, and are all that is kept.
+        Particle.run(copies, 1.0, self.walls, self.nutrient, self.body, rng=self.rng)
+        particles.pos[:] = copies.pos[:PARTICLES]
+        particles.vel[:] = copies.vel[:PARTICLES]
+        self.lap("particle run")
 
     def build(self) -> None:
         """The termites: meander, quicken when their train fires, close the ground under them."""
-        termites = self.termites
         self.level = agents.heard(self.termite_trains, self.time % SPIKE_SECONDS, TERMITES, HOLD)
-        termites.vel += agents.wander(termites, TERMITE_WANDER, self.rng) * DT
-        steady(termites, TERMITE_SPEED)
-        termites.pos += termites.vel * (DT * (1.0 + BOOST * self.level))[:, None]
-        termites.pos[:] = wrap(termites.pos)
-        self.walls.take(termites.pos, TAKE)
+        Termite.run(self.termites, DT, self.level, self.walls, rng=self.rng)
         self.lap("termites")
 
 

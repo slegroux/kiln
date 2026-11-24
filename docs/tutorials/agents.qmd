@@ -101,8 +101,9 @@ sets the class beside one object per agent and one array per field. What that me
   doesn't change what they see of each other.
 
 What it costs is the restrictions of the compiler, [numba](https://numba.pydata.org): a
-step can use numbers, tuples, `math`, numpy arrays passed to `run`, `@numba.njit` helpers,
-the neighbour loop and the steering functions, not other objects. The error names the line.
+step can use numbers, tuples, `math`, numpy arrays passed to `run`, a `Field` or `FlowField`
+passed to `run`, `@numba.njit` helpers, the neighbour loop and the steering functions, not
+other objects. The error names the line.
 Module globals of those kinds are read when the class first runs and fixed from then on,
 and a module array can be read, not written: pass it to `run` to write into it.
 
@@ -110,7 +111,7 @@ and a module array can be read, not written: pass it to `run` to write into it.
 flock reaches that at a few thousand agents), `run` spreads the agents over all cores,
 each writing only its own fields. A step that writes into an array passed to `run` (ants laying
 scent in a grid) runs on one core at any count, the agents taking their turns in order, the
-same from run to run; so does a step numba's all-cores loop can't take, which Kiln finds
+same from run to run (a deposit into a `Field` is not such a write); so does a step numba's all-cores loop can't take, which Kiln finds
 out when the step first compiles ([`Agent`](../reference/agents.qmd#kiln.agents.Agent)
 lists the cases in its notes).
 
@@ -230,6 +231,78 @@ The other forces are `seek`, `arrive`, `flee`, `pursue` and `evade`. `seek`, `ar
 other.vel, speed)`. The forces that steer round the world rather than the neighbours, along
 a path, past obstacles and down a flow, are on [Flows and currents](flows-and-currents.qmd).
 
+## Fields in a step
+
+A [`Field`](../reference/fields.qmd) is a grid of amounts laid over the world: grass, scent,
+walls. [Ecosystems](ecosystems.qmd#fields-a-world-that-remembers) teaches it. Pass one to `run`,
+as you pass a `FlowField`, and a step reads it, eats from it and marks it with the same words
+as outside a step, at the agent's own point:
+
+- `grass.sample(self.pos)` is the amount there;
+- `gx, gy = grass.gradient(self.pos)` is which way it rises;
+- `got = grass.take(self.pos, bite)` is what the agent got of the amount it asked for;
+- `trail.deposit(self.pos, amount)` leaves an amount there.
+
+A class of grazers that climb the grass, eat what they stand on and leave a trail:
+
+```{python}
+DT = 1 / 60
+rng = np.random.default_rng(3)
+grass = agents.Field((48, 30), (W, H), diffusion=12.0, regrowth=0.3, cap=1.0)
+grass.values[:] = 1.0
+trail = agents.Field((96, 60), (W, H), diffusion=30.0, decay=1.0)
+
+
+class Grazer(agents.Agent):
+    energy: float = 0.0
+
+    def step(self, dt, grass, trail):
+        gx, gy = grass.gradient(self.pos)  # read: which way the grass thickens
+        wx, wy = agents.wander(self, 60.0)
+        self.vel[0] += (wx + 200 * gx) * dt  # climb it
+        self.vel[1] += (wy + 200 * gy) * dt
+        speed = math.hypot(self.vel[0], self.vel[1])
+        if speed > 40.0:
+            self.vel[0] *= 40.0 / speed
+            self.vel[1] *= 40.0 / speed
+        self.pos[0] = (self.pos[0] + self.vel[0] * dt) % W
+        self.pos[1] = (self.pos[1] + self.vel[1] * dt) % H
+        self.energy += grass.take(self.pos, 0.5 * dt)  # eat: what it gets is its energy
+        trail.deposit(self.pos, 2.0 * dt)  # mark: a little trail where it stands
+
+
+herd = Grazer.population(100, pos=rng.uniform((0, 0), (W, H), (100, 2)))
+for _ in range(180):  # three seconds
+    Grazer.run(herd, DT, grass, trail, rng=rng)  # each grazer's step, with the fields
+    grass.step(DT)  # between runs, the world: the fields spread and grow back
+    trail.step(DT)
+
+print("energy eaten:", herd.energy.sum().round(1), " grass left:", grass.values.sum().round(1))
+print("trail in the world:", trail.values.sum().round(1))
+```
+
+The rules, which make the result the same on one core or all of them:
+
+- A read sees the field as `run` found it, after the agent's own take and deposit too. What
+  the agents take and deposit shows from the next run.
+- Takes come off the field, and deposits are added to it, after every agent has stepped. The
+  takes are shared out as `Field.take` shares a crowded cell: an agent gets its ask, or its
+  share if the cell holds too little. The deposits are added in agent order.
+- A step takes once from a field, on a line of its own at its top level (`got =
+  grass.take(...)`, or `self.energy += grass.take(...)`), not inside an `if` or a loop. To
+  take only sometimes, ask for 0. Takes from several fields go on consecutive lines.
+- A step may deposit on several lines and inside an `if`, but not inside a loop.
+- A step that takes doesn't write into an array passed to `run`: keep what it writes in a
+  field of the class. What it works out before a take and uses after it is a number, `True`
+  or `False`, or a tuple of up to four; work an array out again after the take.
+- The field must be passed to `run`. Kiln's error names the line of a field it is not given.
+
+`agents.sniff(self, trail, ...)`, `agents.blocked(self, walls, dt)` and `agents.primordial(self,
+radius, alpha, beta)` return this agent's new velocity, and a `Field` they read is passed to
+`run`; [Living patterns](living-patterns.qmd) teaches the three. What stays a call between
+runs is the world's own: `field.step`, `pop.sense`, `agents.heard`, and birth and death.
+[How Kiln models agents](modelling.qmd#what-is-still-outside-a-step) draws the line.
+
 ## The tree: each agent decides
 
 A force says how to move. A **behaviour tree** says what to do now. It is built from two
@@ -238,7 +311,8 @@ as a step is. A `Sequence` runs its children in order and stops at the first tha
 is running: "if this is true, do that". A `Selector` stops at the first that succeeds or is
 running: "try this, else that". A leaf is a method marked `@agents.leaf`; it acts, and
 returns `agents.SUCCESS`, `agents.FAILURE` or `agents.RUNNING`. A method marked
-`@agents.condition` is a leaf that only tests, and returns `True` or `False`.
+`@agents.condition` is a leaf that only tests, and returns `True` or `False`. A class with a
+tree takes between runs.
 
 The class's `tree = ...` puts them together. `run` ticks every agent's tree and then runs
 its step: the tree decides and the step moves. A leaf records what it decided in the

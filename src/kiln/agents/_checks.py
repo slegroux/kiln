@@ -67,6 +67,9 @@ STEERING = (
     "contain",
     "avoid",
     "drift",
+    "sniff",
+    "blocked",
+    "primordial",
 )
 # What each argument of a steering function is, inside a step.
 _KINDS = {
@@ -75,6 +78,9 @@ _KINDS = {
     "target_vel": "a velocity, (vx, vy) or an array of 2 numbers",
     "threat_vel": "a velocity, (vx, vy) or an array of 2 numbers",
     "flow": "a FlowField passed to run()",
+    "field": "a Field passed to run()",
+    "walls": "a Field passed to run()",
+    "channel": "a whole number, one of the field's channels",
     "path": "an (m, 2) numpy array of points",
     "bounds": "two corners, ((x0, y0), (x1, y1))",
     "centers": "a (k, 2) numpy array",
@@ -137,6 +143,12 @@ def steering_call(where: str, me: str, name: str, node: ast.Call) -> None:
         raise TypeError(
             f"{at}: inside a step, {call}({me}, strength) draws the agent's own random numbers, "
             f"from the rng passed to run(), so it takes none; write {call}({me}, strength)"
+        )
+    if name == "sniff" and (len(node.args) > 5 or any(k.arg == "rng" for k in node.keywords)):
+        raise TypeError(
+            f"{at}: inside a step, {call}({me}, field, angle, reach, turn) draws the agent's own "
+            "coin, from the rng passed to run(), so it takes none; give a channel by name, as "
+            "channel=1"
         )
     try:
         _signature(name).bind(*node.args[1:], **{k.arg: k.value for k in node.keywords if k.arg})

@@ -30,6 +30,7 @@ Nothing here imports numba.
 from __future__ import annotations
 
 import ast
+import collections
 import hashlib
 import inspect
 import textwrap
@@ -370,6 +371,30 @@ def make(cls: type, root: _Node, debug: bool, step: types.FunctionType | None = 
                 f"its kinds are {list(declared)}"
             )
     params = _arguments(parts, where)
+    deposits: dict[str, list[tuple[int, str]]] = {}
+    uses = collections.Counter(
+        j
+        for node in walk.nodes
+        if node[0] in ("leaf", "condition")
+        for j in node[1:]
+        if j is not None
+    )
+    for j, part in enumerate(parts):  # a site's records are numbered in its part
+        if part.deposits and uses[j] > 1:
+            line, text = next(iter(part.deposits.values()))[0]
+            raise TypeError(
+                f"{part.where}, line {line}: `{text}` is in {_name(part)}, which the tree "
+                "calls from more than one node; a part of a tree that deposits is used once"
+            )
+        for name, sites in part.deposits.items():
+            if name in deposits:
+                (line, text), (again, other) = deposits[name][0], sites[0]
+                raise TypeError(
+                    f"{part.where}, line {again}: `{other}` deposits into {name}, which "
+                    f"another part of the tree deposits into too (line {line}, `{text}`); in "
+                    "a tree, one leaf, condition, halt hook or the step deposits into a field"
+                )
+            deposits[name] = sites
 
     def union(lists) -> list[str]:
         out: list[str] = []
@@ -459,6 +484,7 @@ def make(cls: type, root: _Node, debug: bool, step: types.FunctionType | None = 
         digest=hashlib.sha1(rewritten.encode()).hexdigest()[:12],
         tick=body,
         stored=tuple(stored),
+        deposits=deposits,
     )
     link(tick)
     return tick

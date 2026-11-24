@@ -36,8 +36,8 @@ tree. This page puts the population in a world and lets it live there. Agents ea
 **field** that grows back, pay for living, have children with their genes and die. Nobody
 sets the traits: the ones that keep agents fed spread, so they **evolve**. Last, agents get
 small **brains**, neural networks whose weights are genes, evolved rather than trained. The
-agents are [a class](agents.qmd#an-agent-is-a-class) whose `step` steers and moves one agent;
-the world around them stays arrays, and eating, birth and death run over those between runs.
+agents are [a class](agents.qmd#an-agent-is-a-class) whose `step` steers, moves and eats for
+one agent, with the field passed to `run`; birth and death run between runs.
 
 ## Fields: a world that remembers
 
@@ -45,8 +45,10 @@ A [`Field`](../reference/fields.qmd#kiln.agents.Field) is a grid of values laid 
 food, a scent, heat. Agents read it where they stand (`sample`, `gradient`), eat from it
 (`take`) and leave things in it (`deposit`); `step(dt)` lets it spread (`diffusion`), fade
 (`decay`) and grow back toward its `cap` (`regrowth`). Here 150 grazers wander over moss and
-eat what is under them, leaving trails that slowly grow back. A grazer's `step` meanders it; the
-eating is one call after the run, because `take` shares a cell's moss out among all the grazers in it.
+eat what is under them, leaving trails that slowly grow back. A grazer's `step` meanders it toward the
+thicker moss (`moss.gradient`) and eats (`moss.take`), and what it gets is its energy. `take` shares a cell's moss out among all the
+grazers in it, so a grazer gets what it asks for, or its share of what the cell holds. The moss
+is passed to `run` like any argument ([Fields in a step](agents.qmd#fields-in-a-step) has the rules).
 
 ```{python}
 import math
@@ -64,21 +66,20 @@ moss.values[:] = 1.0  # a full meadow
 class Grazer(agents.Agent):
     energy: float = 0.0
     speed: float = 40.0  # its top speed, points per second
-    # The slope of the moss where it stands, which way the moss thickens. A step can't
-    # read a Field, so the sketch finds it before the run (below, in the life cycle).
-    up_x: float = 0.0
-    up_y: float = 0.0
+    size: float = 6.0  # how big its mouth is: a bigger one eats more
 
-    def step(self, dt):
+    def step(self, dt, moss):
+        gx, gy = moss.gradient(self.pos)  # which way the moss thickens
         wx, wy = agents.wander(self, 60.0)  # its own random numbers
-        self.vel[0] += (wx + 200 * self.up_x) * dt
-        self.vel[1] += (wy + 200 * self.up_y) * dt
+        self.vel[0] += (wx + 200 * gx) * dt
+        self.vel[1] += (wy + 200 * gy) * dt
         s = math.hypot(self.vel[0], self.vel[1])
         if s > self.speed:
             self.vel[0] *= self.speed / s
             self.vel[1] *= self.speed / s
         self.pos[0] = (self.pos[0] + self.vel[0] * dt) % W  # the field wraps, and so does
         self.pos[1] = (self.pos[1] + self.vel[1] * dt) % H  # the world
+        self.energy += moss.take(self.pos, 0.5 * self.size * dt)  # eat, never more than is there
 
 
 n = 150
@@ -89,9 +90,8 @@ grazers = Grazer.population(
     vel=np.column_stack([np.cos(heading), np.sin(heading)]) * 30,
 )
 for _ in range(180):  # three seconds at 60 steps a second
-    Grazer.run(grazers, 1 / 60, rng=rng)  # every grazer's step, compiled
-    grazers.energy += moss.take(grazers.pos, 3.0 / 60)  # never more than is there
-    moss.step(1 / 60)
+    Grazer.run(grazers, 1 / 60, moss, rng=rng)  # every grazer's step, compiled
+    moss.step(1 / 60)  # between runs: the moss spreads and grows back
 
 print("moss left:", moss.values.mean().round(3), " eaten:", grazers.energy.sum().round(1))
 print("under the first three:", moss.sample(grazers.pos[:3]).round(3))
@@ -144,18 +144,17 @@ print("children:", len(children), " energy before and after:", before, grazers.e
 print("a parent and its child:", grazers.energy[[0, children[0]]])
 ```
 
-Here is the whole life cycle in one loop, run for a minute. Each grazer now climbs the moss's
-slope, and before every run the sketch puts in its fields what its step can't read: its top
-speed, from its genes, and the slope of the moss where it stands.
+Here is the whole life cycle in one loop, run for a minute. Each grazer climbs the moss's slope
+and eats in its step, as in the cell above. Before every run the sketch puts in its fields what
+the step can't read: its size and its top speed, from its genes.
 
 ```{python}
 def live(seconds):
     for _ in range(int(seconds * 60)):
         size = genome.trait("size")
+        grazers.size[:] = size
         grazers.speed[:] = genome.trait("speed")
-        grazers.up_x[:], grazers.up_y[:] = moss.gradient(grazers.pos).T
-        Grazer.run(grazers, 1 / 60, rng=rng)
-        grazers.energy += moss.take(grazers.pos, 0.5 * size / 60)  # a bigger mouth eats more
+        Grazer.run(grazers, 1 / 60, moss, rng=rng)  # a bigger mouth eats more
         agents.metabolize(grazers, 1 / 60, 0.3 * size + 2e-4 * grazers.speed**2)
         agents.die(grazers, grazers.energy <= 0, leave=moss, amount=0.2)
         agents.reproduce(grazers, grazers.energy > 1.0, rng=rng, mutation=0.1, sigma=0.1, spread=2.0)
@@ -196,7 +195,7 @@ grows this into a Meadow: fertile patches drift with the seasons (the moss's `ca
 one value per cell), grazers carry genes for size, speed and sight and look ahead for thicker
 moss, and the meadow is walled. Press `p` and hunters come in, a second kind of the one class
 `Creature` (`kinds = ("grazer", "hunter")`) with the same genes scaled up: grazers flee the
-hunters they see, hunters eat the smaller grazers they catch, and now speed pays its way. Here
+hunters they see, hunters eat the smaller grazers they catch, and speed may pay its way. Here
 the same meadow, from the same seed, runs twice for 100 seconds, headless: with the hunters
 let in after 20 seconds, and with none. The video is the run with hunters; the histograms on
 the right are the grazers' genes, with red dashes where they started.
@@ -227,10 +226,11 @@ class Later(meadow.Ecosystem):
 clip(Later(), frames=120, size=(1280, 800), width=720, crf=28)
 ```
 
-The hunters select for speed, and for speed only: it climbs to 0.63 with them and to 0.52
-without. Size climbs either way, to about 0.6: in the Meadow a big body costs less than its
-size (`size ** 0.85`), so it pays with or without hunters. Sight, which costs energy every
-second, slips a little in both. Run it with `uv run python examples/23_ecosystem.py`.
+Speed climbs in both runs, and a little more with hunters: to 0.59 against 0.54. Size climbs
+either way, to 0.63 and 0.59: in the Meadow a big body costs less than its size
+(`size ** 0.85`), so it pays with or without hunters. Sight, which costs energy every second,
+falls to 0.44 with hunters and rises a little without them, to 0.52, against 0.49
+at the start. These are the numbers of one seed. Run it with `uv run python examples/23_ecosystem.py`.
 
 ## Brains
 
@@ -239,8 +239,8 @@ gets a small neural network, its weights read from its own genes, its inputs wha
 sees, its outputs a turn and a speed. A brain is not part of the class's step: everyone's
 network runs in **one batched pass** over the whole population, a few matrix products with no
 loop over agents. That batched pass (brains here, the [voices and
-messages](multimodal-agents.qmd) of a population) is the one exception to the class, by
-design: the step decides for one agent, and a pass over all of them is where the arrays are faster.
+messages](multimodal-agents.qmd) of a population) stays a call on the world, by design: the
+step decides for one agent, and a pass over all of them is where the arrays are faster.
 
 ### Seeing: rays
 

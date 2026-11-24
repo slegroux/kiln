@@ -251,7 +251,7 @@ THEMES = {
         Tutorial(
             "modelling",
             "How Kiln models agents",
-            "One object per agent, one array per field, or a class over arrays; what goes in a `step` and what is a call on the world; `Field` beside `FlowField`; direct sensing, fields and messages; and where the class does not reach yet.",
+            "One object per agent, one array per field, or a class over arrays; what goes in a `step` and what is a call on the world; `Field` beside `FlowField`; direct sensing, fields and messages; and what is still outside a step.",
         ),
         Tutorial(
             "multimodal-agents",

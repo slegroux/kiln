@@ -13,12 +13,26 @@ that numba inlines where it is called, so a step that calls several costs what t
 lines written out would. They write nothing but their own locals, so they run on all cores.
 
 ``wander`` takes the agent's next random draw (``_rng``): the run's key, its id and its
-count of draws, and pushes with both of the draw's normal numbers.
+count of draws, and pushes with both of the draw's normal numbers. ``sniff`` takes the
+same, and draws only for its coin, when the centre is the weakest of its three samples.
 
-``separate``, ``align`` and ``cohere`` read the agent's neighbour lists: ``start``,
+``separate``, ``align``, ``cohere`` and ``primordial`` read the agent's neighbour lists: ``start``,
 ``nbr`` and ``dist`` as ``_compile.neighbour_lists`` makes them, the neighbours' fields as
 they were when ``run`` began (``old_pos``, ``old_vel``), and ``reach``, the radius of the
 last ``pop.sense``, beyond which the lists know no neighbours.
+
+``sample`` and ``gradient`` are ``food.sample(point)`` and ``food.gradient(point)`` on a
+``Field`` passed to ``run``, which reaches them as ``run`` passes it: ``(values, cell
+width, cell height, wraps)``. They read the grid as ``_cell`` does, the code ``agents.sniff``
+runs too. ``sniff`` and ``blocked`` take a ``Field`` that way too, and give, as
+``primordial`` does, the agent's new velocity rather than a force. ``deposit`` is
+``trail.deposit(point, amount)``: it writes nothing but the agent's own row of the records
+``run`` passes as the tuple's fifth item (``LAID``), which ``run`` adds to the field after the loop.
+``ask`` is the first half of ``food.take(point, amount)``: it records the agent's point and
+ask in its row of the tuple's sixth item (``ASKED``), where the step stops. ``keep`` then writes the
+agent's locals that the rest of its step reads into its column of the store ``run`` passes,
+each with a number that says its type (``KINDS``), from which ``run`` reads them back for
+the second half, given the agent's grant (``_compile.loads``).
 
 This module imports numba, so only the compile path imports it.
 """
@@ -31,10 +45,12 @@ from collections.abc import Callable
 
 import numba
 import numpy as np
+from numba.core.errors import TypingError
 from numba.extending import overload, register_jitable
 
-from kiln.agents import _rng
-from kiln.agents._rng import gauss, take
+from kiln.agents import _cell, _checks, _rng
+from kiln.agents._rewrite import ASKED, LAID
+from kiln.agents._rng import gauss, random, take
 
 _NO_MASK = np.zeros(0, np.bool_)
 _KERNELS: list[Callable] = []  # every function below made with _kernel, for compiled()
@@ -94,6 +110,7 @@ def compiled(function: Callable, typed: bool = False) -> Callable:
             # the globals are read when numba splices the twin in: the later twins too
             space[plain.__name__] = made[plain] = make(code)
         mine["gauss"], mine["take"] = made[_rng.gauss], made[_rng.take]
+        mine["random"] = made[_rng.random]
         twins.update(made)
     return twins.get(function, function)
 
@@ -116,16 +133,19 @@ def _each_compiled(value, k):
     return lambda value, k: value
 
 
-def _count(value):
-    """How many values an array holds; -1 for one number."""
+def _count(value, arrays_only=False):
+    """How many values an array holds; -1 for one number. With ``arrays_only``, -2 for a
+    tuple or a list, which a compiled step can't read as numbers to deposit or take."""
+    if arrays_only and np.ndim(value) != 0 and not isinstance(value, np.ndarray):
+        return -2
     return -1 if np.ndim(value) == 0 else len(value)
 
 
 @overload(_count, inline="always")
-def _count_compiled(value):
+def _count_compiled(value, arrays_only=False):
     if isinstance(value, numba.types.Array):
-        return lambda value: len(value)
-    return lambda value: -1
+        return lambda value, arrays_only=False: len(value)
+    return lambda value, arrays_only=False: -1
 
 
 def _limit(value):
@@ -374,6 +394,246 @@ def follow(i, pos, vel, flow, max_speed):
 @_kernel
 def drift(i, pos, flow):
     return _flow_at(flow, pos[i, 0], pos[i, 1])
+
+
+@_kernel
+def _found(point):
+    """A point's two numbers, refused unless finite: a cell is found for it."""
+    x, y = _point(point)
+    if not (math.isfinite(x) and math.isfinite(y)):
+        _refuse("positions must be finite to find their cells")
+    return x, y
+
+
+@_kernel
+def sample(field, point):
+    # a Field, as run() passes it; one the step deposits into holds its records last
+    values, cw, ch, wrap = field[0], field[1], field[2], field[3]
+    x, y = _found(point)
+    return _cell.sampled(values, x, y, (cw, ch), wrap)
+
+
+@_kernel
+def gradient(field, point):
+    values, cw, ch, wrap = field[0], field[1], field[2], field[3]
+    x, y = _found(point)
+    return _cell.sloped(values, x, y, (cw, ch), wrap)
+
+
+@_kernel
+def deposit(field, point, amount, row, site):
+    """Records the agent's deposit in its ``row`` of the ``site``'s records: the point, then
+    the amount for each channel. Nothing is added to the field here: ``run`` adds every
+    record after the loop (``Field._splat``)."""
+    values, records = field[0], field[LAID]
+    x, y = _found(point)
+    channels = _cell.channels(values)
+    count = _count(amount, True)
+    if count != -1 and count != channels:
+        _refuse("a deposit's amount is one number, or an array of one per channel")
+    records[site, row, 0] = x
+    records[site, row, 1] = y
+    for k in range(channels):
+        a = np.float64(_each(amount, k))
+        if not (math.isfinite(a) and a >= 0):
+            _refuse("amounts to deposit must be finite and 0 or more")
+        records[site, row, 2 + k] = a
+
+
+@_kernel
+def ask(field, point, amount, row):
+    """Records the agent's take in its ``row`` of the take's records: the point, the amount
+    asked for each channel, then 1, for reached. Nothing is taken here: ``run`` shares the
+    cells out between every agent's ask as ``Field.take`` does, once all of them have asked,
+    and hands each its grant for the rest of its step."""
+    values, records = field[0], field[ASKED]
+    x, y = _found(point)
+    channels = _cell.channels(values)
+    count = _count(amount, True)
+    if count != -1 and count != channels:
+        _refuse("a take's amount is one number, or an array of one per channel")
+    records[row, 0] = x
+    records[row, 1] = y
+    for k in range(channels):
+        a = np.float64(_each(amount, k))
+        if not (math.isfinite(a) and a >= 0):
+            _refuse("amounts to take must be finite and 0 or more")
+        records[row, 2 + k] = a
+    records[row, 2 + channels] = 1.0
+
+
+# What a local carried across a take may hold, each kept as a number in the store: its id
+# here is its index plus one. A tuple of up to SLOTS - 1 of them is kept too.
+KINDS = ("float64", "float32", "bool", "int8", "int16", "int32", "int64")
+KINDS += ("uint8", "uint16", "uint32", "uint64")
+SLOTS = 5  # a carried local's rows in the store: its kind, then its numbers
+
+
+def keep(store, row, j, value, name):
+    """Keeps the agent's local ``value``, the ``j``-th of those the rest of its step reads,
+    for that rest. In debug mode ``store`` is a list, and its ``row`` is the tuple of them
+    kept so far, refusing what a compiled step can't keep; in the replay that finds an
+    error's line, nothing is kept (no second half runs after it)."""
+    if isinstance(store, list):
+        parts = value if isinstance(value, tuple) else (value,)
+        kinds = [
+            np.asarray(p).dtype.name for p in parts if isinstance(p, (bool, int, float, np.generic))
+        ]
+        if len(kinds) != len(parts) or not set(kinds) <= {*KINDS} or not 0 < len(parts) < SLOTS:
+            raise TypeError(_unkept(name, _held(value)))
+        store[row] = (*(store[row] if j else ()), value)
+
+
+def _held(value) -> str:
+    """What a local holds, said for ``keep``'s refusal."""
+    if value is None:
+        return "holds None"
+    if isinstance(value, np.ndarray):
+        return "holds an array"
+    return f"holds a {type(value).__name__}"
+
+
+def _unkept(name, held: str) -> str:
+    return (
+        f"{name} is read after the take, and {held}: a local carried across a take is a "
+        f"number, True or False, or a tuple of up to {SLOTS - 1} of them; work it out again "
+        "after the take, or keep it in a field of the class"
+    )
+
+
+@overload(keep, inline="always", prefer_literal=True)
+def _keep_compiled(store, row, j, value, name):
+    """Writes ``value`` into the agent's column of ``store`` (an int64 array and its float64
+    view): at row ``SLOTS * j``, its kind, then its numbers. A kind says a tuple's length in
+    its lowest 4 bits (0 for a number), then each number's id in ``KINDS``, 4 bits each."""
+
+    def kind_of(ty) -> int:  # its id in KINDS, or 0 if it can't be kept
+        text = str(numba.types.unliteral(ty))
+        return KINDS.index(text) + 1 if text in KINDS else 0
+
+    tuple_ = isinstance(value, numba.types.BaseTuple)
+    parts = list(getattr(value, "types", ())) if tuple_ else [value]
+    ids = [kind_of(p) for p in parts]
+    if 0 in ids or len(parts) > SLOTS - 1 or (tuple_ and not parts):
+        local = getattr(name, "literal_value", "a local")
+        held = f"holds {value}"
+        if isinstance(value, numba.types.Optional):
+            held = "may be None"
+        elif isinstance(value, numba.types.NoneType):
+            held = "holds None"
+        elif isinstance(value, numba.types.Array):
+            held = "holds an array"
+        raise TypingError(f"{_checks.MARK}{_unkept(local, held)}")
+    code = len(parts) if tuple_ else 0
+    for e, kind in enumerate(ids):
+        code |= kind << (4 + 4 * e)
+    lines = [
+        "def impl(store, row, j, value, name):",
+        "    bits, floats = store[0], store[1]",
+        f"    base = {SLOTS} * j",
+        f"    bits[base, row] = {code}",
+    ]
+    for e, kind in enumerate(ids):
+        one = f"value[{e}]" if tuple_ else "value"
+        if KINDS[kind - 1].startswith("float"):
+            lines.append(f"    floats[base + {1 + e}, row] = np.float64({one})")
+        else:
+            lines.append(f"    bits[base + {1 + e}, row] = np.int64({one})")
+    space: dict = {"np": np}
+    exec("\n".join(lines), space)
+    return space["impl"]
+
+
+@_kernel
+def _channel(values, channel):
+    """The channel, as a whole number; refuses one the field doesn't have, or a fraction."""
+    if not 0 <= channel < _cell.channels(values) or channel != math.floor(channel):
+        _refuse("channel must be a whole number from 0 to the field's channels less one")
+    return int(channel)
+
+
+@_kernel
+def sniff(i, pos, vel, key, ident, draws, row, field, angle, reach, turn, channel=0):
+    values, cw, ch, wrap = field[0], field[1], field[2], field[3]
+    if not (math.isfinite(angle) and angle >= 0):
+        _refuse("angle must be finite and 0 or more")
+    if not (math.isfinite(reach) and reach > 0):
+        _refuse("reach must be finite and above 0")
+    if not (math.isfinite(turn) and turn >= 0):
+        _refuse("turn must be finite and 0 or more")
+    k = _channel(values, channel)
+    x, y = _found(pos[i])
+    vx, vy = vel[i, 0], vel[i, 1]
+    ca, sa = math.cos(angle), math.sin(angle)
+    side = _cell.turn(values, k, x, y, vx, vy, reach, ca, sa, (cw, ch), wrap)
+    if side == _cell.TIE:  # the centre is the weakest: the agent's own coin
+        side = 1.0 if random(key, ident, draws, row) < 0.5 else -1.0
+    if side == 0.0:
+        return vx, vy
+    ct, s = math.cos(turn), side * math.sin(turn)
+    return vx * ct - vy * s, vx * s + vy * ct
+
+
+@_kernel
+def _solid(values, channel, below, i, j, wrap):
+    """Whether cell ``(i, j)`` is a wall; with ``wrap`` False, the outside is wall."""
+    nx, ny = values.shape[0], values.shape[1]
+    if wrap:
+        return _cell.value(values, i % nx, j % ny, channel) < below
+    if i < 0 or i >= nx or j < 0 or j >= ny:
+        return True
+    return _cell.value(values, i, j, channel) < below
+
+
+@_kernel
+def blocked(i, pos, vel, walls, dt, below=0.5, channel=0):
+    values, cw, ch, wrap = walls[0], walls[1], walls[2], walls[3]
+    if not (math.isfinite(dt) and dt >= 0):
+        _refuse("dt must be 0 or more and finite")
+    if not (math.isfinite(below) and below > 0):
+        _refuse("below must be finite and above 0")
+    k = _channel(values, channel)
+    x, y = _found(pos[i])
+    vx, vy = vel[i, 0], vel[i, 1]
+    # The cell it is in and the one it would reach; the move without y ends in (i1, j0),
+    # the move without x in (i0, j1).
+    i0, j0 = math.floor(x / cw), math.floor(y / ch)
+    i1, j1 = math.floor((x + vx * dt) / cw), math.floor((y + vy * dt) / ch)
+    start = _solid(values, k, below, i0, j0, wrap)
+    end = _solid(values, k, below, i1, j1, wrap)
+    hit = end and not start
+    if not hit and i1 != i0 and j1 != j0 and not start:  # two walls that meet at a corner
+        hit = _solid(values, k, below, i1, j0, wrap) and _solid(values, k, below, i0, j1, wrap)
+    if not hit:
+        return vx, vy
+    keep_x = not _solid(values, k, below, i1, j0, wrap)
+    keep_y = not _solid(values, k, below, i0, j1, wrap)
+    take_x = keep_x and (not keep_y or abs(vx) >= abs(vy))  # keeping x drops y; on a tie it wins
+    take_y = keep_y and not take_x
+    return (vx if take_x else 0.0), (vy if take_y else 0.0)
+
+
+@_kernel
+def primordial(i, pos, vel, old_pos, start, nbr, dist, reach, radius, alpha, beta):
+    radius = _radius(radius, reach)
+    if not (math.isfinite(alpha) and math.isfinite(beta)):
+        _refuse("alpha and beta must be finite")
+    x, y, vx, vy = pos[i, 0], pos[i, 1], vel[i, 0], vel[i, 1]
+    count = left = right = 0
+    for k in range(start[i], start[i + 1]):
+        if dist[k] < radius:
+            j = nbr[k]
+            # Which side of its heading the neighbour lies: with y down, right if above 0.
+            side = vx * (old_pos[j, 1] - y) - vy * (old_pos[j, 0] - x)
+            count += 1
+            if side > 0:
+                right += 1
+            elif side < 0:
+                left += 1
+    away = 1.0 if left > right else -1.0 if left < right else 0.0
+    angle = alpha + beta * count * away
+    c, s = math.cos(angle), math.sin(angle)
+    return vx * c - vy * s, vx * s + vy * c
 
 
 @_kernel
