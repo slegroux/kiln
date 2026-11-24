@@ -111,8 +111,9 @@ class Agent:
     and ``step`` reads and writes one agent's row. ``return`` ends that agent's step.
     ``step`` takes plain parameters after ``self``, which ``run`` passes to every agent,
     and reads numbers, tuples, numpy arrays and ``@numba.njit`` functions from the
-    module's globals, their values fixed when the class first runs. The first ``run``
-    compiles the step and keeps it on disk for the next launch.
+    module's globals, their values fixed when the class first runs (``debug=True`` reads
+    them afresh at every run). The first ``run`` compiles the step and keeps it on disk for
+    the next launch.
 
     ``for other in self.neighbours:`` loops over the agents the last ``pop.sense(radius)``
     found near this one, each as it was when ``run`` began, with ``other.distance`` how

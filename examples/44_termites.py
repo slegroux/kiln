@@ -22,7 +22,7 @@ Each crowd is a class, and its ``step`` says what one of them does: a termite me
 quickens by the level of its train, moves and takes ground (``walls.take``); a walker
 meanders and is pushed to the right, slides along the walls (``agents.blocked``) and, when
 a corner stops it, turns to a heading of its own choosing (``self.random()``). Kiln compiles
-each and runs it for every agent on all cores. The ground is the termites' to take, so the
+each and runs it for every agent. The ground is the termites' to take, so the
 walkers, which run after them, find the walls as they have just left them; the spike trains'
 levels (``heard``) and the ground's regrowth (``walls.step``) stay calls on the world.
 

@@ -11,13 +11,14 @@ colonies, round, oblong or merged, that grow and merge; the paper's spores and r
 cells that split are not reproduced yet.
 
 The rule is written for one speck, in ``Speck.step``: it turns by its neighbours, moves and
-wraps round the window's edges, and Kiln compiles it and runs it for every speck on all
-cores. The world is the window, scaled so that the paper's reach of 5 is ``REACH`` points
-and its density holds: ``N`` follows from the window. ``pop.sense`` does not wrap, so each
-step runs the class over the specks and, after them, a copy of each one along an edge, shifted
-to the far side of it where its neighbours can sense it; the copies step too and are dropped,
-and the first rows, the specks, are kept. A speck is lit by how many neighbours it has: dim
-when it floats free, orange in a small colony, white-hot in the thick of a big one.
+wraps round the window's edges, and Kiln compiles it and runs it for every speck. The world
+is the window, scaled so that the paper's reach of 5 is ``REACH`` points and its density
+holds: ``N`` follows from the window. ``pop.sense`` does not wrap, so each step runs the
+class over the specks and, after them, a copy of each one along an edge, shifted to the far
+side of it where its neighbours can sense it. A copy is a ``ghost``: it is there to be
+sensed and does nothing else. The first rows, the specks, are kept. A speck is lit by how
+many neighbours it has: dim when it floats free, orange in a small colony, white-hot in the
+thick of a big one.
 
 Keys    space pause   r scatter the specks again   h caption   esc quit
 
@@ -44,9 +45,16 @@ CROWD = 36  # neighbours at which a speck glows white-hot
 
 
 class Speck(agents.Agent):
-    """One speck: a turn by its neighbours, then a step of its speed, round the edges."""
+    """One speck: a turn by its neighbours, then a step of its speed, round the edges.
+
+    ``step`` gets ``dt``, 1 here: the speeds are in points a step.
+    """
+
+    ghost: bool = False  # a copy across an edge, there only to be sensed: it does nothing
 
     def step(self, dt):
+        if self.ghost:
+            return
         self.vel = agents.primordial(self, REACH, ALPHA, BETA)  # keeps its speed
         self.pos += self.vel * dt
         self.pos[0] %= W  # the world wraps round its edges
@@ -75,7 +83,7 @@ def sensed(pop: agents.Population) -> agents.Population:
         for dy in (-H, 0, H):
             if dx or dy:
                 shifted = pop.pos + (dx, dy)
-                near = np.flatnonzero(
+                near = (
                     (shifted[:, 0] > -REACH)
                     & (shifted[:, 0] < W + REACH)
                     & (shifted[:, 1] > -REACH)
@@ -83,23 +91,26 @@ def sensed(pop: agents.Population) -> agents.Population:
                 )
                 pos.append(shifted[near])
                 vel.append(pop.vel[near])
-    ring = Speck.population(sum(len(p) for p in pos), pos=np.vstack(pos), vel=np.vstack(vel))
-    ring.sense(REACH)
-    return ring
+    total = sum(len(p) for p in pos)
+    copies = Speck.population(
+        total, pos=np.vstack(pos), vel=np.vstack(vel), ghost=np.arange(total) >= len(pop)
+    )
+    copies.sense(REACH)
+    return copies
 
 
 def advance(pop: agents.Population) -> np.ndarray:
     """One step: every speck turns by its neighbours, moves, and wraps. Returns the counts.
 
     The step runs over the specks and their copies, since the copies are what the specks
-    along an edge sense; the first ``len(pop)`` rows are the specks, and they are all that is
-    kept.
+    along an edge sense; the copies do nothing, the first ``len(pop)`` rows are the specks,
+    and they are all that is kept.
     """
-    ring = sensed(pop)
-    Speck.run(ring, 1.0)  # a step of 1: the speeds are in points a step
-    pop.pos[:] = ring.pos[: len(pop)]
-    pop.vel[:] = ring.vel[: len(pop)]
-    return ring.senses.count[: len(pop)]
+    copies = sensed(pop)
+    Speck.run(copies, 1.0)  # a step of 1: the speeds are in points a step
+    pop.pos[:] = copies.pos[: len(pop)]
+    pop.vel[:] = copies.vel[: len(pop)]
+    return copies.senses.count[: len(pop)]
 
 
 class Primordial(kiln.App):

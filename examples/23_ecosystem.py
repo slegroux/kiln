@@ -26,6 +26,7 @@ grazer reads the moss under it and ahead of it (``moss.sample``, the field passe
 sees, a hunter chases the nearest grazer it sees or prowls, and both meander, by random
 numbers of their own, and keep inside the walls. After it moves, a grazer eats: it bites
 the moss under it (``moss.take``, a hunter asks for none) and what it gets is its energy.
+The bite reads the moss as the run found it, before the moss regrows (``moss.step``).
 Its traits, from its genes, are found over the arrays before the run and kept in the
 creature's fields. A hunter catching a grazer, paying for living, dying and breeding stay
 array code between runs, since they change other creatures and the population's size.

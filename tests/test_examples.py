@@ -842,7 +842,8 @@ def test_example_45_biome(pinned_clock):
     for name, pops in crowds.items():
         assert sum(len(pop) for pop in pops) == counts[name]
         for pop in pops:
-            assert (pop.pos >= 0).all() and (pop.pos < size).all()
+            # exactly at the edge is the same cell as 0 on a wrapped field (`% W` of -1e-17)
+            assert (pop.pos >= 0).all() and (pop.pos <= size).all()
     # Every species is moving, and the fields hold what the species made of them.
     before = {name: [pop.pos.copy() for pop in pops] for name, pops in crowds.items()}
     world.step()

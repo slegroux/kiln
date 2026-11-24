@@ -5,7 +5,7 @@ a window. None of them sees another: each reads and writes the world's fields, a
 fields do the rest.
 
 - ``nutrient`` is made by the primordial particles alone: each leaves a little where it is,
-  and more where it is crowded, inside a cell. It spreads and fades. The slime mould and the
+  and more where it is crowded, inside a colony. It spreads and fades. The slime mould and the
   boids eat it.
 - ``oxygen`` grows back everywhere, slowly. Boids breathe it (``Field.take``); a boid that
   finds the air thin slows down.
@@ -23,13 +23,13 @@ flashes when its train fires (``agents.heard``), and the mould lays more trail. 
 live on: a hungry one climbs the nutrient, a breathless one slows, and nobody dies.
 
 Each species is a class, and its ``step`` says what one of them does, with the fields passed
-to ``run``: it senses (``trail.sample``, ``agents.sniff``), moves round the walls and eats
-or marks (``nutrient.take``, ``scent.deposit``), and Kiln compiles it and runs it for every
-agent on all cores. The world's own passes stay calls on the world, in ``World.step``: the
-spike trains' levels (``heard``), what the mould smells (built from ``scent`` and
-``nutrient``), who is near whom (``pop.sense``) and every field's step. The species run one
-after another, mould, boids, particles, termites, and each one's eating and marking show to
-the next one, not to itself.
+to ``run``: it senses (``oxygen.sample``, ``nutrient.gradient``, ``agents.sniff``), moves
+round the walls and eats or marks (``nutrient.take``, ``scent.deposit``), and Kiln compiles
+it and runs it for every agent. The world's own passes stay calls on the world, in
+``World.step``: the spike trains' levels (``heard``), what the mould smells (built from
+``scent`` and ``nutrient``), who is near whom (``pop.sense``) and every field's step. The
+species run one after another, mould, boids, particles, termites, and each one's eating and
+marking show to the next one, not to itself.
 
 The world steps at a fixed 40 a second, one step a frame, so a run is the same at any speed.
 ``--bench`` prints, once, the milliseconds each species' run and the fields take in a step.
@@ -100,8 +100,8 @@ RADIUS = 5.0 * UNIT  # the paper's reach of 5, in points
 STRIDE = 0.67 * UNIT  # points a step
 ALPHA = np.pi  # the turn every particle makes each step
 BETA = np.radians(17)  # and the turn each neighbour adds
-CROWD = 36  # neighbours at which a particle counts as inside a cell body
-MAKE, MAKE_CROWDED = 0.5, 5.0  # the nutrient a particle leaves each second, alone and in a cell
+CROWD = 36  # neighbours at which a particle counts as inside a colony
+MAKE, MAKE_CROWDED = 0.5, 5.0  # the nutrient a particle leaves each second, alone and in a colony
 NUTRIENT_DIFFUSION, NUTRIENT_DECAY = 80.0, 0.15
 NUTRIENT_SCALE = 1.4  # the nutrient drawn at 63% of its light
 WAKE_SCALE = 2.2  # and the boids' wake
@@ -129,12 +129,17 @@ HOLD = 0.35  # seconds a spike takes to fall to 1/e
 
 
 class Mould(agents.Agent):
-    """One agent of the mould: smells the trail and the nutrient ahead, turns, moves, eats."""
+    """One agent of the mould: smells the trail and the nutrient ahead, turns, moves, eats.
+
+    ``step`` gets the step ``dt``, ``smell`` (what it sniffs), ``walls``, ``nutrient`` (eaten),
+    ``scent`` (the trail it lays) and ``levels`` (each spike train's level).
+    """
 
     def step(self, dt, smell, walls, nutrient, scent, levels):
         lit = levels[self.id % TRAINS]  # how lit its spike train is, 0 to 1
         self.vel = agents.sniff(self, smell, ANGLE, REACH, TURN)  # keeps its speed
         mx, my = agents.blocked(self, walls, dt)  # round the walls, sliding along them
+        # blocked returns the velocity unchanged, bit for bit, when nothing is in the way
         if mx != self.vel[0] or my != self.vel[1]:  # it met a wall
             norm = math.hypot(mx, my)
             if norm > 0.0:  # it heads off along the wall at full speed
@@ -151,7 +156,11 @@ class Mould(agents.Agent):
 
 
 class Boid(agents.Agent):
-    """One boid: flocks, climbs the nutrient when hungry, breathes, eats, burns, slows if winded."""
+    """One boid: flocks, climbs the nutrient when hungry, breathes, eats, burns, slows if winded.
+
+    ``step`` gets the step ``dt``, ``nutrient`` (climbed and eaten), ``oxygen`` (breathed),
+    ``walls`` and ``wake`` (the trail it leaves, only drawn).
+    """
 
     energy: float = FULL
     air: float = 1.0  # how much air it has, 1 at THIN or more
@@ -195,7 +204,11 @@ class Boid(agents.Agent):
 
 
 class Particle(agents.Agent):
-    """One particle: turns by its neighbours, moves, and makes nutrient where crowded."""
+    """One particle: turns by its neighbours, moves, and makes nutrient where crowded.
+
+    ``step`` gets ``dt`` (1: a step of velocity is a step), ``walls``, ``nutrient`` (made) and
+    ``body`` (where it keeps being, only drawn).
+    """
 
     ghost: bool = False  # a copy across an edge, there only to be sensed: it does nothing
 
@@ -203,11 +216,11 @@ class Particle(agents.Agent):
         if self.ghost:
             return
         crowd = 0
-        for other in self.neighbours:  # how many are within reach
-            if other.distance < RADIUS:
-                crowd += 1
+        for _ in self.neighbours:  # how many are within reach (``pop.sense(RADIUS)``)
+            crowd += 1
         self.vel = agents.primordial(self, RADIUS, ALPHA, BETA)  # keeps its speed
         mx, my = agents.blocked(self, walls, dt)  # a step of velocity is a step: dt is 1
+        # blocked returns the velocity unchanged, bit for bit, when nothing is in the way
         if mx != self.vel[0] or my != self.vel[1]:  # it met a wall
             norm = math.hypot(mx, my)
             if norm > 0.0:  # it heads off along the wall at full speed
@@ -225,7 +238,10 @@ class Particle(agents.Agent):
 
 
 class Termite(agents.Agent):
-    """One termite: meanders, quickens when its spike train fires, closes the ground under it."""
+    """One termite: meanders, quickens when its spike train fires, closes the ground under it.
+
+    ``step`` gets ``dt``, ``levels`` (each termite's spike train level) and ``walls`` (closed).
+    """
 
     def step(self, dt, levels, walls):
         gain = 1.0 + BOOST * levels[self.id]  # its train's level, 0 to 1
@@ -258,13 +274,6 @@ def fine(coarse: np.ndarray) -> np.ndarray:
     return np.repeat(np.repeat(coarse, 2, axis=0), 2, axis=1)
 
 
-def wrap(pos: np.ndarray) -> np.ndarray:
-    """``pos`` wrapped into the window; ``np.mod`` of a tiny negative gives exactly W, so 0."""
-    wrapped = np.mod(pos, (W, H))
-    wrapped[wrapped >= (W, H)] = 0.0
-    return wrapped
-
-
 def sensed(pop: agents.Population) -> agents.Population:
     """The particles, and after them a copy of each one within reach of an edge.
 
@@ -287,11 +296,11 @@ def sensed(pop: agents.Population) -> agents.Population:
                 pos.append(shifted[near])
                 vel.append(pop.vel[near])
     total = sum(len(p) for p in pos)
-    ring = Particle.population(
+    copies = Particle.population(
         total, pos=np.vstack(pos), vel=np.vstack(vel), ghost=np.arange(total) >= len(pop)
     )
-    ring.sense(RADIUS)
-    return ring
+    copies.sense(RADIUS)
+    return copies
 
 
 class World:
@@ -336,7 +345,7 @@ class World:
         centre = rng.uniform((0, 0), (W, H))
         return Boid.population(
             n,
-            pos=wrap(centre + spread),
+            pos=np.mod(centre + spread, (W, H)),  # wrapped, as a step wraps
             vel=CRUISE * np.column_stack([np.cos(around), np.sin(around)]),
             energy=rng.uniform(0.3, FULL, n),
         )
@@ -397,13 +406,13 @@ class World:
     def drift(self) -> None:
         """The particles: turn by their neighbours, move, and make nutrient where crowded."""
         particles = self.particles
-        ring = sensed(particles)
+        copies = sensed(particles)
         self.lap("particle sense")
         # A step of velocity is a step, so dt is 1. The copies are dropped; the particles are
         # the first rows, and are all that is kept.
-        Particle.run(ring, 1.0, self.walls, self.nutrient, self.body, rng=self.rng)
-        particles.pos[:] = ring.pos[:PARTICLES]
-        particles.vel[:] = ring.vel[:PARTICLES]
+        Particle.run(copies, 1.0, self.walls, self.nutrient, self.body, rng=self.rng)
+        particles.pos[:] = copies.pos[:PARTICLES]
+        particles.vel[:] = copies.vel[:PARTICLES]
         self.lap("particle run")
 
     def build(self) -> None:
