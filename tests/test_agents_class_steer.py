@@ -836,7 +836,7 @@ def test_steer_avoid_checks_its_radii_as_the_array_function_does(monkeypatch, ra
 
 
 HELPERS = ("_kernel", "compiled", "_refuse", "_each", "_count", "_limit", "_mask", "_masked")
-HELPERS += ("keep",)  # a take's store: an overload, which writes by the local's type
+HELPERS += ("_held", "_unkept", "keep")  # a take's store: an overload, which writes by the local's type
 KERNELS = [
     name
     for name, value in vars(_one).items()
