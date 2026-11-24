@@ -37,6 +37,9 @@ biome = example("45_biome.py")
 clip(biome.Biome(), frames=90, start=900, size=(1280, 720), width=720, crf=30, poster="last")
 ```
 
+[Living patterns](living-patterns.qmd) teaches the four rules one at a time, with the papers and what each
+parameter does; this page puts them in one world.
+
 The whole piece is [`examples/45_biome.py`](https://github.com/slegroux/kiln/blob/main/examples/45_biome.py);
 `uv run python examples/45_biome.py --bench` prints what each species costs a step.
 

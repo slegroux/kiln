@@ -125,6 +125,8 @@ website:
             href: tutorials/flows-and-currents.qmd
           - text: "Ecosystems"
             href: tutorials/ecosystems.qmd
+          - text: "Living patterns"
+            href: tutorials/living-patterns.qmd
           - text: "Biome"
             href: tutorials/biome.qmd
           - text: "How Kiln models agents"

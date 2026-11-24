@@ -12,6 +12,9 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 
 ### Added
 
+- The tutorial "Living patterns": `agents.sniff`, `agents.primordial`, `agents.blocked` and `agents.heard`
+  one at a time, each with its rule, what each parameter does to the pattern, a small run, the pitfalls
+  and the paper.
 - The tutorial "How Kiln models agents": one object per agent, one array per field and a class
   over arrays side by side; what goes in a `step` and what is a call on the world; `Field` and
   `FlowField`; direct sensing, fields and messages; and why a `Field` cannot be used in a step yet.

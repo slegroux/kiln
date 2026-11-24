@@ -305,7 +305,8 @@ following a scent and laying a trail are calls on the whole population, between 
 The same goes for `agents.sniff`, `agents.primordial` and `agents.blocked`. Each works on
 the whole population at once, and Kiln refuses it inside a step with an error that says so. That is why the Physarum, primordial, termite and biome examples
 (`examples/42` to `45`) are written over arrays: their agents move, sniff, eat and lay trail
-through whole-population calls, with no class `step`.
+through whole-population calls, with no class `step`. [Living patterns](living-patterns.qmd) teaches
+the four rules behind them.
 
 The idiom today is the class for what one agent does on its own, which is moving, and array
 lines for the rest. When a step needs something from a field, such as the slope of the food

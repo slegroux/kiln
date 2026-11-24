@@ -239,6 +239,11 @@ THEMES = {
             "Food `Field`s that agents eat and that grow back; genes, `metabolize`, `reproduce` and `die`, so traits evolve under selection; `rays`, batched `Brains` and `next_generation`, so foragers' brains evolve to find food.",
         ),
         Tutorial(
+            "living-patterns",
+            "Living patterns",
+            "Four rules from four papers, one at a time: `agents.sniff` grows a slime mould's network from its own trail, `primordial` gathers a soup of specks into colonies, `blocked` and a `Field` of permeability let termites wall the ground, and `heard` nudges agents with spike trains.",
+        ),
+        Tutorial(
             "biome",
             "Biome",
             "Four species in one world that meet only through fields: primordial particles make nutrient, a Physarum mould follows its trail and the food, boids hunt and breathe, termites wall the ground; spike trains nudge.",
