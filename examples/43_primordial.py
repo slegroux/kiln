@@ -10,11 +10,14 @@ degrees a neighbour, a reach of 5 and 0.08 specks per unit of area) the soup gat
 colonies, round, oblong or merged, that grow and merge; the paper's spores and ring-shaped
 cells that split are not reproduced yet.
 
-The world is the window, scaled so that the paper's reach of 5 is ``REACH`` points and its
-density holds: ``N`` follows from the window. The window wraps round its edges, but
-``pop.sense`` does not, so each step senses the specks along an edge once more on the far
-side of it. A speck is lit by how many neighbours it has: dim when it floats free, orange
-in a small colony, white-hot in the thick of a big one.
+The rule is written for one speck, in ``Speck.step``: it turns by its neighbours, moves and
+wraps round the window's edges, and Kiln compiles it and runs it for every speck on all
+cores. The world is the window, scaled so that the paper's reach of 5 is ``REACH`` points
+and its density holds: ``N`` follows from the window. ``pop.sense`` does not wrap, so each
+step runs the class over the specks and, after them, a copy of each one along an edge, shifted
+to the far side of it where its neighbours can sense it; the copies step too and are dropped,
+and the first rows, the specks, are kept. A speck is lit by how many neighbours it has: dim
+when it floats free, orange in a small colony, white-hot in the thick of a big one.
 
 Keys    space pause   r scatter the specks again   h caption   esc quit
 
@@ -40,10 +43,20 @@ STEPS = 2  # simulation steps a frame
 CROWD = 36  # neighbours at which a speck glows white-hot
 
 
+class Speck(agents.Agent):
+    """One speck: a turn by its neighbours, then a step of its speed, round the edges."""
+
+    def step(self, dt):
+        self.vel = agents.primordial(self, REACH, ALPHA, BETA)  # keeps its speed
+        self.pos += self.vel * dt
+        self.pos[0] %= W  # the world wraps round its edges
+        self.pos[1] %= H
+
+
 def scatter(rng: np.random.Generator, n: int) -> agents.Population:
     """``n`` specks spread over the world, each heading a random way."""
     around = rng.uniform(0, 2 * np.pi, n)
-    return agents.Population(
+    return Speck.population(
         n,
         pos=rng.uniform((0, 0), (W, H), (n, 2)),
         vel=SPEED * np.column_stack([np.cos(around), np.sin(around)]),
@@ -70,17 +83,22 @@ def sensed(pop: agents.Population) -> agents.Population:
                 )
                 pos.append(shifted[near])
                 vel.append(pop.vel[near])
-    ring = agents.Population(sum(len(p) for p in pos), pos=np.vstack(pos), vel=np.vstack(vel))
+    ring = Speck.population(sum(len(p) for p in pos), pos=np.vstack(pos), vel=np.vstack(vel))
     ring.sense(REACH)
     return ring
 
 
 def advance(pop: agents.Population) -> np.ndarray:
-    """One step: every speck turns by its neighbours, moves, and wraps. Returns the counts."""
+    """One step: every speck turns by its neighbours, moves, and wraps. Returns the counts.
+
+    The step runs over the specks and their copies, since the copies are what the specks
+    along an edge sense; the first ``len(pop)`` rows are the specks, and they are all that is
+    kept.
+    """
     ring = sensed(pop)
-    pop.vel[:] = agents.primordial(ring, REACH, ALPHA, BETA)[: len(pop)]
-    pop.pos += pop.vel
-    np.mod(pop.pos, (W, H), out=pop.pos)
+    Speck.run(ring, 1.0)  # a step of 1: the speeds are in points a step
+    pop.pos[:] = ring.pos[: len(pop)]
+    pop.vel[:] = ring.vel[: len(pop)]
     return ring.senses.count[: len(pop)]
 
 
