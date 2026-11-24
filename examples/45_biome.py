@@ -35,7 +35,7 @@ import time
 
 import numpy as np
 from _common import run_example, spike_trains
-from _kiln_touch import ASH, caption, glaze, heat, with_alpha
+from _kiln_touch import ASH, caption, with_alpha
 
 import kiln
 from kiln import Blend, agents
@@ -43,7 +43,7 @@ from kiln import Blend, agents
 W, H = 1280, 720
 FINE = (512, 288)  # the trail's cells: 2.5 points each
 GRID = (256, 144)  # the other fields' cells: 5 points each
-GROUND = (36, 25, 20)  # open ground
+GROUND = (6, 7, 10)  # open ground: near black, so the fields read as light
 DT = 1 / 40  # one step a frame, in seconds
 SPIKE_SECONDS = 1200.0  # the length of the spike trains
 
@@ -60,7 +60,7 @@ EAT = 0.01  # the nutrient a mould agent takes each step
 FEED = 150.0  # the trail a mould agent leaves for each unit of nutrient it took
 SMELL = 30.0  # how much trail a unit of nutrient smells like
 SCENT_DIFFUSION, SCENT_DECAY = 45.0, 6.0
-SCENT_SCALE = 180.0  # the trail amount drawn fully lit
+SCENT_SCALE = 70.0  # the trail amount drawn at 63% of its light
 
 # Boids: three flocks, after Reynolds (1987).
 FLOCKS, FLOCK = 3, 1000  # flocks, boids in each
@@ -91,8 +91,17 @@ BETA = np.radians(17)  # and the turn each neighbour adds
 CROWD = 36  # neighbours at which a particle counts as inside a cell body
 MAKE, MAKE_CROWDED = 0.5, 5.0  # the nutrient a particle leaves each second, alone and in a cell
 NUTRIENT_DIFFUSION, NUTRIENT_DECAY = 80.0, 0.15
-NUTRIENT_SCALE = 1.6  # the nutrient drawn fully lit
-THIN_SCALE = 1.0  # the oxygen missing under THIN that is drawn fully blue
+NUTRIENT_SCALE = 1.4  # the nutrient drawn at 63% of its light
+WAKE_SCALE = 1.8  # and the boids' wake
+WAKE_DIFFUSION, WAKE_DECAY = 25.0, 2.2  # the wake is only drawn: nobody senses it
+# What each field glows, as red, green and blue light. Light adds up and saturates toward
+# white (``Field.draw`` of three channels), so where the species meet the picture runs hot.
+OCHRE = (1.25, 0.82, 0.38)  # the mould's trail
+TEAL = (0.06, 0.62, 0.6)  # nutrient
+ICE = (0.5, 0.8, 1.0)  # the boids' wake
+INDIGO = (0.05, 0.07, 0.22)  # air gone thin
+MOSS = (150, 232, 120)  # the particles
+COLOURS = np.array([INDIGO, TEAL, OCHRE, ICE])  # the glow's layers, in order
 FLOCK_SPREAD = 130.0  # how far a flock starts spread over the world, points
 STREAK = 0.14  # seconds of flight drawn behind each boid
 
@@ -115,6 +124,11 @@ def scatter(rng: np.random.Generator, n: int, speed: float, **fields) -> agents.
         vel=speed * np.column_stack([np.cos(around), np.sin(around)]),
         **fields,
     )
+
+
+def fine(coarse: np.ndarray) -> np.ndarray:
+    """A coarse field's cells, each repeated over the two by two fine cells it covers."""
+    return np.repeat(np.repeat(coarse, 2, axis=0), 2, axis=1)
 
 
 def steady(pop: agents.Population, speed: float) -> None:
@@ -191,7 +205,9 @@ class World:
         self.walls = agents.Field(GRID, extent, regrowth=REGROWTH, cap=1.0)
         self.walls.values[:] = 1.0
         self.shade = agents.Field(GRID, extent)  # what is drawn: how much of each cell is wall
-        self.thin = agents.Field(GRID, extent)  # and how much of the oxygen is gone
+        self.wake = agents.Field(FINE, extent, diffusion=WAKE_DIFFUSION, decay=WAKE_DECAY)
+        self.light = agents.Field(FINE, extent, channels=3)  # every glowing field, as colour
+        self.glow = np.zeros((*FINE, 4))  # the layers the light is mixed from
         self.mould = scatter(rng, MOULD, SPEED)
         self.flocks = [self.gather(FLOCK) for _ in range(FLOCKS)]
         self.particles = scatter(rng, PARTICLES, STRIDE)
@@ -231,7 +247,7 @@ class World:
         self.time += DT
         self.move()
         self.build()
-        for field in (self.nutrient, self.oxygen, self.scent, self.walls):
+        for field in (self.nutrient, self.oxygen, self.scent, self.walls, self.wake):
             field.step(DT)
         self.lap("fields")
 
@@ -245,9 +261,7 @@ class World:
         """The mould: smells the trail and the nutrient ahead, turns, moves, eats, lays trail."""
         mould, rng = self.mould, self.rng
         level = agents.heard(self.mould_trains, self.time, TRAINS, HOLD)
-        self.smell.values[:] = self.scent.values + SMELL * np.repeat(
-            np.repeat(self.nutrient.values, 2, axis=0), 2, axis=1
-        )
+        self.smell.values[:] = self.scent.values + SMELL * fine(self.nutrient.values)
         self.lap("mould spikes")
         mould.vel[:] = agents.sniff(mould, self.smell, ANGLE, REACH, TURN, rng)
         self.lap("mould sniff")
@@ -292,6 +306,7 @@ class World:
             flock.vel *= np.where(fast, MAX_SPEED / np.maximum(speed, 1e-9), 1.0)
             self.lap("boid steer")
             walk(flock, self.walls, DT, rng)
+            self.wake.deposit(flock.pos, 1.0)
             self.lap("boid move")
 
     def drift(self) -> None:
@@ -349,6 +364,7 @@ class Biome(kiln.App):
         kiln.window.title = "Biome"
         kiln.clock.target_fps = 40
         kiln.window.background = GROUND
+        kiln.window.fx = [kiln.Bloom(threshold=0.6, radius=9, strength=0.55)]
         self.world = World()
         self.paused = False
         self.caption = True
@@ -361,45 +377,37 @@ class Biome(kiln.App):
     def draw(self):
         world = self.world
         show = self.show
+        # The fields are drawn as one picture of light: each adds its colour, and what piles
+        # up saturates toward white. The coarse fields are spread over the fine grid's cells.
+        glow = world.glow  # one layer per glowing field, each on the fine grid
+        glow[..., 0] = fine(np.clip(THIN - world.oxygen.values, 0.0, 1.0))
+        glow[..., 1] = fine(world.nutrient.values * (1.0 / NUTRIENT_SCALE))
+        glow[..., 2] = world.scent.values * (show[0] / SCENT_SCALE)
+        glow[..., 3] = world.wake.values * (show[1] / WAKE_SCALE)
+        np.matmul(glow, COLOURS, out=world.light.values)  # layers times colours, in one pass
         with kiln.style():
+            world.light.draw()
+            # Walls are the dark: soft-edged, cut out of the light.
             kiln.blend(Blend.ALPHA)
-            kiln.tint(*glaze("cobalt", 0.3)[0])
-            world.thin.values[:] = np.clip(THIN - world.oxygen.values, 0.0, 1.0)
-            world.thin.draw(scale=THIN_SCALE)
-            kiln.tint(*glaze("celadon", 0.8)[0])
-            world.nutrient.draw(scale=NUTRIENT_SCALE)
-            if show[0]:
-                kiln.blend(Blend.ADD)
-                kiln.tint(*glaze("gold", 0.35)[0])
-                world.scent.draw(scale=SCENT_SCALE)
-            kiln.blend(Blend.ALPHA)
-            kiln.tint(10, 6, 5)
-            world.shade.values[:] = world.walls.values < 0.5  # a wall is a cell under a half
-            world.shade.draw(scale=1.2)
+            kiln.tint(2, 2, 4)
+            world.shade.values[:] = np.clip((0.85 - world.walls.values) / 0.7, 0.0, 1.0)
+            world.shade.draw(scale=1.25)
             if show[1]:
                 kiln.blend(Blend.ADD)
-                kiln.stroke(width=1.6)
+                kiln.stroke(width=1.0)
                 for flock in world.flocks:
-                    warmth = 0.3 + 0.4 * np.clip(flock.energy / FULL, 0, 1)
-                    kiln.lines(
-                        flock.pos - flock.vel * STREAK, flock.pos, with_alpha(heat(warmth), 170)
-                    )
-                    kiln.circles(flock.pos, 1.4, with_alpha(heat(warmth + 0.2), 255))
+                    kiln.lines(flock.pos - flock.vel * STREAK, flock.pos, (*ASH, 26))
             if show[2]:
-                close = np.clip(world.crowd / CROWD, 0.0, 1.0)
                 kiln.blend(Blend.ALPHA)
-                kiln.circles(
-                    world.particles.pos, 1.5, with_alpha(glaze("turquoise", 1 - close), 255)
-                )
+                kiln.circles(world.particles.pos, 1.3, (*MOSS, 235))
             if show[3]:
                 kiln.blend(Blend.ADD)
                 kiln.circles(
                     world.termites.pos,
-                    9.0,
-                    with_alpha(np.tile(heat(0.55), (TERMITES, 1)), 110 * world.level),
+                    4.5,
+                    with_alpha(np.tile(ASH, (TERMITES, 1)), 70 * world.level),
                 )
-                kiln.blend(Blend.ALPHA)
-                kiln.circles(world.termites.pos, 3.2, (*ASH, 255))
+                kiln.circles(world.termites.pos, 1.6, (*ASH, 255))
         if self.caption:
             caption(
                 "Biome",
