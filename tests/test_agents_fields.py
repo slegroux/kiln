@@ -1408,3 +1408,61 @@ def test_deposit_adds_what_the_numpy_corners_and_splat_added_to_the_bit(edge, ch
         _old_deposit(theirs, pos, amount)
         assert np.array_equal(ours.values, theirs.values)
         assert not np.array_equal(ours.values, start)
+
+
+# The take before it was one compiled pass (2026-11-23): numpy, a bincount of the asks per
+# cell and the share per cell. Kept here as the reference the compiled pass must equal to
+# the bit.
+
+
+def _old_take(field, pos, amount):
+    pos = field._points(pos)
+    asked = field._asked(amount, len(pos), "take")
+    cell = field._cells(pos)
+    flat = field._flat()
+    got = np.empty(asked.shape)
+    left = np.empty(flat.shape)
+    for k in range(field.channels):
+        column = flat[:, k]
+        wanted = np.bincount(cell, asked[:, k], len(column))
+        held = np.maximum(column, 0.0)
+        short = wanted > held
+        share = np.where(short, held / np.where(short, wanted, 1.0), 1.0)
+        got[:, k] = np.minimum(asked[:, k] * share[cell], held[cell])
+        left[:, k] = np.where(short, column - held, column - wanted)
+    flat[:] = left
+    return got[:, 0] if field.channels == 1 else got
+
+
+def _bits(a):
+    return np.asarray(a, np.float64).view(np.int64)
+
+
+@pytest.mark.parametrize("edge", ["wrap", "closed"])
+@pytest.mark.parametrize("channels", [1, 3])
+@pytest.mark.parametrize("crowd", ["spread", "crowded"])
+@pytest.mark.parametrize("n", [0, 1, 5_000])
+def test_take_gives_and_leaves_what_the_numpy_bincount_and_share_did_to_the_bit(
+    edge, channels, crowd, n
+):
+    rng = np.random.default_rng(13)
+    shape, extent = (13, 7), (300.0, 120.0)  # cells of 23.1 by 17.1: not square
+    if crowd == "spread":  # past the edges on every side, and on cell edges
+        pos = rng.uniform((-400.0, -150.0), (700.0, 270.0), (n, 2))
+        pos[: min(n, 20)] = (np.arange(min(n, 20))[:, None] % 13) * (extent[0] / shape[0])
+    else:  # half of them in 2% of the world: most cells asked for more than they hold
+        pos = rng.uniform((0.0, 0.0), extent, (n, 2))
+        pos[: n // 2] = rng.uniform((140.0, 55.0), (182.0, 72.0), (n // 2, 2))
+    per_point = rng.uniform(0.0, 0.05, (n, channels) if channels > 1 else n)
+    per_channel = rng.uniform(0.0, 0.05, channels) if channels > 1 else 0.02
+    for amount in (0.03, per_point, per_channel):
+        ours, theirs = (agents.Field(shape, extent, edge=edge, channels=channels) for _ in range(2))
+        start = rng.uniform(-0.2, 1.0, ours.values.shape)  # some cells hold less than 0
+        start.reshape(-1)[:5] = (0.0, -0.0, 0.0, 1e-300, 0.0)
+        ours.values[:], theirs.values[:] = start, start
+        got = ours.take(pos, amount)
+        want = _old_take(theirs, pos, amount)
+        assert np.array_equal(_bits(got), _bits(want))
+        assert np.array_equal(_bits(ours.values), _bits(theirs.values))
+        if n > 1:
+            assert not np.array_equal(ours.values, start)

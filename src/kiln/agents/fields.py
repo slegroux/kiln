@@ -548,28 +548,28 @@ class Field(_Grid):
                 negative, not finite or of another shape.
         """
         pos = self._points(pos)
-        got, left = self._share(pos, self._asked(amount, len(pos), "take"))
-        self._flat()[:] = left
+        got, wanted = self._share(pos, self._asked(amount, len(pos), "take"))
+        self._debit(wanted)
         return self._out(got)
 
     def _share(self, pos: np.ndarray, asked: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """What ``take`` gives checked positions (n, 2) asking ``asked`` (n, channels), and
-        what it leaves in each cell, (cells, channels), without changing the field: ``take``,
-        and a class's step that takes (``Agent.run``, which leaves the cells once the whole
-        step has run; an agent that didn't reach the take asks 0, which changes nothing)."""
-        cell = self._cells(pos)
-        flat = self._flat()
-        got = np.empty(asked.shape)
-        left = np.empty(flat.shape)
-        for k in range(self._channels):
-            column = flat[:, k]
-            wanted = np.bincount(cell, asked[:, k], len(column))
-            held = np.maximum(column, 0.0)
-            short = wanted > held
-            share = np.where(short, held / np.where(short, wanted, 1.0), 1.0)
-            got[:, k] = np.minimum(asked[:, k] * share[cell], held[cell])
-            left[:, k] = np.where(short, column - held, column - wanted)
-        return got, left
+        what each cell is asked for in all, (cells, channels), without changing the field:
+        ``take``, and a class's step that takes (``Agent.run``, which debits the cells once
+        the whole step has run; an agent that didn't reach the take asks 0, which changes
+        nothing). One compiled pass in agent order (``_take``)."""
+        from kiln.agents import _take  # numba loads here, not when kiln.agents does
+
+        nx, ny = self.shape
+        width, height = self._cell
+        wrap = self._edge is FieldEdge.WRAP
+        return _take.share(self._flat(), pos, asked, nx, ny, width, height, wrap)
+
+    def _debit(self, wanted: np.ndarray) -> None:
+        """Takes out of the cells what ``_share`` granted, given what each was asked for."""
+        from kiln.agents import _take
+
+        _take.debit(self._flat(), wanted)
 
     def step(self, dt: float, *, flow: FlowField | None = None) -> None:
         """Advances the field by ``dt`` seconds: advection, diffusion, decay, regrowth.

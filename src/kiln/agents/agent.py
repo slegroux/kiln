@@ -1116,8 +1116,8 @@ def _halves(
     nothing.
 
     Returns:
-        The debits for ``_finish``, in the order of the takes: each field, and what its
-        cells keep.
+        The debits for ``_finish``, in the order of the takes: each field, and what each of
+        its cells was asked for.
     """
     from kiln.agents import _compile, _one
 
@@ -1138,9 +1138,9 @@ def _halves(
     reached = next(iter(takes.values()))[1][:, -1] != 0  # an agent reaches all or none
     grants, debits = [], []
     for food, records in takes.values():  # each field its own share, in the takes' order
-        got, left = food._share(records[:, :2], records[:, 2:-1])
+        got, wanted = food._share(records[:, :2], records[:, 2:-1])
         grants.append(got[:, 0] if food.channels == 1 else got)
-        debits.append((food, left))
+        debits.append((food, wanted))
     if reached.any():
         codes: tuple[int, ...] = ()
         if not step.debug and rest.carried:  # the types the first half's locals had
@@ -1172,11 +1172,11 @@ def _halves(
 
 def _finish(deposits: dict, debits: list | tuple = ()) -> None:
     """What a run that raised nothing does to the fields, once every agent has finished its
-    step: each field taken from loses what was taken (``debits``: the field and what its
-    cells keep), then each field deposited into gains what its sites recorded, site by
-    site in the order of the source, each in agent order."""
-    for value, left in debits:
-        value._flat()[:] = left
+    step: each field taken from loses what was taken (``debits``: the field and what each
+    of its cells was asked for), then each field deposited into gains what its sites
+    recorded, site by site in the order of the source, each in agent order."""
+    for value, wanted in debits:
+        value._debit(wanted)
     for value, records in deposits.values():
         for site in records:  # (n, 2 + channels): the points, then the amounts
             value._splat(site[:, :2], site[:, 2:])
