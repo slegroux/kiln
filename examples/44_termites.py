@@ -18,10 +18,20 @@ random generator (``agents.heard``): it quickens, flashes and takes more ground 
 train fires, as if a culture of neurons were nudging it. Walls are drawn dark over the
 ground, termites bright.
 
+Each crowd is a class, and its ``step`` says what one of them does: a termite meanders,
+quickens by the level of its train, moves and takes ground (``walls.take``); a walker
+meanders and is pushed to the right, slides along the walls (``agents.blocked``) and, when
+a corner stops it, turns to a heading of its own choosing (``self.random()``). Kiln compiles
+each and runs it for every agent on all cores. The ground is the termites' to take, so the
+walkers, which run after them, find the walls as they have just left them; the spike trains'
+levels (``heard``) and the ground's regrowth (``walls.step``) stay calls on the world.
+
 Keys    space pause   r start again   h caption   esc quit
 
 Run: uv run python examples/44_termites.py [--frames N] [--still PATH]
 """
+
+import math
 
 import numpy as np
 from _common import run_example, spike_trains
@@ -48,20 +58,60 @@ HOLD = 0.35  # seconds a spike takes to fall to 1/e
 SPIKE_SECONDS = 3600.0  # the length of the spike trains
 
 
-def scatter(rng: np.random.Generator, n: int, speed: float) -> agents.Population:
-    """``n`` agents spread over the world, each heading a random way at ``speed``."""
+class Termite(agents.Agent):
+    """One termite: it meanders, quickens when its spike train fires, and closes the ground."""
+
+    def step(self, dt, levels, walls):
+        gain = 1.0 + BOOST * levels[self.id]  # its train's level, 0 to 1
+        wx, wy = agents.wander(self, WANDER)
+        self.vel[0] += wx * dt
+        self.vel[1] += wy * dt
+        speed = math.hypot(self.vel[0], self.vel[1])
+        if speed > 0.0:  # a push only turns it
+            self.vel[0] *= TERMITE_SPEED / speed
+            self.vel[1] *= TERMITE_SPEED / speed
+        self.pos += self.vel * (dt * gain)
+        self.pos[0] %= W  # the world wraps round its edges
+        self.pos[1] %= H
+        walls.take(self.pos, TAKE * gain)  # a firing termite takes more ground
+
+
+class Walker(agents.Agent):
+    """One walker: it streams to the right, meandering, and slides along the walls."""
+
+    moved: float = WALKER_SPEED  # how fast it moved last step: 0 when a corner stopped it
+
+    def step(self, dt, walls):
+        wx, wy = agents.wander(self, WALKER_WANDER)
+        self.vel[0] += (wx + WALKER_PUSH) * dt
+        self.vel[1] += wy * dt
+        speed = math.hypot(self.vel[0], self.vel[1])
+        if speed > 0.0:
+            self.vel[0] *= WALKER_SPEED / speed
+            self.vel[1] *= WALKER_SPEED / speed
+        vx, vy = agents.blocked(self, walls, dt)
+        self.moved = math.hypot(vx, vy)
+        if vx == 0.0 and vy == 0.0:  # stopped in a corner: it turns at random
+            around = 2.0 * math.pi * self.random()
+            self.vel[0] = math.cos(around)
+            self.vel[1] = math.sin(around)
+        else:  # it takes the heading it slid to
+            self.vel[0] = vx
+            self.vel[1] = vy
+        self.pos[0] += vx * dt
+        self.pos[1] += vy * dt
+        self.pos[0] %= W
+        self.pos[1] %= H
+
+
+def scatter(rng: np.random.Generator, kind: type, n: int, speed: float) -> agents.Population:
+    """``n`` agents of ``kind`` spread over the world, each heading a random way at ``speed``."""
     around = rng.uniform(0, 2 * np.pi, n)
-    return agents.Population(
+    return kind.population(
         n,
         pos=rng.uniform((0, 0), (W, H), (n, 2)),
         vel=speed * np.column_stack([np.cos(around), np.sin(around)]),
     )
-
-
-def steady(pop: agents.Population, speed: float) -> None:
-    """Sets every speed to ``speed``, keeping the headings: a push only turns an agent."""
-    norm = np.linalg.norm(pop.vel, axis=1, keepdims=True)
-    pop.vel *= speed / np.where(norm > 0, norm, 1.0)
 
 
 class Termites(kiln.App):
@@ -75,8 +125,8 @@ class Termites(kiln.App):
         self.caption = True
 
     def reset(self) -> None:
-        self.termites = scatter(self.rng, TERMITES, TERMITE_SPEED)
-        self.walkers = scatter(self.rng, WALKERS, WALKER_SPEED)
+        self.termites = scatter(self.rng, Termite, TERMITES, TERMITE_SPEED)
+        self.walkers = scatter(self.rng, Walker, WALKERS, WALKER_SPEED)
         self.walls = agents.Field(GRID, (W, H), regrowth=REGROWTH, cap=1.0)
         self.walls.values[:] = 1.0
         self.shade = agents.Field(GRID, (W, H))  # what is drawn: how much of each cell is wall
@@ -90,31 +140,14 @@ class Termites(kiln.App):
         if self.paused:
             return
         self.time += DT
-        # The termites: meander, quicken when their train fires, close the ground under them.
+        # The termites meander, quicken when their train fires and close the ground under them.
         self.level = agents.heard(self.trains, self.time, TERMITES, HOLD)
+        Termite.run(self.termites, DT, self.level, self.walls, rng=self.rng)
         gain = 1.0 + BOOST * self.level
-        termites = self.termites
-        termites.vel += agents.wander(termites, WANDER, self.rng) * DT
-        steady(termites, TERMITE_SPEED)
-        termites.pos += termites.vel * (DT * gain)[:, None]
-        np.mod(termites.pos, (W, H), out=termites.pos)
-        self.walls.take(termites.pos, TAKE * gain)  # a firing termite takes more ground
-        self.termite_speed = float(np.mean(np.linalg.norm(termites.vel, axis=1) * gain))
-        # The walkers: stream to the right, meandering, and slide along the walls.
-        walkers = self.walkers
-        push = agents.wander(walkers, WALKER_WANDER, self.rng)
-        push[:, 0] += WALKER_PUSH
-        walkers.vel += push * DT
-        steady(walkers, WALKER_SPEED)
-        moved = agents.blocked(walkers, self.walls, DT)
-        # One that slides takes the wall's heading, and one that was stopped turns at random.
-        walkers.vel[:] = moved
-        stopped = np.flatnonzero(~moved.any(axis=1))
-        around = self.rng.uniform(0, 2 * np.pi, len(stopped))
-        walkers.vel[stopped] = np.column_stack([np.cos(around), np.sin(around)])
-        walkers.pos += moved * DT
-        np.mod(walkers.pos, (W, H), out=walkers.pos)
-        self.walker_speed = float(np.mean(np.linalg.norm(moved, axis=1)))
+        self.termite_speed = float(np.mean(np.linalg.norm(self.termites.vel, axis=1) * gain))
+        # The walkers stream to the right, meandering, and slide along the walls.
+        Walker.run(self.walkers, DT, self.walls, rng=self.rng)
+        self.walker_speed = float(np.mean(self.walkers.moved))
         self.walls.step(DT)
 
     def draw(self):
