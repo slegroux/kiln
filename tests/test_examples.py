@@ -872,14 +872,14 @@ def test_example_45_biome(pinned_clock):
         sum(int((inside(pop) & free).sum()) for pop, free in zip(walkers, open_ground, strict=True))
         == 0
     )
-    # Only the particles make nutrient: with their deposit zeroed none appears.
-    made = module.MAKE, module.MAKE_CROWDED
-    module.MAKE = module.MAKE_CROWDED = 0.0
-    barren = module.World()
+    # Only the particles make nutrient: with their deposit zeroed none appears. A class reads
+    # the module's numbers when it first runs, so this is a fresh copy of the module.
+    barren_module = load_example("45_biome.py")
+    barren_module.MAKE = barren_module.MAKE_CROWDED = 0.0
+    barren = barren_module.World()
     for _ in range(5):
         barren.step()
     assert barren.nutrient.values.sum() == 0
-    module.MAKE, module.MAKE_CROWDED = made
     paused = module.Biome()
     events = [(3, KeyPress(ord(" "))), (4, KeyPress(ord("1")))]
     render_frames(paused, frames=10, size=size, events=events)
