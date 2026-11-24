@@ -102,8 +102,10 @@ OCHRE = (1.7, 0.9, 0.34)  # the mould's trail
 TEAL = (0.04, 0.4, 0.38)  # nutrient
 ICE = (0.42, 0.52, 0.64)  # the boids' wake
 INDIGO = (0.05, 0.07, 0.22)  # air gone thin
-MOSS = (196, 236, 204)  # the particles
-COLOURS = np.array([INDIGO, TEAL, OCHRE, ICE])  # the glow's layers, in order
+MOSS = (0.75, 1.35, 0.9)  # the particles' bodies
+BODY = (1.5, 2.8)  # the bodies' field where a body's edge starts, and where it is fully drawn
+BODY_DIFFUSION, BODY_DECAY = 4.0, 2.5  # it is only drawn: it holds where particles keep being
+COLOURS = np.array([INDIGO, TEAL, OCHRE, ICE, MOSS])  # the glow's layers, in order
 FLOCK_SPREAD = 130.0  # how far a flock starts spread over the world, points
 STREAK = 0.14  # seconds of flight drawn behind each boid
 
@@ -209,7 +211,8 @@ class World:
         self.shade = agents.Field(GRID, extent)  # what is drawn: how much of each cell is wall
         self.wake = agents.Field(FINE, extent, diffusion=WAKE_DIFFUSION, decay=WAKE_DECAY)
         self.light = agents.Field(FINE, extent, channels=3)  # every glowing field, as colour
-        self.glow = np.zeros((*FINE, 4))  # the layers the light is mixed from
+        self.body = agents.Field(FINE, extent, diffusion=BODY_DIFFUSION, decay=BODY_DECAY)
+        self.glow = np.zeros((*FINE, 5))  # the layers the light is mixed from
         self.mould = scatter(rng, MOULD, SPEED)
         self.flocks = [self.gather(FLOCK) for _ in range(FLOCKS)]
         self.particles = scatter(rng, PARTICLES, STRIDE)
@@ -249,7 +252,7 @@ class World:
         self.time += DT
         self.move()
         self.build()
-        for field in (self.nutrient, self.oxygen, self.scent, self.walls, self.wake):
+        for field in (self.nutrient, self.oxygen, self.scent, self.walls, self.wake, self.body):
             field.step(DT)
         self.lap("fields")
 
@@ -322,6 +325,7 @@ class World:
         self.lap("particle move")
         crowded = np.clip(self.crowd / CROWD, 0.0, 1.0)
         self.nutrient.deposit(particles.pos, DT * (MAKE + (MAKE_CROWDED - MAKE) * crowded))
+        self.body.deposit(particles.pos, 1.0)
         self.lap("particle nutrient")
 
     def build(self) -> None:
@@ -389,6 +393,10 @@ class Biome(kiln.App):
         vein += world.scent.values * (HAZE / SCENT_SCALE)
         glow[..., 2] = vein * show[0]
         glow[..., 3] = world.wake.values * (show[1] / WAKE_SCALE)
+        # A particle turns about every step, so drawn as a dot it flickers. Its body is where it
+        # keeps being: the field of the last half second of positions, drawn with an edge.
+        body = np.clip((world.body.values - BODY[0]) * (1.0 / (BODY[1] - BODY[0])), 0.0, 1.0)
+        glow[..., 4] = body * show[2]
         np.matmul(glow, COLOURS, out=world.light.values)  # layers times colours, in one pass
         with kiln.style():
             world.light.draw()
@@ -397,11 +405,6 @@ class Biome(kiln.App):
             kiln.tint(2, 2, 4)
             world.shade.values[:] = np.clip((0.85 - world.walls.values) / 0.7, 0.0, 1.0)
             world.shade.draw(scale=1.25)
-            if show[2]:
-                kiln.blend(Blend.ALPHA)
-                kiln.fill(None)
-                kiln.stroke(width=1.0)
-                kiln.circles(world.particles.pos, 2.4, (*MOSS, 215))  # each a small ring
             if show[3]:
                 kiln.blend(Blend.ADD)
                 kiln.circles(
