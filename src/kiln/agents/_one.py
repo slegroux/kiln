@@ -28,6 +28,11 @@ runs too. ``sniff`` and ``blocked`` take a ``Field`` that way too, and give, as
 ``primordial`` does, the agent's new velocity rather than a force. ``deposit`` is
 ``trail.deposit(point, amount)``: it writes nothing but the agent's own row of the records
 ``run`` passes as the tuple's fifth item, which ``run`` adds to the field after the loop.
+``ask`` is the first half of ``food.take(point, amount)``: it records the agent's point and
+ask in its row of the tuple's sixth item, where the step stops. ``keep`` then writes the
+agent's locals that the rest of its step reads into its column of the store ``run`` passes,
+each with a number that says its type (``KINDS``), from which ``run`` reads them back for
+the second half, given the agent's grant (``_compile.loads``).
 
 This module imports numba, so only the compile path imports it.
 """
@@ -40,9 +45,10 @@ from collections.abc import Callable
 
 import numba
 import numpy as np
+from numba.core.errors import TypingError
 from numba.extending import overload, register_jitable
 
-from kiln.agents import _cell, _rng
+from kiln.agents import _cell, _checks, _rng
 from kiln.agents._rng import gauss, random, take
 
 _NO_MASK = np.zeros(0, np.bool_)
@@ -428,6 +434,84 @@ def deposit(field, point, amount, row, site):
         if not (math.isfinite(a) and a >= 0):
             _refuse("amounts to deposit must be finite and 0 or more")
         records[site, row, 2 + k] = a
+
+
+@_kernel
+def ask(field, point, amount, row):
+    """Records the agent's take in its ``row`` of the take's records: the point, the amount
+    asked for each channel, then 1, for reached. Nothing is taken here: ``run`` shares the
+    cells out between every agent's ask as ``Field.take`` does, once all of them have asked,
+    and hands each its grant for the rest of its step."""
+    values, records = field[0], field[5]
+    x, y = _found(point)
+    channels = _cell.channels(values)
+    count = _count(amount)
+    if count != -1 and count != channels:
+        _refuse("a take's amount is one number, or an array of one per channel")
+    records[row, 0] = x
+    records[row, 1] = y
+    for k in range(channels):
+        a = np.float64(_each(amount, k))
+        if not (math.isfinite(a) and a >= 0):
+            _refuse("amounts to take must be finite and 0 or more")
+        records[row, 2 + k] = a
+    records[row, 2 + channels] = 1.0
+
+
+# What a local carried across a take may hold, each kept as a number in the store: its id
+# here is its index plus one. A tuple of up to SLOTS - 1 of them is kept too.
+KINDS = ("float64", "float32", "bool", "int8", "int16", "int32", "int64")
+KINDS += ("uint8", "uint16", "uint32", "uint64")
+SLOTS = 5  # a carried local's rows in the store: its kind, then its numbers
+
+
+def keep(store, row, j, value, name):
+    """Keeps the agent's local ``value``, the ``j``-th of those the rest of its step reads,
+    for that rest. In debug mode ``store`` is a list, and its ``row`` is the tuple of them
+    kept so far; in the replay that finds an error's line, nothing is kept (no second half
+    runs after it)."""
+    if isinstance(store, list):
+        store[row] = (*(store[row] if j else ()), value)
+
+
+@overload(keep, inline="always", prefer_literal=True)
+def _keep_compiled(store, row, j, value, name):
+    """Writes ``value`` into the agent's column of ``store`` (an int64 array and its float64
+    view): at row ``SLOTS * j``, its kind, then its numbers. A kind says a tuple's length in
+    its lowest 4 bits (0 for a number), then each number's id in ``KINDS``, 4 bits each."""
+
+    def kind_of(ty) -> int:  # its id in KINDS, or 0 if it can't be kept
+        text = str(numba.types.unliteral(ty))
+        return KINDS.index(text) + 1 if text in KINDS else 0
+
+    tuple_ = isinstance(value, numba.types.BaseTuple)
+    parts = list(getattr(value, "types", ())) if tuple_ else [value]
+    ids = [kind_of(p) for p in parts]
+    if 0 in ids or len(parts) > SLOTS - 1 or (tuple_ and not parts):
+        local = getattr(name, "literal_value", "a local")
+        raise TypingError(
+            f"{_checks.MARK}{local} is read after the take, and holds {value}: a local carried "
+            f"across a take is a number, True or False, or a tuple of up to {SLOTS - 1} of "
+            "them; work it out again after the take, or keep it in a field of the class"
+        )
+    code = len(parts) if tuple_ else 0
+    for e, kind in enumerate(ids):
+        code |= kind << (4 + 4 * e)
+    lines = [
+        "def impl(store, row, j, value, name):",
+        "    bits, floats = store[0], store[1]",
+        f"    base = {SLOTS} * j",
+        f"    bits[base, row] = {code}",
+    ]
+    for e, kind in enumerate(ids):
+        one = f"value[{e}]" if tuple_ else "value"
+        if KINDS[kind - 1].startswith("float"):
+            lines.append(f"    floats[base + {1 + e}, row] = np.float64({one})")
+        else:
+            lines.append(f"    bits[base + {1 + e}, row] = np.int64({one})")
+    space: dict = {"np": np}
+    exec("\n".join(lines), space)
+    return space["impl"]
 
 
 @_kernel

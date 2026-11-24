@@ -144,6 +144,21 @@ class Agent:
     leaves nothing), but not inside a loop; in a tree, one leaf or the step deposits into a
     field. A run that raises adds nothing.
 
+    ``got = food.take(self.pos, bite)`` is what this agent gets of what it asks for, a number
+    (for a field of channels, an array of one per channel): the cells are shared out as
+    ``Field.take`` would share them if it were called once with every agent's point and ask,
+    on any number of cores. Kiln stops each agent's step at the take, shares the cells out
+    once all of them have asked, and runs the rest of each step with its grant; the locals
+    the rest reads (numbers, True or False, tuples of up to four of them) and the agent's
+    random numbers go on where they were. The cells lose what was taken once every agent's
+    step has run, before the deposits are added, so a read after the take, like every read
+    in a step, sees the field as ``run`` found it. A step takes once, from one field, on a
+    line of its own at its top level (``got = food.take(...)``, ``self.energy +=
+    food.take(...)``), not inside an ``if`` or a loop (to take only sometimes, ask for 0),
+    and doesn't write into an array passed to ``run``; an agent whose step returns before
+    the take asks nothing. A class with a tree takes between runs. A run that raises takes
+    nothing.
+
     ``self.random()`` draws a number in [0, 1) and ``self.normal(mu, sigma)`` one from a
     normal distribution, the agent's own, from the ``rng`` passed to ``run``: the same
     seed gives the same agents on one core or all of them, and an agent keeps its
@@ -442,9 +457,10 @@ class Agent:
                 fields; ``args`` are not as many as the step's parameters after ``self``,
                 or one of them is a generator; ``rng`` is neither None nor a numpy
                 ``Generator``; the step draws random numbers and ``rng`` is None;
-                the step reads or deposits into a parameter as a ``Field``
+                the step reads, deposits into or takes from a parameter as a ``Field``
                 (``food.sample(self.pos)``) and run gets something else for it, or reads
-                one that isn't a parameter;
+                one that isn't a parameter; a local the step reads after its take holds
+                something other than a number, True or False, or a tuple of them;
                 the step writes into an array it can only read (a neighbour's field, or one
                 of the module's arrays), or changes all of one passed to run in place
                 (``arr += 1.0``); it reads a local that an ``if`` before it sets on some of
@@ -509,18 +525,13 @@ class Agent:
                         f"{part.where}, line {line}: `{read}` reads the Field run passes as "
                         f"{param}; run got {'an' if an else 'a'} {kind}"
                     )
-            for param, (line, member, text) in part.members.items():
+            for param, (line, _, text) in part.members.items():
                 if isinstance(args[part.params.index(param)], Field):
-                    later = (
-                        f"; {param}.take isn't in a step yet: call {param}.take(pop.pos, "
-                        "amount) on the population between runs"
-                        if member == "take"
-                        else ""
-                    )
                     raise TypeError(
                         f"{part.where}, line {line}: `{text}`: inside a step, a Field passed "
                         f"to run is used through {param}.sample(point), "
-                        f"{param}.gradient(point) and {param}.deposit(point, amount){later}"
+                        f"{param}.gradient(point), {param}.deposit(point, amount) and "
+                        f"{param}.take(point, amount)"
                     )
         if rng is not None and not isinstance(rng, np.random.Generator):
             raise TypeError(
@@ -568,6 +579,8 @@ class Agent:
 
             built = step.kernel, step.kernel_cores
             step.kernel = step.kernel_cores = None
+            if step.rest is not None:  # its second half is built again, or loaded from disk
+                step.rest.kernel = step.rest.kernel_cores = None
             _compile.thaw(step)
             first = True
         step.armed = _armed
@@ -610,8 +623,17 @@ class Agent:
             for k, (p, arg) in enumerate(zip(step.params, args, strict=True))
             if p in step.deposits
         }
+        # And the field a step takes from: each agent's point, ask per channel and whether it
+        # reached the take, from which run shares the cells out between the two halves.
+        takes = {
+            k: (arg, np.zeros((len(pop), 3 + arg.channels)))
+            for k, (p, arg) in enumerate(zip(step.params, args, strict=True))
+            if p in step.takes and isinstance(arg, Field)
+        }
         if {*_rewrite.TAKES_FIELDS} & {*step.steers}:  # and a Field
-            args = tuple(_field(a, deposits.get(k)) for k, a in enumerate(args))
+            args = tuple(
+                _field(a, deposits.get(k), takes.get(k), len(pop)) for k, a in enumerate(args)
+            )
         parallel = step.parallel or _compile.passes_parallel(args)  # a helper passed in
         nested = step.nests or any(_holds_tuple(a) for a in args)  # numba's prange can't
         pinned_to_one = step.writes or parallel or step.debug or nested
@@ -640,7 +662,8 @@ class Agent:
         shared = given if step.writes or step.debug else tuple(_read_only(a) for a in given)
         if shared is not given:  # the records are written, each agent its own row
             shared = tuple(
-                (*a[:4], deposits[k][1]) if k in deposits else a for k, a in enumerate(shared)
+                (*a[:4], *g[4:]) if k in deposits or k in takes else a
+                for k, (a, g) in enumerate(zip(shared, given, strict=True))
             )
         kernel = step.kernel_cores if cores else step.kernel
         if kernel is None:
@@ -649,6 +672,11 @@ class Agent:
                 step.kernel_cores = kernel
             else:
                 step.kernel = kernel
+        if step.rest is not None:  # a step that takes: two halves, and the grants between
+            base = [*columns, *olds, *lists]
+            _halves(cls, step, pop, kernel, cores, threads, pinned, base, given, shared, takes)
+            _add_deposits(deposits)
+            return None
         out = np.zeros(len(pop), np.int8) if step.role == "tree" else None  # the root's status
         extras = [] if out is None else [out, *kinds]
         n, arrays = len(pop), [*columns, *olds, *lists, *extras]
@@ -876,6 +904,8 @@ def _raise(
     arrays: list,
     args: tuple,
     done: np.ndarray | None = None,
+    each=None,
+    tail: tuple = (),
 ) -> NoReturn:
     """Raises what the kernel raised, as Kiln's message on the user's line where it can.
 
@@ -884,7 +914,8 @@ def _raise(
     all cores (``error`` None), is found again by running the step as plain Python on
     copies of the arrays, which names the line: ``rows`` are the agents the run didn't
     finish, or the number of agents (``_failing``), and ``done`` the run's marks. ``n`` is
-    the number of agents.
+    the number of agents. For a step's second half, ``each`` gives an agent's grant and
+    carried locals to the replay, and ``tail`` is what its loop takes after ``args``.
     """
     import numba  # loaded with the kernel
     from numba.core.errors import NumbaError
@@ -919,7 +950,7 @@ def _raise(
         elif len(sites) > 1:
             found = None
         else:
-            found = _compile.replay(step, rows, arrays, args, want, done)
+            found = _compile.replay(step, rows, arrays, args, want, done, each)
             if error is None and found is not None and len(_checks.own_sites(step, found)) > 1:
                 error, found = found, None  # on all cores: say what it was, without a line
         message = _checks.stopped(step, found, error)
@@ -937,7 +968,7 @@ def _raise(
     if not step.debug and isinstance(error, NumbaError) and _checks.in_twin(step, error):
         from kiln.agents import _compile
 
-        again = _compile.retyped(step, n, arrays, args)  # names the step's line too
+        again = _compile.retyped(step, n, arrays, (*args, *tail))  # names the step's line too
         error = again if isinstance(again, NumbaError) else error
     message = _checks.compile_error(cls, step, error)
     if message is None:
@@ -975,15 +1006,142 @@ def _flow(value):
     return value._total(), width, height, value.edge is FieldEdge.WRAP
 
 
-def _field(value, deposits=None):
+def _field(value, deposits=None, takes=None, n: int = 0):
     """A ``Field`` as compiled code reads it: its values, cell size and edge, and for one
     the step deposits into, the records its deposits write (``deposits``, the field and
-    them)."""
+    them); for one it takes from, the deposits' records (none, if it deposits nothing) and
+    then the take's (``takes``, the field and them), for ``n`` agents."""
     if not isinstance(value, Field):
         return value
     width, height = value.cell
     arrays = value.values, width, height, value.edge is FieldEdge.WRAP
-    return arrays if deposits is None else (*arrays, deposits[1])
+    if takes is None:
+        return arrays if deposits is None else (*arrays, deposits[1])
+    laid = deposits[1] if deposits is not None else np.zeros((0, n, 2 + value.channels))
+    return (*arrays, laid, takes[1])
+
+
+def _launch(
+    cls: type,
+    step: _rewrite.Step,
+    kernel,
+    cores: bool,
+    threads,
+    pinned: object,
+    pop: Population,
+    arrays: list,
+    given: tuple,
+    shared: tuple,
+    tail: tuple = (),
+    done: np.ndarray | None = None,
+    each=None,
+) -> float:
+    """Runs one half of a step that takes on every agent, as ``run`` runs a step: an error
+    is said on its line, and a run on all cores in which no agent started (a read numba
+    hoisted out of the loop failed) runs again on one core. ``done`` holds the marks, with
+    the agents the half skips marked ``FINISHED``.
+
+    Returns:
+        The seconds it took.
+    """
+    from kiln.agents import _compile
+
+    n = len(pop)
+    marks = () if done is None else (done,)
+    todo = None if done is None else done != _compile.FINISHED  # the agents it runs
+    took = 0.0
+    try:
+        with threads, _compile.quiet(step, kernel):
+            try:
+                began = time.perf_counter()
+                kernel(n, *marks, *arrays, *shared, *tail)
+                took = time.perf_counter() - began
+            except SystemError as error:  # omp, tbb: the agent's error, found below
+                finished = done is not None and (done == _compile.FINISHED).all()
+                if not cores or finished or not _checks.dropped(error):
+                    raise
+    except Exception as error:
+        rows = _failing(pop, step, done, None)
+        _raise(cls, step, error, n, rows, arrays, given, done, each, tail)
+    if cores and done is not None and todo is not None and todo.any() and not done[todo].any():
+        # No agent started: what numba hoisted out of the loop failed; on one core
+        if step.kernel is None:
+            step.kernel = _compile.build(step, pinned=pinned)
+        try:
+            with _compile.quiet(step, step.kernel):
+                step.kernel(n, *marks, *arrays, *shared, *tail)
+        except Exception as error:
+            rows = _failing(pop, step, done, None)
+            _raise(cls, step, error, n, rows, arrays, given, done, each, tail)
+    elif cores and done is not None and not (done == _compile.FINISHED).all():
+        rows = _failing(pop, step, done, None)  # an agent's error, dropped by numba
+        _raise(cls, step, None, n, rows, arrays, given, done, each, tail)
+    return took
+
+
+def _halves(
+    cls: type,
+    step: _rewrite.Step,
+    pop: Population,
+    kernel,
+    cores: bool,
+    threads,
+    pinned: object,
+    base: list,
+    given: tuple,
+    shared: tuple,
+    takes: dict,
+) -> None:
+    """Runs a step that takes (``Step.rest``): its first half for every agent, up to its take,
+    where it records its ask and keeps the locals the rest reads; then the share of the
+    cells, as ``Field.take`` gives it for every agent's point and ask at once; then the
+    second half for every agent that reached the take, given its grant. The field loses
+    what was taken only once both halves have run, so a run that raises takes nothing.
+    """
+    from kiln.agents import _compile, _one
+
+    rest = cast(_rewrite.Step, step.rest)
+    n = len(pop)
+    ((food, records),) = takes.values()
+    if step.debug:
+        keep: Any = [()] * n  # each agent's carried locals
+        bits = np.zeros((0, n), np.int64)
+    else:
+        bits = np.empty((_one.SLOTS * len(rest.carried), n), np.int64)
+        keep = (bits, bits.view(np.float64))
+    done = None if step.debug else np.zeros(n, np.int8)
+    took = _launch(cls, step, kernel, cores, threads, pinned, pop, [*base, keep], given, shared,
+                   done=done)  # fmt: skip
+    reached = records[:, -1] != 0
+    got, left = food._share(records[:, :2], records[:, 2:-1])
+    grants = got[:, 0] if food.channels == 1 else got
+    if reached.any():
+        codes: tuple[int, ...] = ()
+        if not step.debug and rest.carried:  # the types the first half's locals had
+            codes = tuple(int(c) for c in bits[:: _one.SLOTS, int(np.argmax(reached))])
+            if _compile.loads(codes) != rest.loads:
+                rest.loads = _compile.loads(codes)
+                rest.kernel = rest.kernel_cores = None
+        second = rest.kernel_cores if cores else rest.kernel
+        if second is None:
+            second = _compile.build(rest, cores)
+            if cores:
+                rest.kernel_cores = second
+            else:
+                rest.kernel = second
+        stores = (keep,) if step.debug else (bits, bits.view(np.float64))
+        marks = None
+        if not step.debug:
+            marks = np.where(reached, 0, _compile.FINISHED).astype(np.int8)
+
+        def each(row: int) -> tuple:  # an agent's grant and locals, for the replay
+            return (grants[row], *_compile.unload(codes, bits, row))
+
+        took += _launch(cls, rest, second, cores, threads, _compile.FRESH, pop, base, given,
+                        shared, (reached, grants, *stores), marks, each)  # fmt: skip
+    if not cores:
+        _timed(step, n, took)
+    food._flat()[:] = left
 
 
 def _add_deposits(deposits: dict) -> None:

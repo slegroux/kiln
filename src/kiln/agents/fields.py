@@ -516,6 +516,18 @@ class Field(_Grid):
 
             pop.energy += food.take(pop.pos, bite * dt)
 
+        Inside an ``Agent``'s ``step``, with the field passed to ``run``, ``got =
+        food.take(self.pos, bite)`` is what this agent gets: a number (for a field of
+        channels, an array of one per channel), the same as this call would give it if it were
+        made once with every agent's point and ask at the moment each reached its take, on
+        any number of cores. ``run`` stops each agent's step at the take, shares the cells
+        out, and runs the rest of the step with the grant; the cells lose what was taken
+        once every agent has finished its step, before the step's deposits are added, so
+        every read in the step, after the take too, sees the field as ``run`` found it. A
+        step takes once, on a line of its own at its top level (``got = food.take(...)``,
+        ``self.energy += food.take(...)``), not in an ``if`` or a loop: to take only
+        sometimes, ask for 0. An agent whose step returns before the take asks nothing.
+
         Args:
             pos: (n, 2) positions in world units.
             amount: How much each agent tries to take: one for all, or (n,). Finite, 0 or
@@ -532,10 +544,19 @@ class Field(_Grid):
                 negative, not finite or of another shape.
         """
         pos = self._points(pos)
-        asked = self._asked(amount, len(pos), "take")
+        got, left = self._share(pos, self._asked(amount, len(pos), "take"))
+        self._flat()[:] = left
+        return self._out(got)
+
+    def _share(self, pos: np.ndarray, asked: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """What ``take`` gives checked positions (n, 2) asking ``asked`` (n, channels), and
+        what it leaves in each cell, (cells, channels), without changing the field: ``take``,
+        and a class's step that takes (``Agent.run``, which leaves the cells once the whole
+        step has run; an agent that didn't reach the take asks 0, which changes nothing)."""
         cell = self._cells(pos)
         flat = self._flat()
         got = np.empty(asked.shape)
+        left = np.empty(flat.shape)
         for k in range(self._channels):
             column = flat[:, k]
             wanted = np.bincount(cell, asked[:, k], len(column))
@@ -543,8 +564,8 @@ class Field(_Grid):
             short = wanted > held
             share = np.where(short, held / np.where(short, wanted, 1.0), 1.0)
             got[:, k] = np.minimum(asked[:, k] * share[cell], held[cell])
-            column[:] = np.where(short, column - held, column - wanted)
-        return self._out(got)
+            left[:, k] = np.where(short, column - held, column - wanted)
+        return got, left
 
     def step(self, dt: float, *, flow: FlowField | None = None) -> None:
         """Advances the field by ``dt`` seconds: advection, diffusion, decay, regrowth.

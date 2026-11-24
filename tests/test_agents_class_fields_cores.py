@@ -60,3 +60,48 @@ def test_one_core_and_all_cores_give_the_same_field(monkeypatch):
     assert np.array_equal(one_pos, all_pos)
     assert np.array_equal(one_field, all_field)
     assert one_field.max() > 10 * one_field.mean()  # the crowd laid a trail, and it shows
+
+
+class Grazer(agents.Agent):
+    energy: float = 0.0
+
+    def step(self, dt, food):
+        gx, gy = food.gradient(self.pos)
+        turn = 0.6 * (self.random() - 0.5)
+        c, s = np.cos(turn), np.sin(turn)
+        vx = c * self.vel[0] - s * self.vel[1] + 40.0 * gx
+        vy = s * self.vel[0] + c * self.vel[1] + 40.0 * gy
+        self.vel[0], self.vel[1] = vx, vy
+        self.pos += self.vel * dt
+        self.pos[0] %= W
+        self.pos[1] %= H
+        hungry = self.energy < 2.0
+        got = food.take(self.pos, (0.05 if hungry else 0.01) * (1.0 + self.random()))
+        self.energy += got - 0.01  # reads hungry's sibling locals and draws after the take
+        if hungry and self.random() < 0.1:
+            self.vel[0] = -self.vel[0]
+
+
+def grazes(cores, monkeypatch):
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
+    pos, vel, _ = crowd(13)
+    pop = Grazer.population(N, pos=pos, vel=vel)
+    food = agents.Field((160, 96), (W, H), regrowth=0.5, cap=1.0, diffusion=10.0)
+    food.values[:] = np.random.default_rng(4).random(food.values.shape)
+    rng = np.random.default_rng(6)
+    for _ in range(RUNS):
+        Grazer.run(pop, DT, food, rng=rng)
+        food.step(DT)
+    return food.values.copy(), pop.pos.copy(), pop.energy.copy()
+
+
+@pytest.mark.slow  # compiles both halves twice, and 30 runs of 40,000 agents on each
+def test_one_core_and_all_cores_share_a_take_the_same(monkeypatch):
+    one = grazes(False, monkeypatch)
+    every = grazes(True, monkeypatch)
+    assert Grazer._step.kernel_cores is not None
+    assert Grazer._step.rest is not None and Grazer._step.rest.kernel_cores is not None
+    for a, b in zip(one, every, strict=True):
+        assert np.array_equal(a, b)
+    assert one[0].min() >= 0.0
+    assert one[0].min() < 0.05  # the crowd ate its cells down

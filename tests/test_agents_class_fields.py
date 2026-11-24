@@ -701,21 +701,13 @@ class ReadsTheShape(agents.Agent):
         self.amount = food.shape[0]
 
 
-class Takes(agents.Agent):
-    amount: float = 0.0
-
-    def step(self, food):
-        self.amount = food.take(self.pos, 1.0)
-
-
 def test_another_attribute_of_a_field_is_refused_on_its_line_naming_what_a_step_uses():
-    take = r"; food.take isn't in a step yet: call food.take\(pop.pos, amount\)"
-    for kind, text, more in ((ReadsTheShape, "food.shape", ""), (Takes, "food.take", take)):
-        at = line_of(kind.step, text)
-        with pytest.raises(TypeError, match=rf"line {at}: `{text}`: inside a step, a Field passed "
-                           r"to run is used through food.sample\(point\), food.gradient\(point\) "
-                           rf"and food.deposit\(point, amount\){more}"):  # fmt: skip
-            kind.run(kind.population(3), field("wrap"))
+    at = line_of(ReadsTheShape.step, "food.shape")
+    with pytest.raises(TypeError, match=rf"line {at}: `food.shape`: inside a step, a Field "
+                       r"passed to run is used through food.sample\(point\), "
+                       r"food.gradient\(point\), food.deposit\(point, amount\) and "
+                       r"food.take\(point, amount\)$"):  # fmt: skip
+        ReadsTheShape.run(ReadsTheShape.population(3), field("wrap"))
     pop = ReadsTheShape.population(3)
     ReadsTheShape.run(pop, np.zeros((7, 2)))  # an array keeps its attributes
     assert (pop.amount == 7.0).all()
@@ -756,3 +748,399 @@ def test_the_cached_kernels_that_inline_cell_are_named_after_its_source():
     assert _sniff.sniff.py_func.__qualname__ == f"sniff_{digest(_cell, _rng)}"
     for kernel in (_advect.advect, _advect.advect_parallel, _advect._column):
         assert kernel.py_func.__qualname__.endswith(f"_{digest(_cell)}")
+
+
+# food.take(self.pos, amount) in a step: the step stops at the take, run shares the cells out
+# as Field.take does for every agent's point and ask at once, and the rest of the step runs
+# with the grant. So every grant, and the field after the run, must be Field.take's for the
+# positions the agents took at, bit for bit, on any number of cores and in debug mode.
+
+BITE = 0.3
+
+
+class Grazes(agents.Agent):
+    asked: float = 0.0
+    got: float = 0.0
+    energy: float = 0.0
+
+    def step(self, dt, food):
+        self.pos += self.vel * dt
+        self.asked = BITE * (0.5 + self.random())
+        got = food.take(self.pos, self.asked)
+        self.got = got
+        self.energy += got
+
+
+def crowd(seed=2):
+    """Half the agents in 2% of the world, so most cells are asked for more than they hold."""
+    rng = np.random.default_rng(seed)
+    pos = rng.uniform((-50.0, -20.0), (350.0, 140.0), (N, 2))
+    pos[: N // 2] = rng.uniform((120.0, 50.0), (162.0, 67.0), (N // 2, 2))
+    return pos, rng.normal(0, 20, (N, 2))
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("edge", ["wrap", "closed"])
+def test_a_take_after_a_move_gives_what_field_take_gives_at_the_moved_points(
+    monkeypatch, edge, mode
+):
+    kind = in_mode(Grazes, mode, monkeypatch)
+    pos, vel = crowd()
+    food, want = field(edge), field(edge)
+    pop = kind.population(N, pos=pos, vel=vel)
+    kind.run(pop, 0.5, food, rng=np.random.default_rng(7))
+    given = want.take(moved(pos, vel, 0.5), pop.asked)
+    assert np.array_equal(pop.got, given)
+    assert np.array_equal(pop.energy, given)
+    assert np.array_equal(food.values, want.values)
+    assert food.values.min() >= 0.0
+    assert (given < pop.asked).mean() > 0.3  # contested: many got less than they asked for
+
+
+class AsksByHunger(agents.Agent):
+    energy: float = 0.0
+    wobble: float = 0.0
+
+    def step(self, food):
+        self.wobble = self.normal(0.0, 1.0)
+        hungry = self.energy < 0.05
+        got = food.take(self.pos, (0.05 if hungry else 0.01) * (1.0 + self.random()))
+        self.energy += got if hungry else -got
+
+
+def test_an_ask_with_a_branch_and_a_draw_takes_as_in_debug_mode(monkeypatch):
+    # A normal draw, then a branch and a draw inlined as the take's arguments, with a local
+    # kept after the take, lost the ask's last store in numba: no agent reached the rest of
+    # its step (_rewrite._halves works the arguments out first)
+    pos, _ = crowd()
+    got = []
+    for mode in MODES:
+        kind = in_mode(AsksByHunger, mode, monkeypatch)
+        pop, food = kind.population(N, pos=pos), field("wrap")
+        rng = np.random.default_rng(5)
+        for _ in range(3):
+            kind.run(pop, food, rng=rng)
+        got.append((pop.energy.copy(), food.values.copy()))
+    for energy, values in got[:2]:
+        assert np.array_equal(energy, got[2][0])
+        assert np.array_equal(values, got[2][1])
+    assert (got[2][0] != 0.0).all()
+
+
+class Carries(agents.Agent):
+    """Locals set before the take, of several types, read after it."""
+
+    got: float = 0.0
+    x: float = 0.0
+    k: int = 0
+    both: bool = False
+    fx: float = 0.0
+    fy: float = 0.0
+    u: float = 0.0
+    v: float = 0.0
+
+    def step(self, dt, food):
+        x = self.pos[0] * 0.5
+        k = int(abs(self.pos[1])) % 7
+        east = self.pos[0] > 150.0
+        f = agents.seek(self, (150.0, 60.0), 30.0)
+        u = self.random()
+        dt = dt * 2.0  # a parameter set again: carried too
+        self.got = food.take(self.pos, 0.1)
+        self.x = x + dt
+        self.k = k << 1  # a whole number still: a float can't shift
+        self.both = east & (k > 2)  # and a bool still
+        self.fx, self.fy = f
+        self.u, self.v = u, self.random()  # the agent's draws go on where they were
+
+
+class CarriesWithoutTaking(agents.Agent):
+    """``Carries`` with its take replaced by a constant."""
+
+    got: float = 0.0
+    x: float = 0.0
+    k: int = 0
+    both: bool = False
+    fx: float = 0.0
+    fy: float = 0.0
+    u: float = 0.0
+    v: float = 0.0
+
+    def step(self, dt):
+        x = self.pos[0] * 0.5
+        k = int(abs(self.pos[1])) % 7
+        east = self.pos[0] > 150.0
+        f = agents.seek(self, (150.0, 60.0), 30.0)
+        u = self.random()
+        dt = dt * 2.0
+        self.got = 0.1
+        self.x = x + dt
+        self.k = k << 1
+        self.both = east & (k > 2)
+        self.fx, self.fy = f
+        self.u, self.v = u, self.random()
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_locals_and_draws_go_on_across_the_take_as_in_a_step_without_one(monkeypatch, mode):
+    pos, vel = crowd()
+    pops = []
+    for agent, given in ((Carries, (field("wrap"),)), (CarriesWithoutTaking, ())):
+        kind = in_mode(agent, mode, monkeypatch)
+        pop = kind.population(N, pos=pos, vel=vel)
+        kind.run(pop, 0.5, *given, rng=np.random.default_rng(3))
+        pops.append(pop)
+    took, plain = pops
+    for name in ("x", "k", "both", "fx", "fy", "u", "v"):
+        assert np.array_equal(getattr(took, name), getattr(plain, name)), name
+    assert took.both.any() and not took.both.all()
+    assert np.array_equal(took.got, field("wrap").take(pos, 0.1))
+
+
+class TakesThenReads(agents.Agent):
+    before: float = 0.0
+    got: float = 0.0
+    after: float = 0.0
+
+    def step(self, food):
+        self.before = food.sample(self.pos)
+        self.got = food.take(self.pos, 0.2)
+        self.after = food.sample(self.pos)
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_a_read_after_the_take_sees_the_field_as_run_found_it(monkeypatch, mode):
+    kind = in_mode(TakesThenReads, mode, monkeypatch)
+    pos, _ = crowd()
+    food, want = field("wrap"), field("wrap")
+    pop = kind.population(N, pos=pos)
+    kind.run(pop, food)
+    assert np.array_equal(pop.after, pop.before)
+    assert np.abs(pop.after - want.sample(pos)).max() <= 1e-12
+    assert np.array_equal(pop.got, want.take(pos, 0.2))
+    assert np.array_equal(food.values, want.values)
+
+
+class TakesAndLays(agents.Agent):
+    got: float = 0.0
+
+    def step(self, food, trail):
+        food.deposit(self.pos, 0.05)
+        self.got = food.take(self.pos, 0.2)
+        trail.deposit(self.pos, self.got)
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_a_step_that_takes_and_deposits_takes_first_then_adds(monkeypatch, mode):
+    kind = in_mode(TakesAndLays, mode, monkeypatch)
+    pos, _ = crowd()
+    food, trail, want_food, want_trail = (field("wrap", seed=s) for s in (0, 1, 0, 1))
+    pop = kind.population(N, pos=pos)
+    kind.run(pop, food, trail)
+    got = want_food.take(pos, 0.2)
+    want_food.deposit(pos, 0.05)
+    want_trail.deposit(pos, got)
+    assert np.array_equal(pop.got, got)
+    assert np.array_equal(food.values, want_food.values)
+    assert np.array_equal(trail.values, want_trail.values)
+
+
+class TakesIfAwake(agents.Agent):
+    awake: bool = True
+    got: float = -1.0
+
+    def step(self, food):
+        if not self.awake:
+            return  # its step ends here: it asks nothing
+        self.got = food.take(self.pos, 0.2)
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_an_agent_that_returns_before_the_take_asks_nothing(monkeypatch, mode):
+    kind = in_mode(TakesIfAwake, mode, monkeypatch)
+    pos, _ = crowd()
+    awake = np.arange(N) % 3 != 0
+    food, want = field("wrap"), field("wrap")
+    pop = kind.population(N, pos=pos, awake=awake)
+    kind.run(pop, food)
+    assert np.array_equal(pop.got[awake], want.take(pos[awake], 0.2))
+    assert (pop.got[~awake] == -1.0).all()
+    assert np.array_equal(food.values, want.values)
+
+
+class TakesColour(agents.Agent):
+    r: float = 0.0
+    g: float = 0.0
+    b: float = 0.0
+
+    def step(self, paint):
+        self.r, self.g, self.b = paint.take(self.pos, np.array([0.1, 0.2, 0.3]))
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_a_take_from_a_field_of_channels_gives_one_amount_each(monkeypatch, mode):
+    kind = in_mode(TakesColour, mode, monkeypatch)
+    pos, _ = crowd()
+    paint, want = field("wrap", channels=3), field("wrap", channels=3)
+    pop = kind.population(N, pos=pos)
+    kind.run(pop, paint)
+    given = want.take(pos, np.array([0.1, 0.2, 0.3]))
+    assert np.array_equal(np.column_stack([pop.r, pop.g, pop.b]), given)
+    assert np.array_equal(paint.values, want.values)
+
+
+class TakesThenFails(agents.Agent):
+    tag: int = 0
+    when: int = 0
+    got: float = 0.0
+
+    def step(self, food, table):
+        if self.when == 1:
+            self.tag = table[self.tag]
+        got = food.take(self.pos, 0.2)
+        if self.when == 2:  # before the second half's first store: replayed as it started
+            self.tag = table[self.tag] + 0
+        self.got = got
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("when", [1, 2], ids=["before the take", "after it"])
+def test_a_run_that_raises_takes_nothing_and_names_the_line(monkeypatch, mode, when):
+    kind = in_mode(TakesThenFails, mode, monkeypatch)
+    pos, _ = crowd()
+    food = field("wrap")
+    before = food.values.copy()
+    tag = np.zeros(N, np.int64)
+    tag[N // 2] = 9  # past the table's end
+    pop = kind.population(N, pos=pos, tag=tag, when=when)
+    at = line_of(TakesThenFails.step, "table[self.tag]" if when == 1 else "table[self.tag] + 0")
+    with pytest.raises(IndexError, match=rf"line {at}"):
+        kind.run(pop, food, np.zeros(3, np.int64))
+    assert np.array_equal(food.values, before)
+    pop.tag[N // 2] = 0  # mended, the next run takes once
+    kind.run(pop, food, np.zeros(3, np.int64))
+    want = field("wrap")
+    assert np.array_equal(pop.got, want.take(pos, 0.2))
+    assert np.array_equal(food.values, want.values)
+
+
+class AsksTooLittle(agents.Agent):
+    ask: float = 0.2
+
+    def step(self, food):
+        self.ask += food.take(self.pos, self.ask)
+
+
+@pytest.mark.parametrize("mode", ["one core", "all cores"])
+def test_a_negative_ask_is_refused_on_its_line_and_nothing_is_taken(monkeypatch, mode):
+    kind = in_mode(AsksTooLittle, mode, monkeypatch)
+    pos, _ = crowd()
+    ask = np.full(N, 0.2)
+    ask[11] = -1.0
+    food = field("wrap")
+    before = food.values.copy()
+    at = line_of(AsksTooLittle.step, "food.take")
+    with pytest.raises(ValueError, match=rf"line {at}: .*finite and 0 or more"):
+        kind.run(kind.population(N, pos=pos, ask=ask), food)
+    assert np.array_equal(food.values, before)
+
+
+class KeepsAnArray(agents.Agent):
+    x: float = 0.0
+
+    def step(self, food):
+        p = self.pos
+        food.take(self.pos, 0.1)
+        self.x = p[0]
+
+
+def test_a_local_holding_an_array_across_the_take_is_refused_on_the_takes_line():
+    at = line_of(KeepsAnArray.step, "food.take")
+    with pytest.raises(TypeError, match=rf"line {at}: .*p is read after the take, and holds "
+                       r"array\(float64"):  # fmt: skip
+        KeepsAnArray.run(KeepsAnArray.population(3), field("wrap"))
+
+
+def takes_twice():
+    class TakesTwice(agents.Agent):
+        def step(self, food):
+            a = food.take(self.pos, 0.1)
+            b = food.take(self.pos, 0.1)  # second
+            self.pos[0] += a + b
+
+
+def takes_in_a_loop():
+    class TakesInALoop(agents.Agent):
+        def step(self, food):
+            for _ in range(2):
+                self.pos[0] += food.take(self.pos, 0.1)
+
+
+def takes_in_an_if():
+    class TakesInAnIf(agents.Agent):
+        def step(self, food):
+            if self.pos[0] > 0:
+                self.pos[0] += food.take(self.pos, 0.1)
+
+
+def takes_in_a_longer_line():
+    class TakesInALongerLine(agents.Agent):
+        def step(self, food):
+            self.pos[0] += 2.0 * food.take(self.pos, 0.1)
+
+
+def takes_by_name():
+    class TakesByName(agents.Agent):
+        def step(self, food):
+            self.pos[0] += food.take(self.pos, amount=0.1)
+
+
+def takes_unset():
+    class TakesUnset(agents.Agent):
+        def step(self, food):
+            if self.pos[0] > 0:
+                x = 1.0
+            food.take(self.pos, 0.1)
+            self.pos[0] = x
+
+
+def takes_and_writes():
+    class TakesAndWrites(agents.Agent):
+        def step(self, food, table):
+            table[0] = 1.0
+            food.take(self.pos, 0.1)
+
+
+@pytest.mark.parametrize(
+    ("make", "text", "says"),
+    [
+        (takes_twice, "# second", r"a step takes once, and this one takes on line \d+ already"),
+        (takes_in_a_loop, "food.take", "is inside a loop; a step takes on a line of its own"),
+        (takes_in_an_if, "food.take", r"is inside an if; .* To take only sometimes, ask for 0"),
+        (takes_in_a_longer_line, "food.take", "is part of a longer line"),
+        (takes_by_name, "food.take", "food.take takes one point and the amount the agent asks"),
+        (takes_unset, "food.take", "x is read after the take, and an agent may reach the take"),
+    ],
+    ids=["twice", "loop", "if", "longer line", "by name", "unset"],
+)
+def test_a_take_kiln_cannot_split_at_is_refused_on_its_line(make, text, says):
+    with pytest.raises(TypeError, match=rf"line {line_of(make, text)}: .*{says}"):
+        make()
+
+
+def test_a_step_that_takes_and_writes_into_an_array_passed_to_run_is_refused():
+    with pytest.raises(TypeError, match=r"takes from food, and writes into table, passed to run"):
+        takes_and_writes()
+
+
+def test_a_tree_that_takes_is_refused_where_the_class_is_made():
+    with pytest.raises(TypeError, match=r"line \d+: `food.take\(self.pos, 0.1\)`: a take is "
+                       r"shared out between every agent's ask"):  # fmt: skip
+
+        class TakesInALeaf(agents.Agent):
+            @agents.leaf
+            def eat(self, food):
+                self.pos[0] += food.take(self.pos, 0.1)
+                return agents.SUCCESS
+
+            tree = agents.Sequence(eat)

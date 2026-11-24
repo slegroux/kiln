@@ -27,6 +27,12 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   mould is a class, `Mould`, whose step sniffs, moves and deposits: 10.6 ms a step at 400,000
   agents against 16.2 ms for the array calls. `Field.deposit` runs the same compiled pass, which
   finds each position's cells itself: half the time at 400,000 points, the same field to the bit.
+- `got = food.take(self.pos, bite)` in a class's step, on a `Field` passed to `run`: each agent
+  gets what `Field.take` would give it if it were called once with every agent's point and ask,
+  to the bit, on one core, all cores or `debug=True`. Kiln runs the step in two halves around the
+  take, carrying the agent's locals and random numbers across it; the field loses what was taken
+  after the whole step, before its deposits. A step takes once, on a line of its own at its top
+  level; Kiln's error names the line of a take it can't split at.
 - The tutorial "Living patterns": `agents.sniff`, `agents.primordial`, `agents.blocked` and `agents.heard`
   one at a time, each with its rule, what each parameter does to the pattern, a small run, the pitfalls
   and the paper.

@@ -9,9 +9,13 @@ called with ``self`` first become calls of their versions for one agent (``_one`
 the agent's row and the columns they read, and so do ``food.sample(point)`` and
 ``food.gradient(point)`` on a parameter of the step, given what ``run`` passes for the
 ``Field``, and ``trail.deposit(point, amount)``, which records the agent's deposit in its
-row of the site's records, for ``run`` to add after the loop; ``self.random()`` and
-``self.normal(mu, sigma)`` become draws (``_rng``) given the run's key, the agent's id and
-its row of a counter of draws, which the step sets to 0 as it starts. The step reaches
+row of the site's records, for ``run`` to add after the loop. A step with
+``food.take(point, amount)`` is cut in two at the take (``_halves``, ``Step.rest``): the
+first half ends recording the agent's ask and keeping the locals the second half reads,
+which that half takes as parameters, after the grant ``run`` shares out between the
+halves. ``self.random()`` and ``self.normal(mu, sigma)`` become draws (``_rng``) given
+the run's key, the agent's id and its row of a counter of draws, which the step sets to 0
+as it starts. The step reaches
 them through its closure, filled at the first run. The rewritten step takes the row and
 the columns it reads as parameters, so ``return`` ends that one agent's step wherever it
 is, and a loop (``_compile``) calls it for every agent. Every name the rewrite adds starts
@@ -27,6 +31,7 @@ from __future__ import annotations
 
 import ast
 import copy
+import dataclasses
 import inspect
 import textwrap
 import types
@@ -39,6 +44,7 @@ from kiln.agents import _checks
 ROW = "_kiln_i"  # the agent's row
 COUNT = "_kiln_n"  # the number of agents, in the loop
 ONE = "_kiln_one"  # the rewritten step, in the loop
+REST = "_kiln_rest"  # the second half of a step that takes (Step.rest)
 OUTER = "_kiln_steering"  # the function around a step that steers, which holds its closure
 SLOT = "_kiln_k"  # the place in the agent's neighbour list
 START = "_kiln_start"  # agent i's neighbours are NEIGHBOUR[START[i]:START[i + 1]]
@@ -82,9 +88,18 @@ _READS = {
 
 # What a step reads of a Field passed to run, as outside a step: food.sample(self.pos).
 FIELD_READS = ("sample", "gradient")
-# And what it adds: trail.deposit(self.pos, amount), recorded per agent, added after the run.
-FIELD_CALLS = (*FIELD_READS, "deposit")
-TAKES_FIELDS = (*FIELD_CALLS, "sniff", "blocked")  # and what else is given one: run passes it
+# And what it adds: trail.deposit(self.pos, amount), recorded per agent, added after the run;
+# and takes: food.take(self.pos, amount), where the step is split in two (Step.rest).
+FIELD_CALLS = (*FIELD_READS, "deposit", "take")
+# What is given a Field, which run passes as arrays: a step's ask is take's first half.
+TAKES_FIELDS = (*FIELD_READS, "deposit", "ask", "sniff", "blocked")
+# A take's two halves: the first one's store of the locals the second reads (_one.keep),
+# and the second one's grant, the value of the take. The second half's loop reads which
+# agents reached the take, their grants and the store, as int64 and as float64.
+KEEP = "_kiln_keep"
+GOT = "_kiln_got"
+AT, ASK = "_kiln_at", "_kiln_ask"  # the take's point and ask, worked out before it
+REACHED, GOTS, BITS, FLOATS = "_kiln_reached", "_kiln_gots", "_kiln_bits", "_kiln_floats"
 # A loop, in which a deposit would be met more often than its records hold.
 _LOOPS = (ast.For, ast.While, ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)
 
@@ -243,8 +258,21 @@ class Step:
             each with its deposit sites in the order of the source, a line and text each:
             site ``k`` records each agent's point and amounts in row ``k`` of the
             records ``run`` passes with the field, and ``run`` adds them after the loop.
-        members: Each parameter's first attribute other than ``sample``, ``gradient`` and
-            ``deposit`` (line, name, text): ``run`` refuses it on a ``Field``.
+        members: Each parameter's first attribute other than ``sample``, ``gradient``,
+            ``deposit`` and ``take`` (line, name, text): ``run`` refuses it on a ``Field``.
+        takes: The parameter it takes from (``got = food.take(self.pos, amount)``), with the
+            take's line and text; the step is then split at the take, and this is its first
+            half, which records each agent's ask and keeps its locals (``KEEP``, the one item
+            of ``extras``).
+        rest: For a step that takes, its second half: from the take, given the agent's grant
+            (``GOT``) and the locals it reads (``carried``), which ``run`` runs once every
+            agent has asked.
+        carried: For a second half, the locals of the first half it reads, in order: what
+            ``_one.keep`` keeps, after the grant in its parameters (``tail``).
+        tail: For a second half, its parameters after the step's own: the grant, then the
+            carried locals, which its loop gives each agent (``_compile.loop_source``).
+        loads: For a second half, how its loop reads each carried local back from the store,
+            as source, once a run has found their types (``_compile.loads``).
     """
 
     one: Callable
@@ -302,6 +330,11 @@ class Step:
     grids: dict[str, tuple[int, str]] = field(default_factory=dict)
     deposits: dict[str, list[tuple[int, str]]] = field(default_factory=dict)
     members: dict[str, tuple[int, str, str]] = field(default_factory=dict)
+    takes: dict[str, tuple[int, str]] = field(default_factory=dict)
+    rest: Step | None = None
+    carried: tuple[str, ...] = ()
+    tail: tuple[str, ...] = ()
+    loads: tuple[str, ...] = ()
 
 
 class _Rows(ast.NodeTransformer):
@@ -319,9 +352,12 @@ class _Rows(ast.NodeTransformer):
         glob: dict,
         role: str = "step",
         params: tuple[str, ...] = (),
+        alone: bool = True,
     ):
         self.me, self.where, self.top, self.glob, self.role = me, where, top, glob, role
-        self.params = params
+        self.params, self.alone = params, alone
+        # The take, once met: its field, line, text, and the call it became (_take)
+        self.take: tuple[str, int, str, ast.Call] | None = None
         # The names the step sets: a parameter read as a Field must keep the Field
         stores = (n for n in ast.walk(top) if isinstance(n, ast.Name))
         self.set = {n.id for n in stores if not isinstance(n.ctx, ast.Load)}
@@ -569,6 +605,8 @@ class _Rows(ast.NodeTransformer):
             )
         if read == "deposit":
             return self._deposit(name, node)
+        if read == "take":
+            return self._take(name, node)
         if len(node.args) != 1 or node.keywords or isinstance(node.args[0], ast.Starred):
             raise TypeError(
                 f"{at}: `{ast.unparse(node)}`: inside a step, {name}.{read} takes one point, "
@@ -608,6 +646,40 @@ class _Rows(ast.NodeTransformer):
             [],
         )
         return ast.fix_missing_locations(ast.copy_location(new, node))
+
+    def _take(self, name: str, node: ast.Call) -> ast.Call:
+        """``food.take(point, amount)``: the first half's end, which records this agent's point
+        and ask (``_one.ask``); ``rewrite`` splits the step there (``Step.rest``)."""
+        at, text = f"{self.where}, line {node.lineno}", ast.unparse(node)
+        args = node.args
+        if len(args) != 2 or node.keywords or any(isinstance(a, ast.Starred) for a in args):
+            raise TypeError(
+                f"{at}: `{text}`: inside a step, {name}.take takes one point and the amount "
+                f"the agent asks for, as {name}.take({self.me}.pos, 1.0)"
+            )
+        if self.role != "step" or not self.alone:
+            raise TypeError(
+                f"{at}: `{text}`: a take is shared out between every agent's ask, so Kiln "
+                "stops each agent's step at it; a tree's tick doesn't stop, so a class with a "
+                f"tree takes between runs, as {name}.take(pop.pos, amount)"
+            )
+        if self.take is not None:
+            raise TypeError(
+                f"{at}: `{text}`: a step takes once, and this one takes on line "
+                f"{self.take[1]} already (`{self.take[2]}`); add up what the agent asks for "
+                "and take it once, or take from the other field between runs"
+            )
+        self.grids.setdefault(name, (node.lineno, text))
+        self.steers.add("ask")
+        point, amount = self.visit(args[0]), self.visit(args[1])
+        new = ast.Call(
+            ast.Name(cell("ask"), ast.Load()),
+            [ast.Name(name, ast.Load()), point, amount, _passed_row()],
+            [],
+        )
+        new = ast.fix_missing_locations(ast.copy_location(new, node))
+        self.take = (name, node.lineno, text, new)
+        return new
 
     def visit_Call(self, node):  # f(self): name the call, which is where the mistake is
         grid = self._grid(node)
@@ -824,6 +896,205 @@ def _taints(units: list) -> tuple[frozenset[str], ...]:
     return tuple(out)
 
 
+_COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)
+
+
+def _targets(target: ast.expr) -> set:
+    """The names an assignment's target binds: ``x``, ``x, y``, ``[x, *rest]``."""
+    if isinstance(target, ast.Name):
+        return {target.id}
+    if isinstance(target, (ast.Tuple, ast.List)):
+        return set().union(*map(_targets, target.elts))
+    if isinstance(target, ast.Starred):
+        return _targets(target.value)
+    return set()
+
+
+def _bound(node: ast.AST) -> set:
+    """The names ``node`` binds in the step's own scope: not a comprehension's or a lambda's."""
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        return {node.name}
+    if isinstance(node, (ast.Lambda, *_COMPREHENSIONS)):
+        return {n.target.id for n in ast.walk(node) if isinstance(n, ast.NamedExpr)}
+    names = {node.id} if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store) else set()
+    if isinstance(node, ast.ExceptHandler) and node.name:
+        names.add(node.name)
+    if isinstance(node, (ast.Import, ast.ImportFrom)):
+        names |= {(a.asname or a.name).split(".")[0] for a in node.names}
+    return names.union(*map(_bound, ast.iter_child_nodes(node)))
+
+
+def _reads(node: ast.AST) -> set:
+    """The names ``node`` reads, but not a comprehension's or a lambda's own."""
+    if isinstance(node, ast.Name):
+        return {node.id} if isinstance(node.ctx, ast.Load) else set()
+    if isinstance(node, _COMPREHENSIONS):
+        own = set().union(*(_targets(g.target) for g in node.generators))
+        inner = set().union(*map(_reads, ast.iter_child_nodes(node)))
+        return _reads(node.generators[0].iter) | (inner - own)
+    if isinstance(node, ast.Lambda):
+        return _reads(node.body) - {a.arg for a in node.args.args}
+    return set().union(*map(_reads, ast.iter_child_nodes(node)))
+
+
+def _live(body: list, assigned: set) -> set:
+    """The names ``body`` may read before it sets them, given ``assigned`` set already."""
+    live: set = set()
+    for node in body:
+        if isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            read = _reads(node.value) if node.value is not None else set()
+            read |= set().union(*map(_reads, targets))  # a[i] = ... reads a and i
+            if isinstance(node, ast.AugAssign):  # x += 1 reads x
+                read |= _targets(node.target)
+            live |= read - assigned
+            if node.value is not None:
+                assigned |= set().union(*map(_targets, targets))
+        elif isinstance(node, ast.If):
+            live |= _reads(node.test) - assigned
+            one, two = set(assigned), set(assigned)
+            live |= _live(node.body, one) | _live(node.orelse, two)
+            assigned |= one & two
+        elif isinstance(node, ast.For):
+            live |= _reads(node.iter) - assigned
+            live |= _live(node.body, assigned | _targets(node.target))
+            live |= _live(node.orelse, set(assigned))
+        elif isinstance(node, ast.While):
+            live |= _reads(node.test) - assigned
+            live |= _live(node.body, set(assigned)) | _live(node.orelse, set(assigned))
+        else:
+            live |= _reads(node) - assigned
+    return live
+
+
+def _sure(body: list, assigned: set) -> set | None:
+    """The names set on every path that runs past ``body``; None if none does."""
+    for node in body:
+        if isinstance(node, (ast.Return, ast.Raise, ast.Break, ast.Continue)):
+            return None
+        if isinstance(node, ast.If):
+            one, two = _sure(node.body, set(assigned)), _sure(node.orelse, set(assigned))
+            if one is None or two is None:  # a branch that ends: the other's, or none
+                if one is None and two is None:
+                    return None
+                assigned = cast(set, two if one is None else one)
+            else:
+                assigned = one & two
+        elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+            if node.value is not None:
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                assigned |= set().union(*map(_targets, targets))
+        elif isinstance(node, (ast.FunctionDef, ast.Import, ast.ImportFrom)):
+            assigned |= _bound(node)
+        # a loop may run no time, a try may stop anywhere: what they set isn't sure
+    return assigned
+
+
+_HELD = {
+    ast.If: "inside an if",
+    ast.For: "inside a loop",
+    ast.While: "inside a loop",
+    ast.With: "inside a with",
+    ast.Try: "inside a try",
+    ast.Match: "inside a match",
+}
+
+
+def _halves(
+    fn: ast.FunctionDef, rows: _Rows, where: str, extra: list
+) -> tuple[ast.FunctionDef, list[str]]:
+    """Splits a rewritten step that takes at its take: ``fn`` keeps the lines before it and
+    ends recording the agent's ask and keeping its locals; the second half, returned with
+    the locals it reads from the first (``carried``), starts with the take's line, given
+    the grant (``GOT``).
+
+    Raises:
+        TypeError: If the take isn't a line of its own at the step's top level, the step
+            writes into an array passed to run, or a local the second half reads may be
+            unset where an agent reaches the take.
+    """
+    name, line, text, made = cast(tuple, rows.take)
+    at, me = f"{where}, line {line}", rows.me
+    k = next(j for j, s in enumerate(fn.body) if any(n is made for n in ast.walk(s)))
+    held = fn.body[k]
+    targets = held.targets if isinstance(held, ast.Assign) else [getattr(held, "target", None)]
+    alone = (
+        isinstance(held, (ast.Expr, ast.Assign, ast.AugAssign, ast.AnnAssign))
+        and held.value is made
+        and len(targets) == 1
+        and not any(isinstance(n, ast.Call) for t in targets if t for n in ast.walk(t))
+    )
+    if not alone:
+        kind = next((w for t, w in _HELD.items() if isinstance(held, t)), None)
+        if kind is None and hasattr(ast, "TryStar") and isinstance(held, ast.TryStar):
+            kind = "inside a try"
+        raise TypeError(
+            f"{at}: `{text}` is {kind or 'part of a longer line'}; a step takes on a line of "
+            f"its own, at its top level, as got = {name}.take({me}.pos, bite) or "
+            f"{me}.energy += {name}.take({me}.pos, bite): Kiln stops every agent's step there "
+            "until all of them have asked. To take only sometimes, ask for 0, as "
+            f"{name}.take({me}.pos, bite if hungry else 0.0)"
+        )
+    written = sorted(_writes(fn, set(extra)))
+    if written:
+        raise TypeError(
+            f"{where}: the step takes from {name}, and writes into {', '.join(written)}, "
+            "passed to run; a step that writes into an array passed to run runs on one core, "
+            "in order, which a step that takes can't: every agent asks before any gets. "
+            "Keep what it writes in a field of the class"
+        )
+    first = fn.body[:k]
+    rest: list[ast.stmt] = []
+    if isinstance(held, (ast.Assign, ast.AugAssign, ast.AnnAssign)):  # else a bare take
+        held.value = ast.copy_location(ast.Name(GOT, ast.Load()), made)
+        rest = [held]
+    rest += fn.body[k + 1 :]
+    bound = set().union(*map(_bound, first))
+    carried = sorted(_live(rest, set()) & bound)
+    sure = _sure(first, set(extra))
+    unsure = [c for c in carried if sure is not None and c not in sure]
+    if unsure:
+        raise TypeError(
+            f"{at}: `{text}`: {unsure[0]} is read after the take, and an agent may reach the "
+            f"take without it set; set {unsure[0]} on every path before the take"
+        )
+    if carried:
+        rows.steers.add("keep")
+    # One call per local: a tuple holding a tuple, as the locals' tuple would, trips the
+    # all-cores loop (_nests)
+    kept = [
+        ast.Expr(
+            ast.Call(
+                ast.Name(cell("keep"), ast.Load()),
+                [
+                    ast.Name(KEEP, ast.Load()),
+                    _passed_row(),
+                    ast.Constant(j),
+                    ast.Name(c, ast.Load()),
+                    ast.Constant(c),
+                ],
+                [],
+            )
+        )
+        for j, c in enumerate(carried)
+    ]
+    # The point and the ask are worked out on lines of their own, in the order of the call:
+    # a branch inside the arguments (bite if hungry else 0.0) of the inlined ask, followed by
+    # a keep, lost the ask's last store in numba's inliner
+    point, amount = made.args[1], made.args[2]
+    made.args[1:3] = [ast.Name(AT, ast.Load()), ast.Name(ASK, ast.Load())]
+    ends = [
+        ast.Assign([ast.Name(AT, ast.Store())], point),
+        ast.Assign([ast.Name(ASK, ast.Store())], amount),
+        ast.Expr(made),
+        *kept,
+    ]
+    fn.body = [*first, *(ast.fix_missing_locations(ast.copy_location(e, held)) for e in ends)]
+    second = copy.copy(fn)  # its args and name are set with the first half's
+    second.body = rest or [ast.copy_location(ast.Pass(), held)]
+    return second, carried
+
+
 NO_SOURCE = (
     "{where}: Kiln compiles a step from its source, and this class has no source file Kiln "
     "can read (typed at `python -c`, read from stdin or the REPL, or built with exec); put "
@@ -897,33 +1168,44 @@ def rewrite(
         )
     written = copy.deepcopy(fn)  # before the rewrite changes it
     _checks.forces(fn, where, me, step.__globals__)
-    rows = _Rows(me, where, fn, step.__globals__, role, tuple(extra))
+    rows = _Rows(me, where, fn, step.__globals__, role, tuple(extra), alone)
     rows.visit(fn)
-    units: list = []  # plain Python stops at its error, with the line: no marks in debug
-    if not debug:
-        tables = {*(column(f) for f in rows.fields), *extra}
-        _mark(fn.body, tables, units, False, role == "step" and alone)
-    stored = tuple(sorted(set().union(*(names for names, _ in units))))
-    passed = [
-        *((DONE,) if stored else ()),
+    # A step that takes runs in two halves, split at the take: each is a function of its own
+    second, carried = _halves(fn, rows, where, extra) if rows.take is not None else (None, [])
+    halves = [fn] if second is None else [fn, second]
+    marked: list[tuple[tuple[str, ...], tuple[frozenset[str], ...]]] = []
+    for half in halves:
+        units: list = []  # plain Python stops at its error, with the line: no marks in debug
+        if not debug:
+            tables = {*(column(f) for f in rows.fields), *extra}
+            _mark(half.body, tables, units, False, role == "step" and alone)
+        marked.append((tuple(sorted(set().union(*(names for names, _ in units)))), _taints(units)))
+    reads = [
         *(column(f) for f in rows.fields),
         *(old(f) for f in rows.olds),
         *(age(f) for f in rows.ages),
         *(LISTS if rows.neighbours else ()),
         *((REACH,) if rows.reach else ()),
         *((KEY, DRAW) if rows.drawn is not None else ()),
-        *extra,
     ]
-    fn.args = ast.arguments(
-        posonlyargs=[],
-        args=[ast.arg(p) for p in [ROW, *passed]],
-        vararg=None,
-        kwonlyargs=[],
-        kw_defaults=[],
-        kwarg=None,
-        defaults=[],
-    )
-    fn.name, fn.returns = ONE, None  # a return annotation would be evaluated here
+    # The second half takes a parameter that the first one sets again as a carried local
+    shadowed = [p if p not in carried else f"_kiln_shadow_{p}" for p in extra]
+    tails = [list(extra)] if second is None else [[KEEP, *extra], [*shadowed, GOT, *carried]]
+    passes = [
+        [*((DONE,) if stored else ()), *reads, *tail]
+        for (stored, _), tail in zip(marked, tails, strict=True)
+    ]
+    for half, passed, name in zip(halves, passes, (ONE, REST), strict=False):
+        half.args = ast.arguments(
+            posonlyargs=[],
+            args=[ast.arg(p) for p in [ROW, *passed]],
+            vararg=None,
+            kwonlyargs=[],
+            kw_defaults=[],
+            kwarg=None,
+            defaults=[],
+        )
+        half.name, half.returns = name, None  # a return annotation would be evaluated here
     if rows.drawn is not None and role == "step" and alone:  # each step's draws count from 0
         mine = ast.Subscript(ast.Name(DRAW, ast.Load()), ast.Name(ROW, ast.Load()), ast.Store())
         start = ast.Assign([mine], ast.Constant(0))
@@ -932,32 +1214,36 @@ def rewrite(
     cells = [*map(cell, steers), *map(draw_cell, draws)]
     if returns:
         cells.append(STATUS if role == "leaf" else TEST)
-    top: ast.stmt = fn
-    if cells:  # the steering functions and draws reach the step through its closure
+    names = [h.name for h in halves]
+    made_names = ast.Tuple([ast.Name(n, ast.Load()) for n in names], ast.Load())
+    top: list[ast.stmt] = list(halves)
+    if cells:  # the steering functions and draws reach the step through its closure, which
+        # a step's two halves share (a take is one of them: they always have one)
         source = f"def {OUTER}():\n    {' = '.join(cells)} = None"
         outer = cast(ast.FunctionDef, ast.parse(source).body[0])
         for node in ast.walk(outer):  # at the step's def, like the loop (_compile)
             if isinstance(node, (ast.stmt, ast.expr)):
                 node.lineno = node.end_lineno = fn.lineno
-        outer.body += [fn, ast.Return(ast.Name(ONE, ast.Load()))]
-        top = outer
-    module = ast.fix_missing_locations(ast.Module([top], []))
+        outer.body += [*halves, ast.copy_location(ast.Return(made_names), fn)]
+        top = [outer]
+    module = ast.fix_missing_locations(ast.Module(top, []))
     scratch: dict = {}
     exec(compile(module, path, "exec"), scratch)
-    made = scratch[OUTER]() if cells else scratch[ONE]
+    made = scratch[OUTER]() if OUTER in scratch else (scratch[ONE],)
     # The live module globals, not a copy: a constant set or a helper defined after the
     # class is seen, as a plain function would see it.
-    one = types.FunctionType(
-        made.__code__, step.__globals__, step.__qualname__, None, made.__closure__
-    )
-    return Step(
-        one=one,
+    ones = [
+        types.FunctionType(m.__code__, step.__globals__, step.__qualname__, None, m.__closure__)
+        for m in made
+    ]
+    made_step = Step(
+        one=ones[0],
         rewritten=ast.unparse(fn),
         fields=rows.fields,
         olds=rows.olds,
         neighbours=rows.neighbours,
         lines=rows.lines,
-        passed=passed,
+        passed=passes[0],
         params=extra,
         me=me,
         where=where,
@@ -979,9 +1265,28 @@ def rewrite(
         age_lines=rows.age_lines,
         nests=_nests(written),
         body=tuple(fn.body),
-        stored=stored,
-        taints=_taints(units),
+        stored=marked[0][0],
+        taints=marked[0][1],
         grids=rows.grids,
         deposits=rows.deposits,
         members=rows.members,
     )
+    if second is None or rows.take is None:  # a step that doesn't take
+        return made_step
+    made_step.extras = (KEEP,)
+    made_step.takes = {rows.take[0]: rows.take[1:3]}
+    made_step.rest = dataclasses.replace(
+        made_step,
+        one=ones[1],
+        rewritten=ast.unparse(second),
+        passed=passes[1],
+        body=tuple(second.body),
+        stored=marked[1][0],
+        taints=marked[1][1],
+        extras=(),
+        takes={},
+        carried=tuple(carried),
+        tail=(GOT, *carried),
+        checked=set(),
+    )
+    return made_step
