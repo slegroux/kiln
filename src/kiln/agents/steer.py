@@ -167,7 +167,7 @@ _WANDER_DT = 1 / 60
 
 
 def wander(
-    pop: Population, strength: float, rng: np.random.Generator, dt: float = _WANDER_DT
+    pop: Population, strength: float, rng: np.random.Generator, *, dt: float = _WANDER_DT
 ) -> np.ndarray:
     """Turns each agent a little at random, so it meanders.
 

@@ -457,6 +457,13 @@ def test_wander_rate_without_dt_spreads_with_the_step_length():
     assert heading_spread(30) / heading_spread(120) == pytest.approx(4.0, rel=0.1)
 
 
+def test_wander_rate_dt_is_given_by_name():
+    # The same rule as inside an Agent step, where a third positional argument is refused.
+    pop = agents.Population(4, vx=np.full(4, 50.0))
+    with pytest.raises(TypeError):
+        agents.wander(pop, 7.0, np.random.default_rng(5), 1 / 30)
+
+
 def test_wander_rate_default_is_the_60_hz_push():
     pop = agents.Population(50, vel=np.random.default_rng(1).normal(0, 10, (50, 2)))
     plain = agents.wander(pop, 7.0, np.random.default_rng(2))
