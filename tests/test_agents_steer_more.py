@@ -1,4 +1,4 @@
-"""kiln.agents: pursue, evade, follow_path, contain, avoid and the field of view."""
+"""kiln.agents: pursue, evade, follow_path, contain, avoid, the field of view and wander's rate."""
 
 import math
 
@@ -423,3 +423,74 @@ def test_separate_mask_holds_inside_a_view_cone():
     np.testing.assert_allclose(masked[mask], agents.separate(alone, radius), atol=1e-12)
     pop.sense(radius, fov=fov)
     assert not np.allclose(agents.separate(pop, radius)[mask], masked[mask])
+
+
+# Wander and the step rate.
+
+
+def heading_spread(hz, seconds=10.0, n=20_000, speed=50.0, strength=120.0, **kw):
+    """The variance of how far wander turns n agents' headings in ``seconds`` at ``hz``."""
+    dt = 1.0 / hz
+    rng = np.random.default_rng(3)
+    pop = agents.Population(n, pos=np.zeros((n, 2)), vel=np.tile([speed, 0.0], (n, 1)))
+    turned = np.zeros(n)
+    for _ in range(round(seconds * hz)):
+        before = angle_of(pop.vel)
+        pop.vel += agents.wander(pop, strength, rng, **kw) * dt
+        pop.step(dt, max_speed=speed)  # at its top speed, as a wanderer runs: only turns
+        turned += np.angle(np.exp(1j * (angle_of(pop.vel) - before)))
+    return turned.var()
+
+
+def test_wander_rate_spreads_headings_alike_at_30_60_and_120_hz():
+    spread = {hz: heading_spread(hz, dt=1.0 / hz) for hz in (30, 60, 120)}
+    assert max(spread.values()) <= 1.10 * min(spread.values()), spread
+    # A sideways kick of strength * sqrt((1/60) / dt) * dt / speed radians a step, 1 / dt
+    # steps a second: strength^2 / (60 speed^2) rad^2 a second, 0.96 over 10 s.
+    for value in spread.values():
+        assert value == pytest.approx(120.0**2 * 10 / (60 * 50.0**2), rel=0.05)
+
+
+def test_wander_rate_without_dt_spreads_with_the_step_length():
+    # The default is the 60 Hz push: a push drawn every step spreads headings in
+    # proportion to dt, so 30 Hz spreads them about twice as far as 60 Hz, 4x 120 Hz.
+    assert heading_spread(30) / heading_spread(120) == pytest.approx(4.0, rel=0.1)
+
+
+def test_wander_rate_default_is_the_60_hz_push():
+    pop = agents.Population(50, vel=np.random.default_rng(1).normal(0, 10, (50, 2)))
+    plain = agents.wander(pop, 7.0, np.random.default_rng(2))
+    np.testing.assert_array_equal(agents.wander(pop, 7.0, np.random.default_rng(2), dt=DT), plain)
+    np.testing.assert_allclose(
+        agents.wander(pop, 7.0, np.random.default_rng(2), dt=DT / 4), 2.0 * plain, rtol=1e-12
+    )
+    assert not agents.wander(pop, 7.0, np.random.default_rng(2), dt=0.0).any()
+    for bad in (-DT, math.nan, math.inf):
+        with pytest.raises(ValueError, match="dt"):
+            agents.wander(pop, 7.0, np.random.default_rng(2), dt=bad)
+
+
+class WandersAt(agents.Agent):
+    fx: float = 0.0
+    fy: float = 0.0
+
+    def step(self, strength, dt):
+        self.fx, self.fy = agents.wander(self, strength, dt=dt)
+
+
+class WandersAtDebug(WandersAt):
+    debug = True
+
+
+@pytest.mark.parametrize("kind", [WandersAt, WandersAtDebug], ids=["compiled", "debug"])
+def test_wander_rate_inside_an_agent_step(kind):
+    vel = np.random.default_rng(5).normal(0, 10, (40, 2))
+    forces = []
+    for dt in (DT, DT / 4, 0.0):
+        pop = kind.population(40, vel=vel)
+        kind.run(pop, 7.0, dt, rng=np.random.default_rng(6))  # the same draws each time
+        forces.append(np.column_stack([pop.fx, pop.fy]))
+    at_60, at_240, still = forces
+    assert np.abs(at_60).max() > 0
+    np.testing.assert_allclose(at_240, 2.0 * at_60, rtol=1e-12)
+    assert not still.any()
