@@ -33,6 +33,7 @@ carries it along.
 
 from __future__ import annotations
 
+import math
 from typing import cast
 
 import numpy as np
@@ -161,13 +162,24 @@ def flee(
     return force
 
 
-def wander(pop: Population, strength: float, rng: np.random.Generator) -> np.ndarray:
+# The step rate wander's strength is set at: a dt given scales the push from here.
+_WANDER_DT = 1 / 60
+
+
+def wander(
+    pop: Population, strength: float, rng: np.random.Generator, *, dt: float = _WANDER_DT
+) -> np.ndarray:
     """Turns each agent a little at random, so it meanders.
 
     The force pushes sideways to the agent's velocity (a still agent, in any direction),
     by a random amount drawn afresh from ``rng`` at every call, so headings drift in a
     random walk while speeds stay as they are. The same ``rng`` state gives the same
     forces.
+
+    Give the step's ``dt`` when stepping at another rate than 60 Hz: the push is then
+    scaled by ``sqrt((1/60) / dt)``, so headings spread as fast per second at any rate
+    (without it, a push drawn every step spreads them twice as fast at 30 Hz as at 60).
+    At 60 Hz, and by default, the push is ``strength`` as it is.
 
     Inside an ``Agent``'s ``step``, ``agents.wander(self, strength)`` gives this agent's
     force, as a tuple ``(fx, fy)``, drawn from the agent's own random numbers, from the
@@ -178,14 +190,25 @@ def wander(pop: Population, strength: float, rng: np.random.Generator) -> np.nda
         strength: The size of the push, world units per second squared (the standard
             deviation along each axis).
         rng: The random generator, such as ``np.random.default_rng(seed)``.
+        dt: The step length the force is applied over, seconds (1/60 by default); 0 or
+            more, and finite. At 0 the force is 0.
 
     Returns:
         (n, dim) forces in world units per second squared.
+
+    Raises:
+        ValueError: If ``dt`` is negative or not finite.
     """
+    check_dt(dt)
     push = rng.standard_normal(pop.vel.shape)
     _, heading = _headings(pop.vel)
     push -= np.einsum("ij,ij->i", push, heading)[:, None] * heading
-    return push * strength
+    return push * (strength * _wander_scale(dt))
+
+
+def _wander_scale(dt: float) -> float:
+    """How much a push drawn every ``dt`` seconds is scaled, for the same spread per second."""
+    return math.sqrt(_WANDER_DT / dt) if dt > 0 else 0.0
 
 
 def separate(pop: Population, radius: float, mask: ArrayLike | None = None) -> np.ndarray:

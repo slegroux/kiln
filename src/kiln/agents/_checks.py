@@ -142,7 +142,8 @@ def steering_call(where: str, me: str, name: str, node: ast.Call) -> None:
     if name == "wander" and (len(node.args) > 2 or any(k.arg == "rng" for k in node.keywords)):
         raise TypeError(
             f"{at}: inside a step, {call}({me}, strength) draws the agent's own random numbers, "
-            f"from the rng passed to run(), so it takes none; write {call}({me}, strength)"
+            f"from the rng passed to run(), so it takes none; write {call}({me}, strength), "
+            f"or {call}({me}, strength, dt=dt)"
         )
     if name == "sniff" and (len(node.args) > 5 or any(k.arg == "rng" for k in node.keywords)):
         raise TypeError(
