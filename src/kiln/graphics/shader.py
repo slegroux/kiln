@@ -750,7 +750,6 @@ class RunLayout:
             spans.append((m.start(), m.end(), text + "\n" * m[0].count("\n")))
         if declared.keys() != program.uniforms.keys():
             raise _RefusedError
-        names = frozenset(declared)
         arrays = {name for name, (_, _, is_array) in declared.items() if is_array}
 
         # The layout.
@@ -799,8 +798,10 @@ class RunLayout:
             head = _DEFINE_HEAD.match(d[0])
             return _blank(head[0]) + d[0][head.end() :] if head else _blank(d[0])
 
+        # An array's name declared again would have its uses rewritten too. A local or a
+        # parameter named as a scalar uniform hides the global exactly as it hid the uniform.
         tokens = _TOKEN.findall(_strip_comments(_DIRECTIVE.sub(directive, blanked)))
-        if _redeclares(tokens, names) or _reads_at_load(tokens):
+        if _redeclares(tokens, frozenset(arrays)) or _reads_at_load(tokens):
             raise _RefusedError
 
         # The loader of the non-array uniforms, and the accessors of the arrays.
@@ -1072,12 +1073,14 @@ class _RawProgram:
         vertex_source: The vertex shader as compiled; fragment_source, the fragment one.
         uniform_names: Every uniform the pipelines may set.
         active: Per kind (RAW), the (uniforms, sampler2Ds) the compiled program uses.
+        run_layout: None: a raw program is never part of a material run.
         raw: True.
         kinds: The batch kinds it compiles for: RAW.
     """
 
     raw = True
     kinds = (RAW,)
+    run_layout = None
     time_name = "time"
     mouse_name = "mouse"
 
@@ -1207,6 +1210,22 @@ class ShaderState:
             self._key = (shader_key, *(s._key if s else 0 for s in self.slots))
         else:
             self._key = shader_key
+
+    def joins(self, other: "ShaderState") -> bool:
+        """Returns whether ``other`` can follow this state in one material run.
+
+        The same material (a layout a run can use), the same Shader, and the same
+        Texture object on every sampler: only the uniform values may differ.
+        """
+        program = self.program
+        return (
+            other.program is program
+            and program.run_layout is not None
+            and other._key == self._key
+            and all(
+                self.textures.get(name) is other.textures.get(name) for name in program.samplers
+            )
+        )
 
     def apply(self, pipeline) -> None:
         """Writes the state's uniforms, the time and the mouse into ``pipeline``."""

@@ -250,7 +250,13 @@ code. ``MATERIAL_KINDS`` lists the batches that run materials; every one of
 them must include both. A Shader's segments carry a
 ``ShaderState``, an immutable snapshot of its uniform values and bound
 textures: changing a uniform between draws starts a new segment, as an
-immediate-mode uniform set would. A state's cache key is the shader's
+immediate-mode uniform set would. When the segment would open under the same
+material as the one before it (SDF, the same blend, target and bound Textures:
+``ShaderState.joins``), it joins that segment instead, which then holds a
+``MaterialRun``: its states, with the records each drew. A run is still drawn one state at
+a time; ``Renderer2D.run_draws`` counts the draws it would take as ``MaterialRun.groups``
+(``KILN_BATCHING=0`` switches joining off). Only the last segment ever joins, so painter's
+order holds. A state's cache key is the shader's
 ``_key``, or ``(shader key, bound TextureSlot keys...)`` when its uniforms
 bind textures, since samplers are baked into pipelines; the program, and so
 the template, is the shader's. Material uv per batch: the shape's local
@@ -450,6 +456,7 @@ The correction is a numpy pass over the frame, about 70 ms at 1920 by 1080, paid
 read over a background that is not opaque.
 """
 
+import os
 import re
 import struct
 import warnings
@@ -457,6 +464,7 @@ import weakref
 from array import array
 from functools import partial
 from pathlib import Path
+from time import perf_counter_ns
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -652,6 +660,12 @@ _TARGET_STEP = 256
 SCENE_SAMPLES = 4
 _SHRINK_AFTER_FRAMES = 120
 _MAX_TEXTURE_SIDE = 16384
+
+# Material runs (see the Shader paragraph of the module docstring): states of one material
+# join the last segment, off with KILN_BATCHING=0. In a run whose states drew different numbers
+# of shapes, one that drew more than _MAX_REPEAT ends its group.
+_BATCHING = os.environ.get("KILN_BATCHING", "1").strip().lower() not in ("0", "false", "no", "off")
+_MAX_REPEAT = 16
 
 
 def _round_up(n: int) -> int:
@@ -1452,6 +1466,58 @@ class _SceneBlock:
         self.view = self.projection = IDENTITY4
 
 
+class MaterialRun:
+    """The states of one material that drew in a row, in a segment's shader slot.
+
+    Once the segment is closed, ``states[i]`` drew the records
+    ``[starts[i], starts[i] + counts[i])``, one after the other, none of them empty;
+    a run has at least two states (the segment goes back to its one state otherwise).
+    While a state is still drawing, its count is 0.
+
+    Attributes:
+        states: The ShaderStates, in drawing order.
+        starts: The first record each drew.
+        counts: How many records each drew.
+    """
+
+    __slots__ = ("states", "starts", "counts")
+
+    def __init__(self, state, start: int, count: int) -> None:
+        self.states = [state]
+        self.starts = [start]
+        self.counts = [count]
+
+    def add(self, state, start: int) -> None:
+        """Appends ``state``, which draws from record ``start``."""
+        self.states.append(state)
+        self.starts.append(start)
+        self.counts.append(0)
+
+    def groups(self):
+        """Yields ``(first_record, records, per_block, states)``: the draws joining would take.
+
+        All counts equal to k make one group with ``per_block = k``. Otherwise the run is
+        cut into stretches: a state that drew more than ``_MAX_REPEAT`` records is a
+        stretch of its own, and consecutive states at or under it make one. A stretch of
+        equal counts k has ``per_block = k``, any other has ``per_block = 1``.
+        """
+        states, starts, counts = self.states, self.starts, self.counts
+        n = len(states)
+        if all(c == counts[0] for c in counts):
+            yield starts[0], sum(counts), counts[0], states
+            return
+        i = 0
+        while i < n:
+            j = i + 1
+            if counts[i] <= _MAX_REPEAT:
+                while j < n and counts[j] <= _MAX_REPEAT:
+                    j += 1
+            stretch = counts[i:j]
+            equal = all(c == stretch[0] for c in stretch)
+            yield starts[i], sum(stretch), stretch[0] if equal else 1, states[i:j]
+            i = j
+
+
 class Renderer2D:
     """Batches 2D drawing and renders it into a persistent offscreen image.
 
@@ -1496,6 +1562,9 @@ class Renderer2D:
             ratio (see ``truetype.py``).
         vbo_draws: This frame's Vbo draw records not rendered yet.
         draw_calls: Draws issued so far this frame (after the frame: in it).
+        run_draws: The draws the frame would take with each group of a material run as
+            one draw (see ``MaterialRun.groups``); ``draw_calls - run_draws`` is what
+            joining would save. Counted where ``draw_calls`` is.
         overlay_shown: This frame's overlay was drawn, so ``present`` shows the
             presentation image rather than ``target`` (see "Overlay").
     """
@@ -1541,6 +1610,9 @@ class Renderer2D:
         # Textured mesh batch: the Texture that Mesh.draw samples, set by ``with texture:``.
         self.bound_texture = None
         self.draw_calls = 0
+        self.run_draws = 0
+        # None, or a list that _draw_segments appends (apply_ns, render_ns) to per shaded SDF draw.
+        self._segment_times = None
         self.target = None
         # Overlay (kiln.Gui): the presentation image, made on the first overlay.
         self._screen = None
@@ -2344,15 +2416,55 @@ class Renderer2D:
             and last[1] == blend
             and last[4] is target
             and last[5] == texture
-            and last[6] is shader
+            and (last[6] is shader or self._join_run(last, shader))
         ):
             segments.append([batch, blend, self._batch_len[batch](), 0, target, texture, shader])
         self.open_batch = batch
+
+    def _join_run(self, last: list, shader) -> bool:
+        """Makes ``shader``'s state part of ``last``'s run, if it can be. Returns whether it is.
+
+        ``last`` has the key of the draws about to be made, apart from its shader slot. That
+        slot holds the one state, or a MaterialRun whose last state is the one drawing. Its
+        state being ``shader`` already needs nothing; one that joins it (SDF only, see
+        ``ShaderState.joins``) starts its records at the current end of the batch.
+        """
+        run = tail = last[6]
+        if type(run) is MaterialRun:
+            tail = run.states[-1]
+        else:
+            run = None
+        if tail is shader:
+            return run is not None
+        if not (
+            _BATCHING
+            and last[0] == SDF
+            and shader is not None
+            and tail is not None
+            and tail.joins(shader)
+        ):
+            return False
+        if run is None:
+            run = last[6] = MaterialRun(tail, last[2], last[3])
+        run.add(shader, self._batch_len[SDF]())
+        return True
 
     def _close_segment(self) -> None:
         if self.segments:
             seg = self.segments[-1]
             seg[3] = self._batch_len[seg[0]]() - seg[2]
+            run = seg[6]
+            if type(run) is MaterialRun:
+                # The last state's count (it may still be drawing); one that drew nothing
+                # (text("")) goes, and a run left with one state is that state again.
+                if seg[2] + seg[3] == run.starts[-1]:
+                    run.states.pop()
+                    run.starts.pop()
+                    run.counts.pop()
+                    if len(run.states) == 1:
+                        seg[6] = run.states[0]
+                else:
+                    run.counts[-1] = seg[2] + seg[3] - run.starts[-1]
 
     def set_blend_mode(self, mode: Blend) -> None:
         """Sets the blend mode for subsequent draws, starting a new segment if it changes.
@@ -2450,6 +2562,7 @@ class Renderer2D:
             self._composited_over = None  # every alpha is 255 now: nothing to undo
         self.pipelines.get(_OPAQUE, None, None if target is None else target._draw)[0].render()
         self.draw_calls += 1
+        self.run_draws += 1
 
     def flush(self) -> None:
         """Renders this frame's draws so far into the target, mid-frame."""
@@ -2836,6 +2949,7 @@ class Renderer2D:
         if self._scene_images:
             self._sweep_scene_images()
         self.draw_calls = 0
+        self.run_draws = 0
         self.matrix = IDENTITY
         # A texture binding lasts to the end of the frame, like the transform.
         self.bound_texture = None
@@ -2897,6 +3011,7 @@ class Renderer2D:
         self._upload_mesh()
         get = self.pipelines.get
         draws = 0
+        saved = 0  # the draws joining would save: a run's states less its groups
         for batch, blend, first, count, target, texture, shader in self.segments:
             if batch == CLEAR:  # an ordered clear; blend holds the colour
                 image = self.target if target is None else target.image
@@ -2922,6 +3037,11 @@ class Renderer2D:
                         self._overlay_composited_over = None
             if batch == SCENE:  # the segment's shader slot holds its blocks
                 draws += self._render_scene(blend, target, shader)
+                continue
+            if batch == SDF and shader is not None:  # one draw per state of a run, else one
+                if type(shader) is MaterialRun:
+                    saved += len(shader.states) - sum(1 for _ in shader.groups())
+                draws += self._draw_shaded(blend, target, texture, shader, first, count)
                 continue
             pipeline, base = get(batch, blend, target, texture, shader)
             if shader is not None:
@@ -2967,7 +3087,42 @@ class Renderer2D:
             pipeline.render()
             draws += 1
         self.draw_calls += draws
+        self.run_draws += draws - saved
         self._segments_done()
+
+    def _draw_shaded(self, blend, target, texture, shader, first: int, count: int) -> int:
+        """Draws a shaded SDF segment, one draw per state; returns the draws made.
+
+        ``shader`` is a ShaderState drawing the records ``first`` to ``first + count``,
+        or a MaterialRun, whose states each drew their own. With ``_segment_times`` a list,
+        each draw appends ``(apply_ns, render_ns)``: the pipeline lookup and uniforms, then
+        ``render()``.
+        """
+        if type(shader) is MaterialRun:
+            draws = zip(shader.states, shader.starts, shader.counts, strict=True)
+        else:
+            draws = ((shader, first, count),)
+        get = self.pipelines.get
+        times = self._segment_times
+        n = 0
+        for state, start, records in draws:
+            n += 1
+            if times is None:
+                pipeline, base = get(SDF, blend, target, texture, state)
+                state.apply(pipeline)  # the state's uniform values
+                base[0] = start
+                pipeline.instance_count = records
+                pipeline.render()
+                continue
+            t0 = perf_counter_ns()
+            pipeline, base = get(SDF, blend, target, texture, state)
+            state.apply(pipeline)
+            base[0] = start
+            pipeline.instance_count = records
+            t1 = perf_counter_ns()
+            pipeline.render()
+            times.append((t1 - t0, perf_counter_ns() - t1))
+        return n
 
     @staticmethod
     def _warn_at_draw(message: str) -> None:
