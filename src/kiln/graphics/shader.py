@@ -26,6 +26,7 @@ import struct
 import warnings
 from array import array
 from collections.abc import Sequence
+from functools import cached_property
 from os import PathLike
 from pathlib import Path
 
@@ -88,6 +89,8 @@ _F4 = np.dtype("<f4")
 
 _COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
 _UNIFORM = re.compile(r"\buniform\s+(?:(?:lowp|mediump|highp)\s+)?(\w+)\s+([^;]+);")
+# One name of a uniform declaration: `name` or `name[3]`; group 2 is the array length.
+_DECLARATOR = re.compile(r"\s*(\w+)\s*(?:\[\s*(\d+)\s*\])?\s*")
 _SHADE = re.compile(r"\bvec4\s+shade\s*\(\s*((?:(?:const|in|lowp|mediump|highp)\s+)*)Material\b")
 _VERSION = re.compile(r"^[ \t]*#[ \t]*version\b", re.M)
 _SAMPLER2D = re.compile(r"\bsampler2D\b")
@@ -117,6 +120,8 @@ _LOG_LINE = (
 )
 # The #line source string of the user's material; Kiln's own code is 0.
 _USER_SOURCE = 1
+# Kiln's macros are undefined before a material's code, so it may use their names.
+_UNDEFINE = "".join(f"#undef {macro}\n" for macro in SHADER_MACROS)
 
 
 class ShaderError(RuntimeError):
@@ -211,7 +216,7 @@ class _Source:
             declarations.append(decl.span())
             gltype, names = decl.groups()
             for declared in names.split(","):
-                m = re.fullmatch(r"\s*(\w+)\s*(?:\[\s*(\d+)\s*\])?\s*", declared)
+                m = _DECLARATOR.fullmatch(declared)
                 if m is None:
                     continue
                 uname, length = m.group(1), int(m.group(2) or 1)
@@ -413,6 +418,10 @@ class _Program(_Source):
             Vbos, which compile at the first Vbo draw with the shader).
         builtins: The uniforms Kiln sets that the user may not (none for a material).
         time_name: The uniform ShaderState.apply writes the time into; mouse_name, the mouse.
+        run_layout: How a run of states of this material is stored and read as one
+            instanced draw (``RunLayout``), built on first use; None when the
+            material can't be rewritten for it (it then draws as it always has).
+            Assignable: a later failure to compile the run sets it to None.
     """
 
     raw = False
@@ -446,11 +455,10 @@ class _Program(_Source):
         # shade(const in Material m) is valid GLSL, but must match the prelude's
         # declaration, shade(Material m): blank the qualifiers (no-ops for a copy).
         code = _SHADE.sub(lambda m: m[0].replace(m[1], " " * len(m[1])), code)
-        code = self._with_rects(self._rewrite_sampling(code))
-        # The "kiln_shade" include, at the end of each frag: Kiln's macros are
-        # undefined first, so a material may use their names.
-        undefine = "".join(f"#undef {macro}\n" for macro in SHADER_MACROS)
-        self.include = f"\n{undefine}#line 1 {_USER_SOURCE}\n{code}\n"
+        self._sampled = self._rewrite_sampling(code)  # what RunLayout rewrites
+        code = self._with_rects(self._sampled)
+        # The "kiln_shade" include, at the end of each frag.
+        self.include = f"\n{_UNDEFINE}#line 1 {_USER_SOURCE}\n{code}\n"
         self.uniform_names = (
             "kiln_time",
             "kiln_mouse",
@@ -458,6 +466,10 @@ class _Program(_Source):
             *(f"kiln_rect_{s}" for s in self.samplers),
             *(f"kiln_premultiplied_{s}" for s in self.samplers),
         )
+
+    @cached_property
+    def run_layout(self) -> "RunLayout | None":
+        return RunLayout.of(self)
 
     def _reserved(self) -> set:
         return set(_reserved_names())
@@ -478,6 +490,357 @@ class _Program(_Source):
             lines,
             log,
         )
+
+
+# A run of states of one material drawn as one instanced call (see RunLayout): each
+# state's uniform values sit in a block of texels, 4 float32 components each.
+_MAX_RUN_TEXELS = 64
+_DIRECTIVE = re.compile(r"^[ \t]*#(?:[^\n\\]|\\\n|\\.)*", re.M)
+_DEFINE_HEAD = re.compile(r"[ \t]*#[ \t]*define[ \t]+\w+(?:\([^)\n]*\))?")
+_TOKEN = re.compile(r"[A-Za-z_]\w*|\d[\w.]*|\S")
+# What a file-scope initializer may name: no uniform, function or macro.
+_LITERAL_WORD = re.compile(r"float|int|uint|bool|[biu]?vec[234]|mat[234](?:x[234])?|true|false")
+_NOT_A_TYPE = frozenset(
+    "return else do case default discard break continue if for while switch".split()
+)
+
+
+class _RefusedError(Exception):
+    """A material the run rewrite doesn't recognise: it draws as it always has."""
+
+
+def _blank(text: str) -> str:
+    return re.sub(r"[^\n]", " ", text)
+
+
+def _is_word(token: str) -> bool:
+    return token[0].isalpha() or token[0] == "_"
+
+
+def _run_width(gltype: str) -> int:
+    """The components one value of ``gltype`` takes in a block.
+
+    Floats and bools take one per component, ints and uints two (the halves), a
+    matN four per column. Ints of 3 or 4 components and matrices take whole texels.
+    """
+    fmt, items = _TYPES[gltype]
+    if gltype in _MATRIX_SIDE:
+        return 4 * _MATRIX_SIDE[gltype]
+    if fmt == "f" or gltype.startswith("b"):
+        return items
+    return 2 * items if items < 3 else 8
+
+
+def _stream(gltype: str, data: bytes) -> np.ndarray:
+    """``(elements, width)`` float32: the values packed in ``data`` as a block stores them."""
+    fmt, items = _TYPES[gltype]
+    width = _run_width(gltype)
+    flat = np.frombuffer(data[: len(data) // 4 * 4], "<f4" if fmt == "f" else "<u4")
+    count = flat.size // items
+    flat = flat[: count * items]
+    side = _MATRIX_SIDE.get(gltype)
+    if side:  # one column a texel, from _pack's tight columns
+        columns = np.zeros((count, side, 4), np.float32)
+        columns[:, :, :side] = flat.reshape(count, side, side)
+        return columns.reshape(count, width)
+    if fmt == "f":
+        values = flat.astype(np.float32)
+    elif gltype.startswith("b"):
+        values = (flat != 0).astype(np.float32)
+    else:  # the 32 bits of an int or uint as two exact 16-bit halves
+        values = np.stack([flat & 0xFFFF, flat >> 16], axis=-1).astype(np.float32)
+    out = np.zeros((count, width), np.float32)
+    values = values.reshape(count, -1)
+    out[:, : values.shape[1]] = values
+    return out
+
+
+def _read(gltype: str, comp: int, texel) -> str:
+    """GLSL reading one value of ``gltype`` from its texels; ``texel(k)`` names the k-th."""
+    fmt, items = _TYPES[gltype]
+
+    def part(k: int, first: int, count: int) -> str:
+        return f"{texel(k)}.{'xyzw'[first : first + count]}"
+
+    side = _MATRIX_SIDE.get(gltype)
+    if side:
+        return f"{gltype}({', '.join(part(k, 0, side) for k in range(side))})"
+    if gltype.startswith("b"):
+        if items == 1:
+            return f"{part(0, comp, 1)} != 0.0"
+        return f"notEqual({part(0, comp, items)}, vec{items}(0.0))"
+    if fmt == "f":
+        return part(0, comp, items)
+    words = []
+    for k in range(items):
+        half = comp + 2 * k
+        word = f"kiln_u32({part(half // 4, half % 4, 2)})"
+        words.append(f"int({word})" if fmt == "i" else word)
+    return words[0] if items == 1 else f"{gltype}({', '.join(words)})"
+
+
+def _accessor(name: str, gltype: str, first: int, per: int) -> str:
+    """GLSL for ``kiln_at_<name>(i)``: element i of a uniform array, from its block."""
+
+    def one(k: int) -> str:  # an array element sits in a single texel
+        return "t"
+
+    if per == 4:
+        body = "t[i % 4]" + (" != 0.0" if gltype == "bool" else "")
+    elif per == 2:
+        body = f"(i % 2 == 0) ? ({_read(gltype, 0, one)}) : ({_read(gltype, 2, one)})"
+    else:
+        body = _read(gltype, 0, one)
+    fn = f"kiln_at_{name}"
+    return (
+        f"{gltype} {fn}(int i) {{ vec4 t = kiln_block({first} + i / {per}); return {body}; }}\n"
+        f"{gltype} {fn}(uint i) {{ return {fn}(int(i)); }}\n"
+    )
+
+
+def _array_uses(text: str, uses: re.Pattern) -> str:
+    """Rewrites each ``name[index]`` of ``text`` to ``kiln_at_name(index)``, nesting included."""
+    out, pos = [], 0
+    while (m := uses.search(text, pos)) is not None:
+        depth, i = 1, m.end()
+        while i < len(text) and depth:
+            depth += (text[i] == "[") - (text[i] == "]")
+            i += 1
+        if depth:
+            raise _RefusedError
+        inner = _array_uses(text[m.end() : i - 1], uses)
+        out.append(f"{text[pos : m.start()]}kiln_at_{m[1]}{m[2]}({inner})")
+        pos = i
+    out.append(text[pos:])
+    return "".join(out)
+
+
+def _redeclares(tokens: list[str], names: frozenset) -> bool:
+    """True if one of ``names`` is declared again: a local, a parameter, a field, a declarator."""
+    for i, token in enumerate(tokens):
+        if token not in names or i == 0:
+            continue
+        before = tokens[i - 1]
+        if _is_word(before) and before not in _NOT_A_TYPE:  # `float fade`
+            return True
+        if before == ",":  # `float a, fade;` but not `f(a, fade)`
+            depth, j = 0, i - 2
+            while j >= 0:
+                if tokens[j] in ")]":
+                    depth += 1
+                elif tokens[j] in "([":
+                    if depth == 0:
+                        break
+                    depth -= 1
+                elif depth == 0 and tokens[j] in ";{}":
+                    break
+                j -= 1
+            statement, depth = tokens[j + 1 : i - 1], 0
+            for a, b in zip(statement, statement[1:], strict=False):
+                depth += (a in "([") - (a in ")]")
+                if depth == 0 and _is_word(a) and a not in _NOT_A_TYPE and _is_word(b):
+                    return True
+    return False
+
+
+def _reads_at_load(tokens: list[str]) -> bool:
+    """True if a file-scope variable's initializer isn't a literal.
+
+    The run's uniforms are globals, filled only when ``kiln_shade`` runs, so an
+    initializer that reads one (or calls a function or a macro that might) would
+    run too early. A ``const`` is left to the compiler.
+    """
+    depth, statement = 0, []
+    for token in tokens:
+        if token == "{":
+            depth += 1
+        elif token == "}":
+            depth = max(depth - 1, 0)
+            if depth == 0:
+                statement = []  # a function or struct body ends
+        elif depth == 0 and token != ";":
+            statement.append(token)
+        elif depth == 0:
+            if "const" not in statement:
+                pieces, level = [[]], 0
+                for t in statement:
+                    level += (t in "([") - (t in ")]")
+                    if t == "," and level == 0:
+                        pieces.append([])
+                    else:
+                        pieces[-1].append(t)
+                for piece in pieces:
+                    if "=" in piece and any(
+                        _is_word(t) and not _LITERAL_WORD.fullmatch(t)
+                        for t in piece[piece.index("=") + 1 :]
+                    ):
+                        return True
+            statement = []
+    return False
+
+
+class RunLayout:
+    """How the states of one material share a block of texels, and the GLSL that reads them.
+
+    A run of states of a material draws as one instanced call: each state's
+    uniform values are packed into a *block* of ``texels`` texels (4 float32
+    components each), which the run's fragment shader reads in place of the
+    uniforms. ``Layout`` below is in components, in declaration order of
+    ``_Program.uniforms``: the non-array uniforms first, then the arrays.
+
+    - float 1; vec2/3/4 2/3/4; bool, bvec2/3/4 1/2/3/4 (0.0 or 1.0).
+    - int, uint 2 (the 32 bits as two exact halves, ``bits & 0xFFFF`` then
+      ``bits >> 16``); ivec2, uvec2 4 (x's halves, then y's).
+    - An item of up to 4 components goes at the cursor if it fits in the
+      current texel, else starts the next; it never crosses a texel.
+    - ivec3, uvec3, ivec4, uvec4 take 2 whole texels (x, y halves, then z, w
+      halves) and matN N (one column each), starting on a fresh texel; the
+      cursor goes on after them.
+    - An array starts on a fresh texel: 4 floats or bools a texel, 2 of vec2,
+      bvec2, int or uint, 1 of the rest it can hold (vec3, vec4, bvec3, bvec4,
+      ivec2, uvec2). Arrays of ivec3, ivec4, uvec3, uvec4 and matrices are refused.
+
+    Attributes:
+        texels: P, the texels of a block (0 for a material with nothing to store).
+        scalars: One ``(name, gltype, texel, component)`` per non-array uniform,
+            where the value starts; a multi-texel item takes the texels after.
+        arrays: One ``(name, gltype, length, first_texel, per_texel)`` per array.
+        include: The run's ``"kiln_shade"`` include. The user's code keeps its
+            line numbers, but each non-array uniform is a global that
+            ``kiln_load_uniforms()`` (after the code) fills from the block, and
+            each array use ``px[i]`` calls ``kiln_at_px(i)`` (before the code),
+            which reads the block with ``kiln_block(j)`` and ``kiln_u32(h)``, two
+            functions the shader that includes it defines.
+    """
+
+    __slots__ = ("texels", "scalars", "arrays", "include")
+
+    def __init__(self, texels: int, scalars: tuple, arrays: tuple, include: str) -> None:
+        self.texels = texels
+        self.scalars = scalars
+        self.arrays = arrays
+        self.include = include
+
+    @classmethod
+    def of(cls, program: "_Program") -> "RunLayout | None":
+        """The layout of ``program``, or None if a rule refuses it (never raises)."""
+        try:
+            return cls._build(program)
+        except _RefusedError:
+            return None
+
+    @classmethod
+    def _build(cls, program: "_Program") -> "RunLayout":
+        code = program._sampled
+        # The uniform declarations: split into plain globals, arrays dropped.
+        declared, spans = {}, []  # name -> (type, length, is array); (start, end, new text)
+        for m in _UNIFORM.finditer(code):
+            gltype = m[1]
+            matches = [_DECLARATOR.fullmatch(part) for part in m[2].split(",")]
+            parts = [d for d in matches if d]
+            if gltype not in _TYPES or not parts:
+                continue  # a sampler, or something Kiln leaves to the driver
+            if len(parts) != len(matches):
+                raise _RefusedError  # `uniform float a, k = 2.0;`
+            for d in parts:
+                if d[1] in declared or d[1] not in program.uniforms:
+                    raise _RefusedError
+                declared[d[1]] = (gltype, int(d[2] or 1), d[2] is not None)
+            text = " ".join(f"{gltype} {d[1]};" for d in parts if d[2] is None)
+            spans.append((m.start(), m.end(), text + "\n" * m[0].count("\n")))
+        if declared.keys() != program.uniforms.keys():
+            raise _RefusedError
+        names = frozenset(declared)
+        arrays = {name for name, (_, _, is_array) in declared.items() if is_array}
+
+        # The layout.
+        cursor, scalars = 0, []
+        for name, (gltype, _, is_array) in declared.items():
+            if not is_array:
+                width = _run_width(gltype)
+                if width > 4 or cursor % 4 + width > 4:
+                    cursor = (cursor + 3) // 4 * 4
+                scalars.append((name, gltype, cursor // 4, cursor % 4))
+                cursor += width
+        texels, array_layout = (cursor + 3) // 4, []
+        for name, (gltype, length, is_array) in declared.items():
+            if is_array:
+                width = _run_width(gltype)
+                if width > 4 or length < 1:
+                    raise _RefusedError
+                per = 4 // width
+                array_layout.append((name, gltype, length, texels, per))
+                texels += -(-length // per)
+        if texels > _MAX_RUN_TEXELS:
+            raise _RefusedError
+
+        # The user's code with the declarations gone, and the same with them blanked.
+        rewrite = lambda text: text  # noqa: E731
+        if arrays:
+            alternatives = "|".join(sorted(map(re.escape, arrays), key=len, reverse=True))
+            word = rf"(?<![.\w])(?:{alternatives})(?!\w)"
+            uses = re.compile(rf"(?<![.\w])({alternatives})(\s*)\[")
+            rewrite = lambda text: _array_uses(text, uses)  # noqa: E731
+        user, blanked, pos = [], [], 0
+        for start, end, text in [*spans, (len(code), len(code), "")]:
+            user.append(rewrite(code[pos:start]) + text)
+            blanked.append(code[pos:start] + _blank(code[start:end]))
+            pos = end
+        user, blanked = "".join(user), "".join(blanked)
+        if arrays:
+            if re.search(rf"{word}(?!\s*\[)", blanked):
+                raise _RefusedError  # passed whole, `.length()`
+            for d in _DIRECTIVE.finditer(blanked):
+                if _DEFINE_HEAD.match(d[0]) and re.search(word, d[0]):
+                    raise _RefusedError
+
+        # Names redeclared, and file-scope initializers, on the code without directives.
+        def directive(d):
+            head = _DEFINE_HEAD.match(d[0])
+            return _blank(head[0]) + d[0][head.end() :] if head else _blank(d[0])
+
+        tokens = _TOKEN.findall(_strip_comments(_DIRECTIVE.sub(directive, blanked)))
+        if _redeclares(tokens, names) or _reads_at_load(tokens):
+            raise _RefusedError
+
+        # The loader of the non-array uniforms, and the accessors of the arrays.
+        fetched = set()
+
+        def texel(j: int) -> str:
+            fetched.add(j)
+            return f"kiln_t{j}"
+
+        assigns = [
+            f"    {name} = {_read(gltype, comp, lambda k, t=t: texel(t + k))};\n"
+            for name, gltype, t, comp in scalars
+        ]
+        fetches = [f"    vec4 kiln_t{j} = kiln_block({j});\n" for j in sorted(fetched)]
+        loader = "void kiln_load_uniforms() {\n" + "".join(fetches + assigns) + "}\n"
+        accessors = "".join(
+            _accessor(name, gltype, first, per) for name, gltype, _, first, per in array_layout
+        )
+        include = (
+            f"\n{_UNDEFINE}{accessors}#line 1 {_USER_SOURCE}\n{program._with_rects(user)}\n"
+            f"#line 1 0\n{loader}"
+        )
+        return cls(texels, tuple(scalars), tuple(array_layout), include)
+
+    def pack(self, state: "ShaderState") -> np.ndarray:
+        """The block of ``state``'s values: ``texels * 4`` float32, zeros where unset."""
+        block = np.zeros(self.texels * 4, np.float32)
+        values = state.values
+        for name, gltype, texel, comp in self.scalars:
+            data = values.get(name)
+            if data and len(rows := _stream(gltype, data)):
+                start = texel * 4 + comp
+                block[start : start + rows.shape[1]] = rows[0]
+        for name, gltype, length, first, per in self.arrays:
+            data = values.get(name)
+            if data and len(rows := _stream(gltype, data)[:length]):
+                # element e at row e, `4 // per` components apart
+                grid = block[first * 4 :].reshape(-1, 4 // per)
+                grid[: len(rows), : rows.shape[1]] = rows
+        return block
 
 
 # Raw programs: a vertex input, a fragment output, the #version line, main().
