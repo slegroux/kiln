@@ -340,6 +340,8 @@ def test_no_ports_says_so(monkeypatch):
 
 
 def test_missing_extra_names_the_install(monkeypatch):
+    # A test that imported docs/_render.py earlier in the run leaves the fake backend asked for.
+    monkeypatch.delenv("KILN_MIDI_BACKEND", raising=False)
     monkeypatch.setattr(midi, "_backend", None)
     monkeypatch.setitem(sys.modules, "rtmidi", None)  # makes `import rtmidi` fail
     for call in (midi.inputs, midi.outputs, lambda: MidiInput("SFC")):
