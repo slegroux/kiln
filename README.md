@@ -13,11 +13,12 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/slegroux/kiln/blob/main/docs/getting-started.qmd">Getting started</a> ·
-  <a href="https://github.com/slegroux/kiln/blob/main/docs/tutorials/index.qmd">Tutorials</a> ·
-  <a href="https://github.com/slegroux/kiln/blob/main/docs/gallery.qmd">Gallery</a> ·
+  <a href="https://slegroux.github.io/kiln/">Docs</a> ·
+  <a href="https://slegroux.github.io/kiln/getting-started.html">Getting started</a> ·
+  <a href="https://slegroux.github.io/kiln/tutorials/index.html">Tutorials</a> ·
+  <a href="https://slegroux.github.io/kiln/gallery.html">Gallery</a> ·
   <a href="https://github.com/slegroux/kiln/tree/main/examples/">Examples</a> ·
-  Coming from <a href="https://github.com/slegroux/kiln/blob/main/docs/p5js-to-kiln.qmd">p5.js</a> or <a href="https://github.com/slegroux/kiln/blob/main/docs/of-to-kiln.qmd">openFrameworks</a>
+  Coming from <a href="https://slegroux.github.io/kiln/p5js-to-kiln.html">p5.js</a> or <a href="https://slegroux.github.io/kiln/of-to-kiln.html">openFrameworks</a>
 </p>
 
 <p align="center"><em>Shape ideas in code. Fire them into art.</em></p>
@@ -27,7 +28,7 @@
 Kiln is a creative-coding framework for Python on macOS. You subclass `kiln.App`, fill in
 `setup`, `update` and `draw`, and call functions like `kiln.fill` and `kiln.circle`; live
 state reads like data (`kiln.mouse.x`), scopes are `with` blocks, and each concept has one
-name ([conventions](https://github.com/slegroux/kiln/blob/main/docs/naming.qmd)). It draws in 2D, and in 3D through a camera (lit boxes, spheres, meshes and thousands of
+name ([conventions](https://slegroux.github.io/kiln/naming.html)). It draws in 2D, and in 3D through a camera (lit boxes, spheres, meshes and thousands of
 shapes in one call, with one light and no shadows), and puts the GPU in reach: pictures,
 video and the camera, offscreen buffers, shaders, meshes and instancing, text, GUI panels,
 sound and MIDI, and agents.
@@ -56,7 +57,7 @@ frame.shape, frame[150, 200]  # (300, 400, 4), and the disc's orange under the m
 Arrays go in too: the bulk draw calls take numpy arrays and an image's pixels are an array
 you edit in place. Every docs cell is executed, so the examples an agent learns from are
 known to run. In a notebook, `kiln.show`, `kiln.sweep` and `kiln.launch` turn a sketch into
-stills, contact sheets and a live window ([Design in Dandelion](https://github.com/slegroux/kiln/blob/main/docs/tutorials/dandelion.qmd)).
+stills, contact sheets and a live window ([Design in Dandelion](https://slegroux.github.io/kiln/tutorials/dandelion.html)).
 
 **Sketch agents.** `kiln.agents` puts agents inside the sketch. You write one agent as a
 class, its fields and a `step` in plain Python, in a `.py` file or a notebook cell (Kiln
@@ -91,25 +92,27 @@ class Sketch(kiln.App):
 kiln.run(Sketch(), 600, 400)
 ```
 
-The [agents tutorial](https://github.com/slegroux/kiln/blob/main/docs/tutorials/agents.qmd) builds a flock that runs from the mouse,
-[ecosystems](https://github.com/slegroux/kiln/blob/main/docs/tutorials/ecosystems.qmd) lets agents eat, breed and evolve small brains,
-and [agent minds](https://github.com/slegroux/kiln/blob/main/docs/tutorials/agent-minds.qmd) lets a model set goals for a few of them.
+The [agents tutorial](https://slegroux.github.io/kiln/tutorials/agents.html) builds a flock that runs from the mouse,
+[ecosystems](https://slegroux.github.io/kiln/tutorials/ecosystems.html) lets agents eat, breed and evolve small brains,
+and [agent minds](https://slegroux.github.io/kiln/tutorials/agent-minds.html) lets a model set goals for a few of them.
 It is fast because a drawing call appends a record to a batch and the frame is drawn in a
-handful of GPU calls ([performance](https://github.com/slegroux/kiln/blob/main/docs/tutorials/performance.qmd)).
+handful of GPU calls ([performance](https://slegroux.github.io/kiln/tutorials/performance.html)).
 
 ## Install
 
 Kiln needs macOS on Apple Silicon, Python 3.11 or newer and OpenGL 4.1:
 
 ```bash
-pip install kiln-gl                 # or: uv add kiln-gl
-pip install "kiln-gl[sound]"        # with sound
+uv add "kiln-gl @ git+https://github.com/slegroux/kiln"            # or: pip install "kiln-gl @ git+https://github.com/slegroux/kiln"
+uv add "kiln-gl[sound] @ git+https://github.com/slegroux/kiln"     # with sound
 ```
 
+This installs the version this README and the docs describe. `pip install kiln-gl` from PyPI
+gives 0.2.0 for now, an earlier version with an older API, until the next release.
+
 The extras are `sound`, `minds`, `video`, `midi` and `notebook`;
-[Getting started](https://github.com/slegroux/kiln/blob/main/docs/getting-started.qmd) has the table of what each brings and which
-tutorial needs it. To work from source, clone the repository and run `uv sync`, or add the
-development version to your own project with `uv add "kiln-gl @ git+https://github.com/slegroux/kiln"`.
+[Getting started](https://slegroux.github.io/kiln/getting-started.html) has the table of what each brings and which
+tutorial needs it. To work from source, clone the repository and run `uv sync`.
 
 ## Status
 
@@ -132,15 +135,15 @@ The public API is `kiln` and the namespaces `kiln.agents`, `kiln.sound`, `kiln.m
 ## A first sketch
 
 Hand the `Follow` class above to `kiln.run(Follow(), 800, 600)`: a window opens, a disc
-follows the mouse, and ESC closes it. [Getting started](https://github.com/slegroux/kiln/blob/main/docs/getting-started.qmd) walks
+follows the mouse, and ESC closes it. [Getting started](https://slegroux.github.io/kiln/getting-started.html) walks
 through the lifecycle, colour, draw order and a first sound; the
-[tutorials](https://github.com/slegroux/kiln/blob/main/docs/tutorials/index.qmd) take it from there, one idea per page. Run an example
+[tutorials](https://slegroux.github.io/kiln/tutorials/index.html) take it from there, one idea per page. Run an example
 with `uv run python examples/showcase.py` (`--frames 120` runs 120 frames and exits); the
-[gallery](https://github.com/slegroux/kiln/blob/main/docs/gallery.qmd) shows each of them running.
+[gallery](https://slegroux.github.io/kiln/gallery.html) shows each of them running.
 
-The docs are a Quarto site in `docs/`. Build and serve them locally with
-`uv sync --group docs && scripts/docs_publish.sh --render`, then open
-<http://localhost:4040>; [docs/README.md](https://github.com/slegroux/kiln/blob/main/docs/README.md) has the details.
+The docs are at <https://slegroux.github.io/kiln/>. They are a Quarto site in `docs/`: build
+and serve them locally with `uv sync --group docs && scripts/docs_publish.sh --render`, then
+open <http://localhost:4040>; [docs/README.md](https://github.com/slegroux/kiln/blob/main/docs/README.md) has the details.
 [CONTRIBUTING.md](https://github.com/slegroux/kiln/blob/main/CONTRIBUTING.md) covers the tests, the local CI gate and the benchmarks.
 
 ## Licence

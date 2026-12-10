@@ -20,8 +20,8 @@ permissions:
 
 # Runs on pushes to main and on pull requests (not on every feature-branch push), and a
 # newer run on the same branch cancels the older one.
-# While the repo is private, Actions has no minutes: scripts/ci_local.sh runs these same
-# checks on a Mac, on the exact commit in a clean checkout, and is the merge gate.
+# scripts/ci_local.sh runs these same checks on a Mac, with the gpu, audio and slow tests the
+# change touches, on the exact commit in a clean checkout, and is the merge gate.
 on:
   push:
     branches: [main]

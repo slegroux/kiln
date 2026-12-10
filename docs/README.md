@@ -2,9 +2,11 @@
 
 A Quarto website with a quartodoc API reference. The tutorials' code cells run for real:
 `_render.py` renders each sketch offscreen through `kiln.testing.render_frames` and shows
-the frame, the animation or the sound it made. The repository is private, so the site is
-the rendered `_site/` on disk: `scripts/docs_publish.sh` renders it and serves it from one
-fixed local address, whatever checkout or worktree you render in.
+the frame, the animation or the sound it made. The site is published at
+<https://slegroux.github.io/kiln/> from `main`: `.github/workflows/docs.yml` renders every
+page from the committed `_freeze/` and deploys it to GitHub Pages. To work on the docs,
+`scripts/docs_publish.sh` renders the site on your machine and serves it from one fixed
+local address, whatever checkout or worktree you render in.
 
 ## Build and view
 
