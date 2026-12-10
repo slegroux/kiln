@@ -3,8 +3,8 @@
     uv run python bench/agents_av.py --probe [--seconds 30] [--wait-load 600] [--report FILE]
     uv run python bench/agents_av.py --check [--seconds 60]
 
-The probe settles the three costs the multimodal-agents plan left unmeasured, and writes
-them to a report (``~/.omc/reports/2026-10-10-kiln-multimodal-agents/probe-<date>.md``):
+The probe measures three costs, and writes
+them to a report (``bench/reports/agents-av-probe-<date>.md``, or ``--report FILE``):
 
 1. The cost of one bank partial. A scratch Numba ``@cfunc`` with the function table's
    signature (``kiln.sound.fxc``) renders N sine partials per buffer into a stereo bus,
@@ -91,8 +91,8 @@ FRAME_GATE_MS = 1000.0 / FRAME_HZ
 LOAD_QUIET = 3.0  # the 1-minute load below which the probe counts the machine as quiet
 LOAD_INCONCLUSIVE = 6.0
 GAUGE_QUIET_MS = 0.08  # bench/agents.py's tree tick on a quiet machine (load below 2)
-REPORT_DIR = pathlib.Path("~/.omc/reports/2026-10-10-kiln-multimodal-agents").expanduser()
 HERE = pathlib.Path(__file__).resolve().parent
+REPORT_DIR = HERE / "reports"
 
 
 # --- the machine ---------------------------------------------------------------------------
@@ -1018,7 +1018,7 @@ def probe(args) -> None:
     path = (
         pathlib.Path(args.report).expanduser()
         if args.report
-        else (REPORT_DIR / f"probe-{result['date']}.md")
+        else (REPORT_DIR / f"agents-av-probe-{result['date']}.md")
     )
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text)

@@ -65,10 +65,10 @@ plain pytest run).
 
 ## Before a merge: local CI
 
-GitHub Actions stopped running when the repo went private, so `scripts/ci_local.sh` is the
-merge gate. It checks the exact commit in a clean checkout (reset to it, untracked files
+GitHub's runners have no OpenGL 4.1 context, so the workflows there run only the tests that
+need no window, and `scripts/ci_local.sh` is the merge gate. It checks the exact commit in a clean checkout (reset to it, untracked files
 removed) and installs every environment from `uv.lock`, so nothing uncommitted and no stale
-lock can make it pass. It repeats what the three workflows checked, step for step:
+lock can make it pass. It repeats what the three workflows check, step for step:
 
 - ruff, pyright and the GL-free tests, type-checked on Python 3.13; on 3.11 every test is
   collected (imports and parametrizes) and, under `--full`, run unchecked;

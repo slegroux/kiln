@@ -343,9 +343,11 @@ def test_snapshot_is_the_live_frame_and_the_trace_renders_it_again(live):
     window.params.level = 0.5
     snap = window.snapshot()
     assert snap.params == {"Tuned/level": 0.5} and snap.seed == 5 and snap.t[0] > 0
-    assert snap.arrays[0].shape[:2] == (48, 64) and snap.arrays[0][0, 0, 0] == 127
+    # The frame is in pixels of the display the window opened on (2 per point on a Retina one).
+    high, wide = round(48 * snap.pixel_ratio), round(64 * snap.pixel_ratio)
+    assert snap.arrays[0].shape[:2] == (high, wide) and snap.arrays[0][0, 0, 0] == 127
     assert snap.size == (64, 48) and snap.fps is None
-    assert Image.open(io.BytesIO(snap._repr_png_())).size[1] == 48 + 16
+    assert Image.open(io.BytesIO(snap._repr_png_())).size[1] == high + 16
     again, error = in_cell(
         lambda: kiln.show(
             f"{SKETCH}:Tuned",

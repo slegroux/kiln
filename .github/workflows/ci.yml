@@ -1,7 +1,7 @@
 # The GL-free seam only. Most of Kiln's tests render real frames through
 # zengl and a glfw window, which needs an OpenGL 4.1 context (macOS, with a
-# display), and GitHub's runners have none: not ubuntu, and not macos-14 either, where
-# glfw.create_window() fails (checked 2026-10-13). Those test files are
+# display), and GitHub's runners have none: not ubuntu, and not macOS either (on macos-14,
+# glfw.create_window() failed; checked 2026-10-13). Those test files are
 # marked `gpu` and run locally (`uv run pytest -q`). CI runs the rest:
 # lint, pyright, the fast GL-free tests (`-m "not gpu and not audio and not slow"`), the
 # API-map check and the build. The tests run twice: with beartype checking every call into
@@ -20,8 +20,8 @@ permissions:
 
 # Runs on pushes to main and on pull requests (not on every feature-branch push), and a
 # newer run on the same branch cancels the older one.
-# While the repo is private, Actions has no minutes: scripts/ci_local.sh runs these same
-# checks on a Mac, on the exact commit in a clean checkout, and is the merge gate.
+# scripts/ci_local.sh runs these same checks on a Mac, with the gpu, audio and slow tests the
+# change touches, on the exact commit in a clean checkout, and is the merge gate.
 on:
   push:
     branches: [main]
@@ -48,11 +48,17 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - name: Python ${{ matrix.python }}
         run: uv python install ${{ matrix.python }}
+      # python-rtmidi (the midi extra) has no Linux wheel and builds against ALSA and JACK.
+      - name: System libraries for the midi extra
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libjack-jackd2-dev
+      # Every extra, as scripts/ci_local.sh installs: pyright resolves the optional imports.
       - name: Install (fails if uv.lock is out of date with pyproject.toml)
-        run: uv sync --locked --extra sound --extra video
+        run: uv sync --locked --all-extras
       - name: Lint
         run: uv run --no-sync ruff check src tests
+      # On 3.13 only, as in the local gate: the lock gives 3.11 an older numpy with other stubs.
       - name: Types (pyright, basic mode)
+        if: matrix.python == '3.13'
         run: uv run --no-sync pyright src
       - name: Tests, type-checked (gpu, audio and slow tests run locally only)
         run: uv run --no-sync pytest -q -m "not gpu and not audio and not slow"
@@ -67,7 +73,7 @@ jobs:
 
   # Kiln ships for macOS on Apple Silicon, so the GL-free tests run there too.
   test-macos:
-    runs-on: macos-14
+    runs-on: macos-15
     env:
       UV_PYTHON: "3.13"
     steps:

@@ -1,7 +1,7 @@
 """Probe the latency and cost of one mind call: a ~1k-token snapshot in, a structured action out.
 
     uv run python bench/minds_probe.py --n 50 --models haiku,sonnet --concurrency 1,4 \
-        --transport cli --out ~/.omc/reports/2026-10-10-kiln-agent-minds/probe-raw.json
+        --transport cli --out bench/reports/minds-probe-raw.json
     uv run --with claude-agent-sdk python bench/minds_probe.py --transport sdk --n 20
 
 Minds run at 0.1 to 1 Hz with a budget of about 1 to 20
