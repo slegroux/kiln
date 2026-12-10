@@ -1,7 +1,7 @@
 # The GL-free seam only. Most of Kiln's tests render real frames through
 # zengl and a glfw window, which needs an OpenGL 4.1 context (macOS, with a
-# display), and GitHub's runners have none: not ubuntu, and not macos-14 either, where
-# glfw.create_window() fails (checked 2026-10-13). Those test files are
+# display), and GitHub's runners have none: not ubuntu, and not macOS either (on macos-14,
+# glfw.create_window() failed; checked 2026-10-13). Those test files are
 # marked `gpu` and run locally (`uv run pytest -q`). CI runs the rest:
 # lint, pyright, the fast GL-free tests (`-m "not gpu and not audio and not slow"`), the
 # API-map check and the build. The tests run twice: with beartype checking every call into
@@ -67,7 +67,7 @@ jobs:
 
   # Kiln ships for macOS on Apple Silicon, so the GL-free tests run there too.
   test-macos:
-    runs-on: macos-14
+    runs-on: macos-15
     env:
       UV_PYTHON: "3.13"
     steps:
