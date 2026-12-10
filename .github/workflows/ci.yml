@@ -48,6 +48,9 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - name: Python ${{ matrix.python }}
         run: uv python install ${{ matrix.python }}
+      # python-rtmidi (the midi extra) has no Linux wheel and builds against ALSA and JACK.
+      - name: System libraries for the midi extra
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libjack-jackd2-dev
       # Every extra, as scripts/ci_local.sh installs: pyright resolves the optional imports.
       - name: Install (fails if uv.lock is out of date with pyproject.toml)
         run: uv sync --locked --all-extras
