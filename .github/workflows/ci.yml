@@ -48,11 +48,14 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - name: Python ${{ matrix.python }}
         run: uv python install ${{ matrix.python }}
+      # Every extra, as scripts/ci_local.sh installs: pyright resolves the optional imports.
       - name: Install (fails if uv.lock is out of date with pyproject.toml)
-        run: uv sync --locked --extra sound --extra video
+        run: uv sync --locked --all-extras
       - name: Lint
         run: uv run --no-sync ruff check src tests
+      # On 3.13 only, as in the local gate: the lock gives 3.11 an older numpy with other stubs.
       - name: Types (pyright, basic mode)
+        if: matrix.python == '3.13'
         run: uv run --no-sync pyright src
       - name: Tests, type-checked (gpu, audio and slow tests run locally only)
         run: uv run --no-sync pytest -q -m "not gpu and not audio and not slow"
