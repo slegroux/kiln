@@ -1173,3 +1173,65 @@ def test_exports_of_reads_the_base_and_the_new_copies(tmp_path):
     (new / path).unlink()
     assert ci_scope.exports_of([path], new, base) == frozenset()  # deleted
     assert ci_scope.exports_of(["docs/a.qmd", "src/kiln/data.json"], new, base) == frozenset()
+
+
+# --- a source file whose code did not change ------------------------------------------------------
+
+CODE = (
+    '"""doc"""\nX = "a string"\n\n\nclass A:\n    """doc"""\n\n'
+    '    def f(self):\n        """doc"""\n        return 1\n'
+)
+
+
+@pytest.mark.parametrize(
+    "new",
+    [
+        CODE.replace('"""doc"""', '"""other"""'),
+        CODE.replace('    """doc"""\n\n    def', "    def"),  # a docstring removed
+        CODE.replace("return 1", "return 1  # why"),
+        CODE.replace("return 1", "return (\n            1\n        )"),
+        CODE,
+    ],
+)
+def test_comments_docstrings_and_layout_are_text_only(new):
+    assert ci_scope.text_only(CODE, new)
+
+
+@pytest.mark.parametrize(
+    "new",
+    [
+        CODE.replace("return 1", "return 2"),
+        CODE.replace('"a string"', '"another"'),  # a string that is not a docstring
+        CODE.replace("def f(self)", "def f(self, x=1)"),
+        CODE.replace("class A", "@d\nclass A"),
+        CODE + "import os\n",
+        "def broken(:\n",
+    ],
+)
+def test_any_change_of_code_is_not_text_only(new):
+    assert not ci_scope.text_only(CODE, new)
+    assert not ci_scope.text_only("def broken(:\n", CODE)
+
+
+def test_a_core_file_with_new_docstrings_selects_the_api_reference_and_no_test(tmp_path):
+    for path in ("src/kiln/utils.py", "src/kiln/app.py", "src/kiln/graphics/renderer.py"):
+        text = frozenset({path})
+        assert ci_scope.static_everything([path], text) is None
+        for tier in ("affected", "direct"):
+            sc = ci_scope.classify(GRAPH, [path], tier, frozenset(), text)
+            got = {step: kind for step, kind, _, _ in ci_scope.steps(GRAPH, sc)}
+            assert got.pop("docs") == ("reference" if tier == "direct" else "all")
+            assert set(got.values()) == {"skip"}, got
+            assert f"group text-only {path}" in ci_scope.render(GRAPH, sc)
+        # only for the file named: another core change beside it still selects everything
+        both = ci_scope.classify(GRAPH, [path, "src/kiln/_state.py"], "direct", frozenset(), text)
+        assert both.everything
+    # as main reads it: the base commit's copy against the checkout's
+    path = "src/kiln/utils.py"
+    (tmp_path / "src/kiln").mkdir(parents=True)
+    now = (ROOT / path).read_text()
+    (tmp_path / path).write_text("# an older comment\n" + now)
+    assert ci_scope.text_of([path], ROOT, tmp_path) == {path}
+    (tmp_path / path).write_text(now + "OLD = 1\n")
+    assert ci_scope.text_of([path], ROOT, tmp_path) == frozenset()
+    assert ci_scope.text_of([path], ROOT, None) == frozenset()
