@@ -6,9 +6,12 @@
 // softly to white. Premultiplied, like every built-in fragment shader.
 
 #define PI 3.14159265
-#define SUN 6.0          // the directional light's strength beside the room's, at colour white
-#define ROOM_MATT 0.5    // how much of the room's light a matt surface keeps
+#define SUN 7.5          // the directional light's strength beside the room's, at colour white
+#define ROOM_MATT 0.25   // how much of the room's light a matt surface keeps
 #define EXPOSURE 1.15
+#define CORNER_TAPS 24    // samples a pixel takes of what stands around it
+#define CORNER_REACH 0.1  // how far it looks, as a share of its distance from the camera
+#define CORNER_DARK 1.4   // how dark a corner gets
 
 uniform int kiln_lit;             // 0: no directional light, only the room's
 uniform vec3 kiln_eye;            // the camera's position
@@ -22,6 +25,9 @@ uniform sampler2D kiln_bump_map;  // a model's small bumps, as normals
 uniform float kiln_bump;          // how much they stand out (0: there are none)
 uniform sampler2D kiln_room;      // every direction, in linear light
 uniform sampler2D kiln_soft_room; // seven blurs of it, top to bottom (realistic.py)
+uniform sampler2D kiln_ahead_map; // how far ahead of the camera the block's shapes are
+uniform vec2 kiln_ahead_scale;    // the part of that image the picture fills
+uniform mat4 kiln_view_projection;
 
 #include "kiln_scene_surface"
 #include "kiln_shadow"
@@ -93,6 +99,48 @@ vec3 bumped(vec3 n) {
     return normalize(along * even * bump.x - down * even * bump.y + n * bump.z);
 }
 
+// Sample i of a disc. Its samples are shared out between the four pixels of a 2 x 2 block, which
+// then average their results: each pixel has four times the samples it took, with no noise.
+vec2 shared_disc(int i, int count) {
+    ivec2 at = ivec2(gl_FragCoord.xy) & 1;
+    return kiln_disc(4 * i + at.x + 2 * at.y, 4 * count);
+}
+
+float block_mean(float v) {
+    vec2 toward = 0.5 - vec2(ivec2(gl_FragCoord.xy) & 1);
+    v += dFdx(v) * toward.x;
+    return v + dFdy(v) * toward.y;
+}
+
+// How much of the room the point p sees past the shapes around it, 0 to 1: corners and
+// contacts get less of its light.
+float open_air(vec3 p, vec3 n) {
+    float ahead = 1.0 / gl_FragCoord.w;
+    float reach = CORNER_REACH * ahead;
+    float slack = 0.02 * reach + abs(dFdx(ahead)) + abs(dFdy(ahead));  // a pixel's own slope
+    vec3 side = normalize(abs(n.y) < 0.9 ? cross(n, vec3(0, 1, 0)) : cross(n, vec3(1, 0, 0)));
+    vec3 up = cross(n, side);
+    ivec2 at = ivec2(gl_FragCoord.xy) & 1;
+    float hidden = 0.0;
+    for (int i = 0; i < CORNER_TAPS; i++) {
+        vec2 d = shared_disc(i, CORNER_TAPS);  // over the hemisphere, more of them near n
+        float far = fract(float(4 * i + at.x + 2 * at.y) * 0.61803399);
+        far = reach * mix(0.05, 1.0, far * far);
+        vec3 toward_it = side * d.x + up * d.y + n * sqrt(max(1.0 - dot(d, d), 0.0));
+        vec4 clip = kiln_view_projection * vec4(p + n * slack + toward_it * far, 1.0);
+        vec2 uv = clip.xy / clip.w * 0.5 + 0.5;
+        if (clip.w <= 0.0 || uv != clamp(uv, 0.0, 1.0)) {
+            continue;  // out of the picture nothing is known
+        }
+        float closer = clip.w - textureLod(kiln_ahead_map, uv * kiln_ahead_scale, 0.0).r;
+        if (closer > slack) {  // something is in front, near enough to matter
+            hidden += smoothstep(2.0 * reach, 0.5 * reach, closer);
+        }
+    }
+    float open = 1.0 - block_mean(hidden) / float(CORNER_TAPS);
+    return pow(clamp(open, 0.0, 1.0), CORNER_DARK);
+}
+
 void main() {
     vec3 derived = cross(dFdx(v_world), dFdy(v_world));
     vec4 base = kiln_surface_color();
@@ -108,15 +156,19 @@ void main() {
         metal *= varied.b;
     }
     rough = clamp(rough, 0.03, 1.0);
-    vec3 n = bumped(kiln_surface_normal(derived));
+    vec3 smooth_n = kiln_surface_normal(derived);
+    float air = open_air(v_world, smooth_n);
+    vec3 n = bumped(smooth_n);
     vec3 view = normalize(kiln_eye - v_world);
     float facing = clamp(dot(n, view), 0.001, 1.0);
     vec3 f0 = mix(vec3(0.04), color, metal);  // reflectance head on
     vec3 matt = color * (1.0 - metal);
 
     vec2 e = kept(rough, facing);
-    vec3 light = matt * blur(toward(n), 6) * ROOM_MATT
-        + mirrored(reflect(-view, n), rough) * (f0 * e.x + e.y);
+    // A polished surface mirrors one direction, so what is around it hides less of that.
+    float gloss = clamp(pow(facing + air, exp2(-16.0 * rough - 1.0)) - 1.0 + air, 0.0, 1.0);
+    vec3 light = matt * blur(toward(n), 6) * ROOM_MATT * air
+        + mirrored(reflect(-view, n), rough) * (f0 * e.x + e.y) * gloss;
     if (kiln_lit != 0) {  // the directional light: Lambert and GGX
         vec3 to_light = -kiln_light_dir;
         vec3 h = normalize(view + to_light);

@@ -597,8 +597,12 @@ _LOOK_UNIFORMS = {
         "kiln_rough": 0.5,
         "kiln_rough_mapped": 0,
         "kiln_bump": 0.0,
+        "kiln_ahead_scale": (1.0, 1.0),
     },
-    DEPTH: {k: v for k, v in _SCENE_UNIFORMS.items() if k not in _SHADING + _NORMALS},
+    DEPTH: {
+        **{k: v for k, v in _SCENE_UNIFORMS.items() if k not in _SHADING + _NORMALS},
+        "kiln_ahead": 0,
+    },
 }
 _UNIT_BOX = ((0.0, 0.0, 0.0), (0.5, 0.5, 0.5))  # what every primitive fits in before its model
 # The uniforms of the scene line program (see scene_line.vert).
@@ -1335,6 +1339,8 @@ class _SceneImages:
         depth: The multisampled depth image.
         resolved: The single-sample image ``colour`` is resolved into.
         shadow: The DepthImage of the shadow map, or None until a light first casts shadows.
+        ahead: The DepthImage of what is ahead of the camera, or None until an environment is
+            first used.
         last_used: The frame number this was last rendered in.
         oversized_frames: Consecutive frames the images were over twice the area needed.
         rendered: True once a scene has drawn into them (the depth holds its depths).
@@ -1348,6 +1354,7 @@ class _SceneImages:
         "oversized_frames",
         "rendered",
         "resolved",
+        "ahead",
         "shadow",
         "size",
     )
@@ -1361,7 +1368,8 @@ class _SceneImages:
         self.colour = ctx.image(size, pixels, samples=samples)
         self.depth = ctx.image(size, "depth24plus", samples=samples)
         self.resolved = ctx.image(size, pixels)
-        self.shadow = None
+        self.ahead: DepthImage | None = None
+        self.shadow: DepthImage | None = None
         self.last_used = _state.frame_num
         self.oversized_frames = 0
 
@@ -3493,7 +3501,13 @@ class Renderer2D:
                 names["kiln_shadow_map"] = 4
                 if look.program == REALISTIC:
                     fragment = self._realistic_frag
-                    names.update(kiln_room=2, kiln_soft_room=3, kiln_rough_map=5, kiln_bump_map=6)
+                    names.update(
+                        kiln_room=2,
+                        kiln_soft_room=3,
+                        kiln_rough_map=5,
+                        kiln_bump_map=6,
+                        kiln_ahead_map=7,
+                    )
                 else:
                     fragment = fragment.replace(
                         "#version 330 core", "#version 330 core\n#define KILN_SHADOWS", 1
@@ -3532,6 +3546,7 @@ class Renderer2D:
                     if slot is not None:
                         image = {"image": slot.image, **slot.sampler}
                     resources.append({"type": "sampler", "binding": binding, **image})
+                resources.append(look.ahead.sampler(7))
         return {
             "resources": resources,
             "uniforms": {**values, **{k: v for k, v in uniforms.items() if k in values}},
@@ -3539,8 +3554,10 @@ class Renderer2D:
             "blend": None if look is DEPTH_LOOK else _BLEND[Blend.ALPHA],
         }
 
-    def _look(self, environment: str | None, shadow: DepthImage | None, maps=None) -> Look | None:
-        """The Look of an environment, a shadow map and a material's ``Maps``.
+    def _look(
+        self, environment: str | None, shadow: DepthImage | None, ahead=None, maps=None
+    ) -> Look | None:
+        """The Look of an environment, a shadow map, the corners' depths and a material's ``Maps``.
 
         None is the plain light alone, which knows no materials.
         """
@@ -3549,7 +3566,7 @@ class Renderer2D:
         room = self._rooms.get(environment)
         if room is None:  # its images are made on first use, and kept
             room = self._rooms[environment] = Room(self.ctx, environment)
-        return Look(REALISTIC, room, shadow, maps)
+        return Look(REALISTIC, room, shadow, ahead, maps)
 
     def _build_scene_vbo(self, blend, images, draw, shader, template):
         """Builds the pipeline drawing a Vbo's buffers into ``images`` (see ``_SceneVbo``)."""
@@ -3789,20 +3806,28 @@ class Renderer2D:
         images.rendered = True
         draws = 0
         mapped = None  # the light the shadow map was drawn for
+        looked = False  # whether what is ahead was drawn for this block, for its corners
+        seen = [n / whole for n, whole in zip(size, images.size, strict=True)]
         for index, (view_projection, eye, light, environment, runs, continues) in enumerate(blocks):
             if not continues:
-                mapped = None
+                mapped, looked = None, False
                 if index:
                     images.depth.clear()  # a new block draws over the ones before it
             shadow = view = None
             if light is not None and light.shadow is not None:
                 if mapped is None or mapped[0] != light:
-                    view, passes = self._render_shadows(images, light, blocks, index, size)
+                    view, passes = self._render_shadows(images, light, blocks, index)
                     draws += passes
                     mapped = (light, view)
                 view = mapped[1]
                 shadow = images.shadow if view is not None else None
-            look = plain = self._look(environment, shadow)
+            if environment is not None and not looked:
+                if images.ahead is None:
+                    images.ahead = DepthImage(self.ctx, images.size, empty=1e30)
+                solid = self._solid_runs(blocks, index)
+                draws += self._render_depths(images.ahead, solid, view_projection, size, True)
+                looked = True
+            look = plain = self._look(environment, shadow, images.ahead)
             for kind, texture, surface, first, count in runs:
                 if type(kind) is _SceneRaw:
                     self._render_scene_raw(kind, images, target, size)
@@ -3815,7 +3840,7 @@ class Renderer2D:
                 vbo = type(kind) is _SceneVbo
                 maps = None if surface is None else surface.maps
                 if maps is not None:
-                    look = self._look(environment, shadow, maps)
+                    look = self._look(environment, shadow, images.ahead, maps)
                 pipeline = self._scene_pipeline(images, kind, texture, look, view_projection)
                 uniforms = pipeline.uniforms
                 uniforms["kiln_eye"].cast("f")[:] = array("f", eye)
@@ -3833,6 +3858,7 @@ class Renderer2D:
                         uniforms["kiln_shadow_view"].cast("f")[:] = array("f", view.matrix)
                         uniforms["kiln_shadow_size"].cast("f")[:] = array("f", view.size)
                 if environment is not None:
+                    uniforms["kiln_ahead_scale"].cast("f")[:] = array("f", seen)
                     uniforms["kiln_metal"].cast("f")[0] = surface.metal
                     uniforms["kiln_rough"].cast("f")[0] = surface.rough
                     if maps is not None:
@@ -3867,15 +3893,12 @@ class Renderer2D:
             uniforms["kiln_uv_max"].cast("f")[:] = array("f", texture[2])
         return pipeline
 
-    def _render_shadows(self, images, light, blocks, index: int, size) -> tuple:
-        """Draws the shadow map of ``light`` for the camera block that starts at ``blocks[index]``.
+    @staticmethod
+    def _solid_runs(blocks, index: int) -> list:
+        """The runs of surfaces in the camera block that has the part ``blocks[index]``.
 
-        Every surface of the block casts a shadow, whatever light it was drawn under; points,
-        lines and raw programs don't.
-
-        Returns:
-            ``(view, draws)``: the ShadowView the map was drawn from, None when there is
-            nothing to see, and the draw calls issued.
+        They are what hides light, whatever light they were drawn under: not points, lines and
+        raw programs.
         """
         start = index
         while blocks[start][-1] and start:  # the parts of the block before this one
@@ -3891,6 +3914,36 @@ class Renderer2D:
                 and run[0] != _SCENE_LINE_RUN
                 and (type(run[0]) is not _SceneVbo or run[0].bounds is not None)
             ]
+        return runs
+
+    def _render_depths(self, image, runs, view_projection, size, ahead: bool) -> int:
+        """Draws the depths of ``runs`` into ``image``, a DepthImage, and returns the draw calls.
+
+        Args:
+            image: The DepthImage, cleared first.
+            runs: From ``_solid_runs``.
+            view_projection: The matrix they are seen through.
+            size: The part of the image to draw into, from its corner.
+            ahead: World units ahead of a camera, rather than the depth buffer's numbers.
+        """
+        image.clear()
+        for kind, texture, _, first, count in runs:
+            pipeline = self._scene_pipeline(image, kind, texture, DEPTH_LOOK, view_projection)
+            pipeline.uniforms["kiln_base"].cast("i")[0] = first
+            pipeline.uniforms["kiln_ahead"].cast("i")[0] = ahead
+            pipeline.instance_count = count
+            pipeline.viewport = (0, 0, *size)
+            pipeline.render()
+        return len(runs)
+
+    def _render_shadows(self, images, light, blocks, index: int) -> tuple:
+        """Draws the shadow map of ``light`` for the camera block with the part ``blocks[index]``.
+
+        Returns:
+            ``(view, draws)``: the ShadowView the map was drawn from, None when there is
+            nothing to see, and the draw calls issued.
+        """
+        runs = self._solid_runs(blocks, index)
         boxes = []
         records = np.frombuffer(self.instances, np.float32).reshape(-1, FLOATS_PER_INSTANCE)
         for kind, _, _, first, count in runs:
@@ -3902,13 +3955,8 @@ class Renderer2D:
             return None, 0
         if images.shadow is None:
             images.shadow = DepthImage(self.ctx, (SHADOW_PIXELS, SHADOW_PIXELS))
-        images.shadow.clear()
-        for kind, texture, _, first, count in runs:
-            pipeline = self._scene_pipeline(images.shadow, kind, texture, DEPTH_LOOK, view.matrix)
-            pipeline.uniforms["kiln_base"].cast("i")[0] = first
-            pipeline.instance_count = count
-            pipeline.render()
-        return view, len(runs)
+        shadow = images.shadow
+        return view, self._render_depths(shadow, runs, view.matrix, shadow.size, False)
 
     def _scene_images_for(self, key, size: tuple[int, int]) -> _SceneImages:
         """Returns the scene images of the target ``key`` (None: the window) fit for ``size``.
@@ -3940,10 +3988,11 @@ class Renderer2D:
         self.pipelines.release_owner(images)
         for image in (images.colour, images.depth, images.resolved):
             self.ctx.release(image)
-        if images.shadow is not None:
-            self.pipelines.release_owner(images.shadow)
-            self.ctx.release(images.shadow.colour)
-            self.ctx.release(images.shadow.depth)
+        for depths in (images.shadow, images.ahead):
+            if depths is not None:
+                self.pipelines.release_owner(depths)
+                self.ctx.release(depths.colour)
+                self.ctx.release(depths.depth)
 
     def _sweep_scene_images(self) -> None:
         """Releases the scene images no scene has used for ``_SHRINK_AFTER_FRAMES`` frames."""

@@ -259,18 +259,18 @@ class DepthImage:
 
     Attributes:
         size: Its size in pixels.
-        colour: The depths, 1 where nothing was drawn.
+        colour: The depths, ``empty`` where nothing was drawn.
         depth: The depth buffer of the pass itself.
     """
 
     __slots__ = ("_key", "colour", "depth", "size")
 
-    def __init__(self, ctx, size: tuple[int, int]) -> None:
+    def __init__(self, ctx, size: tuple[int, int], empty: float = 1.0) -> None:
         self._key = next_owner_key()
         self.size = size
         self.colour = ctx.image(size, "r32float")
         self.depth = ctx.image(size, "depth24plus")
-        self.colour.clear_value = 1.0
+        self.colour.clear_value = empty
         self.depth.clear_value = 1.0
 
     def clear(self) -> None:
@@ -305,26 +305,30 @@ class Look:
             that draws depths).
         room: The Room that lights them, or None.
         shadow: The DepthImage seen from the light, or None for no shadows.
+        ahead: The DepthImage of what is ahead of the camera, for the corners, or None.
         slots: The TextureSlots of a material's ``Maps``, rough and bump, each a slot or None.
     """
 
-    __slots__ = ("_key", "program", "room", "shadow", "slots")
+    __slots__ = ("_key", "ahead", "program", "room", "shadow", "slots")
 
     def __init__(
         self,
         program: int,
         room: Room | None,
         shadow: DepthImage | None,
+        ahead: DepthImage | None = None,
         maps: Maps | None = None,
     ) -> None:
         self.program = program
         self.room = room
         self.shadow = shadow
+        self.ahead = ahead
         self.slots = tuple(None if t is None else t._slot for t in maps[:2]) if maps else ()
         self._key = (
             program,
             0 if room is None else room._key,
             0 if shadow is None else shadow._key,
+            0 if ahead is None else ahead._key,
             *(0 if slot is None else slot._key for slot in self.slots),
         )
 
