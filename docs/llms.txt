@@ -174,6 +174,47 @@ if __name__ == "__main__":
     kiln.run(Solids(), 640, 360)
 ```
 
+To make it look real, add a room to light and reflect in the shapes, materials, and shadows:
+
+```python
+import numpy as np
+import kiln
+
+class Still(kiln.App):
+    def setup(self):
+        self.camera = kiln.Camera(position=(0, 160, 420), target=(0, 30, 0), orbit=True)
+        n = 40
+        rng = np.random.default_rng(1)
+        self.xyz = np.stack([rng.uniform(-200, 200, n), np.full(n, 10), rng.uniform(-200, 60, n)], 1)
+        self.angle = rng.uniform(0, np.pi, n)
+
+    def draw(self):
+        kiln.background(18)
+        kiln.environment("studio")                  # or the path of an .hdr picture
+        kiln.light(0.6, -1, -0.5, shadow=0.3)       # 0 is a sharp shadow, 1 a very soft one
+        with self.camera:
+            kiln.fill(150)
+            kiln.material(metal=0, rough=0.6)       # lasts, like fill
+            with kiln.transform():
+                kiln.translate(0, -5, 0)
+                kiln.box(1200, 10, 1200)            # a floor, its top at y = 0
+            a = (self.angle + kiln.clock.time) / 2  # half the angle, turning about y
+            turn = np.stack([np.cos(a), 0 * a, np.sin(a), 0 * a], 1)   # quaternions (w, x, y, z)
+            kiln.boxes(self.xyz, 20, (200, 60, 50), turn=turn)         # one draw call
+            kiln.fill(255, 200, 110)
+            kiln.material(metal=1, rough=0.2)       # gold
+            kiln.translate(0, 50, 0)
+            kiln.sphere(50, 64)
+
+if __name__ == "__main__":
+    kiln.run(Still(), 640, 360)
+```
+
+`self.king = kiln.Model("king.glb")` in `setup` loads a glTF model with its own materials;
+`self.king.draw()` draws one, `self.king.draw(xyz, turn=quaternions)` many. Kiln has no physics:
+use MuJoCo in 3D or Pymunk in 2D and pass on the positions (MuJoCo's `xpos` and `xquat` fit as
+they are). `model.vertices` gives the engine the shape.
+
 ## Sound
 
 Needs the `sound` extra. The first run compiles the engine, about 20 seconds, once. The
