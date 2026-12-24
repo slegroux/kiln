@@ -5,15 +5,21 @@
 # marked `gpu` and run locally (`uv run pytest -q`). CI runs the rest:
 # lint, pyright, the fast GL-free tests (not gpu, audio, slow or perf), the
 # API-map check and the build. Tests marked `perf` assert how fast something is, which a shared
-# runner cannot say: scripts/ci_local.sh --timing runs them on a Mac. The tests run twice: with beartype checking every call into
-# Kiln against its annotations (tests/conftest.py sets KILN_TYPECHECK=1), then unchecked,
+# runner cannot say: scripts/ci_local.sh --timing runs them on a Mac.
+# The tests run twice: with beartype checking every call into Kiln against its annotations
+# (KILN_TYPECHECK=1, which tests/conftest.py also sets by default), and unchecked,
 # which is how sketches run and the only way Kiln's own messages for a wrong type are
-# reached. Tests marked `slow` (whole-track renders, large randomized checks) run locally
-# before merges, not here, except the agent-class ones: ci-agents-slow.yml runs those
-# nightly and on changes to the agents.
+# reached. Each pass is a job of its own, in three parts (the agent classes' tests and the
+# other agents' tests, which mostly wait for numba, and all the rest), so nothing waits for anything else.
+# Tests marked `slow` (whole-track renders, large randomized checks) run locally before merges,
+# not here, except the agent-class ones: ci-agents-slow.yml runs those nightly and on changes
+# to the agents.
 # `import kiln` does not open a window or touch OpenGL, so no display is needed.
 # Sound tests that need an audio device are marked `audio` and run locally too; the
 # offline sound tests (the "sound" extra, no device, no libportaudio) run here.
+#
+# Compiled code (numba's) is not kept between runs: it fits one processor, and GitHub's vary so
+# much that one job in eight could use what an earlier run had left (tried 2026-12-24).
 name: CI
 
 permissions:
@@ -33,7 +39,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test:
+  checks:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -55,29 +61,68 @@ jobs:
       # Every extra, as scripts/ci_local.sh installs: pyright resolves the optional imports.
       - name: Install (fails if uv.lock is out of date with pyproject.toml)
         run: uv sync --locked --all-extras
+      - name: Python version
+        run: uv run --no-sync python -c "import sys; assert f'{sys.version_info[0]}.{sys.version_info[1]}' == '${{ matrix.python }}', sys.version"
       - name: Lint
         run: uv run --no-sync ruff check src tests
       # On 3.13 only, as in the local gate: the lock gives 3.11 an older numpy with other stubs.
       - name: Types (pyright, basic mode)
         if: matrix.python == '3.13'
         run: uv run --no-sync pyright src
+      - name: API map
+        run: uv run --no-sync python scripts/check_api_map.py
+      - name: Build
+        run: uv build
+
+  test:
+    name: test (${{ matrix.python }}, ${{ matrix.mode }}, ${{ matrix.part }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.13"]
+        mode: [checked, unchecked]
+        part: [classes, agents, others]
+        include:
+          - part: classes
+            files: tests/test_agents_class*.py
+          - part: agents
+            files: $(ls tests/test_agents*.py | grep -v test_agents_class)
+          - part: others
+            files: --ignore-glob=*/test_agents*.py
+    env:
+      # Pin every uv command to the matrix Python; without it each `uv run` re-syncs to
+      # .python-version (3.13), drops the sound extra, and the tests never run on
+      # the oldest Python.
+      UV_PYTHON: ${{ matrix.python }}
+      KILN_TYPECHECK: ${{ matrix.mode == 'checked' && '1' || '0' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Python ${{ matrix.python }}
+        run: uv python install ${{ matrix.python }}
+      # python-rtmidi (the midi extra) has no Linux wheel and builds against ALSA and JACK.
+      - name: System libraries for the midi extra
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libjack-jackd2-dev
+      # Every extra, as scripts/ci_local.sh installs: pyright resolves the optional imports.
+      - name: Install (fails if uv.lock is out of date with pyproject.toml)
+        run: uv sync --locked --all-extras
+      - name: Python version
+        run: uv run --no-sync python -c "import sys; assert f'{sys.version_info[0]}.{sys.version_info[1]}' == '${{ matrix.python }}', sys.version"
       # Compiled once here, or every test worker compiles the same functions for itself.
       - name: Compile the sound engine, the tessellator and the agents' kernels
         env:
           KILN_AUDIO: offline
         run: |
+          uv run --no-sync python scripts/warm_agents.py & agents=$!
           uv run --no-sync python -c "import kiln; kiln.Synth(); from kiln.sound import _engine, offline; offline.render(0.05); from kiln.graphics import _tessellate_kernels; _tessellate_kernels.warm_up()"
-          uv run --no-sync python scripts/warm_agents.py
-      - name: Tests, type-checked (gpu, audio, slow and perf tests run locally only)
-        run: uv run --no-sync pytest -q -m "not gpu and not audio and not slow and not perf" -n 4 --dist loadfile --durations=15
-      - name: Tests, unchecked
-        run: KILN_TYPECHECK=0 uv run --no-sync pytest -q -m "not gpu and not audio and not slow and not perf" -n 4 --dist loadfile
-      - name: API map
-        run: uv run --no-sync python scripts/check_api_map.py
-      - name: Python version
-        run: uv run --no-sync python -c "import sys; assert f'{sys.version_info[0]}.{sys.version_info[1]}' == '${{ matrix.python }}', sys.version"
-      - name: Build
-        run: uv build
+          wait $agents
+      # Together the parts are every test file, each once, so a new file is always in one of them.
+      - name: Tests (gpu, audio, slow and perf tests run locally only)
+        run: >-
+          uv run --no-sync pytest -q -m "not gpu and not audio and not slow and not perf"
+          -n 4 --dist loadfile --durations=15
+          ${{ matrix.files }}
 
   # Kiln ships for macOS on Apple Silicon, so the GL-free tests run there too.
   test-macos:
@@ -94,7 +139,8 @@ jobs:
         env:
           KILN_AUDIO: offline
         run: |
+          uv run --no-sync python scripts/warm_agents.py & agents=$!
           uv run --no-sync python -c "import kiln; kiln.Synth(); from kiln.sound import _engine, offline; offline.render(0.05); from kiln.graphics import _tessellate_kernels; _tessellate_kernels.warm_up()"
-          uv run --no-sync python scripts/warm_agents.py
+          wait $agents
       - name: Tests (gpu, audio, slow and perf tests run locally only)
         run: uv run --no-sync pytest -q -m "not gpu and not audio and not slow and not perf" -n 3 --dist loadfile --durations=15
