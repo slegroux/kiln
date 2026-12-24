@@ -12,6 +12,8 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 
 ### Added
 
+- Many turned copies in one draw call: `model.draw(xyz, turn=)` and `kiln.boxes(xyz, size, turn=)`,
+  with a quaternion `(w, x, y, z)` for each, as physics engines give them.
 - `kiln.Model("king.glb")` loads a 3D model from a glTF file (.glb or .gltf) with its colours,
   pictures, bumps and materials, and `model.draw()` draws it inside `with camera:`.
 - Shadows in 3D: `kiln.light(..., shadow=0.3)` makes the shapes, meshes and Vbos of a `with
