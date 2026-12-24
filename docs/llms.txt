@@ -1,0 +1,225 @@
+# Kiln
+
+> Creative coding for Python on macOS: 2D and 3D drawing, shaders, synths and sequencing, MIDI,
+> and compiled agents, in one process. This page is what a coding agent needs to write a sketch,
+> look at it and fix it. Every example here is run by a test.
+
+Install from the repository: `uv add "kiln-gl[sound] @ git+https://github.com/slegroux/kiln"`.
+The package is `kiln-gl`, the module is `kiln`. Python 3.11 or newer, Apple Silicon.
+
+## A sketch
+
+```python
+import math
+import kiln
+
+class Sketch(kiln.App):
+    def setup(self):                      # once, when the window is open
+        kiln.random_seed(1)
+        self.stars = [(kiln.random(640), kiln.random(360)) for _ in range(200)]
+
+    def draw(self):                       # every frame
+        t = kiln.clock.time               # seconds since the start
+        kiln.background(18, 20, 32)       # clear first, or frames pile up
+        kiln.fill(255, 220, 160, 180)     # r, g, b, alpha: 0 to 255
+        for x, y in self.stars:
+            kiln.circle(x, y, 1.5)        # x, y, radius
+        kiln.fill("#ff6b52")
+        with kiln.transform():            # translate, rotate and scale end with the block
+            kiln.translate(kiln.window.width / 2, kiln.window.height / 2)
+            kiln.rotate(t)                # radians
+            kiln.rect(-60, -60, 120, 120, radius=12)   # x, y of the corner, width, height
+        kiln.fill(255)
+        kiln.text(f"{math.degrees(t) % 360:.0f} deg", 20, 40)
+
+if __name__ == "__main__":
+    kiln.run(Sketch(), 640, 360)
+```
+
+Optional methods: `update` (before each `draw`), `exit`, `mouse_pressed(event)`,
+`key_pressed(event)`. Read input at any time from `kiln.mouse` and `kiln.keys`.
+
+## Look at what you drew
+
+Render without a visible window, save a picture, open it, fix, repeat. Do this before you
+say a sketch works. `pinned_clock` makes time follow the frame number, so two runs match.
+
+```python
+import kiln
+from kiln.testing import pinned_clock, render_frames
+
+class Dot(kiln.App):
+    def draw(self):
+        kiln.background(20)
+        kiln.circle(100 + 60 * kiln.clock.time, 180, 30)
+
+with pinned_clock(60):
+    frame = render_frames(Dot(), frames=90, size=(640, 360))   # (360, 640, 4) uint8, top row first
+kiln.Image.from_pixels(frame).save("frame.png")
+```
+
+Every frame: `on_frame=frames.append`. Input: `events=[(10, kiln.testing.MousePress(x=50, y=60))]`.
+Set `KILN_BACKGROUND=1` so windows your scripts open don't take the user's focus.
+
+## Many things at once
+
+Python loops are fine for hundreds of shapes. For thousands, keep numpy arrays and draw them
+in one call: `circles`, `rects`, `ellipses`, `lines`, `images`, and in 3D `boxes` and `spheres`.
+
+```python
+import numpy as np
+import kiln
+
+class Cloud(kiln.App):
+    def setup(self):
+        rng = np.random.default_rng(1)
+        self.pos = rng.uniform(0, (640, 360), (20_000, 2))
+        self.vel = rng.normal(0, 20, (20_000, 2))
+
+    def draw(self):
+        kiln.background(12)
+        self.pos = (self.pos + self.vel * kiln.clock.dt) % (640, 360)
+        kiln.circles(self.pos, 1.5, (120, 200, 255, 120))      # positions, radius, colour
+
+if __name__ == "__main__":
+    kiln.run(Cloud(), 640, 360)
+```
+
+When each thing decides for itself, write one as a class and let Kiln compile its `step`:
+
+```python
+import numpy as np
+import kiln
+from kiln import agents
+
+class Drifter(agents.Agent):
+    speed: float = 40.0                   # a field: its type and first value
+
+    def step(self, dt):                   # one agent, in plain numeric Python
+        self.pos[0] = (self.pos[0] + self.speed * dt) % 640
+
+class Drift(kiln.App):
+    def setup(self):
+        rng = np.random.default_rng(1)
+        self.pop = Drifter.population(2000, pos=rng.uniform(0, (640, 360), (2000, 2)))
+
+    def draw(self):
+        kiln.background(20)
+        Drifter.run(self.pop, kiln.clock.dt)
+        kiln.circles(self.pop.pos, 3, (255, 107, 82))
+
+if __name__ == "__main__":
+    kiln.run(Drift(), 640, 360)
+```
+
+## Shaders
+
+You write one GLSL function, `shade`; Kiln writes the rest. Use it on shapes with `with shader:`.
+For the whole window, draw one `rect` over it. `m` has `uv`, `position` (points), `resolution`,
+`time` and `color` (the fill). Kiln declares `m`; you declare your own uniforms.
+
+```python
+import kiln
+
+WAVES = """
+uniform vec3 tint;
+
+vec4 shade(Material m) {
+    vec2 p = (2.0 * m.position - m.resolution) / m.resolution.y;
+    float rings = 0.5 + 0.5 * sin(12.0 * length(p) - 2.0 * m.time);
+    return vec4(tint * rings, m.color.a);
+}
+"""
+
+class Waves(kiln.App):
+    def setup(self):
+        self.waves = kiln.Shader(WAVES)            # compile once, in setup
+        self.waves["tint"] = kiln.Color(90, 180, 255)
+        kiln.window.fx = [kiln.Bloom()]            # effects over the finished frame
+
+    def draw(self):
+        kiln.background(0)
+        with self.waves:
+            kiln.rect(0, 0, kiln.window.width, kiln.window.height)
+
+if __name__ == "__main__":
+    kiln.run(Waves(), 640, 360)
+```
+
+## 3D
+
+3D shapes go inside a camera block. There **y points up** and the origin is the middle of the
+window; the default camera stands at (0, 0, 600) looking at the origin.
+
+```python
+import kiln
+
+class Solids(kiln.App):
+    def setup(self):
+        self.camera = kiln.Camera(position=(250, 180, 400))
+
+    def draw(self):
+        kiln.background(20)
+        with self.camera:
+            kiln.light(-0.4, -1, -0.2)             # the way light travels; one is on by default
+            kiln.rotate(kiln.clock.time, axis=(0, 1, 0))
+            kiln.fill(255, 107, 82)
+            kiln.box(120)
+            kiln.translate(140, 0, 0)
+            kiln.sphere(50)
+
+if __name__ == "__main__":
+    kiln.run(Solids(), 640, 360)
+```
+
+## Sound
+
+Needs the `sound` extra. The first run compiles the engine, about 20 seconds, once. The
+sequencer places notes to the sample, and `beat`, `bar` and `phase` follow what is heard, so
+drive pictures from them, not from a timer of your own.
+
+```python
+import kiln
+
+class Pulse(kiln.App):
+    def setup(self):
+        self.kick, self.bass = kiln.Kick(), kiln.Synth(polyphony=1)
+        self.bass.cutoff = 600
+        self.seq = kiln.Sequencer(bpm=122)
+        self.seq.pattern(self.kick, "x...x...x...x...")
+        self.seq.notes(self.bass, ["A1", None, "A1", "C2", None, "A1", "E2", "-"])
+        self.seq.start()
+
+    def draw(self):
+        kiln.background(16)
+        kiln.fill(255, 107, 82)
+        kiln.circle(320, 180, 60 + 60 * (1 - self.seq.phase))   # swells on each beat
+
+if __name__ == "__main__":
+    kiln.run(Pulse(), 640, 360)
+```
+
+To check sound with no speaker, set `KILN_AUDIO=offline` before importing Kiln, play a note, and
+measure `kiln.sound.offline.render(1.0)`, a `(48000, 2)` float array. Music time moves only as
+sound is rendered, so for pictures of a sketch with sound, render a frame's worth each frame:
+`render_frames(app, frames=60, on_frame=lambda _: kiln.sound.offline.render(1 / 60))`.
+
+## Mistakes to avoid
+
+- In 2D the origin is the top-left corner and **y grows downward**.
+- Style lasts: a `fill` or `stroke` set in one frame is still set in the next. Set what you use,
+  or wrap it in `with kiln.style():`. `kiln.stroke(None)` and `kiln.fill(None)` turn one off.
+- Make shaders, images, fonts, instruments and sequencers in `setup` and keep them on `self`.
+  Made in `draw`, they are rebuilt every frame; not kept, an instrument is gone.
+- Move by `kiln.clock.dt` or `kiln.clock.time`, never by a fixed amount per frame.
+- Sizes are points, not pixels: don't multiply by the Retina scale yourself.
+- An agent's `step` is compiled from its source: numbers and arrays only, no dicts, strings or
+  drawing, and the class must be in a `.py` file or a notebook cell, not in `python -c`.
+- Don't guess a name. `help(kiln.circle)` prints the arguments, and the reference lists them all.
+
+## More
+
+- [Reference](https://slegroux.github.io/kiln/reference/): every function and class
+- [Tutorials](https://slegroux.github.io/kiln/tutorials/): one idea a page
+- [Coming from p5.js](https://slegroux.github.io/kiln/p5js-to-kiln.html)
+- [Examples](https://github.com/slegroux/kiln/tree/main/examples): whole sketches

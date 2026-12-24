@@ -12,6 +12,8 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 
 ### Added
 
+- `llms.txt`, one page for coding agents: the shape of a sketch, how to render and look at it,
+  the calls that cover most pieces and the mistakes to avoid. A test runs every example on it.
 - A `Field` passed to an agent class's `run` is read in its `step` with the same words as
   outside it: `food.sample(self.pos)`, a number (an array of one per channel), and `gx, gy =
   food.gradient(self.pos)`, at the agent's position or any point, compiled, on any number of

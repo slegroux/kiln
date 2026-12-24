@@ -59,6 +59,9 @@ you edit in place. Every docs cell is executed, so the examples an agent learns 
 known to run. In a notebook, `kiln.show`, `kiln.sweep` and `kiln.launch` turn a sketch into
 stills, contact sheets and a live window ([Design in Dandelion](https://slegroux.github.io/kiln/tutorials/dandelion.html)).
 
+Point your agent at [llms.txt](https://slegroux.github.io/kiln/llms.txt): one page with the shape of
+a sketch, how to render and look at it, and the mistakes to avoid.
+
 **Sketch agents.** `kiln.agents` puts agents inside the sketch. You write one agent as a
 class, its fields and a `step` in plain Python, in a `.py` file or a notebook cell (Kiln
 compiles the step from its source), and Kiln runs every agent's step compiled, over arrays, with senses, steering forces and behaviour trees whose leaves are written for
