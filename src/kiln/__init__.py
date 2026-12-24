@@ -137,6 +137,7 @@ from kiln.graphics.camera import Camera
 from kiln.graphics.fbo import Fbo
 from kiln.graphics.image import Image, save_screen
 from kiln.graphics.mesh import Mesh, PrimitiveMode
+from kiln.graphics.model import Model
 from kiln.graphics.nca import NCA, NCAModel
 from kiln.graphics.post import Bloom, Trails
 from kiln.graphics.shader import Shader, ShaderError
@@ -182,6 +183,7 @@ __all__ = [
     "Key",
     "KeyEvent",
     "Mesh",
+    "Model",
     "Motion",
     "MouseButton",
     "MouseEvent",

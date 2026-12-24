@@ -1390,6 +1390,7 @@ def test_showcase_names_every_public_api():
         "spheres": "thousands of spheres in one call: the 3D tutorial and examples/29_3d.py",
         "light": "the one light: the 3D tutorial and examples/29_3d.py",
         "environment": "realistic light in 3D: tests/test_realistic.py and the 3D reference",
+        "Model": "a 3D model from a file: tests/test_gltf.py and the 3D reference",
         "images": "one image drawn many times: examples/37_sprites.py",
         "cutout": "a scanned plate cut into figures: examples/37_sprites.py",
         # Effects on the whole frame would glow and trail every panel: an example of their own.
