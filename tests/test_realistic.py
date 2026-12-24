@@ -360,3 +360,73 @@ def test_a_shadow_needs_a_finite_number_and_is_clamped():
 
     render(draw)
     assert seen[0].shadow == 1.0
+
+
+# --- corners --------------------------------------------------------------------------
+
+
+@gpu
+def test_the_crease_between_a_box_and_the_floor_is_darker_than_the_open_floor():
+    def floor(box):
+        def draw():
+            kiln.environment("studio")
+            kiln.light(None)
+            with kiln.Camera(position=(0, 300, 1), target=(0, 0, 0), fov=40):
+                kiln.fill(160)
+                kiln.material(0, 1)
+                with kiln.transform():
+                    kiln.rotate(-np.pi / 2, axis=(1, 0, 0))
+                    kiln.plane(600, 600)
+                if box:
+                    kiln.translate(-40, 25, 0)  # its side stands on x = -15
+                    kiln.box(50)
+
+        return render(draw)[60, :, 0].astype(float)
+
+    with_box, alone = floor(True), floor(False)
+    crease, open_floor = column(-10), column(70)
+    assert with_box[crease] < alone[crease] - 8
+    assert with_box[open_floor] == pytest.approx(alone[open_floor], abs=1)
+    assert (np.diff(with_box[column(-8) : column(40)]) > -2).all()  # it fades, with no grain
+
+
+@gpu
+def test_an_open_floor_seen_at_a_slant_has_no_dark_patches():
+    def draw():
+        kiln.environment("studio")
+        kiln.light(None)
+        with kiln.Camera(position=(0, 20, 200), target=(0, 0, 0)):
+            kiln.fill(160)
+            kiln.material(0, 1)
+            kiln.rotate(-np.pi / 2, axis=(1, 0, 0))
+            kiln.plane(5000, 5000)
+
+    rows = render(draw)[90:, :, 0].astype(float)
+    assert np.ptp(rows, axis=1).max() <= 2
+
+
+@gpu
+def test_corners_in_a_small_frame_after_a_large_one_and_in_an_fbo():
+    # The images are kept larger than an Fbo that shrinks; what stands around is still found.
+    def frame(first):
+        def draw():
+            kiln.light(None)
+            kiln.environment("studio")
+            seen = []
+            for size in first + [(96, 72)]:
+                fbo = kiln.Fbo(*size)
+                with fbo:
+                    kiln.background(0)
+                    with kiln.Camera(position=(0, 120, 200), target=(0, 0, 0)):
+                        kiln.fill(160)
+                        kiln.box(200, 1, 200)
+                        kiln.translate(0, 25, 0)
+                        kiln.box(50)
+                seen.append(fbo.texture.read())
+            frames.append(seen[-1])
+
+        frames = []
+        render(draw)
+        return frames[-1].astype(int)
+
+    assert np.abs(frame([]) - frame([(300, 200)])).max() <= 1

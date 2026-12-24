@@ -12,6 +12,8 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 
 ### Added
 
+- Under `kiln.environment`, corners and the places where shapes touch get less of the room's
+  light.
 - Many turned copies in one draw call: `model.draw(xyz, turn=)` and `kiln.boxes(xyz, size, turn=)`,
   with a quaternion `(w, x, y, z)` for each, as physics engines give them.
 - `kiln.Model("king.glb")` loads a 3D model from a glTF file (.glb or .gltf) with its colours,
