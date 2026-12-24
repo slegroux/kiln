@@ -1256,6 +1256,7 @@ def test_a_read_only_input_leaves_each_kernel_with_one_signature():
         assert len(kernel.signatures) == 1, kernel.__name__
 
 
+@pytest.mark.slow  # a fresh Python that imports kiln, then numba: about 1.5 s, the limit
 def test_a_few_short_polygons_do_not_load_the_compiled_loops():
     code = (
         "import sys\n"
