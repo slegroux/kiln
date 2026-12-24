@@ -12,6 +12,9 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 
 ### Added
 
+- Shadows in 3D: `kiln.light(..., shadow=0.3)` makes the shapes, meshes and Vbos of a `with
+  camera:` block cast shadows on each other, from sharp at 0 to very soft at 1, softer the
+  farther they fall, with or without an environment. Without it there are none, as before.
 - Realistic light in 3D: `kiln.environment("studio")`, or a `.hdr` picture of your own, lights the
   shapes of a `with camera:` block by the room around them, and `kiln.material(metal=, rough=)`
   says what they are made of. `kiln.light` adds its light on top. Without an environment nothing

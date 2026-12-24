@@ -16,6 +16,8 @@ from typing import NamedTuple
 
 import numpy as np
 
+from kiln.graphics.pipeline_cache import next_owner_key
+
 # The roughnesses the room is blurred for; realistic.frag blends between them.
 ROUGHNESSES = (0.12, 0.25, 0.4, 0.6, 0.8, 1.0)
 _BLUR_W, _BLUR_H = 128, 64
@@ -213,8 +215,8 @@ class Room:
 
     __slots__ = ("_key", "sharp", "soft")
 
-    def __init__(self, ctx, name: str, key: int) -> None:
-        self._key = key
+    def __init__(self, ctx, name: str) -> None:
+        self._key = next_owner_key()
         self.sharp, self.soft = (
             ctx.image(a.shape[1::-1], "rgba32float", np.ascontiguousarray(a)) for a in room(name)
         )
@@ -233,15 +235,191 @@ class Room:
         ]
 
 
-class Look:
-    """What a realistic draw's pipeline bakes in besides its shape; a pipeline-cache shader part.
+class DepthImage:
+    """An image of depths, one number a pixel, that a pass draws and the shading reads.
+
+    It is a pipeline owner, and a target of the scene pipelines, like ``_SceneImages``.
 
     Attributes:
-        room: The Room that lights it.
+        size: Its size in pixels.
+        colour: The depths, 1 where nothing was drawn.
+        depth: The depth buffer of the pass itself.
     """
 
-    __slots__ = ("_key", "room")
+    __slots__ = ("_key", "colour", "depth", "size")
 
-    def __init__(self, room: Room) -> None:
+    def __init__(self, ctx, size: tuple[int, int]) -> None:
+        self._key = next_owner_key()
+        self.size = size
+        self.colour = ctx.image(size, "r32float")
+        self.depth = ctx.image(size, "depth24plus")
+        self.colour.clear_value = 1.0
+        self.depth.clear_value = 1.0
+
+    def clear(self) -> None:
+        self.colour.clear()
+        self.depth.clear()
+
+    def sampler(self, binding: int) -> dict:
+        """The depths as a shader reads them: never blended between pixels."""
+        return {
+            "type": "sampler",
+            "binding": binding,
+            "image": self.colour,
+            "min_filter": "nearest",
+            "mag_filter": "nearest",
+            "wrap_x": "clamp_to_edge",
+            "wrap_y": "clamp_to_edge",
+        }
+
+
+# The programs that draw a scene's shapes. A Look's key starts with one, so that every Look of
+# a program shares its template (0 and below are nobody's owner key).
+REALISTIC, PLAIN, DEPTH = 0, -1, -2
+
+
+class Look:
+    """How a scene's shapes are shaded, besides their own colour; a pipeline-cache shader part.
+
+    None stands for the plain light without shadows.
+
+    Attributes:
+        program: ``REALISTIC``, ``PLAIN`` (the plain light, with shadows) or ``DEPTH`` (a pass
+            that draws depths).
+        room: The Room that lights them, or None.
+        shadow: The DepthImage seen from the light, or None for no shadows.
+    """
+
+    __slots__ = ("_key", "program", "room", "shadow")
+
+    def __init__(self, program: int, room: Room | None, shadow: DepthImage | None) -> None:
+        self.program = program
         self.room = room
-        self._key = (0, room._key)  # 0: the one program every look shares
+        self.shadow = shadow
+        self._key = (
+            program,
+            0 if room is None else room._key,
+            0 if shadow is None else shadow._key,
+        )
+
+
+DEPTH_LOOK = Look(DEPTH, None, None)
+
+
+# --- what the light sees ----------------------------------------------------------------
+
+SHADOW_PIXELS = 2048
+# The tangent of the light's half angle at shadow=1: a lamp a quarter as wide as it is far.
+_SOFTEST = 0.25
+
+
+class ShadowView(NamedTuple):
+    """Where the shadow map looks from: what shadow.glsl and the pass that draws it need.
+
+    Attributes:
+        matrix: World space to the map's clip space, 16 floats in column-major order.
+        size: The map's half width and depth in world units, and the light's size.
+    """
+
+    matrix: tuple[float, ...]
+    size: tuple[float, float, float]
+
+
+def bounds_in(axes: np.ndarray, models: np.ndarray, centre, half) -> tuple[np.ndarray, np.ndarray]:
+    """The boxes ``centre`` +- ``half``, moved by each of ``models``, along three axes.
+
+    Args:
+        axes: Three unit vectors, one a row.
+        models: ``(n, 16)`` column-major matrices.
+        centre: The box's centre before the model, ``half`` its half sizes.
+
+    Returns:
+        ``(centres, halves)``, both ``(n, 3)``, along the axes.
+    """
+    m = models.reshape(-1, 4, 4)
+    turned = m[:, :3, :3] @ axes.T  # (n, column, axis)
+    middles = m[:, 3, :3] @ axes.T + np.einsum("j,njk->nk", np.asarray(centre, float), turned)
+    return middles, np.einsum("j,njk->nk", np.asarray(half, float), abs(turned))
+
+
+def shadow_view(light, corners: np.ndarray, boxes) -> ShadowView | None:
+    """The tightest square view from ``light`` of what the camera sees.
+
+    Broad flat things, a floor or a wall more than ten times as wide as all the rest, don't
+    count: they are drawn into the map, but it doesn't stretch to their far ends.
+
+    Args:
+        light: A Light with a ``shadow``.
+        corners: The camera's view as eight world points, the near four and then the far four.
+        boxes: ``(models, centre, half)`` of each run of shapes, as ``bounds_in`` takes them.
+
+    Returns:
+        The ShadowView, or None when there is nothing to see.
+    """
+    ahead = np.array(light.direction, float)
+    side = np.cross(ahead, [0.0, 1.0, 0.0] if abs(ahead[1]) < 0.99 else [1.0, 0.0, 0.0])
+    side /= np.linalg.norm(side)
+    axes = np.stack([side, np.cross(side, ahead), ahead])
+    found = [bounds_in(axes, *box) for box in boxes]
+    if not found:
+        return None
+    middle = np.concatenate([m for m, _ in found])
+    half = np.concatenate([h for _, h in found])
+    good = np.isfinite(middle).all(1) & np.isfinite(half).all(1)
+    middle, half = middle[good], half[good]
+    if not len(middle):
+        return None
+    low, high = middle - half, middle + half
+    near, far = low[:, 2].min(), high[:, 2].max()
+
+    order = half[:, :2].max(1).argsort()
+    lows = np.minimum.accumulate(low[order, :2])
+    highs = np.maximum.accumulate(high[order, :2])
+    widths = (highs - lows).max(1)
+    keep = len(order)
+    for k in range(len(order) - 1, max(len(order) - 9, 0), -1):  # the few largest at most
+        if widths[k - 1] * 10 < widths[keep - 1]:
+            keep = k
+    low2, high2 = lows[keep - 1], highs[keep - 1]
+
+    # Of the camera's view, only as deep as those shapes reach.
+    kept = order[:keep]
+    rays = corners[4:] - corners[:4]
+    line = rays.mean(0)
+    length = np.linalg.norm(line)
+    if length > 0:
+        line /= length
+        start = corners[:4].mean(0)
+        points = middle[kept] @ axes
+        radius = np.linalg.norm(half[kept], axis=1)
+        depth = float(((points - start) @ line + radius).max()) / length
+        seen = np.concatenate([corners[:4], corners[:4] + rays * min(max(depth, 1e-3), 1.0)])
+        seen = seen @ axes.T
+        low2 = np.maximum(low2, seen[:, :2].min(0))
+        high2 = np.minimum(high2, seen[:, :2].max(0))
+        if (high2 <= low2).any():
+            return None  # nothing in view
+    reach = float((high2 - low2).max()) * 0.5 * 1.08
+    if not reach > 0:
+        return None
+    # In steps, or the edges of still shadows would crawl as something else moves.
+    reach = 2.0 ** (np.ceil(np.log2(reach) * 4) / 4)
+    texel = 2 * reach / SHADOW_PIXELS
+    x, y = np.round((low2 + high2) * 0.5 / texel) * texel
+    pad = (far - near) * 0.02 + texel
+    near, far = near - pad, far + pad
+    m = np.zeros((4, 4))
+    m[0, :3], m[0, 3] = axes[0] / reach, -x / reach
+    m[1, :3], m[1, 3] = axes[1] / reach, -y / reach
+    m[2, :3], m[2, 3] = axes[2] * 2 / (far - near), -(far + near) / (far - near)
+    m[3, 3] = 1.0
+    size = (float(reach), float(far - near), max(light.shadow, 0.0) * _SOFTEST)
+    return ShadowView(tuple(m.T.ravel().tolist()), size)
+
+
+def view_corners(view_projection) -> np.ndarray:
+    """The eight world points at the corners of a camera's view, the near four first."""
+    inverse = np.linalg.inv(np.array(view_projection, float).reshape(4, 4))
+    ndc = [[x, y, z, 1] for z in (-1, 1) for y in (-1, 1) for x in (-1, 1)]
+    p = np.array(ndc, float) @ inverse
+    return p[:, :3] / p[:, 3:]

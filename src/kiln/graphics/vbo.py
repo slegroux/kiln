@@ -91,6 +91,22 @@ def _per_instance(layout: str) -> bool:
     return layout.endswith("/i")
 
 
+def _bounds_of(vertices: np.ndarray, others: tuple | None = None) -> tuple | None:
+    """The ``(centre, half size)`` of a box round ``vertices``, and round the box ``others``.
+
+    At most about a thousand of them are looked at, evenly spread, so it costs a streaming Vbo
+    a few microseconds; the box is a little larger, for the ones in between.
+    """
+    if not len(vertices):
+        return others
+    some = vertices[:: max(len(vertices) // 1024, 1)]
+    low, high = some.min(0), some.max(0)
+    if others is not None:
+        low = np.minimum(low, others[0] - others[1])
+        high = np.maximum(high, others[0] + others[1])
+    return (low + high) * 0.5, (high - low) * (0.5 if some is vertices else 0.53)
+
+
 def _indices(indices: ArrayLike) -> np.ndarray:
     a = Mesh._indices_from(indices).ravel()
     if a.size and (a.min() < 0 or a.max() > _MAX_INDEX):
@@ -223,6 +239,7 @@ class Vbo:
         # Element counts by buffer name, the built-in ones and "@" + each named attribute's.
         self._counts = dict.fromkeys(_ATTRIBUTES, 0)
         self._formats = {}  # "@" + name -> zengl format, for the named attributes
+        self._bounds = None  # the vertices' (centre, half size), for the shadow map
         self._checked = None  # the (program, layout) a raw draw last checked
         self._noun = "Vbo"  # how raw-draw errors name it: a Mesh drawn raw sets "Mesh"
         # An upper bound on the largest index; exact unless an update replaced some.
@@ -487,6 +504,8 @@ class Vbo:
                     self._write(attribute, array, 0)
         self._counts = counts
         self._checked = None
+        if "vertices" in arrays:
+            self._bounds = _bounds_of(arrays["vertices"])
         if "indices" in arrays:
             self._index_max = int(arrays["indices"].max()) if len(arrays["indices"]) else -1
             self._index_max_exact = True
@@ -641,6 +660,8 @@ class Vbo:
         else:
             r.flush_if_used(self)  # earlier draws keep the old data
             self._write(attribute, array, offset)
+        if attribute == "vertices":
+            self._bounds = _bounds_of(array, None if len(array) == n else self._bounds)
         if attribute == "indices":
             self._index_max = max(self._index_max, int(array.max()))
             self._index_max_exact = False

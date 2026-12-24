@@ -477,7 +477,18 @@ from kiln.graphics.matrix import IDENTITY
 from kiln.graphics.matrix3d import IDENTITY4, Matrix4, multiply
 from kiln.graphics.pipeline_cache import PipelineCache, next_owner_key
 from kiln.graphics.post import Bloom, PostChain, Trails
-from kiln.graphics.realistic import Look, Room
+from kiln.graphics.realistic import (
+    DEPTH,
+    DEPTH_LOOK,
+    PLAIN,
+    REALISTIC,
+    SHADOW_PIXELS,
+    DepthImage,
+    Look,
+    Room,
+    shadow_view,
+    view_corners,
+)
 
 if TYPE_CHECKING:
     from kiln.graphics.shader import Shader
@@ -569,12 +580,25 @@ _SCENE_UNIFORMS = {
     "kiln_vertex_colors": 0,
     "kiln_point_size": 1.0,
 }
-# What realistic.frag reads in place of the ambient light (see realistic.py).
-_REALISTIC_UNIFORMS = {
-    **{k: v for k, v in _SCENE_UNIFORMS.items() if k != "kiln_ambient"},
-    "kiln_metal": 0.0,
-    "kiln_rough": 0.5,
+_SHADOW_UNIFORMS = {
+    "kiln_shadows": 0,
+    "kiln_shadow_view": IDENTITY4,
+    "kiln_shadow_size": (1.0, 1.0, 0.0),
 }
+_SHADING = ("kiln_eye", "kiln_lit", "kiln_light_dir", "kiln_light_color", "kiln_ambient")
+_NORMALS = ("kiln_two_sided", "kiln_mirrored", "kiln_flat_normals")
+# The uniforms of the other programs that draw a scene's shapes (see realistic.Look).
+_LOOK_UNIFORMS = {
+    PLAIN: {**_SCENE_UNIFORMS, **_SHADOW_UNIFORMS},
+    REALISTIC: {
+        **{k: v for k, v in _SCENE_UNIFORMS.items() if k != "kiln_ambient"},
+        **_SHADOW_UNIFORMS,
+        "kiln_metal": 0.0,
+        "kiln_rough": 0.5,
+    },
+    DEPTH: {k: v for k, v in _SCENE_UNIFORMS.items() if k not in _SHADING + _NORMALS},
+}
+_UNIT_BOX = ((0.0, 0.0, 0.0), (0.5, 0.5, 0.5))  # what every primitive fits in before its model
 # The uniforms of the scene line program (see scene_line.vert).
 _SCENE_LINE_UNIFORMS = {
     "kiln_view_projection": IDENTITY4,
@@ -1308,6 +1332,7 @@ class _SceneImages:
             target, which keeps values outside 0-1, and ``rgba8unorm`` for any other.
         depth: The multisampled depth image.
         resolved: The single-sample image ``colour`` is resolved into.
+        shadow: The DepthImage of the shadow map, or None until a light first casts shadows.
         last_used: The frame number this was last rendered in.
         oversized_frames: Consecutive frames the images were over twice the area needed.
         rendered: True once a scene has drawn into them (the depth holds its depths).
@@ -1321,6 +1346,7 @@ class _SceneImages:
         "oversized_frames",
         "rendered",
         "resolved",
+        "shadow",
         "size",
     )
 
@@ -1333,6 +1359,7 @@ class _SceneImages:
         self.colour = ctx.image(size, pixels, samples=samples)
         self.depth = ctx.image(size, "depth24plus", samples=samples)
         self.resolved = ctx.image(size, pixels)
+        self.shadow = None
         self.last_used = _state.frame_num
         self.oversized_frames = 0
 
@@ -1386,11 +1413,23 @@ class _SceneVbo:
         mirrored: The model matrix mirrors, so its triangles are wound the other way.
         lit: The light applies: the Vbo has normals, or draws triangles (flat normals).
         flat: The Vbo has no normals: the fragment shader derives them.
+        bounds: Its vertices' ``(centre, half size)``, or None when it draws no surface.
         colors: The Vbo has vertex colours.
         point: The size in pixels of POINTS.
     """
 
-    __slots__ = ("_key", "binding", "colors", "count", "first", "flat", "lit", "mirrored", "point")
+    __slots__ = (
+        "_key",
+        "binding",
+        "bounds",
+        "colors",
+        "count",
+        "first",
+        "flat",
+        "lit",
+        "mirrored",
+        "point",
+    )
 
     def __init__(self, binding, first, count, mirrored, vbo, point) -> None:
         self.binding = binding
@@ -1398,7 +1437,9 @@ class _SceneVbo:
         self.count = count
         self.mirrored = mirrored
         self.flat = not vbo.has_normals()
-        self.lit = not self.flat or binding.mode in _TRIANGLE_TOPOLOGIES
+        surface = binding.mode in _TRIANGLE_TOPOLOGIES
+        self.lit = not self.flat or surface
+        self.bounds = vbo._bounds if surface else None
         self.colors = vbo.has_colors()
         self.point = point
         self._key = (*binding._key, mirrored)
@@ -1541,7 +1582,7 @@ class Renderer2D:
         self._scene_images = {}
         self._scene_samples = min(SCENE_SAMPLES, ctx.info["max_samples"])
         self._scene_buffers = {}
-        self._looks = {}  # an environment's name -> the Look it gives
+        self._rooms = {}  # an environment's name -> its Room
         self._warned_unended_fbo = False
         self._warned_unended_shader = False
         # True while flush() renders mid-frame (end_frame then keeps the target stack).
@@ -1621,9 +1662,11 @@ class Renderer2D:
             # The built-in material (see "Materials"); a Shader replaces it.
             "kiln_shade": BUILTIN_SHADE,
             "kiln_scene_surface": (_SHADER_DIR / "scene_surface.glsl").read_text(),
+            "kiln_shadow": (_SHADER_DIR / "shadow.glsl").read_text(),
         }
         self._scene_vert = (_SHADER_DIR / "scene.vert").read_text()
         self._scene_frag = (_SHADER_DIR / "scene.frag").read_text()
+        self._depth_frag = (_SHADER_DIR / "depth.frag").read_text()
         self._realistic_frag = (_SHADER_DIR / "realistic.frag").read_text()
         self._scene_line_vert = (_SHADER_DIR / "scene_line.vert").read_text()
         self._scene_line_frag = (_SHADER_DIR / "scene_line.frag").read_text()
@@ -3402,53 +3445,73 @@ class Renderer2D:
         kinds[(draw, None, None)] = array("f")
 
     def _scene_program(self, look, vbo: bool) -> dict:
-        """The settings of a scene shape's template: plain light, or a Look's realistic light.
+        """The settings of a scene shape's template, for the program of ``look``.
 
         Args:
-            look: A Look, or None for the plain light.
+            look: A Look, or None for the plain light without shadows.
             vbo: The program of a Vbo's draws, which has the vertex colour input.
         """
         vertex = self._scene_vert
         if vbo:
             vertex = vertex.replace("#version 330 core", "#version 330 core\n#define KILN_VBO", 1)
-        names = ["kiln_records", "kiln_texture"]
+        names = {"kiln_records": 0, "kiln_texture": 1}
+        fragment, uniforms = self._scene_frag, _SCENE_UNIFORMS
         if look is not None:
-            names += ["kiln_room", "kiln_soft_room"]
+            uniforms = _LOOK_UNIFORMS[look.program]
+            if look.program == DEPTH:
+                fragment = self._depth_frag
+            else:
+                names["kiln_shadow_map"] = 4
+                if look.program == REALISTIC:
+                    fragment = self._realistic_frag
+                    names.update(kiln_room=2, kiln_soft_room=3)
+                else:
+                    fragment = fragment.replace(
+                        "#version 330 core", "#version 330 core\n#define KILN_SHADOWS", 1
+                    )
         return {
             "vertex_shader": vertex,
-            "fragment_shader": self._scene_frag if look is None else self._realistic_frag,
+            "fragment_shader": fragment,
             "includes": self._includes,
-            "layout": [{"name": name, "binding": i} for i, name in enumerate(names)],
+            "layout": [{"name": name, "binding": i} for name, i in names.items()],
             "resources": [
-                self._records_sampler(self._placeholder),
-                *(
-                    {"type": "sampler", "binding": i, "image": self._placeholder}
-                    for i in range(1, len(names))
-                ),
+                {"type": "sampler", "binding": i, "image": self._placeholder}
+                for i in names.values()
             ],
-            "uniforms": _SCENE_UNIFORMS if look is None else _REALISTIC_UNIFORMS,
+            "uniforms": uniforms,
             "topology": "triangles",
             "vertex_count": 3,
             **self._template_settings(),
         }
 
     def _scene_settings(self, look, sampler: dict, uniforms: dict) -> dict:
-        """The resources and starting uniforms of a scene shape's pipeline, ``look``'s added."""
+        """What a scene shape's pipeline takes from ``look``, beside the shape's own settings."""
         resources = [self._records_sampler(), sampler]
         if look is None:
-            return {"resources": resources, "uniforms": {**_SCENE_UNIFORMS, **uniforms}}
-        resources += look.room.samplers()
-        return {"resources": resources, "uniforms": {**_REALISTIC_UNIFORMS, **uniforms}}
+            values = _SCENE_UNIFORMS
+        else:
+            values = _LOOK_UNIFORMS[look.program]
+            if look.room is not None:
+                resources += look.room.samplers()
+            if look.shadow is not None:
+                resources.append(look.shadow.sampler(4))
+            elif look.program == REALISTIC:
+                resources.append({"type": "sampler", "binding": 4, "image": self._placeholder})
+        return {
+            "resources": resources,
+            "uniforms": {**values, **{k: v for k, v in uniforms.items() if k in values}},
+            # premultiplied over, in draw order; a depth is not blended
+            "blend": None if look is DEPTH_LOOK else _BLEND[Blend.ALPHA],
+        }
 
-    def _look(self, environment: str | None) -> Look | None:
-        """The Look of ``environment``, its room's images made on first use; None for None."""
+    def _look(self, environment: str | None, shadow: DepthImage | None) -> Look | None:
+        """The Look of an environment and a shadow map; None for the plain light alone."""
         if environment is None:
-            return None
-        look = self._looks.get(environment)
-        if look is None:
-            room = Room(self.ctx, environment, next_owner_key())
-            look = self._looks[environment] = Look(room)
-        return look
+            return None if shadow is None else Look(PLAIN, None, shadow)
+        room = self._rooms.get(environment)
+        if room is None:  # its images are made on first use, and kept
+            room = self._rooms[environment] = Room(self.ctx, environment)
+        return Look(REALISTIC, room, shadow)
 
     def _build_scene_vbo(self, blend, images, draw, shader, template):
         """Builds the pipeline drawing a Vbo's buffers into ``images`` (see ``_SceneVbo``)."""
@@ -3502,7 +3565,6 @@ class Renderer2D:
             ),
             framebuffer=[images.colour, images.depth],
             viewport=(0, 0, *images.size),
-            blend=_BLEND[Blend.ALPHA],  # premultiplied over, in draw order
             topology=binding.mode,  # a PrimitiveMode value is zengl's name
             cull_face="none",  # both sides draw: the winding of a mesh is the user's business
             depth={"func": "less", "write": True},
@@ -3572,7 +3634,6 @@ class Renderer2D:
             ),
             framebuffer=[images.colour, images.depth],
             viewport=(0, 0, *images.size),
-            blend=_BLEND[Blend.ALPHA],  # premultiplied over, in draw order
             topology="triangles",
             cull_face="none"
             if shape == primitives3d.PLANE
@@ -3689,11 +3750,21 @@ class Renderer2D:
             images.depth.clear()
         images.rendered = True
         draws = 0
-        cache = self.pipelines
+        mapped = None  # the light the shadow map was drawn for
         for index, (view_projection, eye, light, environment, runs, continues) in enumerate(blocks):
-            if index and not continues:
-                images.depth.clear()  # a new block draws over the ones before it
-            look = self._look(environment)
+            if not continues:
+                mapped = None
+                if index:
+                    images.depth.clear()  # a new block draws over the ones before it
+            shadow = view = None
+            if light is not None and light.shadow is not None:
+                if mapped is None or mapped[0] != light:
+                    view, passes = self._render_shadows(images, light, blocks, index, size)
+                    draws += passes
+                    mapped = (light, view)
+                view = mapped[1]
+                shadow = images.shadow if view is not None else None
+            look = self._look(environment, shadow)
             for kind, texture, surface, first, count in runs:
                 if type(kind) is _SceneRaw:
                     self._render_scene_raw(kind, images, target, size)
@@ -3704,33 +3775,26 @@ class Renderer2D:
                     draws += 1
                     continue
                 vbo = type(kind) is _SceneVbo
-                slot = None if texture is None else texture[0]
-                draw = kind if vbo else _SceneDraw(kind, slot)
-                pipeline, base = cache.get(
-                    _SCENE_VBO if vbo else _SCENE_DRAW, Blend.ALPHA, images, draw, look
-                )
+                pipeline = self._scene_pipeline(images, kind, texture, look, view_projection)
                 uniforms = pipeline.uniforms
-                uniforms["kiln_view_projection"].cast("f")[:] = array("f", view_projection)
                 uniforms["kiln_eye"].cast("f")[:] = array("f", eye)
                 uniforms["kiln_lit"].cast("i")[0] = light is not None and (not vbo or kind.lit)
                 if vbo:
                     uniforms["kiln_flat_normals"].cast("i")[0] = kind.flat
-                    uniforms["kiln_vertex_colors"].cast("i")[0] = kind.colors
-                    uniforms["kiln_point_size"].cast("f")[0] = kind.point
-                    pipeline.first_vertex = kind.first
-                    pipeline.vertex_count = kind.count
                 if light is not None:
                     uniforms["kiln_light_dir"].cast("f")[:] = array("f", light.direction)
                     uniforms["kiln_light_color"].cast("f")[:] = array("f", light.color)
-                    if look is None:
+                    if environment is None:
                         uniforms["kiln_ambient"].cast("f")[0] = light.ambient
                 if look is not None:
+                    uniforms["kiln_shadows"].cast("i")[0] = view is not None
+                    if view is not None:
+                        uniforms["kiln_shadow_view"].cast("f")[:] = array("f", view.matrix)
+                        uniforms["kiln_shadow_size"].cast("f")[:] = array("f", view.size)
+                if environment is not None:
                     uniforms["kiln_metal"].cast("f")[0] = surface.metal
                     uniforms["kiln_rough"].cast("f")[0] = surface.rough
-                if texture is not None:
-                    uniforms["kiln_uv"].cast("f")[:] = array("f", texture[1])
-                    uniforms["kiln_uv_max"].cast("f")[:] = array("f", texture[2])
-                base[0] = first
+                uniforms["kiln_base"].cast("i")[0] = first
                 pipeline.instance_count = count
                 pipeline.viewport = (0, 0, *size)
                 pipeline.render()
@@ -3738,6 +3802,68 @@ class Renderer2D:
         images.colour.blit(images.resolved, size=size, crop=(0, 0, *size))
         self.pipelines.get(_SCENE_COMPOSITE, blend, target, images)[0].render()
         return draws + 1
+
+    def _scene_pipeline(self, images, kind, texture, look, view_projection):
+        """The pipeline of a run of shapes into ``images``, with what every program reads set."""
+        vbo = type(kind) is _SceneVbo
+        draw = kind if vbo else _SceneDraw(kind, None if texture is None else texture[0])
+        pipeline, _ = self.pipelines.get(
+            _SCENE_VBO if vbo else _SCENE_DRAW, Blend.ALPHA, images, draw, look
+        )
+        uniforms = pipeline.uniforms
+        uniforms["kiln_view_projection"].cast("f")[:] = array("f", view_projection)
+        if vbo:
+            uniforms["kiln_vertex_colors"].cast("i")[0] = kind.colors
+            uniforms["kiln_point_size"].cast("f")[0] = kind.point
+            pipeline.first_vertex = kind.first
+            pipeline.vertex_count = kind.count
+        if texture is not None:
+            uniforms["kiln_uv"].cast("f")[:] = array("f", texture[1])
+            uniforms["kiln_uv_max"].cast("f")[:] = array("f", texture[2])
+        return pipeline
+
+    def _render_shadows(self, images, light, blocks, index: int, size) -> tuple:
+        """Draws the shadow map of ``light`` for the camera block that starts at ``blocks[index]``.
+
+        Every surface of the block casts a shadow, whatever light it was drawn under; points,
+        lines and raw programs don't.
+
+        Returns:
+            ``(view, draws)``: the ShadowView the map was drawn from, None when there is
+            nothing to see, and the draw calls issued.
+        """
+        start = index
+        while blocks[start][-1] and start:  # the parts of the block before this one
+            start -= 1
+        runs = []
+        for part in range(start, len(blocks)):
+            if part > start and not blocks[part][-1]:
+                break
+            runs += [
+                run
+                for run in blocks[part][-2]
+                if type(run[0]) is not _SceneRaw
+                and run[0] != _SCENE_LINE_RUN
+                and (type(run[0]) is not _SceneVbo or run[0].bounds is not None)
+            ]
+        boxes = []
+        records = np.frombuffer(self.instances, np.float32).reshape(-1, FLOATS_PER_INSTANCE)
+        for kind, _, _, first, count in runs:
+            bounds = getattr(kind, "bounds", None) or _UNIT_BOX  # a primitive's kind is a number
+            boxes.append((records[first : first + count, :16], *bounds))
+        view = shadow_view(light, view_corners(blocks[index][0]), boxes)
+        del records, boxes  # they hold the records' memory, which grows with the next draw
+        if view is None:
+            return None, 0
+        if images.shadow is None:
+            images.shadow = DepthImage(self.ctx, (SHADOW_PIXELS, SHADOW_PIXELS))
+        images.shadow.clear()
+        for kind, texture, _, first, count in runs:
+            pipeline = self._scene_pipeline(images.shadow, kind, texture, DEPTH_LOOK, view.matrix)
+            pipeline.uniforms["kiln_base"].cast("i")[0] = first
+            pipeline.instance_count = count
+            pipeline.render()
+        return view, len(runs)
 
     def _scene_images_for(self, key, size: tuple[int, int]) -> _SceneImages:
         """Returns the scene images of the target ``key`` (None: the window) fit for ``size``.
@@ -3769,6 +3895,10 @@ class Renderer2D:
         self.pipelines.release_owner(images)
         for image in (images.colour, images.depth, images.resolved):
             self.ctx.release(image)
+        if images.shadow is not None:
+            self.pipelines.release_owner(images.shadow)
+            self.ctx.release(images.shadow.colour)
+            self.ctx.release(images.shadow.depth)
 
     def _sweep_scene_images(self) -> None:
         """Releases the scene images no scene has used for ``_SHRINK_AFTER_FRAMES`` frames."""

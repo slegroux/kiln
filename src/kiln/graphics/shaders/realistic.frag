@@ -20,6 +20,7 @@ uniform sampler2D kiln_room;      // every direction, in linear light
 uniform sampler2D kiln_soft_room; // seven blurs of it, top to bottom (realistic.py)
 
 #include "kiln_scene_surface"
+#include "kiln_shadow"
 
 layout(location = 0) out vec4 out_color;
 
@@ -100,6 +101,7 @@ void main() {
         float spread = a * a / (PI * d * d);
         float hidden = 0.25 / ((nl * (1.0 - k) + k) * (facing * (1.0 - k) + k));
         vec3 f = f0 + (1.0 - f0) * pow(1.0 - max(dot(view, h), 0.0), 5.0);
+        nl *= kiln_shadow(v_world, normalize(derived));
         light += (matt * (1.0 - f) / PI + min(spread * hidden, 40.0) * f)
             * linear(kiln_light_color) * SUN * nl;
     }
