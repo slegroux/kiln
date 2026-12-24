@@ -12,8 +12,14 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 
 ### Added
 
+<<<<<<< HEAD
 - `llms.txt`, one page for coding agents: the shape of a sketch, how to render and look at it,
   the calls that cover most pieces and the mistakes to avoid. A test runs every example on it.
+=======
+- `kiln.window.fx` and `fbo.fx` take your own `kiln.Shader` beside `Bloom` and `Trails`, in any
+  order: its `shade` runs over the whole frame, `m.color` is the frame's pixel, and a `uniform
+  sampler2D frame;` reads the frame anywhere else, for a shift, a blur or a bend.
+>>>>>>> origin/main
 - A `Field` passed to an agent class's `run` is read in its `step` with the same words as
   outside it: `food.sample(self.pos)`, a number (an array of one per channel), and `gx, gy =
   food.gradient(self.pos)`, at the agent's position or any point, compiled, on any number of

@@ -117,6 +117,8 @@ if __name__ == "__main__":
 You write one GLSL function, `shade`; Kiln writes the rest. Use it on shapes with `with shader:`.
 For the whole window, draw one `rect` over it. `m` has `uv`, `position` (points), `resolution`,
 `time` and `color` (the fill). Kiln declares `m`; you declare your own uniforms.
+A shader can also be an effect over the finished frame, `kiln.window.fx = [shader]`: there `m.color`
+is the frame's pixel, and a `uniform sampler2D frame;` reads the rest of it.
 
 ```python
 import kiln
