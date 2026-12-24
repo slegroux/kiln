@@ -10,6 +10,7 @@ import struct
 from collections.abc import Iterable, Sequence
 from contextlib import AbstractContextManager
 from itertools import accumulate, repeat
+from os import PathLike, fspath
 from typing import Any, cast, overload
 
 import numpy as np
@@ -55,6 +56,7 @@ from kiln.graphics.bulk import (
     scene_instances,
 )
 from kiln.graphics.primitives3d import BOX, PLANE
+from kiln.graphics.realistic import Surface, room
 from kiln.graphics.renderer import (
     _INV255,
     _PACK,
@@ -918,6 +920,10 @@ def light(
     later, and ``with kiln.style():`` restores the one from before. ``light(None)`` turns the
     light off: shapes draw in their flat fill colour.
 
+    Under ``kiln.environment`` this light is added to the room's, like a lamp or the sun: the
+    room does what ``ambient`` does, so ``ambient`` is not used, and ``light(None)`` leaves the
+    room's light alone.
+
     Args:
         x: The x of the direction the light travels along (``light(0, -1, 0)`` shines
             straight down), or None for no light.
@@ -950,6 +956,67 @@ def light(
         (r, g, b),
         min(max(ambient, 0.0), 1.0),
     )
+
+
+def _room_name(name: str | PathLike | None) -> str | None:
+    """Checks an environment's name, reading its picture on first use."""
+    if name is None:
+        return None
+    name = fspath(name)
+    room(name)
+    return name
+
+
+def environment(name: str | PathLike | None) -> None:
+    """Lights 3D shapes realistically, by the room around them.
+
+    A shape in a ``with camera:`` block then gathers light from every side of the room and
+    mirrors it, as much as its ``kiln.material`` does: polished metal shows the room, chalk
+    only takes its light. ``kiln.light`` adds its own light on top, like a lamp or the sun.
+    Bright light rolls off softly to white, as on film.
+
+    The room is not drawn: the background is still yours. Shapes, meshes and Vbos are lit by
+    it; ``kiln.lines`` and raw shaders are not. Without a call there is no environment, and
+    shapes have the plain shading ``kiln.light`` describes.
+
+    The environment is part of the style: shapes drawn after the call use it, and
+    ``with kiln.style():`` restores the one from before. A picture is read the first time it
+    is named, which takes up to a few seconds for a large one, so name it once in ``setup``.
+
+    Args:
+        name: ``"studio"``, a dim photographer's studio with three soft lamps; or the path of a
+            panorama in Radiance .hdr format, twice as wide as it is tall, with the sky at the
+            top, brought to the studio's mean brightness; or None for the plain shading.
+
+    Raises:
+        OSError: The picture can't be opened.
+        ValueError: It isn't a .hdr picture.
+
+    See also: ``material``, ``light``, ``Camera``.
+    """
+    _state.renderer.style.environment = _room_name(name)
+
+
+def material(metal: float = 0.0, rough: float = 0.5) -> None:
+    """Sets what the next 3D shapes are made of, under a ``kiln.environment``.
+
+    Their colour is still ``fill``'s (``tint``'s for a Mesh or Vbo): of metal, it is the colour
+    of what the metal mirrors, such as gold's yellow. The material is part of the style, and
+    ``material()`` sets the default again. Without an environment it changes nothing.
+
+    Args:
+        metal: 1 for metal, 0 for anything else (paint, wood, stone, skin). Clamped to 0-1.
+        rough: From 0, polished like a mirror, to 1, dull like chalk. Clamped to 0-1.
+
+    Raises:
+        ValueError: A value is not finite.
+
+    See also: ``environment``, ``light``, ``fill``.
+    """
+    metal, rough = float(metal), float(rough)
+    if not (math.isfinite(metal) and math.isfinite(rough)):
+        raise ValueError(f"material needs finite numbers, got metal={metal!r}, rough={rough!r}")
+    _state.renderer.style.surface = Surface(min(max(metal, 0.0), 1.0), min(max(rough, 0.0), 1.0))
 
 
 def reset_matrix(m: np.ndarray | Sequence[Sequence[float]] | None = None) -> None:
@@ -1057,6 +1124,8 @@ _STYLE_FIELDS = (
     "winding",
     "curve_resolution",
     "light",
+    "environment",
+    "surface",
 )
 
 
@@ -1094,6 +1163,15 @@ def _set_style_field(st: Style, name: str, value) -> None:
                 "kiln.light() sets one"
             )
         st.light = value
+    elif name == "environment":
+        st.environment = _room_name(value)
+    elif name == "surface":
+        if not isinstance(value, Surface):
+            raise TypeError(
+                "style(surface=...) takes a surface from kiln.current_style().surface; "
+                "kiln.material() sets one"
+            )
+        st.surface = value
     else:
         raise TypeError(
             f"style() got an unknown setting {name!r}; the settings are {list(_STYLE_FIELDS)}"
@@ -1127,7 +1205,8 @@ def style(s: Style | None = None, /, **settings: Any) -> AbstractContextManager:
     Args:
         s: A ``Style`` to apply first, or None to start from the current one. It is copied.
         **settings: ``Style`` fields to set: ``fill``, ``stroke``, ``stroke_width``,
-            ``tint``, ``blend``, ``rect_mode``, ``winding``, ``curve_resolution``, ``light``.
+            ``tint``, ``blend``, ``rect_mode``, ``winding``, ``curve_resolution``, ``light``,
+            ``environment``, ``surface``.
 
     Returns:
         A context manager that restores the style from before the call.
@@ -1373,11 +1452,13 @@ __all__ = [
     "cylinder",
     "ellipse",
     "ellipses",
+    "environment",
     "fill",
     "images",
     "light",
     "line",
     "lines",
+    "material",
     "next_contour",
     "plane",
     "rect",

@@ -1,0 +1,107 @@
+#version 330 core
+
+// A 3D shape under an environment (see realistic.py): the light of the room around it and the
+// block's directional light, on a surface that is metal or not and polished or rough. It is
+// computed in linear light, then brought to the screen as film would: bright light rolls off
+// softly to white. Premultiplied, like every built-in fragment shader.
+
+#define PI 3.14159265
+#define SUN 6.0          // the directional light's strength beside the room's, at colour white
+#define ROOM_MATT 0.5    // how much of the room's light a matt surface keeps
+#define EXPOSURE 1.15
+
+uniform int kiln_lit;             // 0: no directional light, only the room's
+uniform vec3 kiln_eye;            // the camera's position
+uniform vec3 kiln_light_dir;      // the unit vector the light travels along
+uniform vec3 kiln_light_color;
+uniform float kiln_metal;
+uniform float kiln_rough;
+uniform sampler2D kiln_room;      // every direction, in linear light
+uniform sampler2D kiln_soft_room; // seven blurs of it, top to bottom (realistic.py)
+
+#include "kiln_scene_surface"
+
+layout(location = 0) out vec4 out_color;
+
+const float ROUGHNESSES[6] = float[6](0.12, 0.25, 0.4, 0.6, 0.8, 1.0);
+
+vec3 linear(vec3 c) {
+    return pow(max(c, 0.0), vec3(2.2));
+}
+
+// Where the room's images hold direction d.
+vec2 toward(vec3 d) {
+    return vec2(atan(d.z, d.x) / (2.0 * PI) + 0.5, acos(clamp(d.y, -1.0, 1.0)) / PI);
+}
+
+vec3 blur(vec2 uv, int layer) {
+    float v = clamp(uv.y, 0.5 / 64.0, 63.5 / 64.0);  // never into the next layer
+    return textureLod(kiln_soft_room, vec2(uv.x, (float(layer) + v) / 7.0), 0.0).rgb;
+}
+
+// The room as a surface of this roughness mirrors it.
+vec3 mirrored(vec3 d, float rough) {
+    vec2 uv = toward(d);
+    if (rough < ROUGHNESSES[0]) {
+        return mix(textureLod(kiln_room, uv, 0.0).rgb, blur(uv, 0), rough / ROUGHNESSES[0]);
+    }
+    for (int i = 0; i < 5; i++) {
+        if (rough <= ROUGHNESSES[i + 1]) {
+            float t = (rough - ROUGHNESSES[i]) / (ROUGHNESSES[i + 1] - ROUGHNESSES[i]);
+            return mix(blur(uv, i), blur(uv, i + 1), t);
+        }
+    }
+    return blur(uv, 5);
+}
+
+// How much of a mirrored room survives at this roughness and angle: a scale and an offset for
+// the head-on reflectance (Karis' fit of the split-sum integral).
+vec2 kept(float rough, float facing) {
+    vec4 r = rough * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
+    float a = min(r.x * r.x, exp2(-9.28 * facing)) * r.x + r.y;
+    return vec2(-1.04, 1.04) * a + r.zw;
+}
+
+// Film: bright light rolls off to white (Hill's fit of the ACES curve), then the screen's gamma.
+vec3 film(vec3 x) {
+    x = mat3(0.59719, 0.07600, 0.02840, 0.35458, 0.90834, 0.13383, 0.04823, 0.01566, 0.83777) * x;
+    x = (x * (x + 0.0245786) - 0.000090537) / (x * (0.983729 * x + 0.4329510) + 0.238081);
+    x = mat3(1.60475, -0.10208, -0.00327, -0.53108, 1.10813, -0.07276, -0.07367, -0.00605, 1.07602)
+        * x;
+    return pow(clamp(x, 0.0, 1.0), vec3(1.0 / 2.2));
+}
+
+void main() {
+    vec3 derived = cross(dFdx(v_world), dFdy(v_world));
+    vec4 base = kiln_surface_color();
+    if (base.a <= 0.0) {
+        discard;  // nothing to show, so nothing to hide what is drawn behind it later
+    }
+    vec3 color = linear(base.rgb);
+    float metal = kiln_metal;
+    float rough = clamp(kiln_rough, 0.03, 1.0);
+    vec3 n = kiln_surface_normal(derived);
+    vec3 view = normalize(kiln_eye - v_world);
+    float facing = clamp(dot(n, view), 0.001, 1.0);
+    vec3 f0 = mix(vec3(0.04), color, metal);  // reflectance head on
+    vec3 matt = color * (1.0 - metal);
+
+    vec2 e = kept(rough, facing);
+    vec3 light = matt * blur(toward(n), 6) * ROOM_MATT
+        + mirrored(reflect(-view, n), rough) * (f0 * e.x + e.y);
+    if (kiln_lit != 0) {  // the directional light: Lambert and GGX
+        vec3 to_light = -kiln_light_dir;
+        vec3 h = normalize(view + to_light);
+        float nl = max(dot(n, to_light), 0.0);
+        float nh = max(dot(n, h), 0.0);
+        float a = max(rough * rough, 0.006);
+        float d = nh * nh * (a * a - 1.0) + 1.0;
+        float k = a * 0.5;
+        float spread = a * a / (PI * d * d);
+        float hidden = 0.25 / ((nl * (1.0 - k) + k) * (facing * (1.0 - k) + k));
+        vec3 f = f0 + (1.0 - f0) * pow(1.0 - max(dot(view, h), 0.0), 5.0);
+        light += (matt * (1.0 - f) / PI + min(spread * hidden, 40.0) * f)
+            * linear(kiln_light_color) * SUN * nl;
+    }
+    out_color = vec4(film(light * EXPOSURE) * base.a, base.a);
+}

@@ -12,6 +12,10 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 
 ### Added
 
+- Realistic light in 3D: `kiln.environment("studio")`, or a `.hdr` picture of your own, lights the
+  shapes of a `with camera:` block by the room around them, and `kiln.material(metal=, rough=)`
+  says what they are made of. `kiln.light` adds its light on top. Without an environment nothing
+  changes.
 - `llms.txt`, one page for coding agents: the shape of a sketch, how to render and look at it,
   the calls that cover most pieces and the mistakes to avoid. A test runs every example on it.
 - `kiln.window.fx` and `fbo.fx` take your own `kiln.Shader` beside `Bloom` and `Trails`, in any

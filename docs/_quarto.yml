@@ -320,6 +320,8 @@ quartodoc:
             - boxes
             - spheres
             - light
+            - environment
+            - material
     - title: Custom shapes
       desc: Polygons, holes, curves and beziers in a with shape() block.
       contents:
