@@ -201,9 +201,9 @@ def test_the_environment_and_the_material_are_part_of_the_style():
 
     render(draw)
     inside, after, again = seen
-    assert (inside.environment, inside.surface) == ("studio", (1.0, 0.0))
-    assert (after.environment, after.surface) == (None, (0.0, 0.5))
-    assert (again.environment, again.surface) == ("studio", (1.0, 0.0))
+    assert (inside.environment, inside.surface) == ("studio", realistic.Surface(1.0, 0.0))
+    assert (after.environment, after.surface) == (None, realistic.Surface(0.0, 0.5))
+    assert (again.environment, again.surface) == ("studio", realistic.Surface(1.0, 0.0))
 
 
 # --- shadows --------------------------------------------------------------------------

@@ -12,6 +12,8 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 
 ### Added
 
+- `kiln.Model("king.glb")` loads a 3D model from a glTF file (.glb or .gltf) with its colours,
+  pictures, bumps and materials, and `model.draw()` draws it inside `with camera:`.
 - Shadows in 3D: `kiln.light(..., shadow=0.3)` makes the shapes, meshes and Vbos of a `with
   camera:` block cast shadows on each other, from sharp at 0 to very soft at 1, softer the
   farther they fall, with or without an environment. Without it there are none, as before.

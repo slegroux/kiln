@@ -12,7 +12,7 @@ gathers from its whole half of the room.
 
 from functools import cache
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import numpy as np
 
@@ -24,16 +24,33 @@ _BLUR_W, _BLUR_H = 128, 64
 _ROOM_W = 1024  # a picture wider than this is averaged down to it
 
 
+class Maps(NamedTuple):
+    """The pictures a model's material varies by, beside its colour's.
+
+    Attributes:
+        rough: A Texture whose green multiplies ``rough`` and whose blue multiplies ``metal``,
+            or None.
+        bump: A Texture of the surface's small bumps, as normals, or None.
+        strength: How much the bumps stand out, 1 as they were made.
+    """
+
+    rough: Any
+    bump: Any
+    strength: float
+
+
 class Surface(NamedTuple):
     """How a 3D shape reflects light under an environment (``kiln.material`` makes one).
 
     Attributes:
         metal: 0 for anything that is not metal, 1 for metal.
         rough: 0 for a mirror's polish, 1 for chalk.
+        maps: The pictures a ``kiln.Model``'s material varies by, or None.
     """
 
     metal: float
     rough: float
+    maps: Maps | None = None
 
 
 DEFAULT_SURFACE = Surface(0.0, 0.5)
@@ -288,18 +305,27 @@ class Look:
             that draws depths).
         room: The Room that lights them, or None.
         shadow: The DepthImage seen from the light, or None for no shadows.
+        slots: The TextureSlots of a material's ``Maps``, rough and bump, each a slot or None.
     """
 
-    __slots__ = ("_key", "program", "room", "shadow")
+    __slots__ = ("_key", "program", "room", "shadow", "slots")
 
-    def __init__(self, program: int, room: Room | None, shadow: DepthImage | None) -> None:
+    def __init__(
+        self,
+        program: int,
+        room: Room | None,
+        shadow: DepthImage | None,
+        maps: Maps | None = None,
+    ) -> None:
         self.program = program
         self.room = room
         self.shadow = shadow
+        self.slots = tuple(None if t is None else t._slot for t in maps[:2]) if maps else ()
         self._key = (
             program,
             0 if room is None else room._key,
             0 if shadow is None else shadow._key,
+            *(0 if slot is None else slot._key for slot in self.slots),
         )
 
 

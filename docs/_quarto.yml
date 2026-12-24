@@ -322,6 +322,7 @@ quartodoc:
             - light
             - environment
             - material
+            - Model
     - title: Custom shapes
       desc: Polygons, holes, curves and beziers in a with shape() block.
       contents:

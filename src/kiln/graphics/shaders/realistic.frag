@@ -16,6 +16,10 @@ uniform vec3 kiln_light_dir;      // the unit vector the light travels along
 uniform vec3 kiln_light_color;
 uniform float kiln_metal;
 uniform float kiln_rough;
+uniform sampler2D kiln_rough_map; // a model's: roughness in green, metal in blue
+uniform int kiln_rough_mapped;
+uniform sampler2D kiln_bump_map;  // a model's small bumps, as normals
+uniform float kiln_bump;          // how much they stand out (0: there are none)
 uniform sampler2D kiln_room;      // every direction, in linear light
 uniform sampler2D kiln_soft_room; // seven blurs of it, top to bottom (realistic.py)
 
@@ -72,6 +76,23 @@ vec3 film(vec3 x) {
     return pow(clamp(x, 0.0, 1.0), vec3(1.0 / 2.2));
 }
 
+// The normal n turned by the bump map, which lies along the texture coordinates.
+vec3 bumped(vec3 n) {
+    vec3 px = dFdx(v_world), py = dFdy(v_world);
+    vec2 ux = dFdx(v_uv), uy = dFdy(v_uv);
+    vec3 a = cross(py, n), b = cross(n, px);
+    vec3 along = a * ux.x + b * uy.x;  // where u grows
+    vec3 down = a * ux.y + b * uy.y;   // where v grows: down the picture
+    float size = max(dot(along, along), dot(down, down));
+    vec3 bump = texture(kiln_bump_map, v_uv).xyz * 2.0 - 1.0;
+    if (kiln_bump == 0.0 || size <= 0.0) {
+        return n;
+    }
+    bump.xy *= kiln_bump;
+    float even = inversesqrt(size);
+    return normalize(along * even * bump.x - down * even * bump.y + n * bump.z);
+}
+
 void main() {
     vec3 derived = cross(dFdx(v_world), dFdy(v_world));
     vec4 base = kiln_surface_color();
@@ -80,8 +101,14 @@ void main() {
     }
     vec3 color = linear(base.rgb);
     float metal = kiln_metal;
-    float rough = clamp(kiln_rough, 0.03, 1.0);
-    vec3 n = kiln_surface_normal(derived);
+    float rough = kiln_rough;
+    if (kiln_rough_mapped != 0) {
+        vec4 varied = texture(kiln_rough_map, v_uv);
+        rough *= varied.g;
+        metal *= varied.b;
+    }
+    rough = clamp(rough, 0.03, 1.0);
+    vec3 n = bumped(kiln_surface_normal(derived));
     vec3 view = normalize(kiln_eye - v_world);
     float facing = clamp(dot(n, view), 0.001, 1.0);
     vec3 f0 = mix(vec3(0.04), color, metal);  // reflectance head on

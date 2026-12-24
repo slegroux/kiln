@@ -595,6 +595,8 @@ _LOOK_UNIFORMS = {
         **_SHADOW_UNIFORMS,
         "kiln_metal": 0.0,
         "kiln_rough": 0.5,
+        "kiln_rough_mapped": 0,
+        "kiln_bump": 0.0,
     },
     DEPTH: {k: v for k, v in _SCENE_UNIFORMS.items() if k not in _SHADING + _NORMALS},
 }
@@ -3420,6 +3422,32 @@ class Renderer2D:
         kinds, surface = self._scene_kinds()
         kinds[(draw, key, surface)] = records
 
+    def scene_model_draw(self, vbo, texture, surface, records: np.ndarray) -> None:
+        """Adds copies of one part of a ``kiln.Model`` to the open ``with camera:`` block.
+
+        Args:
+            vbo: The part's Vbo, triangles with indices and every attribute.
+            texture: Its colour's Texture, or None.
+            surface: Its Surface, which counts under an environment.
+            records: ``(n, 20)`` float32 scene records, one a copy.
+
+        Raises:
+            RuntimeError: A material (``with shader:``) is active.
+        """
+        self._reject_material_in_scene()
+        key = None if texture is None else self._scene_texture(texture)
+        if surface.maps is not None:
+            for picture in surface.maps[:2]:
+                if picture is not None:
+                    self._scene_texture(picture)
+        binding = self._note_vbo_read(vbo, texture, "triangles", True)
+        mirrored = _mirrors(self.matrix3d)
+        draw = _SceneVbo(binding, 0, vbo.index_count, mirrored, vbo, 1.0)
+        kinds, style_surface = self._scene_kinds()
+        kinds[(draw, key, None if style_surface is None else surface)] = array(
+            "f", records.tobytes()
+        )
+
     def _scene_raw_draw(
         self, vbo, mode: str, indexed: bool, first: int, count: int, instances: int
     ) -> None:
@@ -3464,7 +3492,7 @@ class Renderer2D:
                 names["kiln_shadow_map"] = 4
                 if look.program == REALISTIC:
                     fragment = self._realistic_frag
-                    names.update(kiln_room=2, kiln_soft_room=3)
+                    names.update(kiln_room=2, kiln_soft_room=3, kiln_rough_map=5, kiln_bump_map=6)
                 else:
                     fragment = fragment.replace(
                         "#version 330 core", "#version 330 core\n#define KILN_SHADOWS", 1
@@ -3497,6 +3525,12 @@ class Renderer2D:
                 resources.append(look.shadow.sampler(4))
             elif look.program == REALISTIC:
                 resources.append({"type": "sampler", "binding": 4, "image": self._placeholder})
+            if look.program == REALISTIC:
+                for binding, slot in zip((5, 6), look.slots or (None, None), strict=True):
+                    image = {"image": self._placeholder}
+                    if slot is not None:
+                        image = {"image": slot.image, **slot.sampler}
+                    resources.append({"type": "sampler", "binding": binding, **image})
         return {
             "resources": resources,
             "uniforms": {**values, **{k: v for k, v in uniforms.items() if k in values}},
@@ -3504,14 +3538,17 @@ class Renderer2D:
             "blend": None if look is DEPTH_LOOK else _BLEND[Blend.ALPHA],
         }
 
-    def _look(self, environment: str | None, shadow: DepthImage | None) -> Look | None:
-        """The Look of an environment and a shadow map; None for the plain light alone."""
+    def _look(self, environment: str | None, shadow: DepthImage | None, maps=None) -> Look | None:
+        """The Look of an environment, a shadow map and a material's ``Maps``.
+
+        None is the plain light alone, which knows no materials.
+        """
         if environment is None:
             return None if shadow is None else Look(PLAIN, None, shadow)
         room = self._rooms.get(environment)
         if room is None:  # its images are made on first use, and kept
             room = self._rooms[environment] = Room(self.ctx, environment)
-        return Look(REALISTIC, room, shadow)
+        return Look(REALISTIC, room, shadow, maps)
 
     def _build_scene_vbo(self, blend, images, draw, shader, template):
         """Builds the pipeline drawing a Vbo's buffers into ``images`` (see ``_SceneVbo``)."""
@@ -3764,7 +3801,7 @@ class Renderer2D:
                     mapped = (light, view)
                 view = mapped[1]
                 shadow = images.shadow if view is not None else None
-            look = self._look(environment, shadow)
+            look = plain = self._look(environment, shadow)
             for kind, texture, surface, first, count in runs:
                 if type(kind) is _SceneRaw:
                     self._render_scene_raw(kind, images, target, size)
@@ -3775,6 +3812,9 @@ class Renderer2D:
                     draws += 1
                     continue
                 vbo = type(kind) is _SceneVbo
+                maps = None if surface is None else surface.maps
+                if maps is not None:
+                    look = self._look(environment, shadow, maps)
                 pipeline = self._scene_pipeline(images, kind, texture, look, view_projection)
                 uniforms = pipeline.uniforms
                 uniforms["kiln_eye"].cast("f")[:] = array("f", eye)
@@ -3794,6 +3834,10 @@ class Renderer2D:
                 if environment is not None:
                     uniforms["kiln_metal"].cast("f")[0] = surface.metal
                     uniforms["kiln_rough"].cast("f")[0] = surface.rough
+                    if maps is not None:
+                        uniforms["kiln_rough_mapped"].cast("i")[0] = maps.rough is not None
+                        uniforms["kiln_bump"].cast("f")[0] = maps.strength if maps.bump else 0.0
+                        look = plain
                 uniforms["kiln_base"].cast("i")[0] = first
                 pipeline.instance_count = count
                 pipeline.viewport = (0, 0, *size)
