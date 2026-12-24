@@ -18,6 +18,7 @@ Output, one fact per line, words separated by single spaces (in zsh: ``${(f)"$(.
     group <name>                        # a source group the change reaches (a kiln.<sub> unit,
                                         #   examples, docs, ...), sorted; none if nothing is
     group exports-only <path>           # a core file that only gained exports (see below)
+    group text-only <path>              # a source file whose code did not change (see below)
     run   <step> all <reason>           # the step runs with no file restriction
     run   <step> files <reason>         # it runs on just the ``file`` lines below
     run   <step> mark <reason>          # (gpu-heavy only) the mark stays in the gate's expression
@@ -82,6 +83,11 @@ ordinary change: it is reported as ``group exports-only <path>`` and selects lik
 module. Any other change to it, a file missing from either tree, or no ``--base-tree``, leaves it
 core.
 
+Text only (``--base-tree``, both tiers): a ``src/kiln`` file whose change against its copy there
+is only in comments, docstrings and layout has the same code, so no test's result can change
+through it: it selects the API reference (built from the docstrings) and no test, core or not. It
+is reported as ``group text-only <path>``.
+
 What is not scoped: the windowless test steps (about 100 s, run side by side) are also what
 catches a module that no longer imports, since ``import kiln`` loads the graphics, gui, video and
 window code eagerly and ``collect`` imports every test file on 3.11; the scoped steps rely on
@@ -127,6 +133,7 @@ import re
 import subprocess
 import sys
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -817,6 +824,7 @@ class Scope:
     examples: set[str] = field(default_factory=set)  # example files whose smoke test runs
     changed_examples: set[str] = field(default_factory=set)
     exports: list[str] = field(default_factory=list)  # core files whose change only added exports
+    text: list[str] = field(default_factory=list)  # source files whose code did not change
     lonely: list[str] = field(default_factory=list)  # changed examples no test runs or names
 
 
@@ -832,7 +840,11 @@ def _reach(g: Graph, start: set[str]) -> set[str]:
 
 
 def classify(
-    g: Graph, paths: list[str], tier: str = "affected", exports: frozenset[str] = frozenset()
+    g: Graph,
+    paths: list[str],
+    tier: str = "affected",
+    exports: frozenset[str] = frozenset(),
+    text: frozenset[str] = frozenset(),
 ) -> Scope:
     """What the changed paths select. ``tier`` "affected": every test the change can reach
     through the graph. "direct": also ``Scope.direct``, the test files that use the changed
@@ -843,6 +855,7 @@ def classify(
         paths: The changed paths.
         tier: "affected" or "direct".
         exports: The core files in ``paths`` whose change only adds exports: ordinary changes.
+        text: The source files in ``paths`` whose code did not change (``text_of``).
 
     Returns:
         What the paths select.
@@ -862,6 +875,10 @@ def classify(
     for path in paths:
         if any(re.fullmatch(p, path) for p in EVERYTHING):
             sc.everything = f"{path} is shared by every test"
+        elif path in text:  # the API reference is built from its docstrings; no test's subject
+            sc.text.append(path)
+            sc.docs = sc.docs or f"{path} changed (its docstrings feed the API reference)"
+            sc.docs_api = sc.docs_api or f"{path} changed (its docstrings feed the API reference)"
         elif path.startswith("src/kiln/") or path == "src/kiln":
             _source(g, path, sc, start, mods, named, path in exports)
         elif re.fullmatch(r"tests/test_[^/]+\.py", path):
@@ -1124,6 +1141,7 @@ def render(g: Graph | None, sc: Scope, only: str | None = None) -> list[str]:
     if not sc.everything:
         lines += [f"group {name}" for name in sorted(sc.groups)]
         lines += [f"group exports-only {path}" for path in sorted(sc.exports)]
+        lines += [f"group text-only {path}" for path in sorted(sc.text)]
     for step, kind, reason, files in rows:
         lines.append(
             f"skip  {step} {reason}" if kind == "skip" else f"run   {step} {kind} {reason}"
@@ -1198,6 +1216,30 @@ def exports_only(old: str, new: str) -> bool:
     return old_all is None or _subsequence(old_all, new_all or [])
 
 
+def _code(text: str) -> str:
+    """The module's syntax tree without its docstrings (nor comments and layout, which it lacks)."""
+    tree = ast.parse(text)
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            if ast.get_docstring(node, clean=False) is not None:
+                node.body = node.body[1:]
+    return ast.dump(tree)
+
+
+def text_only(old: str, new: str) -> bool:
+    """True when ``new`` has the same code as ``old``: they differ at most in comments, docstrings
+    and layout. A file that does not parse is False."""
+    try:
+        return _code(old) == _code(new)
+    except SyntaxError:
+        return False
+
+
+def text_of(paths: list[str], repo: Path, base_tree: Path | None) -> frozenset[str]:
+    """The changed source files whose code is the same in ``base_tree`` (see ``exports_of``)."""
+    return _alike(paths, repo, base_tree, text_only)
+
+
 def exports_of(paths: list[str], repo: Path, base_tree: Path | None) -> frozenset[str]:
     """The changed source files whose change against ``base_tree`` (the base commit's copies of
     them) is exports-only. A file missing from either tree is not: it is new, deleted or renamed.
@@ -1211,6 +1253,13 @@ def exports_of(paths: list[str], repo: Path, base_tree: Path | None) -> frozense
     Returns:
         The ``src/kiln`` paths whose change is exports-only.
     """
+    return _alike(paths, repo, base_tree, exports_only)
+
+
+def _alike(
+    paths: list[str], repo: Path, base_tree: Path | None, same: Callable[[str, str], bool]
+) -> frozenset[str]:
+    """The changed source files present in both trees whose two texts pass ``same(old, new)``."""
     if base_tree is None:
         return frozenset()
     found = set()
@@ -1218,7 +1267,7 @@ def exports_of(paths: list[str], repo: Path, base_tree: Path | None) -> frozense
         if not (path.startswith("src/kiln/") and path.endswith(".py")):
             continue
         old, new = base_tree / path, repo / path
-        if old.is_file() and new.is_file() and exports_only(old.read_text(), new.read_text()):
+        if old.is_file() and new.is_file() and same(old.read_text(), new.read_text()):
             found.add(path)
     return frozenset(found)
 
@@ -1229,7 +1278,7 @@ def static_everything(paths: list[str], exports: frozenset[str] = frozenset()) -
     Args:
         paths: The changed paths.
         exports: The core files in ``paths`` whose change only adds exports (``exports_of``):
-            they are not core on sight.
+            they are not core on sight, nor are those whose code did not change (``text_of``).
 
     Returns:
         The reason, or ``None`` when the tree has to be read.
@@ -1245,7 +1294,11 @@ def static_everything(paths: list[str], exports: frozenset[str] = frozenset()) -
 
 
 def select(
-    repo: Path, paths: list[str], tier: str = "affected", exports: frozenset[str] = frozenset()
+    repo: Path,
+    paths: list[str],
+    tier: str = "affected",
+    exports: frozenset[str] = frozenset(),
+    text: frozenset[str] = frozenset(),
 ) -> tuple[Graph | None, Scope]:
     """The graph (None when the paths select everything whatever it says) and the scope.
 
@@ -1254,15 +1307,16 @@ def select(
         paths: The changed paths.
         tier: "affected" or "direct" (see ``classify``).
         exports: The core files in ``paths`` whose change only adds exports (``exports_of``).
+        text: The source files in ``paths`` whose code did not change (``text_of``).
 
     Returns:
         The dependency graph, and what the paths select.
     """
-    why = static_everything(paths, exports)
+    why = static_everything(paths, exports | text)
     if why:
         return None, Scope(everything=why, note=len(paths), tier=tier)
     g = build(repo)
-    return g, classify(g, paths, tier, exports)
+    return g, classify(g, paths, tier, exports, text)
 
 
 # --- command line --------------------------------------------------------------------------------
@@ -1295,7 +1349,8 @@ def main(argv: list[str] | None = None) -> int:
         "--base-tree",
         metavar="DIR",
         help="the base commit's copies of the changed src/kiln files: a core file whose change "
-        "only adds exports (imports, __all__ names) is then an ordinary change",
+        "only adds exports (imports, __all__ names) is then an ordinary change, and a file whose "
+        "code did not change (comments, docstrings) selects no test",
     )
     args = ap.parse_args(argv)
     repo = Path(args.repo)
@@ -1305,8 +1360,9 @@ def main(argv: list[str] | None = None) -> int:
         paths = changed_paths(repo, args.base, args.head)
     else:
         ap.error("give --base and --head, or --paths-from -")
-    exports = exports_of(paths, repo, Path(args.base_tree) if args.base_tree else None)
-    g, sc = select(repo, paths, args.tier, exports)
+    base_tree = Path(args.base_tree) if args.base_tree else None
+    exports, text = exports_of(paths, repo, base_tree), text_of(paths, repo, base_tree)
+    g, sc = select(repo, paths, args.tier, exports, text)
     print("\n".join(render(g, sc, args.files)))
     return 0
 
