@@ -3,9 +3,10 @@
 from os import PathLike
 
 import numpy as np
+from numpy.typing import ArrayLike
 
 from kiln import _state
-from kiln.graphics import gltf
+from kiln.graphics import bulk, gltf
 from kiln.graphics._style import _RGBA
 from kiln.graphics.realistic import Maps, Surface
 from kiln.graphics.texture import Texture
@@ -84,10 +85,22 @@ class Model:
             surface = Surface(p.metal, p.rough, maps)
             self._parts.append((vbo, _texture(pictures, p.picture), p.color, surface))
 
-    def draw(self) -> None:
+    def draw(self, xyz: ArrayLike | None = None, turn: ArrayLike | None = None) -> None:
         """Draws the model at the current 3D transform, times the ``tint``.
 
+        With ``xyz`` it draws many copies, as fast as one: each material is one draw call.
+        ``body.xpos`` and ``body.xquat`` of a physics engine fit as they are::
+
+            self.king.draw(positions, turn=quaternions)
+
+        Args:
+            xyz: Where each copy goes, an array of shape (n, 3). None, the default, is one
+                copy at the current transform.
+            turn: How each copy is turned: an array of shape (n, 4), a quaternion
+                ``(w, x, y, z)`` per copy, or one for them all. None, the default, turns none.
+
         Raises:
+            ValueError: ``xyz`` or ``turn`` has the wrong shape.
             RuntimeError: Not inside ``with camera:``, the model was released, or a material
                 (``with shader:``) is active.
         """
@@ -96,10 +109,13 @@ class Model:
             raise RuntimeError("a Model draws inside `with camera:`; draw it in its block")
         if not self._parts:
             raise RuntimeError("this Model was released; make it again to draw it")
-        tint = r.style._tint_rgba
+        places = np.zeros((1, 3)) if xyz is None else bulk._points3("xyz", xyz)
+        records = bulk.scene_records(places, np.ones_like(places), turn, r.style._tint_rgba)
+        if not len(records):
+            return
+        tint = records[:, 16:].copy()
         for vbo, texture, color, surface in self._parts:
-            rgba = [c * t for c, t in zip(color, tint, strict=True)]
-            records = np.array([[*r.matrix3d, *rgba]], np.float32)
+            records[:, 16:] = tint * color
             r.scene_model_draw(vbo, texture, surface, records)
 
     def release(self) -> None:

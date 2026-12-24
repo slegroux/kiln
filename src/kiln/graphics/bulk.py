@@ -339,7 +339,49 @@ def _sizes3(name: str, value, n: int) -> np.ndarray:
     )
 
 
-def scene_instances(kind: int, xyz: np.ndarray, sizes: np.ndarray, color) -> None:
+def _axes(turn, n: int) -> np.ndarray:
+    """The turned x, y and z axes of n quaternions ``(w, x, y, z)``: (n, 3, 3), a row an axis."""
+    q = np.asarray(turn, dtype=np.float64)
+    if q.shape not in ((4,), (1, 4), (n, 4)):
+        raise ValueError(
+            f"turn must be one quaternion (w, x, y, z) or ({n}, 4) of them, got shape {q.shape}"
+        )
+    length = np.sqrt((q * q).sum(-1, keepdims=True))
+    if not (np.isfinite(length).all() and length.all()):
+        raise ValueError("turn holds a quaternion that is all zeros or not finite")
+    w, x, y, z = np.broadcast_to(q / length, (n, 4)).T
+    axes = np.empty((n, 3, 3))
+    axes[:, 0] = np.stack((1 - 2 * (y * y + z * z), 2 * (x * y + w * z), 2 * (x * z - w * y)), 1)
+    axes[:, 1] = np.stack((2 * (x * y - w * z), 1 - 2 * (x * x + z * z), 2 * (y * z + w * x)), 1)
+    axes[:, 2] = np.stack((2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y)), 1)
+    return axes
+
+
+def scene_records(xyz: np.ndarray, sizes: np.ndarray, turn, color) -> np.ndarray:
+    """The (n, 20) records of n copies in the current 3D matrix: model matrices, then colours.
+
+    Copy i is scaled by ``sizes[i]``, turned by ``turn[i]`` and centred at ``xyz[i]``.
+
+    Args:
+        xyz: Centres, (n, 3).
+        sizes: Extents along x, y and z, (n, 3).
+        turn: As for ``_axes``, or None for no turn.
+        color: What fits (n, 4): straight RGBA floats.
+    """
+    n = len(xyz)
+    columns = np.array(_state.renderer.matrix3d, dtype=np.float64).reshape(4, 4)
+    out = np.empty((n, 20), dtype=np.float32)
+    axes = None if turn is None else _axes(turn, n) @ columns[:3]
+    for i in range(3):  # columns[i] is column i
+        out[:, 4 * i : 4 * i + 4] = sizes[:, i : i + 1] * (
+            columns[i] if axes is None else axes[:, i]
+        )
+    out[:, 12:16] = xyz @ columns[:3] + columns[3]
+    out[:, 16:20] = color
+    return out
+
+
+def scene_instances(kind: int, xyz: np.ndarray, sizes: np.ndarray, color, turn=None) -> None:
     """Adds one instance of the primitive ``kind`` per row to the open ``with camera:`` block.
 
     Instance i is the unit shape scaled by ``sizes[i]`` (the world extents), centred at
@@ -352,6 +394,7 @@ def scene_instances(kind: int, xyz: np.ndarray, sizes: np.ndarray, color) -> Non
         xyz: Centres, (n, 3).
         sizes: Extents along x, y and z, (n, 3).
         color: As for the bulk 2D forms: None, one colour or (n, 3) / (n, 4) of 0-255.
+        turn: Each one's turn round its centre, after its size (see ``_axes``), or None.
     """
     r = _state.renderer
     n = len(xyz)
@@ -361,14 +404,7 @@ def scene_instances(kind: int, xyz: np.ndarray, sizes: np.ndarray, color) -> Non
     default = r.style._fill_rgba if tex is None else r.style._tint_rgba
     if n == 0 or (default is None and color is None):
         return
-    col = _colors(color, n, default)
-    columns = np.array(r.matrix3d, dtype=np.float64).reshape(4, 4)  # columns[i] is column i
-    out = np.empty((n, 20), dtype=np.float32)
-    for i in range(3):
-        out[:, 4 * i : 4 * i + 4] = sizes[:, i : i + 1] * columns[i]
-    out[:, 12:16] = xyz @ columns[:3] + columns[3]
-    out[:, 16:20] = col
-    r.scene_draw_block(kind, out, tex)
+    r.scene_draw_block(kind, scene_records(xyz, sizes, turn, _colors(color, n, default)), tex)
 
 
 def lines3d(p1: ArrayLike, p2: ArrayLike, color: ArrayLike | None) -> None:

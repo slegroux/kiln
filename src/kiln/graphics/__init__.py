@@ -841,7 +841,12 @@ def _bulk_scene(name: str) -> None:
         raise RuntimeError(f"kiln.{name}() draws inside `with camera:`; open a block with a Camera")
 
 
-def boxes(xyz: ArrayLike, size: ArrayLike, color: ArrayLike | None = None) -> None:
+def boxes(
+    xyz: ArrayLike,
+    size: ArrayLike,
+    color: ArrayLike | None = None,
+    turn: ArrayLike | None = None,
+) -> None:
     """Draws many boxes in one call, one draw call for all of them.
 
     The picture is the one n calls of ``translate(x, y, z)`` and ``box(w, h, d)`` (each in
@@ -857,6 +862,9 @@ def boxes(xyz: ArrayLike, size: ArrayLike, color: ArrayLike | None = None) -> No
         color: None for the current fill colour (the tint under ``with texture:``), one
             colour, or an array of shape (n, 3) or (n, 4) with one colour per box, 0-255
             like ``fill``.
+        turn: How each box is turned round its centre: an array of shape (n, 4), a quaternion
+            ``(w, x, y, z)`` per box, as physics engines give them, or one for every box.
+            None, the default, turns none.
 
     Raises:
         RuntimeError: Not inside ``with camera:``.
@@ -864,7 +872,7 @@ def boxes(xyz: ArrayLike, size: ArrayLike, color: ArrayLike | None = None) -> No
     """
     _bulk_scene("boxes")
     xyz = _points3("xyz", xyz)
-    scene_instances(BOX, xyz, _sizes3("size", size, len(xyz)), color)
+    scene_instances(BOX, xyz, _sizes3("size", size, len(xyz)), color, turn)
 
 
 def spheres(xyz: ArrayLike, r: ArrayLike, color: ArrayLike | None = None, detail: int = 24) -> None:

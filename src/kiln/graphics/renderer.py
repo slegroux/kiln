@@ -1375,11 +1375,12 @@ _SCENE_LINE_RUN = 1 << 25
 
 def _mirrors(model: Matrix4) -> bool:
     """Whether the 4x4 ``model`` mirrors: its upper 3x3 has a negative determinant."""
-    return (
+    size = (
         (model[0] * model[5] - model[1] * model[4]) * model[10]
         + (model[2] * model[4] - model[0] * model[6]) * model[9]
         + (model[1] * model[6] - model[2] * model[5]) * model[8]
-    ) < 0.0
+    )
+    return bool(size < 0.0)  # numpy's own bool where the sketch gave numpy numbers
 
 
 class _SceneDraw:

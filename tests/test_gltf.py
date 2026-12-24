@@ -11,6 +11,7 @@ from PIL import Image as PILImage
 
 import kiln
 import kiln.testing
+from kiln import _state
 from kiln.graphics import gltf
 
 gpu = pytest.mark.gpu
@@ -309,3 +310,93 @@ def test_a_model_draws_only_inside_a_camera_and_not_once_released(tmp_path):
 
     kiln.testing.render_frames(Sketch(), frames=1, size=(32, 32))
     assert seen[0] == (4, 3)
+
+
+# --- many copies ----------------------------------------------------------------------
+
+PLACES = np.array([[-1.2, 0.4, 0], [0.3, -0.8, 0.5], [1.1, 0.7, -0.6]])
+ANGLES = [0.4, 1.3, -2.0]
+AXES = np.array([[0, 0, 1], [1, 0, 0], [1, 2, 3]]) / np.sqrt([[1], [1], [14]])
+TURNS = np.concatenate(
+    [np.cos(np.array(ANGLES) / 2)[:, None], AXES * np.sin(np.array(ANGLES) / 2)[:, None]], 1
+)
+
+
+def placed(draw, calls=None):
+    """What ``draw`` draws under a tilted transform and a side light.
+
+    ``calls`` is a list the frame's number of draw calls is added to.
+    """
+
+    class Sketch(kiln.App):
+        def setup(self):
+            self.camera = kiln.Camera(position=(0, 0, 6), fov=40, near=0.1, far=100)
+
+        def draw(self):
+            kiln.background(0)
+            kiln.light(0.4, -0.5, -1)
+            with self.camera:
+                kiln.rotate(0.3, axis=(0, 1, 0))
+                kiln.scale(0.9, 1.1, 1.0)
+                draw()
+
+        def exit(self):
+            if calls is not None:
+                calls.append(_state.renderer.draw_calls)
+
+    return kiln.testing.render_frames(Sketch(), frames=2, size=(120, 120))[..., :3].astype(int)
+
+
+def one_by_one(draw):
+    for place, angle, axis in zip(PLACES, ANGLES, AXES, strict=True):
+        with kiln.transform():
+            kiln.translate(*place)
+            kiln.rotate(angle, axis=tuple(axis))
+            draw()
+
+
+@gpu
+def test_turned_boxes_match_transform_calls():
+    def each():
+        one_by_one(lambda: kiln.box(1, 0.5, 0.3))
+
+    many = placed(lambda: kiln.boxes(PLACES, [[1, 0.5, 0.3]], turn=TURNS))
+    assert many.max() > 100
+    assert np.abs(many - placed(each)).max() <= 1
+    # A quaternion's length does not matter; one for all of them is allowed.
+    longer = placed(lambda: kiln.boxes(PLACES, [[1, 0.5, 0.3]], turn=3 * TURNS))
+    assert np.abs(many - longer).max() <= 1
+    still = placed(lambda: kiln.boxes(PLACES, 0.5))
+    assert np.abs(still - placed(lambda: kiln.boxes(PLACES, 0.5, turn=(1, 0, 0, 0)))).max() <= 1
+
+
+@gpu
+def test_copies_of_a_model_match_transform_calls_in_one_draw_call(tmp_path):
+    path = Maker().square(scale=[0.4, 0.3, 1]).glb(tmp_path / "a.glb")
+    models, calls = [], []
+
+    def model():
+        if not models:
+            models.append(kiln.Model(path))
+        return models[0]
+
+    many = placed(lambda: model().draw(PLACES, turn=TURNS), calls)
+    models.clear()
+    singly = placed(lambda: one_by_one(model().draw), calls)
+    models.clear()
+    assert many.max() > 100
+    assert np.abs(many - singly).max() <= 1
+    assert calls[1] - calls[0] == 2  # one draw call, not three
+    placed(lambda: model().draw(np.empty((0, 3))))  # none is allowed
+
+
+@gpu
+@pytest.mark.parametrize(
+    "turn, why", [(np.ones((2, 4)), "shape"), (np.ones(3), "shape"), ((0, 0, 0, 0), "zeros")]
+)
+def test_a_turn_that_is_not_a_quaternion_each_raises(turn, why):
+    def draw():
+        with pytest.raises(ValueError, match=why):
+            kiln.boxes(PLACES, 1, turn=turn)
+
+    placed(draw)
