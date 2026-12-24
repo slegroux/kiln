@@ -204,3 +204,159 @@ def test_the_environment_and_the_material_are_part_of_the_style():
     assert (inside.environment, inside.surface) == ("studio", (1.0, 0.0))
     assert (after.environment, after.surface) == (None, (0.0, 0.5))
     assert (again.environment, again.surface) == ("studio", (1.0, 0.0))
+
+
+# --- shadows --------------------------------------------------------------------------
+
+DOWN = (0, -1, 0)
+
+
+def on_the_floor(height=30.0, floor=400.0, environment=None, shadow: float | None = 0.3, thick=0.0):
+    """A 40-wide box ``height`` above a grey floor, seen from above: the frame's brightness."""
+
+    def sketch():
+        kiln.environment(environment)
+        kiln.light(*DOWN, shadow=shadow)
+        with kiln.Camera(position=(0, 300, 1), target=(0, 0, 0), fov=40):
+            kiln.fill(120)
+            if thick:
+                with kiln.transform():
+                    kiln.translate(0, -thick / 2, 0)
+                    kiln.box(floor, thick, floor)
+            else:
+                with kiln.transform():
+                    kiln.rotate(-np.pi / 2, axis=(1, 0, 0))
+                    kiln.plane(floor, floor)
+            kiln.translate(60, height, 0)
+            kiln.scale(1, 0.05, 1)
+            kiln.box(40)
+
+    return render(sketch)[..., :3].astype(float).mean(-1)
+
+
+# The camera looks straight down from 300, so a point of the floor at x lands here:
+def column(x, at=300.0):
+    return round(80 + x / (at * np.tan(np.radians(20))) * 60)
+
+
+@gpu
+@pytest.mark.parametrize("environment", [None, "studio"])
+def test_a_box_shades_the_floor_under_it_and_not_beside(environment):
+    # Lit from the side, the shadow falls clear of the box.
+    def sketch(shadow):
+        def draw():
+            kiln.environment(environment)
+            kiln.light(1, -1, 0, shadow=shadow)
+            with kiln.Camera(position=(0, 300, 1), target=(0, 0, 0), fov=40):
+                kiln.fill(120)
+                with kiln.transform():
+                    kiln.rotate(-np.pi / 2, axis=(1, 0, 0))
+                    kiln.plane(300, 300)
+                kiln.translate(-60, 60, 0)  # its shadow lands around x = 0
+                kiln.box(30)
+
+        return render(draw)[..., :3].astype(float).mean(-1)
+
+    shaded, plain = sketch(0.1), sketch(None)
+    assert shaded[60, 80] < plain[60, 80] - 25
+    assert shaded[60, 130] == pytest.approx(plain[60, 130], abs=1)
+    assert shaded[60, 80] < shaded[60, 130] - 25
+
+
+def edge_width(row):
+    """How many pixels of a dark-to-light row are between the two."""
+    low, high = row.min(), row.max()
+    return int(((row > low + 0.1 * (high - low)) & (row < high - 0.1 * (high - low))).sum())
+
+
+@gpu
+def test_a_shadow_is_softer_the_farther_it_falls_and_sharp_at_zero():
+    def row(height, shadow):
+        def draw():
+            kiln.light(1, -1, 0, shadow=shadow)
+            with kiln.Camera(position=(0, 300, 1), target=(0, 0, 0), fov=40):
+                kiln.fill(120)
+                with kiln.transform():
+                    kiln.rotate(-np.pi / 2, axis=(1, 0, 0))
+                    kiln.plane(300, 300)
+                kiln.translate(-20 - height, height, 0)
+                kiln.box(40, 1, 200)  # its shadow's far edge lands at x = 0
+
+        return render(draw)[60, 75:100, 0].astype(float)
+
+    near, far, sharp = edge_width(row(20, 1)), edge_width(row(90, 1)), edge_width(row(90, 0))
+    assert sharp <= 2
+    assert sharp <= near < far
+
+
+@gpu
+@pytest.mark.parametrize("thick", [0.0, 50.0])
+def test_a_vast_floor_keeps_the_shadow_where_it_was(thick):
+    small = on_the_floor(floor=400.0, shadow=0.05, thick=thick)
+    vast = on_the_floor(floor=100_000.0, shadow=0.05, thick=thick)
+    middle = np.s_[30:90, 30:130]
+    assert np.abs(small[middle] - vast[middle]).mean() < 1
+
+
+@gpu
+@pytest.mark.parametrize("scale", [0.01, 1.0, 100.0])
+def test_a_lit_shape_does_not_shade_itself(scale):
+    def sketch(shadow):
+        def draw():
+            kiln.light(0.5, -0.4, -1, shadow=shadow)
+            eye = (0, 60 * scale, 200 * scale)
+            with kiln.Camera(position=eye, near=scale, far=1e5 * scale, fov=80):
+                kiln.sphere(50 * scale, 48)
+                with kiln.transform():
+                    kiln.translate(130 * scale, 0, 0)
+                    kiln.rotate(0.5, axis=(1, 1, 0))
+                    kiln.box(40 * scale)
+
+        return render(draw)[..., :3].astype(float)
+
+    assert np.abs(sketch(0.3) - sketch(None)).max() <= 12
+
+
+@gpu
+def test_a_mesh_casts_the_shadow_its_primitive_does_and_glass_casts_none():
+    corners = 20.0 * np.array([[-1, 0, -1], [1, 0, -1], [1, 0, 1], [-1, 0, 1]])
+    slab = kiln.Mesh(vertices=corners, indices=[0, 1, 2, 0, 2, 3])
+
+    def frame(draw_it):
+        def draw():
+            kiln.light(1, -1, 0, shadow=0.1)
+            with kiln.Camera(position=(0, 300, 1), target=(0, 0, 0), fov=40):
+                kiln.fill(120)
+                with kiln.transform():
+                    kiln.rotate(-np.pi / 2, axis=(1, 0, 0))
+                    kiln.plane(300, 300)
+                kiln.translate(-60, 60, 0)
+                draw_it()
+
+        return render(draw)[60, 60:140, 0].astype(float)
+
+    def plane():
+        kiln.rotate(-np.pi / 2, axis=(1, 0, 0))
+        kiln.plane(40, 40)
+
+    def glass():
+        kiln.fill(120, 100)
+        plane()
+
+    mesh, primitive, through = frame(slab.draw), frame(plane), frame(glass)
+    assert np.abs(mesh - primitive).max() <= 2
+    assert primitive[20] < through[20] - 25
+
+
+@gpu
+def test_a_shadow_needs_a_finite_number_and_is_clamped():
+    seen = []
+
+    def draw():
+        kiln.light(0, -1, 0, shadow=5)
+        seen.append(kiln.current_style().light)
+        with pytest.raises(ValueError, match="shadow"):
+            kiln.light(0, -1, 0, shadow=float("inf"))
+
+    render(draw)
+    assert seen[0].shadow == 1.0

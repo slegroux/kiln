@@ -904,6 +904,7 @@ def light(
     z: float | None = None,
     color: ColorLike = "white",
     ambient: float = 0.15,
+    shadow: float | None = None,
 ) -> None:
     """Sets the one directional light that lights 3D shapes.
 
@@ -915,6 +916,10 @@ def light(
     facing away shows ``ambient`` of it), plus a modest white highlight where the surface
     mirrors the light toward the camera. The light is in world space, so it does not move
     with the camera.
+
+    With ``shadow``, the shapes, meshes and Vbos of a ``with camera:`` block cast shadows on
+    each other, in the plain shading as under ``kiln.environment``. Points, lines, raw shaders
+    and what is more than half see-through cast none, and one block casts none on another.
 
     The light is part of the style: shapes drawn after the call use it, inside the block or
     later, and ``with kiln.style():`` restores the one from before. ``light(None)`` turns the
@@ -932,10 +937,13 @@ def light(
         color: The light's colour, anything ``fill`` takes as one argument; its alpha is ignored.
         ambient: The share of the light's colour that reaches a surface facing away
             from it, from 0 (black) to 1 (no shading); clamped.
+        shadow: How soft the shadows are that shapes cast on each other: 0 is sharp, like the
+            midday sun's, 0.3 a lamp's and 1 very soft; clamped. A shadow is softer the
+            farther it falls. None, the default, casts none.
 
     Raises:
         ValueError: The direction is not three finite numbers, or has no length, or ``ambient``
-            is not finite.
+            or ``shadow`` is not finite.
     """
     style = _state.renderer.style
     if x is None:
@@ -950,11 +958,17 @@ def light(
     ambient = float(ambient)
     if not math.isfinite(ambient):
         raise ValueError(f"light needs a finite ambient, got {ambient!r}")
+    if shadow is not None:
+        shadow = float(shadow)
+        if not math.isfinite(shadow):
+            raise ValueError(f"light needs a finite shadow or None, got {shadow!r}")
+        shadow = min(max(shadow, 0.0), 1.0)
     r, g, b, _ = _unit(to_rgba255(color))
     style.light = Light(
         (direction[0] / length, direction[1] / length, direction[2] / length),
         (r, g, b),
         min(max(ambient, 0.0), 1.0),
+        shadow,
     )
 
 

@@ -98,11 +98,13 @@ class Light(NamedTuple):
         direction: The unit vector the light travels along, in world space.
         color: The light's colour as three floats in [0, 1].
         ambient: How much of its colour reaches a surface facing away from it, in [0, 1].
+        shadow: How soft its shadows are, from 0 (sharp) to 1, or None for no shadows.
     """
 
     direction: tuple[float, float, float]
     color: tuple[float, float, float]
     ambient: float
+    shadow: float | None = None
 
 
 def _default_light() -> Light:

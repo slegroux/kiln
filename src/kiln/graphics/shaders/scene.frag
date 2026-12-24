@@ -16,6 +16,9 @@ uniform vec3 kiln_light_color;
 uniform float kiln_ambient;
 
 #include "kiln_scene_surface"
+#ifdef KILN_SHADOWS
+#include "kiln_shadow"
+#endif
 
 layout(location = 0) out vec4 out_color;
 
@@ -31,7 +34,13 @@ void main() {
         vec3 to_light = -kiln_light_dir;
         float lambert = max(dot(n, to_light), 0.0);
         vec3 half_way = normalize(to_light + normalize(kiln_eye - v_world));
+#ifdef KILN_SHADOWS
+        lambert *= kiln_shadow(v_world, normalize(derived));
+#endif
         float highlight = lambert > 0.0 ? pow(max(dot(n, half_way), 0.0), SHININESS) : 0.0;
+#ifdef KILN_SHADOWS
+        highlight *= min(lambert * 4.0, 1.0);  // no shine in the shade
+#endif
         rgb = rgb * kiln_light_color * (kiln_ambient + (1.0 - kiln_ambient) * lambert)
             + kiln_light_color * (HIGHLIGHT * highlight);
     }
