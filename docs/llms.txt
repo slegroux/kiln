@@ -221,5 +221,4 @@ sound is rendered, so for pictures of a sketch with sound, render a frame's wort
 
 - [Reference](https://slegroux.github.io/kiln/reference/): every function and class
 - [Tutorials](https://slegroux.github.io/kiln/tutorials/): one idea a page
-- [Coming from p5.js](https://slegroux.github.io/kiln/p5js-to-kiln.html)
 - [Examples](https://github.com/slegroux/kiln/tree/main/examples): whole sketches
