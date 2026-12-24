@@ -6,6 +6,7 @@ from typing import NamedTuple
 
 from kiln._modes import BlendValue, Mode, RectModeValue, WindingValue
 from kiln.color import ColorLike
+from kiln.graphics.realistic import DEFAULT_SURFACE, Surface
 
 
 class Blend(Mode):
@@ -145,6 +146,9 @@ class Style:
         curve_resolution: Points per curve_vertex stretch and per bezier (>= 1).
         light: The light of 3D shapes, or None for flat colours. A light is on by default;
             ``kiln.light`` sets it.
+        environment: The room that lights 3D shapes realistically, ``"studio"`` or the path of
+            a .hdr picture, or None (the default) for the plain light.
+        surface: What 3D shapes are made of under an environment; ``kiln.material`` sets it.
 
     See also: ``style``, ``current_style``, ``Blend``.
     """
@@ -164,6 +168,8 @@ class Style:
     winding: Winding | WindingValue = Winding.ODD
     curve_resolution: int = 20
     light: Light | None = DEFAULT_LIGHT
+    environment: str | None = None
+    surface: Surface = DEFAULT_SURFACE
     # The colours as four floats in [0, 1] (or None), the form the draw records hold, kept by
     # fill/stroke/tint and style() so the hot path never converts from 0-255.
     _fill_rgba: _RGBA | None = field(
@@ -191,6 +197,8 @@ class Style:
         style.winding = self.winding
         style.curve_resolution = self.curve_resolution
         style.light = self.light
+        style.environment = self.environment
+        style.surface = self.surface
         style._fill_rgba = self._fill_rgba
         style._stroke_rgba = self._stroke_rgba
         style._tint_rgba = self._tint_rgba

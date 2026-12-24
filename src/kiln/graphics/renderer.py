@@ -477,6 +477,7 @@ from kiln.graphics.matrix import IDENTITY
 from kiln.graphics.matrix3d import IDENTITY4, Matrix4, multiply
 from kiln.graphics.pipeline_cache import PipelineCache, next_owner_key
 from kiln.graphics.post import Bloom, PostChain, Trails
+from kiln.graphics.realistic import Look, Room
 
 if TYPE_CHECKING:
     from kiln.graphics.shader import Shader
@@ -567,6 +568,12 @@ _SCENE_UNIFORMS = {
     "kiln_flat_normals": 0,
     "kiln_vertex_colors": 0,
     "kiln_point_size": 1.0,
+}
+# What realistic.frag reads in place of the ambient light (see realistic.py).
+_REALISTIC_UNIFORMS = {
+    **{k: v for k, v in _SCENE_UNIFORMS.items() if k != "kiln_ambient"},
+    "kiln_metal": 0.0,
+    "kiln_rough": 0.5,
 }
 # The uniforms of the scene line program (see scene_line.vert).
 _SCENE_LINE_UNIFORMS = {
@@ -1435,14 +1442,17 @@ class _SceneBlock:
         eye: The camera's position, for the highlight.
         matrix: The 2D matrix to restore at the block's end.
         light: The ``Light`` (or None) of the draws in ``kinds``.
-        kinds: The 20-float records so far under ``light``, by ``(kind, texture)``, where
-            ``texture`` is ``(slot, uv, uv_max)`` or None.
-        parts: ``(light, kinds)`` of the draws before the last change of light.
+        environment: The name of the room that lights them, or None.
+        kinds: The 20-float records so far under both, by ``(kind, texture, surface)``, where
+            ``texture`` is ``(slot, uv, uv_max)`` or None, and ``surface`` the ``Surface``
+            under an environment, else None.
+        parts: ``(light, environment, kinds)`` of the draws before the last change of either.
         resumed: True once a flush rendered some of the block's draws: the rest draw over
             their depths.
     """
 
     __slots__ = (
+        "environment",
         "eye",
         "kinds",
         "light",
@@ -1454,11 +1464,12 @@ class _SceneBlock:
         "view_projection",
     )
 
-    def __init__(self, view_projection: Matrix4, eye, matrix: tuple, light) -> None:
+    def __init__(self, view_projection: Matrix4, eye, matrix: tuple, style: Style) -> None:
         self.view_projection = view_projection
         self.eye = eye
         self.matrix = matrix
-        self.light = light
+        self.light = style.light
+        self.environment = style.environment
         self.kinds = {}
         self.parts = []
         self.resumed = False
@@ -1530,6 +1541,7 @@ class Renderer2D:
         self._scene_images = {}
         self._scene_samples = min(SCENE_SAMPLES, ctx.info["max_samples"])
         self._scene_buffers = {}
+        self._looks = {}  # an environment's name -> the Look it gives
         self._warned_unended_fbo = False
         self._warned_unended_shader = False
         # True while flush() renders mid-frame (end_frame then keeps the target stack).
@@ -1608,9 +1620,11 @@ class Renderer2D:
             "kiln_material": MATERIAL_PRELUDE,
             # The built-in material (see "Materials"); a Shader replaces it.
             "kiln_shade": BUILTIN_SHADE,
+            "kiln_scene_surface": (_SHADER_DIR / "scene_surface.glsl").read_text(),
         }
         self._scene_vert = (_SHADER_DIR / "scene.vert").read_text()
         self._scene_frag = (_SHADER_DIR / "scene.frag").read_text()
+        self._realistic_frag = (_SHADER_DIR / "realistic.frag").read_text()
         self._scene_line_vert = (_SHADER_DIR / "scene_line.vert").read_text()
         self._scene_line_frag = (_SHADER_DIR / "scene_line.frag").read_text()
         self._sdf_vert = (_SHADER_DIR / "sdf.vert").read_text()
@@ -3169,7 +3183,7 @@ class Renderer2D:
             self._close_segment()
             if segments[-1][3] == 0:
                 segments.pop()
-        self._scene = _SceneBlock(view_projection, camera.position, self.matrix, self.style.light)
+        self._scene = _SceneBlock(view_projection, camera.position, self.matrix, self.style)
         self._scene.view, self._scene.projection = camera.matrices(width / height)
         self.matrix3d = IDENTITY4
         # Nothing equals this, so every 2D draw goes through open_segment, which raises.
@@ -3195,20 +3209,20 @@ class Renderer2D:
         ``end_scene`` calls it for the block's end, ``flush`` for a block that stays open: the
         block's later draws then draw over the depths of these (see ``_SceneBlock.resumed``).
         """
-        parts = [*block.parts, (block.light, block.kinds)]
+        parts = [*block.parts, (block.light, block.environment, block.kinds)]
         block.parts = []
         block.kinds = {}
         entries = []
         instances = self.instances
         continues = block.resumed  # only the rest of a block cut by a flush keeps its depths
-        for light, kinds in parts:
+        for light, environment, kinds in parts:
             if not kinds:
                 continue
             runs = []
-            for (kind, texture), records in kinds.items():
-                runs.append((kind, texture, self._sdf_len(), len(records) // 20))
+            for (kind, texture, surface), records in kinds.items():
+                runs.append((kind, texture, surface, self._sdf_len(), len(records) // 20))
                 instances.extend(records)
-            entries.append((block.view_projection, block.eye, light, runs, continues))
+            entries.append((block.view_projection, block.eye, light, environment, runs, continues))
             continues = True  # a change of light splits one block: its parts share the depths
         if not entries:
             return
@@ -3269,38 +3283,47 @@ class Renderer2D:
             + (model[1] * model[6] - model[2] * model[5]) * model[8]
         ) < 0.0:  # a mirrored model turns triangles inside out: cull the other side
             kind |= _MIRRORED
-        light = self.style.light
-        if light != block.light:
-            if block.kinds:
-                block.parts.append((block.light, block.kinds))
-                block.kinds = {}
-            block.light = light
-        key = (kind, None)
         if texture is not None:
-            target = self.current_target
-            if target is not None and texture._slot is target._slot:
-                raise ValueError(
-                    "Can't draw an Fbo's texture into the same Fbo (a feedback loop): draw into "
-                    "a second Fbo and swap them each step (ping-pong)"
-                )
-            self._used.add(texture)
-            texture._drawn = _state.frame_num  # the GPU may read it for a few frames
-            key = (kind, (texture._slot, texture._uv, texture._uv_max))
-        records = block.kinds.get(key)
+            texture = self._scene_texture(texture)
+        kinds, surface = self._scene_kinds()
+        key = (kind, texture, surface)
+        records = kinds.get(key)
         if records is None:
-            records = block.kinds[key] = array("f")
+            records = kinds[key] = array("f")
         records.frombytes(_PACK_SCENE(*model, *rgba))
 
-    def _scene_kinds(self) -> dict:
-        """The open block's records for the current light: a change of light starts a new part."""
+    def _scene_texture(self, texture) -> tuple:
+        """Notes that a scene draw samples ``texture`` and returns its part of a run's key.
+
+        Raises:
+            ValueError: It is the texture of the Fbo being drawn into.
+        """
+        target = self.current_target
+        if target is not None and texture._slot is target._slot:
+            raise ValueError(
+                "Can't draw an Fbo's texture into the same Fbo (a feedback loop): draw into "
+                "a second Fbo and swap them each step (ping-pong)"
+            )
+        self._used.add(texture)
+        texture._drawn = _state.frame_num  # the GPU may read it for a few frames
+        return (texture._slot, texture._uv, texture._uv_max)
+
+    def _scene_kinds(self) -> tuple:
+        """The open block's records for the current light, and the surface to key them by.
+
+        A change of the light or the environment starts a new part of the block. The surface
+        is None without an environment: it changes nothing then, so it splits no run.
+        """
         block = self._scene
-        light = self.style.light
-        if light != block.light:
+        style = self.style
+        light, environment = style.light, style.environment
+        if light != block.light or environment != block.environment:
             if block.kinds:
-                block.parts.append((block.light, block.kinds))
+                block.parts.append((block.light, block.environment, block.kinds))
                 block.kinds = {}
             block.light = light
-        return block.kinds
+            block.environment = environment
+        return block.kinds, None if environment is None else style.surface
 
     def _note_vbo_read(self, vbo, texture, mode: str, indexed: bool) -> VboBinding:
         """Returns the VboBinding of a draw of ``vbo`` and notes what this frame reads of it."""
@@ -3341,15 +3364,7 @@ class Renderer2D:
             ValueError: ``texture`` is the texture of the Fbo being drawn into.
         """
         self._reject_material_in_scene()
-        key = None
-        if texture is not None:
-            target = self.current_target
-            if target is not None and texture._slot is target._slot:
-                raise ValueError(
-                    "Can't draw an Fbo's texture into the same Fbo (a feedback loop): draw into "
-                    "a second Fbo and swap them each step (ping-pong)"
-                )
-            key = (texture._slot, texture._uv, texture._uv_max)
+        key = None if texture is None else self._scene_texture(texture)
         model = self.matrix3d
         binding = self._note_vbo_read(vbo, texture, mode, indexed)
         target = self.current_target
@@ -3359,7 +3374,8 @@ class Renderer2D:
         draw = _SceneVbo(binding, first, count, _mirrors(model), vbo, point)
         records = array("f")
         records.frombytes(_PACK_SCENE(*model, *self.style._tint_rgba))
-        self._scene_kinds()[(draw, key)] = records
+        kinds, surface = self._scene_kinds()
+        kinds[(draw, key, surface)] = records
 
     def _scene_raw_draw(
         self, vbo, mode: str, indexed: bool, first: int, count: int, instances: int
@@ -3382,33 +3398,67 @@ class Renderer2D:
             block.projection,
         )
         draw = _SceneRaw(binding, state, first, count, instances, matrices, self.style._tint_rgba)
-        self._scene_kinds()[(draw, None)] = array("f")
+        kinds, _ = self._scene_kinds()
+        kinds[(draw, None, None)] = array("f")
+
+    def _scene_program(self, look, vbo: bool) -> dict:
+        """The settings of a scene shape's template: plain light, or a Look's realistic light.
+
+        Args:
+            look: A Look, or None for the plain light.
+            vbo: The program of a Vbo's draws, which has the vertex colour input.
+        """
+        vertex = self._scene_vert
+        if vbo:
+            vertex = vertex.replace("#version 330 core", "#version 330 core\n#define KILN_VBO", 1)
+        names = ["kiln_records", "kiln_texture"]
+        if look is not None:
+            names += ["kiln_room", "kiln_soft_room"]
+        return {
+            "vertex_shader": vertex,
+            "fragment_shader": self._scene_frag if look is None else self._realistic_frag,
+            "includes": self._includes,
+            "layout": [{"name": name, "binding": i} for i, name in enumerate(names)],
+            "resources": [
+                self._records_sampler(self._placeholder),
+                *(
+                    {"type": "sampler", "binding": i, "image": self._placeholder}
+                    for i in range(1, len(names))
+                ),
+            ],
+            "uniforms": _SCENE_UNIFORMS if look is None else _REALISTIC_UNIFORMS,
+            "topology": "triangles",
+            "vertex_count": 3,
+            **self._template_settings(),
+        }
+
+    def _scene_settings(self, look, sampler: dict, uniforms: dict) -> dict:
+        """The resources and starting uniforms of a scene shape's pipeline, ``look``'s added."""
+        resources = [self._records_sampler(), sampler]
+        if look is None:
+            return {"resources": resources, "uniforms": {**_SCENE_UNIFORMS, **uniforms}}
+        resources += look.room.samplers()
+        return {"resources": resources, "uniforms": {**_REALISTIC_UNIFORMS, **uniforms}}
+
+    def _look(self, environment: str | None) -> Look | None:
+        """The Look of ``environment``, its room's images made on first use; None for None."""
+        if environment is None:
+            return None
+        look = self._looks.get(environment)
+        if look is None:
+            room = Room(self.ctx, environment, next_owner_key())
+            look = self._looks[environment] = Look(room)
+        return look
 
     def _build_scene_vbo(self, blend, images, draw, shader, template):
         """Builds the pipeline drawing a Vbo's buffers into ``images`` (see ``_SceneVbo``)."""
-        if template is None:  # the scene program again, with the vertex colour input
+        if template is None:
             return self.ctx.pipeline(
-                vertex_shader=self._scene_vert.replace(
-                    "#version 330 core", "#version 330 core\n#define KILN_VBO", 1
-                ),
-                fragment_shader=self._scene_frag,
-                includes=self._includes,
-                layout=[
-                    {"name": "kiln_records", "binding": 0},
-                    {"name": "kiln_texture", "binding": 1},
-                ],
-                resources=[
-                    self._records_sampler(self._placeholder),
-                    {"type": "sampler", "binding": 1, "image": self._placeholder},
-                ],
-                uniforms=_SCENE_UNIFORMS,
-                topology="triangles",
-                vertex_count=3,
                 vertex_buffers=[
                     *zengl.bind(self._placeholder_buffer, "3f 3f 2f", 0, 1, 2),
                     *zengl.bind(self._placeholder_buffer, "4nu1", 3, instance=True),
                 ],
-                **self._template_settings(),
+                **self._scene_program(shader, vbo=True),
             )
         binding = draw.binding
         buffers, buffer = binding.storage.buffers, binding.buffer
@@ -3437,17 +3487,19 @@ class Renderer2D:
             kwargs["index_buffer"] = buffer("indices")
         return self.ctx.pipeline(
             template=template,
-            resources=[self._records_sampler(), sampler],
-            uniforms={
-                **_SCENE_UNIFORMS,
-                "kiln_v_up": 0,  # a mesh's v = 0 is the top row
-                # a back face is lit by the flipped normal, as a plane's is (a mirroring model
-                # winds its front side the other way); flat normals face the viewer already
-                "kiln_two_sided": 1,
-                "kiln_mirrored": int(draw.mirrored),
-                "kiln_textured": int(slot is not None),
-                "kiln_premultiplied": int(slot is not None and slot.premultiplied),
-            },
+            **self._scene_settings(
+                shader,
+                sampler,
+                {
+                    "kiln_v_up": 0,  # a mesh's v = 0 is the top row
+                    # a back face is lit by the flipped normal, as a plane's is (a mirroring
+                    # model winds its front side the other way); flat normals face the viewer
+                    "kiln_two_sided": 1,
+                    "kiln_mirrored": int(draw.mirrored),
+                    "kiln_textured": int(slot is not None),
+                    "kiln_premultiplied": int(slot is not None and slot.premultiplied),
+                },
+            ),
             framebuffer=[images.colour, images.depth],
             viewport=(0, 0, *images.size),
             blend=_BLEND[Blend.ALPHA],  # premultiplied over, in draw order
@@ -3491,22 +3543,8 @@ class Renderer2D:
         """Builds the pipeline drawing ``draw.kind`` into ``images``, sampling ``draw.slot``."""
         if template is None:
             return self.ctx.pipeline(
-                vertex_shader=self._scene_vert,
-                fragment_shader=self._scene_frag,
-                includes=self._includes,
-                layout=[
-                    {"name": "kiln_records", "binding": 0},
-                    {"name": "kiln_texture", "binding": 1},
-                ],
-                resources=[
-                    self._records_sampler(self._placeholder),
-                    {"type": "sampler", "binding": 1, "image": self._placeholder},
-                ],
-                uniforms=_SCENE_UNIFORMS,
-                topology="triangles",
-                vertex_count=3,
                 vertex_buffers=zengl.bind(self._placeholder_buffer, "3f 3f 2f", 0, 1, 2),
-                **self._template_settings(),
+                **self._scene_program(shader, vbo=False),
             )
         slot = draw.slot
         shape = draw.kind & ~_MIRRORED
@@ -3522,14 +3560,16 @@ class Renderer2D:
             sampler.update(image=slot.image, **slot.sampler)
         return self.ctx.pipeline(
             template=template,
-            resources=[self._records_sampler(), sampler],
-            uniforms={
-                **_SCENE_UNIFORMS,
-                "kiln_two_sided": int(shape == primitives3d.PLANE),
-                "kiln_mirrored": int(draw.kind & _MIRRORED != 0),
-                "kiln_textured": int(slot is not None),
-                "kiln_premultiplied": int(slot is not None and slot.premultiplied),
-            },
+            **self._scene_settings(
+                shader,
+                sampler,
+                {
+                    "kiln_two_sided": int(shape == primitives3d.PLANE),
+                    "kiln_mirrored": int(draw.kind & _MIRRORED != 0),
+                    "kiln_textured": int(slot is not None),
+                    "kiln_premultiplied": int(slot is not None and slot.premultiplied),
+                },
+            ),
             framebuffer=[images.colour, images.depth],
             viewport=(0, 0, *images.size),
             blend=_BLEND[Blend.ALPHA],  # premultiplied over, in draw order
@@ -3558,35 +3598,19 @@ class Renderer2D:
             RuntimeError: No ``with camera:`` block is open, or a material is active.
             ValueError: ``texture`` is the texture of the Fbo being drawn into.
         """
-        block = self._scene
-        if block is None:
+        if self._scene is None:
             raise RuntimeError("3D shapes draw inside `with camera:`; draw them in its block")
         self._reject_material_in_scene()
-        light = self.style.light
-        if light != block.light:
-            if block.kinds:
-                block.parts.append((block.light, block.kinds))
-                block.kinds = {}
-            block.light = light
-        texture_key = None
-        if texture is not None:
-            target = self.current_target
-            if target is not None and texture._slot is target._slot:
-                raise ValueError(
-                    "Can't draw an Fbo's texture into the same Fbo (a feedback loop): draw into "
-                    "a second Fbo and swap them each step (ping-pong)"
-                )
-            self._used.add(texture)
-            texture._drawn = _state.frame_num  # the GPU may read it for a few frames
-            texture_key = (texture._slot, texture._uv, texture._uv_max)
+        texture_key = None if texture is None else self._scene_texture(texture)
+        kinds, surface = self._scene_kinds()
         m0, m1, m2 = records[:, 0:3], records[:, 4:7], records[:, 8:11]
         mirrored = np.einsum("ij,ij->i", m0, np.cross(m1, m2)) < 0.0
         for flag, rows in ((False, records[~mirrored]), (True, records[mirrored])):
             if len(rows):
-                key = (kind | _MIRRORED if flag else kind, texture_key)
-                target_records = block.kinds.get(key)
+                key = (kind | _MIRRORED if flag else kind, texture_key, surface)
+                target_records = kinds.get(key)
                 if target_records is None:
-                    target_records = block.kinds[key] = array("f")
+                    target_records = kinds[key] = array("f")
                 target_records.frombytes(np.ascontiguousarray(rows, dtype=np.float32).tobytes())
 
     def scene_line_block(self, records: np.ndarray) -> None:
@@ -3604,7 +3628,7 @@ class Renderer2D:
         if block is None:
             raise RuntimeError("3D lines draw inside `with camera:`; draw them in its block")
         self._reject_material_in_scene()
-        key = (_SCENE_LINE_RUN, None)
+        key = (_SCENE_LINE_RUN, None, None)
         target_records = block.kinds.get(key)
         if target_records is None:
             target_records = block.kinds[key] = array("f")
@@ -3660,16 +3684,17 @@ class Renderer2D:
         images = self._scene_images_for(None if window else target, size)
         images.colour.clear_value = (0.0, 0.0, 0.0, 0.0)
         images.colour.clear()
-        if not (blocks[0][4] and images.rendered):  # not the rest of a block a flush cut short
+        if not (blocks[0][-1] and images.rendered):  # not the rest of a block a flush cut short
             images.depth.clear_value = 1.0
             images.depth.clear()
         images.rendered = True
         draws = 0
         cache = self.pipelines
-        for index, (view_projection, eye, light, runs, continues) in enumerate(blocks):
+        for index, (view_projection, eye, light, environment, runs, continues) in enumerate(blocks):
             if index and not continues:
                 images.depth.clear()  # a new block draws over the ones before it
-            for kind, texture, first, count in runs:
+            look = self._look(environment)
+            for kind, texture, surface, first, count in runs:
                 if type(kind) is _SceneRaw:
                     self._render_scene_raw(kind, images, target, size)
                     draws += 1
@@ -3682,7 +3707,7 @@ class Renderer2D:
                 slot = None if texture is None else texture[0]
                 draw = kind if vbo else _SceneDraw(kind, slot)
                 pipeline, base = cache.get(
-                    _SCENE_VBO if vbo else _SCENE_DRAW, Blend.ALPHA, images, draw
+                    _SCENE_VBO if vbo else _SCENE_DRAW, Blend.ALPHA, images, draw, look
                 )
                 uniforms = pipeline.uniforms
                 uniforms["kiln_view_projection"].cast("f")[:] = array("f", view_projection)
@@ -3697,7 +3722,11 @@ class Renderer2D:
                 if light is not None:
                     uniforms["kiln_light_dir"].cast("f")[:] = array("f", light.direction)
                     uniforms["kiln_light_color"].cast("f")[:] = array("f", light.color)
-                    uniforms["kiln_ambient"].cast("f")[0] = light.ambient
+                    if look is None:
+                        uniforms["kiln_ambient"].cast("f")[0] = light.ambient
+                if look is not None:
+                    uniforms["kiln_metal"].cast("f")[0] = surface.metal
+                    uniforms["kiln_rough"].cast("f")[0] = surface.rough
                 if texture is not None:
                     uniforms["kiln_uv"].cast("f")[:] = array("f", texture[1])
                     uniforms["kiln_uv_max"].cast("f")[:] = array("f", texture[2])
