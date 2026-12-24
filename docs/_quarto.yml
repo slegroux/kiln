@@ -1,6 +1,7 @@
 project:
   type: website
   resources:
+    - llms.txt
     - assets/brand/*.svg
     - tutorials/media/*.mp3
     - tutorials/media/*.flac

@@ -12,6 +12,8 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 
 ### Added
 
+- `llms.txt`, one page for coding agents: the shape of a sketch, how to render and look at it,
+  the calls that cover most pieces and the mistakes to avoid. A test runs every example on it.
 - `kiln.window.fx` and `fbo.fx` take your own `kiln.Shader` beside `Bloom` and `Trails`, in any
   order: its `shade` runs over the whole frame, `m.color` is the frame's pixel, and a `uniform
   sampler2D frame;` reads the frame anywhere else, for a shift, a blur or a bend.
