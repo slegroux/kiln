@@ -1919,3 +1919,40 @@ def test_a_shader_effect_follows_a_window_that_grows_past_its_target():
 
     plain = final(None)
     assert np.array_equal(final([kiln.Shader(MIRROR)]), plain[:, ::-1])
+
+
+def test_a_shader_released_while_an_fbo_lists_it_raises_and_draws_go_back_to_the_window():
+    class Released(kiln.App):
+        def setup(self):
+            self.fbo = kiln.Fbo(32, 32)
+            self.effect = kiln.Shader("vec4 shade(Material m) { return m.color; }")
+            self.fbo.fx = [self.effect]
+            self.effect.release()
+
+        def draw(self):
+            kiln.background(0)
+            with pytest.raises(RuntimeError, match="nothing is loaded"), self.fbo:
+                kiln.background(0, 255, 0)
+            kiln.fill(255, 0, 0)
+            kiln.rect(0, 0, 64, 64)
+            self.fbo.fx = []  # not "being drawn into"
+
+    pixels = render_frames(Released(), size=(64, 64))
+    assert (pixels[32, 32] == (255, 0, 0, 255)).all()
+
+
+@pytest.mark.parametrize(
+    "source, error",
+    [("vec4 shade(Material m) { return nope; }", kiln.ShaderError), (None, RuntimeError)],
+)
+def test_an_unallocated_fbo_refuses_a_bad_shader_and_keeps_its_list(source, error):
+    class Unallocated(kiln.App):
+        def setup(self):
+            fbo = kiln.Fbo()
+            bloom = kiln.Bloom()
+            fbo.fx = [bloom]
+            with pytest.raises(error):
+                fbo.fx = [kiln.Shader(source) if source else kiln.Shader()]
+            assert fbo.fx == [bloom]
+
+    render_frames(Unallocated(), size=(16, 16))

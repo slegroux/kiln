@@ -506,6 +506,8 @@ class Fbo:
         effects = check_effects(effects)
         r = self._renderer
         if r is not _state.renderer or self._slot is None:  # not allocated: kept for allocate
+            if _state.renderer is not _state.NOT_RUNNING:  # a Shader's errors show here, not later
+                _state.renderer._fx_states(effects, set())
             self._fx = effects
             return
         if self._in_use_as_target():

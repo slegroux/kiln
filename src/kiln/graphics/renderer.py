@@ -2597,13 +2597,15 @@ class Renderer2D:
         """
         stack = self.target_stack
         entry = stack[-n]
-        for i in range(len(stack) - 1, len(stack) - n - 1, -1):  # innermost first
-            if post and stack[i][0]._fx:
-                self.queue_fbo_post(stack[i][0])
-        del stack[-n:]
-        _, self.current_target, self.matrix, style = entry
-        self.open_batch = None
-        self.restore_style(style)
+        try:
+            for i in range(len(stack) - 1, len(stack) - n - 1, -1):  # innermost first
+                if post and stack[i][0]._fx:
+                    self.queue_fbo_post(stack[i][0])  # raises for a Shader released since listed
+        finally:  # the Fbos have ended all the same: later draws go where they did before
+            del stack[-n:]
+            _, self.current_target, self.matrix, style = entry
+            self.open_batch = None
+            self.restore_style(style)
 
     def _end_unended_targets(self) -> None:
         """Ends the Fbos still open at the frame's end, so events and update draw to the window."""

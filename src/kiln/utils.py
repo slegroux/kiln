@@ -438,7 +438,9 @@ class Window:
             split["shift"] = 0.01
             kiln.window.fx = [split, kiln.Bloom()]
 
-        Its other uniforms are yours to set, at any time. It runs every frame.
+        Its other uniforms are yours to set, at any time. It runs every frame. Return
+        ``m.color.a`` as the alpha: to darken, scale the colour alone, since a lower alpha
+        makes the frame itself see-through.
 
         The Gui's panels draw after the effects and are not processed. ``save_screen``,
         ``read_pixels`` and the frames ``render_frames`` returns have the effects applied;
