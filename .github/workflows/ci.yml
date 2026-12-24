@@ -9,8 +9,8 @@
 # The tests run twice: with beartype checking every call into Kiln against its annotations
 # (KILN_TYPECHECK=1, which tests/conftest.py also sets by default), and unchecked,
 # which is how sketches run and the only way Kiln's own messages for a wrong type are
-# reached. Each pass is a job of its own, in two parts (the agents' tests, which mostly wait for
-# numba, and all the others), so nothing waits for anything else.
+# reached. Each pass is a job of its own, in three parts (the agent classes' tests and the
+# other agents' tests, which mostly wait for numba, and all the rest), so nothing waits for anything else.
 # Tests marked `slow` (whole-track renders, large randomized checks) run locally before merges,
 # not here, except the agent-class ones: ci-agents-slow.yml runs those nightly and on changes
 # to the agents.
@@ -18,11 +18,8 @@
 # Sound tests that need an audio device are marked `audio` and run locally too; the
 # offline sound tests (the "sound" extra, no device, no libportaudio) run here.
 #
-# Compiled code (numba's) is kept between runs. The key holds every file of src/ and the lock:
-# numba looks only at the file a function is in, so with older sources it could run old code
-# called from another file. A change to src/ compiles afresh; one to the tests alone starts from
-# the cache of the same src/. It also names the processor, since GitHub's differ and the code is
-# compiled for one.
+# Compiled code (numba's) is not kept between runs: it fits one processor, and GitHub's vary so
+# much that one job in eight could use what an earlier run had left (tried 2026-12-24).
 name: CI
 
 permissions:
@@ -78,20 +75,27 @@ jobs:
         run: uv build
 
   test:
+    name: test (${{ matrix.python }}, ${{ matrix.mode }}, ${{ matrix.part }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         python: ["3.11", "3.13"]
         mode: [checked, unchecked]
-        part: [agents, others]
+        part: [classes, agents, others]
+        include:
+          - part: classes
+            files: tests/test_agents_class*.py
+          - part: agents
+            files: $(ls tests/test_agents*.py | grep -v test_agents_class)
+          - part: others
+            files: --ignore-glob=*/test_agents*.py
     env:
       # Pin every uv command to the matrix Python; without it each `uv run` re-syncs to
       # .python-version (3.13), drops the sound extra, and the tests never run on
       # the oldest Python.
       UV_PYTHON: ${{ matrix.python }}
       KILN_TYPECHECK: ${{ matrix.mode == 'checked' && '1' || '0' }}
-      NUMBA_CACHE_DIR: /tmp/numba-cache
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -105,15 +109,6 @@ jobs:
         run: uv sync --locked --all-extras
       - name: Python version
         run: uv run --no-sync python -c "import sys; assert f'{sys.version_info[0]}.{sys.version_info[1]}' == '${{ matrix.python }}', sys.version"
-      - name: Name the processor, for the cache key
-        id: cpu
-        run: echo "key=$(lscpu | grep -E 'Model name|Flags' | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
-      - name: Compiled code from earlier runs
-        uses: actions/cache@v4
-        with:
-          path: ${{ env.NUMBA_CACHE_DIR }}
-          key: numba-linux-${{ matrix.python }}-${{ matrix.mode }}-${{ matrix.part }}-${{ steps.cpu.outputs.key }}-${{ hashFiles('src/**', 'uv.lock') }}-${{ hashFiles('tests/**', 'scripts/warm_agents.py') }}
-          restore-keys: numba-linux-${{ matrix.python }}-${{ matrix.mode }}-${{ matrix.part }}-${{ steps.cpu.outputs.key }}-${{ hashFiles('src/**', 'uv.lock') }}-
       # Compiled once here, or every test worker compiles the same functions for itself.
       - name: Compile the sound engine, the tessellator and the agents' kernels
         env:
@@ -122,33 +117,23 @@ jobs:
           uv run --no-sync python scripts/warm_agents.py & agents=$!
           uv run --no-sync python -c "import kiln; kiln.Synth(); from kiln.sound import _engine, offline; offline.render(0.05); from kiln.graphics import _tessellate_kernels; _tessellate_kernels.warm_up()"
           wait $agents
-      # The two parts are each other's complement, so a new test file is always in one of them.
+      # Together the parts are every test file, each once, so a new file is always in one of them.
       - name: Tests (gpu, audio, slow and perf tests run locally only)
         run: >-
           uv run --no-sync pytest -q -m "not gpu and not audio and not slow and not perf"
           -n 4 --dist loadfile --durations=15
-          ${{ matrix.part == 'agents' && 'tests/test_agents*.py' || '--ignore-glob=*/test_agents*.py' }}
+          ${{ matrix.files }}
 
   # Kiln ships for macOS on Apple Silicon, so the GL-free tests run there too.
   test-macos:
     runs-on: macos-15
     env:
       UV_PYTHON: "3.13"
-      NUMBA_CACHE_DIR: /tmp/numba-cache
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - name: Install (fails if uv.lock is out of date with pyproject.toml)
         run: uv sync --locked --extra sound --extra video
-      - name: Name the processor, for the cache key
-        id: cpu
-        run: echo "key=$(sysctl -n machdep.cpu.brand_string | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
-      - name: Compiled code from earlier runs
-        uses: actions/cache@v4
-        with:
-          path: ${{ env.NUMBA_CACHE_DIR }}
-          key: numba-macos-3.13-${{ steps.cpu.outputs.key }}-${{ hashFiles('src/**', 'uv.lock') }}-${{ hashFiles('tests/**', 'scripts/warm_agents.py') }}
-          restore-keys: numba-macos-3.13-${{ steps.cpu.outputs.key }}-${{ hashFiles('src/**', 'uv.lock') }}-
       # Compiled once here, or every test worker compiles the same functions for itself.
       - name: Compile the sound engine, the tessellator and the agents' kernels
         env:
