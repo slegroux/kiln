@@ -423,6 +423,23 @@ class Window:
         kiln.Trails(0.9)]`` instead keeps each head crisp. The same effect object can be in
         this list and in the lists of Fbos, each with its own history.
 
+        A ``Shader`` in the list is an effect of your own: its ``shade`` gives each pixel of
+        the frame its new colour. ``m.color`` is the frame's pixel, and a ``uniform sampler2D
+        frame;`` reads the frame anywhere else, so an effect can shift, blur or bend it:
+
+            split = kiln.Shader('''
+                uniform sampler2D frame;
+                uniform float shift;
+                vec4 shade(Material m) {
+                    float red = texture(frame, m.uv + vec2(shift, 0.0)).r;
+                    return vec4(red, m.color.gba);
+                }
+            ''')
+            split["shift"] = 0.01
+            kiln.window.fx = [split, kiln.Bloom()]
+
+        Its other uniforms are yours to set, at any time. It runs every frame.
+
         The Gui's panels draw after the effects and are not processed. ``save_screen``,
         ``read_pixels`` and the frames ``render_frames`` returns have the effects applied;
         ``Image.grab_screen`` reads the frame without them. The canvas keeps its own pixels,
@@ -431,6 +448,8 @@ class Window:
         Raises:
             TypeError: The value is not a list of effects.
             ValueError: An effect appears twice in the list.
+            ShaderError: A Shader in the list doesn't compile.
+            RuntimeError: A Shader in the list has no material loaded, or is a raw program.
         """
         return _window("kiln.window.fx").renderer.fx
 

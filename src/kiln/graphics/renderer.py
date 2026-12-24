@@ -383,16 +383,24 @@ mid-frame read, a changed setting) starts from the same history. The chain fades
 colour the window was last cleared to (``_window_clear``). A change of the window's pixel
 size, or taking the effect out of ``fx``, drops the history.
 
+A ``Shader`` in ``fx`` runs its material over the whole frame (``shade_frame``,
+``shaders/post_shade.frag``): ``Material.color`` is the frame's pixel, and a sampler2D named
+``frame`` reads the rest of it. Its pipelines are of the kind ``POST`` in the pipeline cache,
+from the shader's ``FrameSlot`` to the output's, compiled when the list is set. Its result is
+stale at every frame, as a stateful effect's is. ``states`` holds the uniforms as they were when
+the block ended, so a shader set again before the next block leaves this one as it was.
+
 An Fbo has the same list (``fbo.fx``), with nothing made while it is empty: the Fbo draws into
 its own image as ever. With effects it has a second image of the same size and format, the
 canvas, which its segments target (``Fbo._draw``; ``Fbo._slot`` stays the image that is shown
 and sampled, and the feedback checks compare it). The end of every ``with fbo:`` block queues a
-``POST`` pseudo-segment ``[POST, (fbo, step), 0, 1, canvas, None, None]``, so the effects run
-in order with the draws around it: ``PostChain.run`` reads the canvas and its result is copied
-into ``_slot``. The canvas keeps the Fbo's own pixels, ``draw``, ``texture`` and ``read`` show
-the result, and a stateful effect steps once per block, not per frame (``Fbo.clear`` is not
-a block). Emptying the list copies the canvas back into ``_slot`` and releases the canvas and
-the chain.
+``POST`` pseudo-segment ``[POST, (fbo, step, states), 0, 1, canvas, None, None]``, so the
+effects run in order with the draws around it: ``PostChain.run`` reads the canvas and its
+result is copied into ``_slot``. The canvas keeps the Fbo's own pixels, ``draw``, ``texture``
+and ``read`` show the result, and a stateful effect steps once per block, not per frame
+(``Fbo.clear`` is not a block). Emptying the list copies the canvas back into ``_slot`` and
+releases the canvas and the chain.
+
 Scenes (3D)
 -----------
 
@@ -496,7 +504,9 @@ _SCENE_DRAW = 12  # a scene's primitive draw pipeline (never a segment's batch)
 _SCENE_LINES = 13  # a scene's line draw pipeline (never a segment's batch)
 _SCENE_RAW = 14  # a raw program's pipeline into a scene's images (never a segment's batch)
 _SCENE_VBO = 15  # a Vbo's draw pipeline into a scene's images (never a segment's batch)
-POST = 16  # an Fbo's effects step; its blend slot holds (fbo, step), see "Post effects"
+# An Fbo's effects step; its blend slot holds (fbo, step, states), see "Post effects". Also the
+# kind of the pipelines a Shader in an fx list runs with.
+POST = 16
 # The batches that run materials (see "Materials"), and how ShaderError names
 # them. Each one's fragment shader includes "kiln_material" and "kiln_shade",
 # and Shader compiles a material for every kind listed here: all but VBO
@@ -1551,9 +1561,10 @@ class Renderer2D:
         self.overlay_shown = False
         # Post effects (see "Post effects"): the window's fx list; the chain that runs it,
         # made on the first run of a non-empty list; whether its result is current.
-        self._fx: list[Bloom | Trails] = []
+        self._fx: list = []  # of Bloom, Trails and Shader
         self._post: PostChain | None = None
-        self._post_stateful = False  # whether some effect in fx is stateful (Trails)
+        # Whether the result is stale at every frame: some effect in fx is a Trails or a Shader.
+        self._post_stateful = False
         self._post_step = 0  # the frame number a stateful effect steps by; see present
         self._window_clear = DEFAULT_BACKGROUND  # the colour the window was last cleared to
         self.post_collected: list[PostChain] = []  # chains of collected Fbos, freed at begin_frame
@@ -1619,6 +1630,7 @@ class Renderer2D:
         self._tex_vert = (_SHADER_DIR / "tex.vert").read_text()
         self._tex_frag = (_SHADER_DIR / "tex.frag").read_text()
         self._bend_vert = (_SHADER_DIR / "bend.vert").read_text()
+        self._shade_frag = (_SHADER_DIR / "post_shade.frag").read_text()
         # Permanent stand-ins that the pipeline templates are built against.
         self._placeholder = ctx.image((1, 1), "rgba8unorm")
         # What a material's unbound sampler2D reads: transparent black.
@@ -1643,6 +1655,7 @@ class Renderer2D:
         self.pipelines.register(TMESH, self._build_tmesh)
         self.pipelines.register(VBO, self._build_vbo)
         self.pipelines.register(RAW, self._build_raw)
+        self.pipelines.register(POST, self._build_shade)
         self.pipelines.register(_OPAQUE, self._build_opaque)
         self.pipelines.register(_SCENE_COMPOSITE, self._build_scene_composite)
         self.pipelines.register(_SCENE_DRAW, self._build_scene_draw)
@@ -2146,7 +2159,7 @@ class Renderer2D:
                     location = int(unused.group(1))
                     attributes = {n: loc for n, loc in attributes.items() if loc != location}
                     continue
-                raise program.error(str(error), MATERIAL_KINDS.get(kind, "")) from None
+                raise program.error(str(error), MATERIAL_KINDS.get(kind, "an fx list")) from None
         program.active[kind] = (frozenset(candidates), frozenset(samplers))
         if attributes is not None:
             program.active_attributes = attributes
@@ -2177,6 +2190,43 @@ class Renderer2D:
                 sampler.update(image=slot.image, **slot.sampler)
             samplers.append(sampler)
         kwargs["resources"] = kwargs.get("resources", []) + samplers
+
+    def _build_shade(self, blend, target, texture, shader, template):
+        """A Shader's pass in an fx list, from the FrameSlot ``texture`` to the one ``target``."""
+        if template is None:
+            return self._compile(
+                POST,
+                shader,
+                vertex_shader=_FULLSCREEN_VERT,
+                fragment_shader=self._shade_frag,
+                includes=self._includes,
+                layout=[{"name": "kiln_frame", "binding": 0}],
+                resources=[{"type": "sampler", "binding": 0, "image": self._placeholder}],
+                topology="triangles",
+                vertex_count=3,
+                **self._template_settings(),
+            )
+        source = {
+            "type": "sampler",
+            "image": texture.image,
+            "min_filter": "linear",
+            "mag_filter": "linear",
+            "wrap_x": "clamp_to_edge",
+            "wrap_y": "clamp_to_edge",
+        }
+        kwargs = {
+            "framebuffer": [target.image],
+            "resources": [{**source, "binding": 0}],
+            "uniforms": {"kiln_blend_disabled": 0},
+        }
+        self._material_settings(POST, shader, kwargs)
+        if "frame" in shader.program.samplers:  # the frame, whatever the user bound to it
+            binding = MATERIAL_SAMPLER_BINDING + shader.program.samplers.index("frame")
+            kwargs["resources"] = [
+                {**source, "binding": binding} if r["binding"] == binding else r
+                for r in kwargs["resources"]
+            ]
+        return self.ctx.pipeline(template=template, viewport=(0, 0, 1, 1), **kwargs)
 
     def _build_opaque(self, blend, target, texture, shader, template):
         if template is None:
@@ -2587,14 +2637,74 @@ class Renderer2D:
 
         Args:
             effects: A checked list (``post.check_effects``).
+
+        Raises:
+            ShaderError: A Shader in it doesn't compile; the list stays as it was.
+            RuntimeError: A Shader in it has no material loaded.
         """
+        self._fx_states(effects, set())
         self._fx = effects
         self._post_valid = False
-        self._post_stateful = any(e.stateful for e in effects)
+        self._post_stateful = any(not isinstance(e, Bloom) for e in effects)
         if not effects:
             self._release_post()
         elif self._post is not None:
             self._post.forget(effects)  # an effect taken out leaves nothing behind
+
+    def _fx_states(self, effects: list, used: set) -> dict:
+        """Returns the state each Shader in ``effects`` runs with now, compiling a new one.
+
+        Args:
+            effects: A checked list (``post.check_effects``).
+            used: Gets the shaders and the textures they sample, as ``open_segment``'s does.
+
+        Raises:
+            ShaderError: A Shader doesn't compile.
+            RuntimeError: A Shader has no material loaded (or a raw program).
+        """
+        states = {}
+        for shader in effects:
+            if isinstance(shader, (Bloom, Trails)):
+                continue
+            if shader._program is None or shader._raw:
+                raise RuntimeError(
+                    "fx: a Shader in the list needs a material, vec4 shade(Material m) "
+                    f"({'it holds a raw program' if shader._raw else 'nothing is loaded'}); "
+                    "call load_material()"
+                )
+            if shader._renderer is not self:
+                shader._compile(self)
+            used.add(shader)
+            states[shader] = state = shader._segment_state(used)
+            self.pipelines.template(POST, state)
+        return states
+
+    def shade_frame(self, state, source, target, pixel_size: tuple[int, int], ratio: float) -> None:
+        """Runs a Shader's material over a frame: the pass of a Shader in an fx list.
+
+        Args:
+            state: The ShaderState it runs with.
+            source: The FrameSlot of the image read.
+            target: The FrameSlot of the image written.
+            pixel_size: The frame's size; it is in the bottom left corner of both images.
+            ratio: Pixels per point.
+        """
+        pipeline, _ = self.pipelines.get(POST, None, target, source, state)
+        state.apply(pipeline)
+        w, h = pixel_size
+        image_w, image_h = source.image.size
+        values = {
+            "kiln_size": ("f", (w / ratio, h / ratio)),
+            "kiln_pixel_ratio": ("f", (ratio,)),
+            "kiln_rect_frame": ("f", (0.0, h / image_h, w / image_w, 0.0)),  # top row last
+            "kiln_premultiplied_frame": ("i", (1,)),
+        }
+        for name, (code, value) in values.items():
+            view = pipeline.uniforms.get(name)
+            if view is not None:  # a material may not use it
+                view.cast(code)[:] = array(code, value)
+        pipeline.viewport = (0, 0, w, h)
+        pipeline.render()
 
     def _release_post(self) -> None:
         post = self._post
@@ -2603,6 +2713,9 @@ class Renderer2D:
             post.release()
         self._post_image = None
         self._post_valid = False
+
+    def _new_chain(self, target) -> PostChain:
+        return PostChain(self.ctx, _FULLSCREEN_VERT, target, self.shade_frame, self.pipelines)
 
     def _frame_image(self):
         """The window's finished frame so far: the target, or the effects' result over it.
@@ -2614,12 +2727,18 @@ class Renderer2D:
             return self.target
         post = self._post
         if post is None:
-            post = self._post = PostChain(self.ctx, _FULLSCREEN_VERT, self.target)
-        key = tuple(e.settings for e in self._fx)
+            post = self._post = self._new_chain(self.target)
+        states = self._fx_states(self._fx, set())
+        key = tuple(
+            e.settings
+            if isinstance(e, (Bloom, Trails))
+            else (states[e]._key, *states[e].values.items())
+            for e in self._fx
+        )
         if not self._post_valid or key != self._post_key:
             ratio = self.pixel_size[0] / self.size[0]
             self._post_image = post.run(
-                self._fx, self.pixel_size, ratio, self._post_step, self._window_clear
+                self._fx, states, self.pixel_size, ratio, self._post_step, self._window_clear
             )
             self._post_key = key
             self._post_valid = True
@@ -2645,7 +2764,7 @@ class Renderer2D:
         )
         slot.image.blit(canvas.image)
         fbo._canvas = fbo._draw = canvas
-        fbo._post = PostChain(self.ctx, _FULLSCREEN_VERT, canvas.image)
+        fbo._post = self._new_chain(canvas.image)
         fbo._post_step = 0
         self.open_batch = None
 
@@ -2681,6 +2800,7 @@ class Renderer2D:
             fbo: An allocated Fbo of this renderer, not being drawn into.
             effects: A checked list (``post.check_effects``).
         """
+        self._fx_states(effects, set())  # one that doesn't compile leaves the list as it was
         had = bool(fbo._fx)
         self.flush_if_used(fbo)
         fbo._fx = effects
@@ -2710,16 +2830,17 @@ class Renderer2D:
             if segments[-1][3] == 0:
                 segments.pop()
         self._used.add(fbo)
-        segments.append([POST, (fbo, fbo._post_step), 0, 1, fbo._draw, None, None])
+        states = self._fx_states(fbo._fx, self._used)
+        segments.append([POST, (fbo, fbo._post_step, states), 0, 1, fbo._draw, None, None])
         self.open_batch = None
         self.open_texture = None
 
-    def _run_fbo_post(self, fbo, step: int) -> None:
+    def _run_fbo_post(self, fbo, step: int, states: dict) -> None:
         """Runs an Fbo's effects over its canvas and copies the result into the image it shows."""
         post = fbo._post
         if post is None or not fbo._fx:  # released or emptied since it was queued
             return
-        result = post.run(fbo._fx, (fbo.width, fbo.height), 1.0, step, (0.0, 0.0, 0.0, 0.0))
+        result = post.run(fbo._fx, states, (fbo.width, fbo.height), 1.0, step, (0.0, 0.0, 0.0, 0.0))
         result.blit(fbo._slot.image)
 
     def _frame_composited_over(self, image) -> tuple[int, int, int, int] | None:
@@ -2907,7 +3028,7 @@ class Renderer2D:
                 continue
             if count == 0:
                 continue
-            if batch == POST:  # an Fbo's effects step; blend holds (fbo, step)
+            if batch == POST:  # an Fbo's effects step; blend holds (fbo, step, states)
                 self._run_fbo_post(*blend)
                 continue
             if blend != Blend.ALPHA:
