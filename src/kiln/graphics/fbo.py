@@ -483,6 +483,10 @@ class Fbo:
         values takes effect at the next block. Drawing an Fbo with ``fx`` into itself still
         raises ``ValueError``.
 
+        A ``Shader`` in the list is an effect of your own, as in ``kiln.window.fx``: ``m.color``
+        is the Fbo's pixel, a ``uniform sampler2D frame;`` reads the rest of it, and
+        ``m.position`` and ``m.resolution`` are in its pixels.
+
         Inside a block, ``read``, ``kiln.grab_screen`` and ``read_region`` return the Fbo as
         drawn so far, without the effects, as from the window they read the canvas without its
         own; the effects show once the block has ended. A block that raises runs no effects
@@ -491,7 +495,9 @@ class Fbo:
         Raises:
             TypeError: The value is not a list of effects.
             ValueError: An effect appears twice in the list.
-            RuntimeError: The Fbo is being drawn into (set it outside its ``with fbo:``).
+            ShaderError: A Shader in the list doesn't compile.
+            RuntimeError: The Fbo is being drawn into (set it outside its ``with fbo:``), or
+                a Shader in the list has no material loaded, or is a raw program.
         """
         return list(self._fx)
 
@@ -500,6 +506,8 @@ class Fbo:
         effects = check_effects(effects)
         r = self._renderer
         if r is not _state.renderer or self._slot is None:  # not allocated: kept for allocate
+            if _state.renderer is not _state.NOT_RUNNING:  # a Shader's errors show here, not later
+                _state.renderer._fx_states(effects, set())
             self._fx = effects
             return
         if self._in_use_as_target():

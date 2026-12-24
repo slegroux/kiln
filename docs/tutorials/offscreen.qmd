@@ -137,6 +137,49 @@ default, costs nothing. `kiln.save_screen` and `fbo.read()` (after the block) re
 picture with the effects, the Gui's panels are drawn after them and are not changed, and the
 [Post effects reference](../reference/post.qmd) has every value and its range.
 
+### An effect of your own
+
+A [`kiln.Shader`](../reference/shader.qmd#kiln.Shader) goes in the same list. Its `shade` is
+the one the Shaders tutorial writes for a shape, run here over the whole frame: `m.color` is the
+frame's pixel and `m.uv` runs from 0 to 1 across it. To look at another place in the frame, declare
+`uniform sampler2D frame;`, which Kiln fills in, and read it with `texture`. This one pulls red
+and blue apart towards the edges, like a cheap lens, and darkens the corners:
+
+```{python}
+LENS = """
+uniform sampler2D frame;
+uniform float spread;
+
+vec4 shade(Material m) {
+    vec2 out_from_centre = m.uv - 0.5;
+    vec2 shift = out_from_centre * spread;
+    float red = texture(frame, m.uv - shift).r;
+    float blue = texture(frame, m.uv + shift).b;
+    float light = 1.0 - 1.2 * dot(out_from_centre, out_from_centre);
+    return vec4(vec3(red, m.color.g, blue) * light, m.color.a);
+}
+"""
+
+
+class Lens(kiln.App):
+    def setup(self):
+        lens = kiln.Shader(LENS)
+        lens["spread"] = 0.02
+        kiln.window.fx = [lens]
+
+    def draw(self):
+        kiln.background(24, 28, 40)
+        kiln.fill(255)
+        for x in range(40, 400, 40):
+            for y in range(30, 300, 40):
+                kiln.circle(x, y, 7)
+
+still(Lens())
+```
+
+It mixes with the others in list order: `[lens, kiln.Bloom()]` glows what the lens made. Set
+its uniforms whenever you like, and the next frame has them.
+
 On an Fbo the effects run at the end of every `with fbo:` block, so draw everything in one
 block per frame. They need no second Fbo. When the feedback has to *move* the picture, turned
 or grown a little each frame, you do need two: an Fbo can't be drawn into itself (the GPU
