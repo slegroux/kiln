@@ -28,12 +28,18 @@
 #              reaches; the docs chain only when a docs file changed (a src/kiln change builds the
 #              API reference alone). The quick non-GPU gate that used to be the default is gone: this
 #              one includes the direct window tests, so a renderer change takes minutes.
-#              The default tier is the FULL run, exactly --full on the commit, whenever the table
-#              cannot narrow the change: a core module (kiln/__init__, app, _state, _window, color,
-#              utils: whatever the table finds used by five or more units), the gate files,
+#              The default tier is RAISED to the affected tier with nothing narrowed whenever the
+#              table cannot narrow the change: a core module (kiln/__init__, app, _state, _window,
+#              color, utils: whatever the table finds used by five or more units), the gate files,
 #              conftest, pyproject, the lock, an unknown or empty diff, a file the table cannot
 #              read, a failure of its own. One `note` line says that and why (--plan shows it).
-#              So a pass is the full gate for those changes and the direct tier for the rest.
+#              What only an explicit --full adds: the timing steps, and the 3.11 run of the tests
+#              that need no window (GitHub's `test (3.11)` job runs that same selection).
+#              A change of comments and docstrings alone is not a change to the code: it builds the
+#              API reference and selects no window, audio or timing test, core module or not.
+#   --timing   the speed checks and nothing else, alone on the machine: the `perf` guards and the
+#              `gpu_timing` tests that directly test the change (with --all: every one). They
+#              measure wall-clock time, so a busy Mac fails them: run this when it is quiet.
 #   --full     the affected tier: every test a change can reach through the import graph (the
 #              behavioural example, notebook and docs tests, the 3.11 test run, the docs chain).
 #   --all      everything, whatever changed.
@@ -53,17 +59,17 @@
 # differ from the commit's (uncommitted edits, or another commit checked out): a `note` line says so.
 # Anything else short of a clear answer (a failure, output it can't parse, a file the table's
 # Python cannot read, an unknown diff, a core module, --all) runs everything too, with a `note`
-# line saying why: in the default tier that is the full run (see above).
+# line saying why: in the default tier the run is raised (see above).
 #
 # The windowless steps run side by side, in chains, then the timing steps alone:
 #   lint-types  install 3.13, then ruff, format, pyright, the API map
 #   tests-3.13  warm-ups, the type-checked GL-free tests (--full: and the slow agent-class tests)
 #   tests-3.11  install, collect; then the window environment's install (direct tier); --full:
-#               warm-ups, collect, the `kiln_messages` tests, the rest unchecked
+#               warm-ups, collect, the `kiln_messages` tests, the rest unchecked (not when raised)
 #   agents-slow (direct tier) the slow agent-class tests when due, once the warm-ups are done
 #   docs        install, API reference, render, site and _freeze checks, media, gallery tests
 #               (direct tier, src/kiln changed, no docs file: install, API reference, its index only)
-#   alone       direct: perf, build, then the gpu timing and audio steps, then the gpu pixel step
+#   alone       direct: build, then the audio step, then the gpu pixel step
 #               --full: perf-3.13, perf-3.11, build (the perf guards measure time), then --full's steps
 # --full's gpu and slow tests are two steps: full-gpu-pixel (the tests that only compare pixels or
 # values, on KILN_CI_GPU_WORKERS workers, default 3, --dist loadfile: one hidden window each), then
@@ -79,10 +85,13 @@
 # to fail names itself and its log, and every other chain is stopped and its processes killed.
 #
 # The test steps print a `WARN  slow test:` line for each test that isn't marked `slow` and took
-# over a second, unless tests/over_one_second.py allows it. In `tests-checked-3.13` (the logs that
-# allow-list was built from) a test over 1.5 s also fails the step, as a `SLOW  test:` line, unless
-# that was the step's only failure (pytest says so itself, in the file named by KILN_SLOW_REPORT_IDS):
-# the files of those tests then run again, alone, as that step ran when the gate was serial.
+# over a second, unless tests/over_one_second.py allows it. It never fails the gate.
+#
+# A step that passed on a commit is not run again on that commit: its line says `passed earlier on
+# this commit`. So a run that failed late, or one that adds --full, picks up where the last one
+# stopped. The memory is a <step>.passed file beside the step's log, holding a hash of the commit and
+# the step's command (the worker count aside): another commit, or another list of tests, runs it.
+# Installs, warm-ups and the build always run. --fresh runs everything.
 #
 #   scripts/ci_local.sh                  # check HEAD, in the direct tier (see above)
 #   scripts/ci_local.sh 1a2b3c4          # check another commit
@@ -101,6 +110,8 @@
 #                                        # status of the commit, which `gh pr checks` shows
 #   scripts/ci_local.sh --skip-docs      # leave out the docs step
 #   scripts/ci_local.sh --docs-only      # only the docs step
+#   scripts/ci_local.sh --timing         # only the speed checks (see above)
+#   scripts/ci_local.sh --fresh          # run again what already passed on this commit
 #   scripts/ci_local.sh --plan [...]     # what the same arguments would run, then exit: one line per
 #                                        # step, `run   <step>` or `skip  <step> (<reason>)`, in order,
 #                                        # with a file count where a step runs on a list of test files,
@@ -125,11 +136,13 @@ docs=1
 tests=1
 all=0
 plan=0
+fresh=0
+timing_only=0
 workers=${KILN_CI_WORKERS:-6}
 rev=HEAD
 
 usage() {
-  print -u2 "usage: $self [--full] [--all] [--post] [--plan] [--skip-docs | --docs-only] [COMMIT]"
+  print -u2 "usage: $self [--full] [--all] [--post] [--plan] [--fresh] [--skip-docs | --docs-only | --timing] [COMMIT]"
   exit 2
 }
 
@@ -140,6 +153,8 @@ while (( $# )); do
     --skip-docs) docs=0 ;;
     --docs-only) tests=0 ;;
     --all) all=1 ;;
+    --timing) timing_only=1 ;;
+    --fresh) fresh=1 ;;
     --plan) plan=1 ;;
     -h|--help) usage ;;
     -*) usage ;;
@@ -148,7 +163,12 @@ while (( $# )); do
   shift
 done
 
-if (( all )); then full=1; fi  # --all is --full with no path rule narrowing it
+if (( timing_only )); then
+  if (( full || ! docs || ! tests )); then usage; fi
+  tests=0; docs=0  # the timing steps are all that runs
+elif (( all )); then full=1; fi  # --all is --full with no path rule narrowing it
+timing=$(( full || timing_only ))  # the steps that measure wall-clock time: only when asked for
+whole_311=$full  # the windowless tests again on 3.11: only when asked for (GitHub runs them there)
 # The tiers: the default gate runs what directly tests the change (the direct tier), --full what
 # the change can affect (the affected tier, as before), --all everything.
 tier=direct; (( full )) && tier=affected
@@ -195,6 +215,7 @@ fi
 scope_steps=(full-gpu-slow gpu-heavy full-audio agents-slow docs)
 [[ $tier == direct ]] && scope_steps+=(perf)  # the direct tier also scopes the timing guards
 typeset -A sc_kind sc_reason sc_files
+text_only=""  # source files whose code did not change (comments, docstrings): no test is selected by them
 exports_only=""  # core files whose change only added exports (imports, __all__ names): scoped as ordinary
 scope_all() {  # reason: every scoped step runs unscoped
   local step
@@ -238,7 +259,8 @@ read_scope() {
       [[ -z $why ]] || break
       w=(${=line})
       case ${w[1]-} in
-        group) if [[ ${w[2]-} == exports-only && -n ${w[3]-} ]]; then exports_only+=" ${w[3]}"; fi ;;
+        group) if [[ ${w[2]-} == exports-only && -n ${w[3]-} ]]; then exports_only+=" ${w[3]}"; fi
+          if [[ ${w[2]-} == text-only && -n ${w[3]-} ]]; then text_only+=" ${w[3]}"; fi ;;
         run)
           step=${w[2]-}
           if (( ${scope_steps[(Ie)$step]} )) && [[ ${w[3]-} == (all|files|mark|reference) ]]; then
@@ -271,12 +293,11 @@ read_scope() {
   if [[ ${lines[1]} == "all yes "* ]]; then scope_all "${lines[1]#all yes }"; fi
 }
 read_scope
-# "Everything" in the default tier means the whole of --full: whenever the table could not narrow a
+# "Everything" in the default tier means the affected tier, unscoped: whenever the table could not narrow a
 # change (the gate files, conftest, pyproject, the lock, an unknown or empty diff, a file it cannot
 # read, a failure of its own, a core module: all of them `unscoped`), the default tier is raised to
-# the affected tier with every step unscoped, the 3.11 test run and the timing guards on both
-# Pythons included, exactly as --full on the commit. One place, one note line. (--docs-only runs no
-# test: nothing to raise.)
+# the affected tier with every step unscoped, but for the steps only an explicit --full runs (the
+# timing steps, the whole 3.11 run). One place, one note line. (--docs-only and --timing raise nothing.)
 raised=""
 if [[ $tier == direct && -n $unscoped ]] && (( tests )); then
   raised=$unscoped
@@ -286,9 +307,10 @@ if [[ $tier == direct && -n $unscoped ]] && (( tests )); then
   scope_all "$unscoped"
 fi
 unscoped_note() {  # the one note line for a run that checks everything
-  if [[ -n $raised ]]; then print "note  $raised: the default tier is raised to the full run (--full)"
+  if [[ -n $raised ]]; then print "note  $raised: the default tier is raised: everything runs but the timing steps and the whole 3.11 run (--full)"
   elif [[ -n $unscoped ]]; then print "note  $unscoped: everything runs"; fi
   [[ -z $exports_only ]] || print "note  only exports added to a core file ($exports_only ): scoped as an ordinary change, not core"
+  [[ -z $text_only ]] || print "note  only comments, docstrings or layout changed ($text_only ): the API reference is built, no test selected"
 }
 # The slow agent-class tests (ci-agents-slow.yml ran them nightly and when the agents changed).
 agents_slow=0; [[ ${sc_kind[agents-slow]} == skip ]] || agents_slow=1
@@ -387,45 +409,45 @@ run_group() {  # log, command...: the command as a process group of its own, out
   cur_spid=""
 }
 
-guard_only() {  # log, ids: 0 when the creep guard alone failed the step, by the step's own log
-  # The ids file is the guard's claim; the log must agree, or the step fails: pytest's last line
-  # counts no failed and no errored test, no FAILED or ERROR line is in it, and every id in the
-  # file is a SLOW-REPORT FAIL line of the log (a made-up or stale id is never forgiven).
-  local log=$1 ids=$2 summary named id
-  [[ -s $ids ]] || return 1
-  summary=$(grep -E ' in [0-9.]+s( \(|$)' "$log" | tail -n 1 || true)
-  [[ -n $summary ]] || return 1
-  ! print -r -- "$summary" | grep -Eq '(^|, )[0-9]+ (failed|errors?)\b' || return 1
-  ! grep -Eq '^(FAILED|ERROR) ' "$log" || return 1
-  named=$(sed -n 's/^SLOW-REPORT FAIL \(.*\) [0-9.]* s$/\1/p' "$log")
-  [[ -n $named ]] || return 1
-  for id in ${(f)"$(<$ids)"}; do
-    print -r -- "$named" | grep -qxF -- "$id" || return 1
+# What passed on this commit (see the header): <step>.passed beside the step's log holds this key.
+passed_key() {  # command...: the commit and the command, without the number of workers
+  local arg skipnext=0
+  local -a words=("$sha")
+  for arg in "$@"; do
+    if (( skipnext )); then skipnext=0; continue; fi
+    if [[ $arg == -n ]]; then skipnext=1; else words+=("$arg"); fi
   done
+  print -rl -- "${words[@]}" | shasum
 }
+passed_before() {  # name, command...: 0, and the step's line, when it already passed on this commit
+  local name=$1; shift
+  (( ! fresh )) && [[ $(cat "$logs/$name.passed" 2>/dev/null) == "$(passed_key "$@")" ]] || return 1
+  emit "ok    $name (passed earlier on this commit)"
+}
+remember() {  # name, command...
+  local name=$1; shift
+  print -r -- "$(passed_key "$@")" >"$logs/$name.passed"
+}
+# The steps whose pass is only a verdict. The others leave something the run needs (an environment,
+# a warm cache, the wheel, the rendered pages: chain_docs remembers the docs steps as one).
+VERDICTS='(lint|format|types|api-map|collect-*|tests-*|agents-slow|perf|perf-*|full-gpu-*|full-audio|full-long)'
 
-step() {  # [-5] [-g] name, command...: runs one step, quietly, logging to $logs/<name>.log (--plan: lists it)
-  local rc5=0 guard=0
-  while [[ $1 == -5 || $1 == -g ]]; do
-    # -5: pytest's exit 5 (nothing collected) is a pass, when collecting the same selection again
-    #     serially (no -n) confirms it is empty: a file list whose tests the mark expression drops.
-    #     A bad node id or path (exit 4 there) or a selection that does collect fails the step
-    # -g: the creep guard's FAIL (a test over 1.5 s) is a wall-clock check: while chains share the
-    #     machine it only counts after the chains, when the files of the named tests run again
-    #     alone. Only when pytest says the guard was the step's only failure (the ids file the
-    #     guard writes, KILN_SLOW_REPORT_IDS, exit status 1, and the log agreeing: guard_only):
-    #     any other failure fails the step
-    if [[ $1 == -5 ]]; then rc5=1; else guard=1; fi
-    shift
-  done
+step() {  # [-5] name, command...: runs one step, quietly, logging to $logs/<name>.log (--plan: lists it)
+  local rc5=0
+  if [[ $1 == -5 ]]; then
+    # pytest's exit 5 (nothing collected) is a pass, when collecting the same selection again
+    # serially (no -n) confirms it is empty: a file list whose tests the mark expression drops.
+    # A bad node id or path (exit 4 there) or a selection that does collect fails the step
+    rc5=1; shift
+  fi
   local name=$1; shift
   if (( plan )); then
     [[ $announced == *" $name "* ]] || emit "run   $name"
     return 0
   fi
   [[ ! -e $run_tmp/stopping ]] || exit 143  # the gate is stopping: start nothing more
-  local log="$logs/$name.log" start=$SECONDS ok=1 rc=0 slow warn failed why="" msg note="" ids=""
-  if (( guard )); then ids="$run_tmp/creep.$name"; set -- env KILN_SLOW_REPORT_IDS="$ids" "$@"; fi
+  local log="$logs/$name.log" start=$SECONDS ok=1 rc=0 warn failed why="" msg note=""
+  if [[ $name == ${~VERDICTS} ]] && passed_before "$name" "$@"; then return 0; fi
   run_group "$log" "$@"
   rc=$grc
   [[ ! -e $run_tmp/stopping ]] || exit 143
@@ -455,22 +477,12 @@ step() {  # [-5] [-g] name, command...: runs one step, quietly, logging to $logs
          why+=$'\n'"$(grep -E '^ERROR' "$log.collect" | head -n 10 || true)" ;;
     esac
   fi
-  if (( ! ok && guard && rc == 1 )) && guard_only "$log" "$ids"; then
-    # pytest itself says every test passed and only the guard failed the run (its ids file, and
-    # the log agreeing): the files of its tests run again alone (creep-recheck)
-    cat "$ids" >>"$run_tmp/creep.ids"
-    ok=1
-    note="; slow-limit test(s) timed again alone after the chains"
-  fi
   # The creep guard (tests/_slow_report.py, on with KILN_SLOW_REPORT): one line per test that
-  # isn't marked `slow`, isn't in tests/over_one_second.py, and took over a second. WARN lines
-  # never fail a step; FAIL lines (KILN_SLOW_REPORT=fail, set on one step) do, and are repeated
-  # here, where a long failure tail would hide them.
-  slow=$(grep -h '^SLOW-REPORT FAIL ' "$log" | sed 's/^SLOW-REPORT FAIL /SLOW  test: /' || true)
+  # isn't marked `slow`, isn't in tests/over_one_second.py, and took over a second. Only a warning.
   if (( ok )); then
-    if (( rc && !guard )); then note=", nothing selected"; fi
+    if (( rc )); then note=", nothing selected"; fi
+    if [[ $name == ${~VERDICTS} ]]; then remember "$name" "$@"; fi
     msg="ok    $name ($(( SECONDS - start )) s$note)"
-    if (( guard )) && [[ -n $note && $note == ";"* ]]; then msg+=$'\n'"${slow//SLOW  test:/WARN  over the slow limit while the chains ran:}"; fi
     warn=$(grep -h '^SLOW-REPORT WARN ' "$log" | sed 's/^SLOW-REPORT WARN /WARN  slow test: /' || true)
     [[ -z $warn ]] || msg+=$'\n'$warn
     emit "$msg"
@@ -480,7 +492,6 @@ step() {  # [-5] [-g] name, command...: runs one step, quietly, logging to $logs
     [[ -z $why ]] || msg+=$'\n'$why
     failed=$(grep -E '^(FAILED|ERROR) ' "$log" | head -n 20 || true)
     [[ -z $failed ]] || msg+=$'\n'$failed
-    [[ -z $slow ]] || msg+=$'\n'$slow
     msg+=$'\n'"$(tail -n 25 "$log" | sed 's/^/      /')"
     gate_fail "$msg" "$name failed on this Mac"
   fi
@@ -666,8 +677,7 @@ from kiln.graphics import _tessellate_kernels; _tessellate_kernels.warm_up()"
   fi
   ready warm-done
   if (( docs_runs || docs_ref )); then await docs-reference; fi  # the tests read what quartodoc writes
-  # Only this step fails on a new slow test: the allow-list was built from its logs.
-  step -g "tests-${mode[1]}-$py" "${(@)mode[2,-1]}" env KILN_SLOW_REPORT=fail uv run --no-sync pytest -q \
+  step "tests-${mode[1]}-$py" "${(@)mode[2,-1]}" uv run --no-sync pytest -q \
     -m "$ci and not perf" -n "$workers" --dist loadfile "${nogallery[@]}"
   # ci-agents-slow.yml ran these nightly and when the agents changed; here, when the commit
   # changes them against main (or with --all), with or without --full: the full gpu/slow step
@@ -738,7 +748,7 @@ from kiln.graphics import _tessellate_kernels; _tessellate_kernels.warm_up()"
   if (( docs_runs )); then await docs-reference; fi  # the tests read what quartodoc writes
   step "tests-${mode[1]}-$py" "${(@)mode[2,-1]}" uv run --no-sync pytest -q \
     -m "$ci and not perf and kiln_messages" -n "$workers_311" --dist loadfile "${nogallery[@]}"
-  if (( full )); then
+  if (( whole_311 )); then
     step "tests-all-unchecked-$py" "${(@)mode[2,-1]}" uv run --no-sync pytest -q \
       -m "$ci and not perf and not kiln_messages" -n "$workers_311" --dist loadfile "${nogallery[@]}"
   else
@@ -751,6 +761,8 @@ from kiln.graphics import _tessellate_kernels; _tessellate_kernels.warm_up()"
 # numba cache: the render compiles beside the 3.11 tests, which use theirs.
 chain_docs() {
   export UV_PYTHON=3.11 UV_PROJECT_ENVIRONMENT="$work/.venv-docs" NUMBA_CACHE_DIR="$cache/numba-docs"
+  local what=docs; (( docs_runs )) || what=docs-api
+  if (( ! plan )) && passed_before $what; then ready docs-reference; return 0; fi
   step docs-install uv sync --locked --extra sound --extra video --group docs
   step docs-reference zsh -c 'cd docs && rm -f reference/*.qmd(N) && uv run --no-sync quartodoc build'
   ready docs-reference
@@ -765,6 +777,7 @@ chain_docs() {
       quartodoc build in your checkout and commit docs/objects.json" "stale docs/objects.json"
       fi
       emit "ok    docs-objects (the API index is what quartodoc builds)"
+      remember $what
     fi
     return 0
   fi
@@ -794,12 +807,13 @@ $(print -- "$stale" | sed 's/^/      /')" "stale docs _freeze"
   step docs-media zsh -c 'set -e; cd docs && for d in media tutorials/media assets; do
       mkdir -p "_site/$d"; cp -R "$d/." "_site/$d/"; done'
   step docs-gallery uv run --no-sync pytest -q tests/test_docs_gallery.py
+  (( plan )) || remember $what
 }
 
 docs_runs=0  # the whole docs chain
 docs_ref=0   # the API reference alone (the direct tier: src/kiln changed, no docs file did)
 if (( ! docs )); then
-  left_out docs "--skip-docs"
+  left_out docs "$( (( timing_only )) && print -- --timing || print -- --skip-docs )"
 elif scoped docs; then
   if [[ ${sc_kind[docs]} == reference ]]; then docs_ref=1; else docs_runs=1; fi
 fi
@@ -815,7 +829,7 @@ if (( ! plan )); then
   if (( tests )); then names+=(lint-types tests-3.13 tests-3.11); fi
   if (( tests )) && [[ $tier == direct && ${sc_kind[agents-slow]} != skip ]]; then names+=(agents-slow); fi
   if (( docs_runs || docs_ref )); then names+=(docs); fi
-  print "chains side by side: ${names[*]}"
+  (( ! ${#names} )) || print "chains side by side: ${names[*]}"
 fi
 if (( tests )); then
   run_chain lint-types chain_lint
@@ -825,16 +839,20 @@ if (( tests )); then
     if [[ ${sc_kind[agents-slow]} == skip ]]; then scoped agents-slow || true; else run_chain agents-slow chain_agents; fi
   fi
 else
-  left_out tests "--docs-only"
+  left_out tests "$( (( timing_only )) && print -- --timing || print -- --docs-only )"
 fi
 if (( docs_runs || docs_ref )); then run_chain docs chain_docs; fi
 join_chains
 
-if (( tests )); then
+NOT_TIMED="it measures time: scripts/ci_local.sh --timing, when the Mac is quiet"
+if (( tests || timing_only )); then
   # The timing guards and the build, alone: nothing else runs while they measure.
   (( ! plan )) || print "chain alone: after the others, one step at a time"
   use_py 3.13
-  if [[ $tier == direct ]]; then
+  if (( timing_only )); then step install-3.13 uv sync --locked --all-extras; fi
+  if (( ! timing )); then
+    skip perf "$NOT_TIMED"
+  elif [[ $tier == direct ]]; then
     # On 3.13 only, and only the perf files that directly test the change (all of them when the
     # table cannot tell); an empty selection passes.
     if scoped perf; then
@@ -846,19 +864,7 @@ if (( tests )); then
     use_py 3.11
     step perf-3.11 env KILN_TYPECHECK=0 uv run --no-sync pytest -q -m "$ci and perf"
   fi
-  step build uv build --wheel --out-dir "$work/dist"
-  # The creep guard names a test over 1.5 s, a wall-clock check that the side-by-side chains can
-  # trip. When that was the step's only failure, the files of the tests it named run again here,
-  # alone, as tests-checked-3.13 ran when the gate was serial (the conditions the limit was set
-  # for: -n $workers, --dist loadfile, the same mark expression), and fail the gate if still slow.
-  if (( plan )); then
-    emit "run   creep-recheck (only if tests-checked-3.13 named a test over the slow limit)"
-  elif [[ -s $run_tmp/creep.ids ]]; then
-    use_py 3.13
-    creep_files=(${(u)${${(f)"$(<$run_tmp/creep.ids)"}%%::*}})
-    step creep-recheck env KILN_TYPECHECK=1 KILN_SLOW_REPORT=fail uv run --no-sync pytest -q \
-      -m "$ci and not perf" -n "$workers" --dist loadfile "${creep_files[@]}"
-  fi
+  (( timing_only )) || step build uv build --wheel --out-dir "$work/dist"
 fi
 
 # What GitHub's runners can't do: windows, the audio device, the slow tests. This is the one
@@ -892,9 +898,13 @@ if (( full )); then
     if scoped gpu-heavy; then :; else gpu_mark+=" and not gpu_heavy"; fi
     step -5 full-gpu-pixel env KILN_BACKGROUND=1 KILN_TEST_TAILS=1 uv run --no-sync pytest -q \
       -m "$gpu_mark and not gpu_timing" -n "$gpu_workers" --dist loadfile --durations=40 "${gpu_files[@]}"
-    scoped full-gpu-timing
-    step -5 full-gpu-timing env KILN_BACKGROUND=1 KILN_TEST_TAILS=1 uv run --no-sync pytest -q \
-      -m "$gpu_mark and gpu_timing" --durations=40 "${gpu_files[@]}"
+    if (( timing )); then
+      scoped full-gpu-timing
+      step -5 full-gpu-timing env KILN_BACKGROUND=1 KILN_TEST_TAILS=1 uv run --no-sync pytest -q \
+        -m "$gpu_mark and gpu_timing" --durations=40 "${gpu_files[@]}"
+    else
+      skip full-gpu-timing "$NOT_TIMED"
+    fi
   else
     scoped full-gpu-timing || true
   fi
@@ -913,13 +923,13 @@ else
   # The direct tier: the same three steps on what directly tests the change (window-install, in
   # the 3.11 chain, set the environment up), the two that measure time first and alone, then the
   # pixel tests on their workers, with nothing else running.
-  if (( ! tests )); then  # --docs-only: the docs step alone, whatever the table selects
+  if (( ! tests && ! timing_only )); then  # --docs-only: the docs step alone, whatever the table selects
     for gpu_step in window-install full-gpu-timing full-audio full-gpu-pixel gpu-heavy; do
       left_out $gpu_step "--docs-only"
     done
     left_out full-long "needs --all"
   else
-    window_env
+    if (( timing_only )); then window_install; else window_env; fi
     gpu_mark="(gpu or slow) and not audio"
     gpu_mark+=" and not agents_slow"  # the agents-slow chain runs them when due
     gpu_workers=${KILN_CI_GPU_WORKERS:-3}
@@ -930,15 +940,21 @@ else
     done
     gpu_files=(${(f)sc_files[full-gpu-slow]})
     if [[ ${sc_kind[gpu-heavy]} == skip ]]; then gpu_mark+=" and not gpu_heavy"; fi
-    if scoped full-gpu-timing; then
+    if (( ! timing )); then
+      skip full-gpu-timing "$NOT_TIMED"
+    elif scoped full-gpu-timing; then
       step -5 full-gpu-timing env KILN_BACKGROUND=1 KILN_TEST_TAILS=1 uv run --no-sync pytest -q \
         -m "$gpu_mark and gpu_timing" --durations=40 "${gpu_files[@]}"
     fi
-    if scoped full-audio; then
+    if (( timing_only )); then
+      left_out full-audio "--timing"
+    elif scoped full-audio; then
       audio_files=(${(f)sc_files[full-audio]})
       step -5 full-audio env KILN_BACKGROUND=1 uv run --no-sync pytest -q -m audio --durations=15 "${audio_files[@]}"
     fi
-    if scoped full-gpu-pixel; then
+    if (( timing_only )); then
+      left_out full-gpu-pixel "--timing"
+    elif scoped full-gpu-pixel; then
       scoped gpu-heavy || true
       step -5 full-gpu-pixel env KILN_BACKGROUND=1 KILN_TEST_TAILS=1 uv run --no-sync pytest -q \
         -m "$gpu_mark and not gpu_timing" -n "$gpu_workers" --dist loadfile --durations=40 "${gpu_files[@]}"
@@ -952,9 +968,11 @@ fi
 if (( plan )); then exit 0; fi
 total=$(( SECONDS - gate_start ))
 # What the pass covers, said in the line a merge decision reads: only the default tier's own checks
-# (the direct tier) ran unless the change was one the gate raises to the full run.
-label="direct tier"; (( full )) && label="full suite"
+# (the direct tier) ran unless the change was one the gate raises.
+label="direct tier, no timing"; (( full )) && label="full suite"
+[[ -z $raised ]] || label="raised tier: every test but timing and the whole 3.11 run"
 (( tests )) || label="docs only: no test ran"
-(( docs )) || label+="; docs skipped"
+(( ! timing_only )) || label="timing only"
+(( docs || timing_only )) || label+="; docs skipped"
 post_status success "passed on this Mac ($label) in $total s"
 print "LOCAL CI PASSED $sha in $total s ($label)"

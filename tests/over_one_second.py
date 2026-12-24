@@ -1,6 +1,6 @@
-"""The tests that may take over ``LIMIT`` (1.5 s) without being marked ``slow``.
+"""The tests that may take over a second without being marked ``slow``.
 
-The creep guard (``tests/_slow_report.py``) names every other one, and fails the run. Keys
+The creep guard (``tests/_slow_report.py``) names every other one, as a warning. Keys
 are ``fnmatch`` patterns on the test's node id. Name a test or a parametrized family, never
 a whole file: a file-wide entry hides the next slow test in it. Add an entry only when the
 time is the point of the test; otherwise speed the test up, or mark it ``slow``. Seeded

@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-# The creep guard: fails the run for a non-slow test over 1.5 s that is not allowed
+# The creep guard: names a non-slow test over a second that is not allowed
 # (KILN_SLOW_REPORT=1).
 pytest_plugins = ["_slow_report"]
 pytest.register_assert_rewrite("_class_helpers")  # imported by the test files before pytest sees it

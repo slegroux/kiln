@@ -352,7 +352,7 @@ def test_a_step_writing_into_an_array_starts_warm_from_the_cache(tmp_path):
     cold, warm = (child(tmp_path / "ants.py", tmp_path / "cache", tmp_path) for _ in range(2))
     assert cold[:3] == ["0", "2", "10.0"]  # read-only arguments refused, then writable
     assert warm[:3] == ["1", "0", "10.0"]  # straight to the writable kernel on disk
-    assert float(warm[3]) < GATE_S
+    # how fast that is: test_a_warm_first_step_is_fast, which runs with nothing beside it
 
 
 # numba's threads on macOS abort the process (rc 134, no traceback) on a parallel kernel
