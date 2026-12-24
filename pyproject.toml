@@ -124,7 +124,7 @@ timeout = 300
 timeout_method = "thread"
 markers = [
     "slow: long churn, leak and randomized tests; deselect while iterating with -m \"not slow\". CI skips them, except the agent-class ones (ci-agents-slow.yml)",
-    "perf: timing-sensitive regression guards; run by default, deselect with -m 'not perf'",
+    "perf: timing-sensitive regression guards; run by default, deselect with -m 'not perf'. CI skips them (scripts/ci_local.sh --timing runs them)",
     "gpu: needs an OpenGL context (a display and GPU); CI deselects with -m 'not gpu'",
     "gpu_heavy: the costly gpu tests (every-example renders, doc still frames, texture churn); with gpu, so -m \"gpu and not gpu_heavy\" is the smoke set. scripts/ci_local.sh --full runs them only when graphics code changed",
     "agents_slow: the slow agent-class tests (slow, not gpu or audio, in tests/test_agents_class*.py); set by tests/conftest.py. scripts/ci_local.sh runs them as the agents-slow step, when the commit changes agents code or with --all, and leaves them out of the --full gpu/slow step",
