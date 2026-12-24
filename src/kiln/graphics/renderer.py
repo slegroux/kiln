@@ -1297,7 +1297,8 @@ class _SceneImages:
 
     Attributes:
         size: The images' size in pixels.
-        colour: The multisampled ``rgba8unorm`` colour image the scene draws into.
+        colour: The multisampled colour image the scene draws into: ``rgba16float`` for a float
+            target, which keeps values outside 0-1, and ``rgba8unorm`` for any other.
         depth: The multisampled depth image.
         resolved: The single-sample image ``colour`` is resolved into.
         last_used: The frame number this was last rendered in.
@@ -1316,13 +1317,15 @@ class _SceneImages:
         "size",
     )
 
-    def __init__(self, ctx, size: tuple[int, int], samples: int) -> None:
+    def __init__(self, ctx, size: tuple[int, int], samples: int, floats: bool) -> None:
         self._key = next_owner_key()
         self.rendered = False
         self.size = size
-        self.colour = ctx.image(size, "rgba8unorm", samples=samples)
+        # 16 bits even for an RGBA32F target: 32 take a fifth longer to draw a heavy scene.
+        pixels = "rgba16float" if floats else "rgba8unorm"
+        self.colour = ctx.image(size, pixels, samples=samples)
         self.depth = ctx.image(size, "depth24plus", samples=samples)
-        self.resolved = ctx.image(size, "rgba8unorm")
+        self.resolved = ctx.image(size, pixels)
         self.last_used = _state.frame_num
         self.oversized_frames = 0
 
@@ -3727,7 +3730,9 @@ class Renderer2D:
             else:
                 w, h = max(w, cw), max(h, ch)  # never narrow a side
             self._release_scene_images(images)
-        images = self._scene_images[key] = _SceneImages(self.ctx, (w, h), self._scene_samples)
+        images = self._scene_images[key] = _SceneImages(
+            self.ctx, (w, h), self._scene_samples, key is not None and "float" in key.format
+        )
         return images
 
     def _release_scene_images(self, images: _SceneImages) -> None:

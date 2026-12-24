@@ -430,6 +430,8 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 
 ### Fixed
 
+- A `with camera:` block drawn into an `rgba16f` or `rgba32f` `Fbo` keeps values above 1, below 0
+  and between 8-bit steps, at 16 bits a channel. It was cut to 0-1 and 8 bits on the way.
 - Once Kiln first compiles in a process, it corrects numba 0.68's alias search for every
   function numba compiles after that, Kiln's or not: the search could miss that an array is
   one of the function's arguments, and numba then deleted stores into it as dead, so a

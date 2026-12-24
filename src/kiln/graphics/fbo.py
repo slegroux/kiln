@@ -209,7 +209,8 @@ class Fbo:
         width: Width in pixels; with ``height``, allocates right away.
         height: Height in pixels.
         format: How the pixels are stored. ``RGBA16F`` and ``RGBA32F`` keep
-            values outside 0-1 (glow accumulation, simulations).
+            values outside 0-1 (glow accumulation, simulations). A ``with camera:``
+            block drawn into either keeps them at 16 bits a channel.
 
     Attributes:
         width: Width in pixels, 0 until allocated and after ``release``.
