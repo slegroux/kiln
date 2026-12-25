@@ -292,7 +292,7 @@ class DepthImage:
 
 # The programs that draw a scene's shapes. A Look's key starts with one, so that every Look of
 # a program shares its template (0 and below are nobody's owner key).
-REALISTIC, PLAIN, DEPTH = 0, -1, -2
+REALISTIC, PLAIN, DEPTH, HIDE = 0, -1, -2, -3
 
 
 class Look:
@@ -302,7 +302,8 @@ class Look:
 
     Attributes:
         program: ``REALISTIC``, ``PLAIN`` (the plain light, with shadows) or ``DEPTH`` (a pass
-            that draws depths).
+            that draws depths) or ``HIDE`` (the same into the scene's own depth buffer, so that
+            what is behind something is not lit).
         room: The Room that lights them, or None.
         shadow: The DepthImage seen from the light, or None for no shadows.
         ahead: The DepthImage of what is ahead of the camera, for the corners, or None.
@@ -334,6 +335,7 @@ class Look:
 
 
 DEPTH_LOOK = Look(DEPTH, None, None)
+HIDE_LOOK = Look(HIDE, None, None)
 
 
 # --- what the light sees ----------------------------------------------------------------

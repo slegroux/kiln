@@ -480,6 +480,8 @@ from kiln.graphics.post import Bloom, PostChain, Trails
 from kiln.graphics.realistic import (
     DEPTH,
     DEPTH_LOOK,
+    HIDE,
+    HIDE_LOOK,
     PLAIN,
     REALISTIC,
     SHADOW_PIXELS,
@@ -602,8 +604,10 @@ _LOOK_UNIFORMS = {
     DEPTH: {
         **{k: v for k, v in _SCENE_UNIFORMS.items() if k not in _SHADING + _NORMALS},
         "kiln_ahead": 0,
+        "kiln_solid": 0.5,
     },
 }
+_LOOK_UNIFORMS[HIDE] = _LOOK_UNIFORMS[DEPTH]
 _UNIT_BOX = ((0.0, 0.0, 0.0), (0.5, 0.5, 0.5))  # what every primitive fits in before its model
 # The uniforms of the scene line program (see scene_line.vert).
 _SCENE_LINE_UNIFORMS = {
@@ -1238,6 +1242,14 @@ class VboPool:
 # The alpha channel always composes "over", so the target stays opaque over an
 # opaque background. At k = 1 every mode is the standard GL blend equation.
 _ALPHA_OVER = {"src_alpha": "one", "dst_alpha": "one_minus_src_alpha", "op_alpha": "add"}
+# Leaves the colour as it is: for a pass that only draws depths.
+_KEEP = {
+    "enable": True,
+    "src_color": "zero",
+    "dst_color": "one",
+    "src_alpha": "zero",
+    "dst_alpha": "one",
+}
 _BLEND = {
     Blend.REPLACE: None,
     # src * k + dst * (1 - k)
@@ -3495,7 +3507,7 @@ class Renderer2D:
         fragment, uniforms = self._scene_frag, _SCENE_UNIFORMS
         if look is not None:
             uniforms = _LOOK_UNIFORMS[look.program]
-            if look.program == DEPTH:
+            if look.program in (DEPTH, HIDE):
                 fragment = self._depth_frag
             else:
                 names["kiln_shadow_map"] = 4
@@ -3550,8 +3562,17 @@ class Renderer2D:
         return {
             "resources": resources,
             "uniforms": {**values, **{k: v for k, v in uniforms.items() if k in values}},
-            # premultiplied over, in draw order; a depth is not blended
-            "blend": None if look is DEPTH_LOOK else _BLEND[Blend.ALPHA],
+            # premultiplied over, in draw order; a depth is not blended, and one drawn into the
+            # scene leaves its colours alone
+            "blend": None
+            if look is DEPTH_LOOK
+            else _KEEP
+            if look is HIDE_LOOK
+            else _BLEND[Blend.ALPHA],
+            "depth": {
+                "func": "lequal" if look is not None and look.program == REALISTIC else "less",
+                "write": True,
+            },
         }
 
     def _look(
@@ -3622,7 +3643,6 @@ class Renderer2D:
             viewport=(0, 0, *images.size),
             topology=binding.mode,  # a PrimitiveMode value is zengl's name
             cull_face="none",  # both sides draw: the winding of a mesh is the user's business
-            depth={"func": "less", "write": True},
             vertex_buffers=vertex_buffers,
             **kwargs,
         )
@@ -3693,7 +3713,6 @@ class Renderer2D:
             cull_face="none"
             if shape == primitives3d.PLANE
             else ("front" if draw.kind & _MIRRORED else "back"),
-            depth={"func": "less", "write": True},
             vertex_buffers=zengl.bind(buffer[0], "3f 3f 2f", 0, 1, 2),
             vertex_count=buffer[1],
         )
@@ -3827,6 +3846,8 @@ class Renderer2D:
                 solid = self._solid_runs(blocks, index)
                 draws += self._render_depths(images.ahead, solid, view_projection, size, True)
                 looked = True
+            if environment is not None:
+                draws += self._hide(images, runs, view_projection, size)
             look = plain = self._look(environment, shadow, images.ahead)
             for kind, texture, surface, first, count in runs:
                 if type(kind) is _SceneRaw:
@@ -3931,10 +3952,31 @@ class Renderer2D:
             pipeline = self._scene_pipeline(image, kind, texture, DEPTH_LOOK, view_projection)
             pipeline.uniforms["kiln_base"].cast("i")[0] = first
             pipeline.uniforms["kiln_ahead"].cast("i")[0] = ahead
+            pipeline.uniforms["kiln_solid"].cast("f")[0] = 0.5
             pipeline.instance_count = count
             pipeline.viewport = (0, 0, *size)
             pipeline.render()
         return len(runs)
+
+    def _hide(self, images, runs, view_projection, size) -> int:
+        """Draws the depths of the solid shapes of ``runs`` into the scene's own depth buffer.
+
+        Then only the nearest is lit at each pixel, however many are behind it.
+        """
+        draws = 0
+        for kind, texture, _, first, count in runs:
+            if type(kind) is _SceneRaw or kind == _SCENE_LINE_RUN:
+                continue
+            if type(kind) is _SceneVbo and kind.bounds is None:
+                continue
+            pipeline = self._scene_pipeline(images, kind, texture, HIDE_LOOK, view_projection)
+            pipeline.uniforms["kiln_base"].cast("i")[0] = first
+            pipeline.uniforms["kiln_solid"].cast("f")[0] = 1.0
+            pipeline.instance_count = count
+            pipeline.viewport = (0, 0, *size)
+            pipeline.render()
+            draws += 1
+        return draws
 
     def _render_shadows(self, images, light, blocks, index: int) -> tuple:
         """Draws the shadow map of ``light`` for the camera block with the part ``blocks[index]``.
