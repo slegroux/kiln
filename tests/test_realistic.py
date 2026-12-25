@@ -430,3 +430,27 @@ def test_corners_in_a_small_frame_after_a_large_one_and_in_an_fbo():
         return frames[-1].astype(int)
 
     assert np.abs(frame([]) - frame([(300, 200)])).max() <= 1
+
+
+# --- hidden shapes --------------------------------------------------------------------
+
+
+@gpu
+@pytest.mark.parametrize("alpha", [255, 160])
+def test_what_is_behind_something_solid_stays_hidden_in_any_order(alpha):
+    def balls(order):
+        def draw():
+            for z, color in order:
+                with kiln.transform():
+                    kiln.translate(0, 0, z)
+                    kiln.fill(*color)
+                    kiln.sphere(40, 48)
+
+        return scene(draw, light=(0, 0, -1))
+
+    near, far = (50, (220, 40, 40, 255)), (-50, (40, 220, 40, 255))
+    np.testing.assert_array_equal(balls([near, far]), balls([far, near]))
+    # Something see-through hides nothing drawn before it.
+    glass = (50, (220, 40, 40, alpha))
+    middle = balls([far, glass])[H // 2, W // 2]
+    assert (middle[1] > balls([glass])[H // 2, W // 2][1] + 10) == (alpha < 255)
