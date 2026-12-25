@@ -11,10 +11,8 @@ nine gate logs before it: a test near the limit moves in and out with the load.
 ALLOWED: dict[str, str] = {
     # Numba compiles an Agent class on first use (1-17 s each, more cold): that is what these
     # test, and a smaller class would test less. Named by test family, measured 2026-10-17
-    # (warm cache, 6 workers): a new slow test in these files is named, not hidden. The gate
-    # compiles the classes the agents tests define once, before the checked run (warm-classes in
-    # scripts/ci_local.sh), so only a test whose class is compiled again each run is named
-    # here: re-measured 2026-11-13 after a change to kiln/agents, 6 workers.
+    # (warm cache, 6 workers): a new slow test in these files is named, not hidden. After a
+    # change to kiln/agents every class compiles again, so the first gate run names more of them.
     "tests/test_agents_class_cache.py::*cache_cold_misses*": "fresh Pythons compile a class",
     "tests/test_agents_class_cache.py::*parallel_function*": "fresh Pythons and a parallel kernel",
     "tests/test_agents_class_cache.py::*two_threads_running*": "two threads share compiled cores",

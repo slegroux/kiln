@@ -11,7 +11,6 @@ and closed; a test then loads them from numba's cache.
 An agent class is not warmed here: numba keys its loop on the class's own source, so a
 class compiled in this process is no help to another test's class (measured: a fresh process
 compiles a second steering class in the same 0.4 s with or without the first in the cache).
-``scripts/ci_local.sh`` warms those by running the agents tests themselves, once per change.
 """
 
 from __future__ import annotations
