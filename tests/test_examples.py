@@ -890,6 +890,20 @@ def test_example_45_biome(pinned_clock):
 
 @pytest.mark.gpu
 @pytest.mark.gpu_heavy
+def test_example_46_chess():
+    pytest.importorskip("mujoco", reason="uv run --with mujoco pytest ... to run it")
+    module = load_example("46_chess.py")
+    app = module.Chess(step=1 / 60)
+    # Space drops them again while they fall: a drop must be drawable before MuJoCo steps.
+    pixels = render_frames(app, frames=260, size=(640, 360), events=[(20, KeyPress(ord(" ")))])
+    assert not_blank(pixels)
+    assert app.clock == pytest.approx(240 / 60, abs=0.05)
+    assert (app.data.xpos[1:, 1] > -0.1).all()  # none has fallen through the board
+    assert np.median(app.data.xpos[1:, 1]) < 2  # and most have landed
+
+
+@pytest.mark.gpu
+@pytest.mark.gpu_heavy
 @pytest.mark.perf
 def test_biome_update_and_draw_hold_25_ms_a_frame():
     module = load_example("45_biome.py")
