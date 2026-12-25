@@ -236,11 +236,11 @@ def pytest_collection_modifyitems(config, items):
 
     Marks the slow agent-class tests (``slow``, neither ``gpu`` nor ``audio``, in
     ``tests/test_agents_class*.py``) as ``agents_slow``: the one definition the local CI's
-    ``agents-slow`` step selects and its ``--full`` gpu/slow step leaves out.
+    ``agents-slow`` step selects and its ``gpu`` step leaves out.
 
     Marks every ``perf`` test as ``gpu_timing`` too: a test that measures time never shares
-    the machine, so the local CI's ``--full`` gpu/slow selection runs it in the serial
-    ``full-gpu-timing`` step, after the pixel tests that run side by side. Other tests whose
+    the machine, so the local CI runs it alone, in the ``gpu-timing`` step of ``--timing``,
+    not among the pixel tests that run side by side. Other tests whose
     result depends on wall-clock time carry ``gpu_timing`` by decorator.
 
     Leaves out the ``sim``, ``network``, ``camera``, ``midi`` and ``long`` tests unless the
