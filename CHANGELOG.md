@@ -12,6 +12,8 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 
 ### Added
 
+- Example 46, `46_chess.py`: chess pieces from a glTF file fall on a mirrored marble board, moved by
+  MuJoCo, which only the example needs.
 - Under `kiln.environment`, corners and the places where shapes touch get less of the room's
   light.
 - Many turned copies in one draw call: `model.draw(xyz, turn=)` and `kiln.boxes(xyz, size, turn=)`,
