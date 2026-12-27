@@ -3,7 +3,7 @@
 import weakref
 from typing import TYPE_CHECKING, Any
 
-from kiln.gui.parameter import Parameter
+from kiln.parameter import Parameter
 
 # Which Parameter kinds can drive which kind of control.
 _ACCEPTS = {"choice": ("choice",), "switch": ("bool",), "number": ("float", "int")}

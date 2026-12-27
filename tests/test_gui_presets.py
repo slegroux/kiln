@@ -168,7 +168,7 @@ def test_presets_move_between_panels_by_path(tmp_path):
 
 def test_every_kind_in_the_table_round_trips_through_a_preset(tmp_path):
     """A kind from the table (here a pair) is saved and loaded through its to_json and from_json."""
-    from kiln.gui import parameter
+    from kiln import parameter
 
     class Kinds(kiln.App):
         def setup(self):

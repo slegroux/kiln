@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from kiln.color import Color
-from kiln.gui.parameter import KINDS, STR, TUPLE, Kind, Parameter, _clamp
+from kiln.parameter import KINDS, STR, TUPLE, Kind, Parameter, _clamp
 
 
 def test_arithmetic_on_both_sides_gives_plain_numbers():

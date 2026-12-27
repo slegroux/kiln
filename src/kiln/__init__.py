@@ -31,7 +31,7 @@ if _os.environ.get("KILN_TYPECHECK", "").strip().lower() in ("1", "true", "yes",
             "KILN_TYPECHECK=1 checks Kiln's types with beartype, which is not installed: "
             "pip install beartype (or set KILN_TYPECHECK=0)"
         ) from _error
-    _parameter = _ForwardRef("kiln.gui.parameter.Parameter")  # imported when first checked
+    _parameter = _ForwardRef("kiln.parameter.Parameter")  # imported when first checked
     _beartype_this_package(
         conf=_BeartypeConf(
             hint_overrides=_FrozenDict(

@@ -256,7 +256,7 @@ def test_cached_layout_matches_a_glyph_by_glyph_walk():
 def test_scale_may_be_a_parameter_or_a_numpy_scalar():
     """A number Parameter (a slider) or a numpy scalar reads like its number: the layout cache
     keys on a plain float, so neither is unhashable there."""
-    from kiln.gui.parameter import Parameter
+    from kiln.parameter import Parameter
 
     def draw():
         r = _state.renderer

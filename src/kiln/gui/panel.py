@@ -14,7 +14,6 @@ from kiln.color import Color
 from kiln.events import Key, MouseButton
 from kiln.graphics import circle, fill, rect
 from kiln.gui import theme
-from kiln.gui.parameter import GridParameter, Parameter, choice_kind
 from kiln.gui.widgets import (
     Button,
     ColorPicker,
@@ -46,6 +45,7 @@ from kiln.gui.widgets import (
     rounded,
     shadow,
 )
+from kiln.parameter import GridParameter, Parameter, choice_kind
 
 
 def _read_umask() -> int:
