@@ -1,0 +1,178 @@
+---
+title: "How Kiln works"
+subtitle: "The parts, and one note's journey from Ableton to the screen"
+---
+
+This page is for reading Kiln, not for using it. It shows which parts there are and what each
+one leans on, then follows a single kick drum note through all of them. By the end you should
+know where to look when something is late, missing or wrong.
+
+## The parts
+
+`import kiln` loads the core. The rest loads the first time you use it, so a sketch that only
+draws never loads the sound engine or the agents.
+
+```{=html}
+<figure style="max-width:460px;margin:1.5rem auto"><svg viewBox="0 0 400 486" width="100%" role="img" aria-label="Kiln's parts: your sketch on top, the parts loaded on demand, the core, and the shared state underneath" font-family="system-ui, sans-serif" font-size="15" fill="#23201d">
+<rect width="400" height="486" rx="10" fill="#f6f3ee"/>
+<rect x="16" y="16" width="368" height="54" rx="6" fill="#e8622c"/><text x="200" y="39" text-anchor="middle" font-weight="600" fill="#1b0d05">Your sketch</text><text x="200" y="58" text-anchor="middle" font-size="13" fill="#1b0d05">setup, update, draw</text>
+<text x="16" y="96" font-weight="600">Loaded when you use it</text>
+<rect x="16" y="106" width="180" height="54" rx="6" fill="#fff" stroke="#b9afa3"/><text x="106" y="129" text-anchor="middle" font-weight="600" fill="#23201d">react, live, osc</text><text x="106" y="148" text-anchor="middle" font-size="13" fill="#23201d">Ableton, messages</text>
+<rect x="204" y="106" width="180" height="54" rx="6" fill="#fff" stroke="#b9afa3"/><text x="294" y="129" text-anchor="middle" font-weight="600" fill="#23201d">sound</text><text x="294" y="148" text-anchor="middle" font-size="13" fill="#23201d">synths, sequencer</text>
+<rect x="16" y="168" width="180" height="54" rx="6" fill="#fff" stroke="#b9afa3"/><text x="106" y="191" text-anchor="middle" font-weight="600" fill="#23201d">agents</text><text x="106" y="210" text-anchor="middle" font-size="13" fill="#23201d">things that decide</text>
+<rect x="204" y="168" width="180" height="54" rx="6" fill="#fff" stroke="#b9afa3"/><text x="294" y="191" text-anchor="middle" font-weight="600" fill="#23201d">notebook</text><text x="294" y="210" text-anchor="middle" font-size="13" fill="#23201d">sketches in Jupyter</text>
+<text x="16" y="252" font-weight="600">Core</text>
+<rect x="16" y="262" width="180" height="54" rx="6" fill="#fff" stroke="#b9afa3"/><text x="106" y="285" text-anchor="middle" font-weight="600" fill="#23201d">window</text><text x="106" y="304" text-anchor="middle" font-size="13" fill="#23201d">frame loop, input</text>
+<rect x="204" y="262" width="180" height="54" rx="6" fill="#fff" stroke="#b9afa3"/><text x="294" y="285" text-anchor="middle" font-weight="600" fill="#23201d">graphics</text><text x="294" y="304" text-anchor="middle" font-size="13" fill="#23201d">shapes, shaders, 3D</text>
+<rect x="16" y="324" width="180" height="54" rx="6" fill="#fff" stroke="#b9afa3"/><text x="106" y="347" text-anchor="middle" font-weight="600" fill="#23201d">gui</text><text x="106" y="366" text-anchor="middle" font-size="13" fill="#23201d">sliders, panels</text>
+<rect x="204" y="324" width="180" height="54" rx="6" fill="#fff" stroke="#b9afa3"/><text x="294" y="347" text-anchor="middle" font-weight="600" fill="#23201d">midi, video</text><text x="294" y="366" text-anchor="middle" font-size="13" fill="#23201d">devices, films</text>
+<path d="M106 378V400M294 378V400" stroke="#7d7166" stroke-width="1.5"/>
+<rect x="16" y="400" width="368" height="70" rx="6" fill="#2b2622"/><text x="200" y="431" text-anchor="middle" font-weight="600" fill="#f6f3ee">Shared state</text><text x="200" y="450" text-anchor="middle" font-size="13" fill="#f6f3ee">open window, renderer, clock, inbox</text>
+</svg></figure>
+```
+
+The box at the bottom, `_state.py`, is what holds the rest together. `kiln.circle(...)` takes no
+window or canvas because it finds the current one there. Code running beside the frame loop,
+such as the part that listens to the network, leaves its calls in the inbox.
+
+## The frame
+
+Everything you see happens inside one loop on the main thread. Each turn of it is a frame, and
+always goes in this order:
+
+1. **Listen.** Collect mouse, keyboard and window events.
+2. **Empty the inbox.** Run what other threads left there, such as messages from Ableton.
+3. **`update()`.** Your sketch works out what changed.
+4. **Hooks.** Kiln's own once-a-frame work, such as handing the sequencer's next notes to the
+   sound engine.
+5. **`draw()`.** Your sketch describes the picture. Nothing is drawn yet.
+6. **Draw it.** Kiln sends the whole description to the graphics card in one go.
+7. **Show it.** The finished frame replaces the last one on the screen.
+
+Because the order never changes, no message can arrive halfway through your `draw()`. What
+`update` saw is what `draw` shows.
+
+## The journey of a note
+
+Here is a whole sketch: a lamp that lights on the kick.
+
+```python
+import kiln
+
+class Lamp(kiln.App):
+    def setup(self):
+        self.live = kiln.live.Set(7400)            # listens for Ableton
+        self.lamp = kiln.react.Pulse(fall=0.25)    # a hit lights it, then it fades
+        self.glow = 0.0
+
+    def update(self):
+        self.live.update(kiln.clock.dt)
+        kick = next((t for t in self.live.tracks if t.name == "KICK"), None)
+        self.glow = self.lamp.update(kick, kiln.clock.dt)
+
+    def draw(self):
+        kiln.background(10, 10, 16)
+        kiln.fill(255 * self.glow, 180 * self.glow, 40)
+        kiln.circle(320, 180, 90)
+
+if __name__ == "__main__":
+    kiln.run(Lamp(), 640, 360)
+```
+
+Ableton plays a kick on track 3: pitch 36, velocity 100 out of 127.
+
+```{=html}
+<figure style="max-width:460px;margin:1.5rem auto"><svg viewBox="0 0 400 614" width="100%" role="img" aria-label="A note is received on the listening thread, waits in the inbox, then becomes a hit, a glow, a circle and light on the main thread, with the time each stretch takes" font-family="system-ui, sans-serif" font-size="15" fill="#23201d">
+<rect width="400" height="614" rx="10" fill="#f6f3ee"/>
+<text x="16" y="28" font-weight="600">Listening thread</text>
+<rect x="16" y="40" width="246" height="54" rx="6" fill="#fff" stroke="#b9afa3"/><text x="139" y="63" text-anchor="middle" font-weight="600" fill="#23201d">1. Ableton sends</text><text x="139" y="82" text-anchor="middle" font-size="13" fill="#23201d">track 3, pitch 36, velocity 100</text>
+<rect x="16" y="118" width="246" height="54" rx="6" fill="#fff" stroke="#b9afa3"/><text x="139" y="141" text-anchor="middle" font-weight="600" fill="#23201d">2. Receive</text><text x="139" y="160" text-anchor="middle" font-size="13" fill="#23201d">bytes become a message</text>
+<rect x="16" y="196" width="246" height="54" rx="6" fill="#2b2622"/><text x="139" y="219" text-anchor="middle" font-weight="600" fill="#f6f3ee">3. Inbox</text><text x="139" y="238" text-anchor="middle" font-size="13" fill="#f6f3ee">wait for the next frame</text>
+<path d="M16 285H262" stroke="#7d7166" stroke-dasharray="4 4"/><text x="16" y="302" font-weight="600">Main thread</text>
+<rect x="16" y="310" width="246" height="54" rx="6" fill="#fff" stroke="#b9afa3"/><text x="139" y="333" text-anchor="middle" font-weight="600" fill="#23201d">4. Track</text><text x="139" y="352" text-anchor="middle" font-size="13" fill="#23201d">a hit of 0.79</text>
+<rect x="16" y="388" width="246" height="54" rx="6" fill="#fff" stroke="#b9afa3"/><text x="139" y="411" text-anchor="middle" font-weight="600" fill="#23201d">5. Reaction</text><text x="139" y="430" text-anchor="middle" font-size="13" fill="#23201d">a glow of 0.90</text>
+<rect x="16" y="466" width="246" height="54" rx="6" fill="#fff" stroke="#b9afa3"/><text x="139" y="489" text-anchor="middle" font-weight="600" fill="#23201d">6. Circle</text><text x="139" y="508" text-anchor="middle" font-size="13" fill="#23201d">a record of 20 numbers</text>
+<rect x="16" y="544" width="246" height="54" rx="6" fill="#e8622c"/><text x="139" y="567" text-anchor="middle" font-weight="600" fill="#1b0d05">7. Light</text><text x="139" y="586" text-anchor="middle" font-size="13" fill="#1b0d05">pixels on the screen</text>
+<path d="M200 94V109" stroke="#5b5148" stroke-width="1.6"/><path d="M195 108L200 116L205 108Z" fill="#5b5148"/>
+<path d="M200 172V187" stroke="#5b5148" stroke-width="1.6"/><path d="M195 186L200 194L205 186Z" fill="#5b5148"/>
+<path d="M200 250V301" stroke="#5b5148" stroke-width="1.6"/><path d="M195 300L200 308L205 300Z" fill="#5b5148"/>
+<path d="M200 364V379" stroke="#5b5148" stroke-width="1.6"/><path d="M195 378L200 386L205 378Z" fill="#5b5148"/>
+<path d="M200 442V457" stroke="#5b5148" stroke-width="1.6"/><path d="M195 456L200 464L205 456Z" fill="#5b5148"/>
+<path d="M200 520V535" stroke="#5b5148" stroke-width="1.6"/><path d="M195 534L200 542L205 534Z" fill="#5b5148"/>
+<rect x="278" y="40" width="8" height="132" rx="3" fill="#b9afa3"/><text x="296" y="103" font-weight="600">0.7 ms</text><text x="296" y="120" font-size="13">received</text>
+<rect x="278" y="196" width="8" height="168" rx="3" fill="#2b2622"/><text x="296" y="277" font-weight="600">7.8 ms</text><text x="296" y="294" font-size="13">waiting</text>
+<rect x="278" y="388" width="8" height="210" rx="3" fill="#e8622c"/><text x="296" y="490" font-weight="600">2.0 ms</text><text x="296" y="507" font-size="13">drawing</text>
+</svg></figure>
+```
+
+1. **Ableton sends it.** The Kiln Tap device on the track sends a small network message:
+   `/kiln/note 3 36 100`.
+2. **Kiln receives it** on a thread of its own, which does nothing but listen, turn bytes into a
+   message and queue it. *(`osc.py`, `OscReceiver._listen`)*
+3. **It waits in the inbox.** The listening thread never touches your sketch. It asks the main
+   thread to fetch the message when the next frame starts. *(`osc.py`, `_post` and `_land`)*
+4. **The track learns of it.** Your `self.live.update(...)` reads the message and finds track 3.
+   Velocity 100 becomes a hit of 100 / 127 = 0.79. If three notes came since the last frame, the
+   track has three hits: none is lost. *(`live.py`, `Set._on_note` and `Track._note`)*
+5. **The reaction turns it into light.** `Pulse` jumps to a brightness, here 0.90. It isn't
+   simply 0.79 because soft notes are lifted, so ghost notes still show. From the next frame it
+   fades: after 0.25 s, 37 % is left. *(`react.py`, `Pulse.update`)*
+6. **`circle` writes it down.** The circle becomes a record of 20 numbers: where it is, its size,
+   its colour and its kind. That takes under a microsecond. *(`graphics/__init__.py`, `circle`)*
+7. **The graphics card draws it.** When `draw` ends, all the records go over together. For each
+   pixel the card works out how far it is from the circle's edge, and colours it if it is inside.
+   That is why edges are smooth at any size. *(`graphics/renderer.py`, `end_frame`, and
+   `shaders/sdf.frag`)*
+
+### How long it takes
+
+We sent this sketch 200 test notes at random moments, from the same Apple Silicon Mac, at 60 frames a
+second:
+
+| Stretch | Typical | Slowest |
+|---|---|---|
+| Sent to received | 0.7 ms | 2.0 ms |
+| Received to the track (steps 3 and 4) | 7.8 ms | 16.2 ms |
+| The track to a finished frame (steps 5 to 7) | 2.0 ms | 5.0 ms |
+| **The whole way** | **10.9 ms** | **21.2 ms** |
+
+Most of the journey is step 3, waiting for a frame to start. So if lights feel late, a faster
+frame rate helps more than faster drawing code. The table stops when Kiln hands the frame over: Ableton
+itself, the network and the screen or projector add their own delay, and we didn't measure it.
+
+## Why sound takes another road
+
+A picture can be 5 ms late and nobody notices. A sound that is late clicks. So Kiln's sound
+engine doesn't wait for frames: it runs on a third thread, as compiled code that Python can't
+hold up.
+
+The two sides share one block of memory. When you call `note_on`, Python writes the note there,
+and the sound thread picks it up the next time it needs samples. A slow `draw()` makes the picture
+stutter, but not the sound. The sequencer goes further and hands its notes over about 0.1 s early,
+each marked with the exact sample to start on. *(`sound/_shared.py`, `sound/_engine.py` and
+`sound/sequencer.py`)*
+
+## When something goes wrong
+
+| What you see | Where to look first |
+|---|---|
+| Nothing reacts at all | Is anything arriving? `print(self.live.ignored)` counts messages Kiln didn't understand. Check the port number. |
+| One track doesn't react | `track.name` must match the name in Ableton exactly. |
+| Some hits are missing | Loop over `track.hits`. `track.onset` is a fading value to draw with, not a trigger. |
+| Everything reacts, but late | `kiln.clock.fps`: a slow frame delays everything behind it. |
+| The picture stutters, the sound doesn't | Something slow in `update` or `draw`. |
+
+## Reading the code
+
+In this order, each file makes the next one easier:
+
+1. `_window.py`, only the `loop` method: the seven steps of a frame, in about 60 lines.
+2. `_state.py`: what the parts share.
+3. `react.py`, only `Pulse`: a complete reaction in a few lines.
+4. `osc.py`, then `live.py`: how the outside world gets in.
+5. The top of `graphics/renderer.py`, then `shaders/sdf.frag`: how a record becomes pixels.
+6. The top of `sound/_shared.py`: what the two sides of the sound engine share.
+
+**Try it.** Add `print("hit", kick.hits)` to `update`, below the line that finds `kick`, under
+`if kick and kick.hits:`. Then play a drum roll. How many hits does one frame get? What happens
+with `fps=10` in `kiln.run`?

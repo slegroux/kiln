@@ -12,6 +12,8 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 
 ### Added
 
+- A docs page, How Kiln works: the parts, the steps of a frame, and one note followed from Ableton to
+  the screen.
 - Example 46, `46_chess.py`: chess pieces from a glTF file fall on a mirrored marble board, moved by
   MuJoCo, which only the example needs.
 - Under `kiln.environment`, corners and the places where shapes touch get less of the room's
