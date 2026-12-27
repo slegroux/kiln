@@ -149,6 +149,8 @@ website:
         href: gallery.qmd
       - text: Reference
         href: reference/index.qmd
+      - text: How it works
+        href: how-kiln-works.qmd
       - text: Coming from
         menu:
           - { text: p5.js, href: p5js-to-kiln.qmd }
