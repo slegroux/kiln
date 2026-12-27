@@ -6,6 +6,7 @@ from _sketch import render_app
 
 import kiln
 from kiln import _state
+from kiln.graphics import pools
 from kiln.graphics import renderer as renderer_module
 from kiln.testing import render_frames
 
@@ -61,7 +62,7 @@ class FlushSketch(kiln.App):
             else:
                 self.reads.append(fbo.read()[..., :3].copy())
         elif self.cause == "generations":
-            for _ in range(renderer_module._MAX_GENERATIONS):
+            for _ in range(pools._MAX_GENERATIONS):
                 vbo.upload_vertices(POINTS)
                 with kiln.transform():
                     kiln.translate(0, ROW_VBO_BEFORE)

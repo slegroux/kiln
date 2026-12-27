@@ -22,14 +22,14 @@ zengl 2.7.3 cannot point an existing pipeline's sampler at a different image
 only its counts, viewport and uniforms), so a texture is part of the key
 rather than a binding slot. The count stays bounded: pipelines exist only for
 the (texture, blend) pairs actually drawn, and a texture's "owner" is the
-pooled image it draws from (``TextureSlot`` in renderer.py), which outlives
+pooled image it draws from (``TextureSlot`` in pools.py), which outlives
 the Texture and is reused by the next texture of a compatible size. So a
 texture created and released every frame reuses the same pipelines.
 
 A Vbo draw bakes in its buffers, primitive mode and indexing as well, so for
 the ``VBO`` and ``RAW`` kinds the ``texture`` part is a tuple ``(storage key, texture slot key
 or 0, mode, indexed, buffer generations)``, whose first two items are owners
-(``VboBinding`` in renderer.py).
+(``VboBinding`` in pools.py).
 
 Each ``(kind, shader)`` program is compiled once: the cache pins a template
 pipeline per program, built from source against permanent placeholder

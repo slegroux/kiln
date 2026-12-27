@@ -8,9 +8,8 @@ from numpy.typing import ArrayLike
 from kiln import _state
 from kiln._modes import BufferUsageValue, Mode
 from kiln.graphics.mesh import Mesh, PrimitiveMode, PrimitiveModeValue
+from kiln.graphics.pools import _VBO_FORMAT, _VBO_STRIDE
 from kiln.graphics.renderer import (
-    _VBO_FORMAT,
-    _VBO_STRIDE,
     RAW_ATTRIBUTES,
     RAW_FIRST_NAMED_LOCATION,
     RAW_INPUT_TYPES,
@@ -234,7 +233,7 @@ class Vbo:
         self.usage = BufferUsage(usage)
         self.uploads = 0
         self.uploaded_bytes = 0
-        self._storage = None  # a renderer.VboStorage, or None until data arrives
+        self._storage = None  # a pools.VboStorage, or None until data arrives
         self._renderer = None
         # Element counts by buffer name, the built-in ones and "@" + each named attribute's.
         self._counts = dict.fromkeys(_ATTRIBUTES, 0)

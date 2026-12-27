@@ -14,10 +14,10 @@ import kiln.testing
 from kiln import _state, midi
 from kiln._midi_fake import FakeBackend
 from kiln.gui import synth_layouts
-from kiln.gui.parameter import Parameter
 from kiln.gui.synth_panel import SynthPanel
 from kiln.gui.widgets import Button
 from kiln.midi import MidiInput
+from kiln.parameter import Parameter
 from kiln.sound import PRESETS, effects, instrument
 from kiln.sound.presets import settings
 

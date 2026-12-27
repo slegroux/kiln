@@ -227,7 +227,7 @@ class Fbo:
         height: int = 0,
         format: TextureFormat | TextureFormatValue = TextureFormat.RGBA8,
     ) -> None:
-        # The pooled exact-size image (a renderer.TextureSlot), or None. The
+        # The pooled exact-size image (a pools.TextureSlot), or None. The
         # slot owns the pipelines that draw into it, so they outlive the Fbo
         # and serve the next Fbo of the same size and format.
         self._slot = None

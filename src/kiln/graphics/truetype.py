@@ -32,7 +32,8 @@ from PIL import ImageFont as _PILImageFont
 from PIL import features as _pil_features
 
 from kiln import _state
-from kiln.graphics.renderer import _MAX_TEXTURE_SIDE, TEX
+from kiln.graphics.pools import _MAX_TEXTURE_SIDE
+from kiln.graphics.renderer import TEX
 from kiln.graphics.texture import Texture
 
 _FONT_DIR = Path(__file__).parent / "fonts"
