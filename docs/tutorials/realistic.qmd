@@ -1,0 +1,407 @@
+---
+title: "Realistic light and models"
+---
+
+```{python}
+#| echo: false
+import sys
+
+sys.path.insert(0, "..")
+from _render import clip, compact_video, still
+compact_video("realistic", frames=75, fps=30)
+```
+
+[3D](3d.qmd) lights shapes simply: one light, and a colour that gets darker as it turns away.
+That reads well for diagrams and swarms. When you want something to look like an object in a
+room, you add three things: a room, a material and a shadow. This page adds them one at a time,
+then loads a finished model, and ends by letting a physics engine move things.
+
+## The same scene, twice
+
+Here is a box, a ball and a cylinder in the plain light:
+
+```{python}
+import kiln
+
+cam = kiln.Camera(position=(0, 300, 420), target=(0, 35, 0), fov=36)
+
+def things():
+    kiln.fill(150)
+    kiln.material(rough=0.7)
+    with kiln.transform():
+        kiln.translate(0, -5, 0)
+        kiln.box(3000, 10, 3000)                # the floor, its top at y = 0
+
+    kiln.fill(200, 60, 50)
+    kiln.material(rough=0.35)                   # painted
+    with kiln.transform():
+        kiln.translate(-110, 40, 0)
+        kiln.rotate(0.5, axis=(0, 1, 0))
+        kiln.box(80)
+
+    kiln.fill(255, 200, 110)
+    kiln.material(metal=1, rough=0.2)           # polished gold
+    with kiln.transform():
+        kiln.translate(0, 50, 0)
+        kiln.sphere(50, 64)
+
+    kiln.fill(235)
+    kiln.material(rough=0.9)                    # chalk
+    with kiln.transform():
+        kiln.translate(110, 45, 0)
+        kiln.cylinder(32, 90)
+
+def plain():
+    kiln.background(24)
+    with cam:
+        things()
+
+still(plain, pixel_ratio=2, jpeg_quality=88)
+```
+
+And here it is again, with two more lines before the camera block:
+
+```{python}
+def lit():
+    kiln.background(24)
+    kiln.environment("studio")                  # a room to light them
+    kiln.light(0.6, -1, -0.5, shadow=0.3)       # a lamp, and the shadows it casts
+    with cam:
+        things()
+
+still(lit, pixel_ratio=2, jpeg_quality=88)
+```
+
+The shapes are the same. What changed is where their light comes from.
+
+## A room
+
+[`kiln.environment("studio")`](../reference/3d.qmd#kiln.environment) puts a photographer's
+studio around the scene: dim, with three soft lamps. You never see the room itself, and the
+background is still yours. You see what it does: every surface gathers light from all sides, and
+polished ones mirror the lamps. Those streaks on the gold ball are the lamps.
+
+It also switches on the rest of this page. `material` changes nothing until there is an
+environment, and `kiln.environment(None)` goes back to the plain light. Like `fill`, it lasts
+until you change it. Corners, and the places where shapes touch, get a little darker by
+themselves, because less of the room reaches them.
+
+For a room of your own, give it the path of a panorama in Radiance `.hdr` format, twice as wide
+as it is tall. Photographers publish many, of forests, streets and workshops. Name it first in
+`setup`: reading a large one can take a few seconds.
+
+`kiln.light` still works, and now adds to the room, like a lamp or the sun. `light(None)` turns the
+lamp off and leaves the room.
+
+## What things are made of
+
+[`kiln.material`](../reference/3d.qmd#kiln.material) takes two numbers, both from 0 to 1. Here
+`rough` grows from left to right, on paint above and metal below:
+
+```{python}
+front = kiln.Camera(position=(0, 0, 420), fov=36)
+
+def materials():
+    kiln.background(24)
+    kiln.environment("studio")
+    kiln.light(0.6, -1, -0.5)
+    with front:
+        for i in range(5):
+            x = (i - 2) * 72
+            for y, metal, colour in [(38, 0, (200, 60, 50)), (-38, 1, (255, 200, 110))]:
+                kiln.fill(*colour)
+                kiln.material(metal=metal, rough=i / 4)
+                with kiln.transform():
+                    kiln.translate(x, y, 0)
+                    kiln.sphere(32, 64)
+
+still(materials, pixel_ratio=2, jpeg_quality=88)
+```
+
+- **`metal`** is 1 for metal and 0 for everything else: paint, wood, stone, skin. Values between are
+  rarely what you want.
+- **`rough`** is how polished it is: 0 is a mirror, 0.2 a trophy, 0.5 a used tool, 1 chalk.
+
+The colour is still `fill`'s, but it means something else on metal. Paint has a colour of its own
+under a white shine. Metal has none: `fill` tints what it mirrors. So polished metal in a dark
+room is mostly dark, and that is what makes it look like metal. If it is too dark for you, raise
+`rough` before you raise the colour.
+
+| Material | `fill` | `metal` | `rough` |
+|---|---|---|---|
+| Gold | `(255, 200, 110)` | 1 | 0.2 |
+| Steel | `(190, 195, 200)` | 1 | 0.35 |
+| Copper | `(240, 150, 110)` | 1 | 0.3 |
+| Glossy plastic | any | 0 | 0.15 |
+| Wood, stone | any, not too bright | 0 | 0.7 |
+| Chalk, plaster | `235` | 0 | 1 |
+
+## Shadows
+
+A thing without a shadow seems to float. `shadow` in `kiln.light` says how soft the shadows are: 0 is
+as sharp as the midday sun's, 0.3 is a lamp's, and 1 is very soft.
+
+```{python}
+corner = kiln.Camera(position=(0, 190, 330), target=(10, 35, 0), fov=34)
+
+def post(shadow):
+    def draw():
+        kiln.background(24)
+        kiln.environment("studio")
+        kiln.light(0.8, -1, -0.4, shadow=shadow)
+        with corner:
+            kiln.fill(150)
+            kiln.material(rough=0.7)
+            with kiln.transform():
+                kiln.translate(0, -5, 0)
+                kiln.box(3000, 10, 3000)
+            kiln.fill(90, 150, 210)
+            kiln.material(rough=0.4)
+            with kiln.transform():
+                kiln.translate(-60, 60, 0)
+                kiln.box(16, 120, 16)
+    return draw
+
+still(post(0), size=(300, 200), pixel_ratio=2, jpeg_quality=88)
+still(post(0.3), size=(300, 200), pixel_ratio=2, jpeg_quality=88)
+still(post(1), size=(300, 200), pixel_ratio=2, jpeg_quality=88)
+```
+
+Look at the soft ones closely: the shadow is sharp where the post meets the floor and blurs with
+distance, as a real one does.
+
+Shadows need something to fall on, so draw a floor. They work in the plain light too. Lines, points
+and shapes more than half see-through cast none, and neither do shapes in another `with cam:` block.
+
+## A model from a file
+
+Sooner or later you want a shape you can't build from boxes.
+[`kiln.Model`](../reference/3d.qmd#kiln.Model) loads glTF, the format most 3D programs save: a
+`.glb` file, or a `.gltf` with its files beside it. A model brings its own colours, pictures and
+materials, so you don't call `fill` or `material` for it.
+
+`pieces.glb`, from Kiln's examples, holds five chess pieces. A second argument picks one by its name in
+the file:
+
+```{python}
+import numpy as np
+import kiln
+
+PIECES = "../../examples/assets/pieces.glb"
+
+class Court(kiln.App):
+    def setup(self):
+        self.cam = kiln.Camera((0, 3.9, 6.2), (0, 0.8, 0), fov=32, near=0.1)
+        self.king = kiln.Model(PIECES, "king")
+        self.pawn = kiln.Model(PIECES, "pawn")
+        a = np.linspace(0, 2 * np.pi, 12, endpoint=False)
+        self.ring = np.stack([1.9 * np.cos(a), 0 * a, 1.9 * np.sin(a)], 1)
+
+    def draw(self):
+        kiln.background(24)
+        kiln.environment("studio")
+        kiln.light(0.6, -1, -0.5, shadow=0.2)
+        with self.cam:
+            kiln.fill(120)
+            kiln.material(rough=0.5)
+            with kiln.transform():
+                kiln.translate(0, -0.05, 0)
+                kiln.box(40, 0.1, 40)
+            self.king.draw()                    # one, where the transform is
+            self.pawn.draw(self.ring)           # twelve, one for each row
+
+still(Court(), pixel_ratio=2, jpeg_quality=88)
+```
+
+Two things to know:
+
+- **Models are small.** Most are a few units tall, where this page's boxes were 80. Either bring
+  the camera close, as here, with a small `near`, or call `kiln.scale(100)` first.
+- **Many cost little more than one.** `draw(xyz)` with an array of positions sends all the copies
+  together. Load a model once, in `setup`, and never in `draw`.
+
+Kiln doesn't play a model's animation. If a file won't load, the error says what Kiln can't read;
+most often it is a compressed mesh, and saving it again without compression helps.
+
+## Let physics move it
+
+Kiln draws things where you say they are. To make them fall, bounce and pile up, use a physics
+engine beside it and hand over what it works out. In 3D that is [MuJoCo](https://mujoco.org),
+which you install yourself: `uv add mujoco`.
+
+Here are 60 boxes dropped on the floor:
+
+```python
+import mujoco
+import numpy as np
+import kiln
+
+HALF = (0.3, 0.2, 0.4)                          # MuJoCo measures boxes from the middle
+
+def world(n):
+    spec = mujoco.MjSpec()
+    spec.option.gravity = (0, -9.81, 0)         # Kiln's y points up
+    spec.option.timestep = 1 / 240
+    ground = spec.worldbody.add_geom(type=mujoco.mjtGeom.mjGEOM_PLANE, size=(20, 20, 0.1))
+    ground.quat = (0.7071, -0.7071, 0, 0)       # MuJoCo's floor faces z: tip it up
+    rng = np.random.default_rng(2)
+    for i in range(n):
+        at = (rng.uniform(-1, 1), 1 + 0.25 * i, rng.uniform(-1, 1))
+        body = spec.worldbody.add_body(pos=at, quat=rng.normal(size=4))
+        body.add_freejoint()                    # free to move and turn
+        body.add_geom(type=mujoco.mjtGeom.mjGEOM_BOX, size=HALF)
+    return spec.compile()
+
+class Falling(kiln.App):
+    def setup(self):
+        self.cam = kiln.Camera((0, 8, 9), (0, 0.5, 0), fov=36, near=0.1)
+        self.model = world(60)
+        self.data = mujoco.MjData(self.model)
+        mujoco.mj_forward(self.model, self.data)
+        self.colours = np.random.default_rng(1).choice(
+            [(200, 60, 50), (235, 225, 210), (60, 90, 130)], 60)
+
+    def update(self):
+        for _ in kiln.clock.fixed_steps(240, max_steps=16):
+            mujoco.mj_step(self.model, self.data)
+
+    def draw(self):
+        kiln.background(24)
+        kiln.environment("studio")
+        kiln.light(0.6, -1, -0.5, shadow=0.3)
+        with self.cam:
+            kiln.fill(150)
+            kiln.material(rough=0.7)
+            with kiln.transform():
+                kiln.translate(0, -0.05, 0)
+                kiln.box(40, 0.1, 40)
+            kiln.material(rough=0.35)
+            kiln.boxes(self.data.xpos[1:], [[0.6, 0.4, 0.8]], self.colours,
+                       turn=self.data.xquat[1:])    # row 0 is the world itself
+
+kiln.run(Falling(), 1280, 720)
+```
+
+```{python}
+#| echo: false
+# MuJoCo and Pymunk are not installed where the docs are built. realistic-physics.npz holds what
+# the two listings on this page worked out (scripts/record_realistic.py): draw from that.
+import numpy as np
+import kiln
+
+moves = np.load("media/realistic-physics.npz")
+
+class Fallen(kiln.App):
+    def setup(self):
+        self.cam = kiln.Camera((0, 8, 9), (0, 0.5, 0), fov=36, near=0.1)
+        self.colours = np.random.default_rng(1).choice(
+            [(200, 60, 50), (235, 225, 210), (60, 90, 130)], 60)
+
+    def draw(self):
+        i = min(kiln.clock.frame, len(moves["xpos"]) - 1)
+        turn = moves["xquat"][i].astype(float)
+        turn /= np.linalg.norm(turn, axis=1, keepdims=True)
+        kiln.background(24)
+        kiln.environment("studio")
+        kiln.light(0.6, -1, -0.5, shadow=0.3)
+        with self.cam:
+            kiln.fill(150)
+            kiln.material(rough=0.7)
+            with kiln.transform():
+                kiln.translate(0, -0.05, 0)
+                kiln.box(40, 0.1, 40)
+            kiln.material(rough=0.35)
+            kiln.boxes(moves["xpos"][i].astype(float), [[0.6, 0.4, 0.8]], self.colours, turn=turn)
+
+clip(Fallen(), frames=120)
+```
+
+`xpos` is where each body is and `xquat` is how it is turned: four numbers, a **quaternion**, in the
+order `(w, x, y, z)`. You never need to read one. Kiln takes them in the same order, so both go straight
+from the engine to `boxes`, or to `model.draw(xpos, turn=xquat)`.
+
+To drop a model instead of boxes, give MuJoCo its shape: `model.vertices` is every point of it.
+`examples/46_chess.py` does that with 56 chess pieces on a marble board.
+
+### In 2D
+
+In 2D the engine is [Pymunk](https://www.pymunk.org), and it needs less: a position and, if you see it
+turn, an angle.
+
+```python
+import numpy as np
+import pymunk
+import kiln
+
+class Marbles(kiln.App):
+    def setup(self):
+        self.space = pymunk.Space()
+        self.space.gravity = (0, 900)               # down: in 2D, y points down
+        still = self.space.static_body
+        for a, b in [((0, 180), (200, 280)), ((200, 280), (400, 180))]:   # a wide V
+            slope = pymunk.Segment(still, a, b, 4)
+            slope.elasticity, slope.friction = 0.5, 0.5
+            self.space.add(slope)
+        rng = np.random.default_rng(3)
+        self.radius = rng.uniform(6, 14, 40)
+        self.marbles = []
+        for i, r in enumerate(self.radius):
+            body = pymunk.Body(1, pymunk.moment_for_circle(1, 0, r))
+            body.position = float(rng.uniform(80, 320)), float(-i * 14)
+            ball = pymunk.Circle(body, float(r))
+            ball.elasticity, ball.friction = 0.5, 0.5
+            self.space.add(body, ball)
+            self.marbles.append(body)
+
+    def update(self):
+        for _ in kiln.clock.fixed_steps(240, max_steps=16):
+            self.space.step(1 / 240)
+
+    def draw(self):
+        kiln.background(24)
+        kiln.stroke(120, width=8)
+        kiln.line(0, 180, 200, 280)
+        kiln.line(200, 280, 400, 180)
+        kiln.stroke(None)
+        kiln.fill(255, 170, 60)
+        kiln.circles(np.array([m.position for m in self.marbles]), self.radius)
+
+kiln.run(Marbles(), 400, 300)
+```
+
+```{python}
+#| echo: false
+class Rolled(kiln.App):
+    def draw(self):
+        i = min(kiln.clock.frame, len(moves["marbles"]) - 1)
+        kiln.background(24)
+        kiln.stroke(120, width=8)
+        kiln.line(0, 180, 200, 280)
+        kiln.line(200, 280, 400, 180)
+        kiln.stroke(None)
+        kiln.fill(255, 170, 60)
+        kiln.circles(moves["marbles"][i].astype(float), moves["radius"].astype(float))
+
+clip(Rolled(), frames=120)
+```
+
+Both sketches step the physics 240 times a second, whatever the frame rate, with
+[`kiln.clock.fixed_steps`](../reference/app.qmd). Physics engines need short, even steps, or things sink
+into each other. `max_steps` is how many steps one frame may catch up. The usual 4 is too few here: below
+60 frames a second, everything would fall in slow motion.
+
+## When it doesn't look right
+
+| What you see | Try |
+|---|---|
+| `material` changes nothing | There is no `kiln.environment`, or it comes after the shapes. |
+| Metal is nearly black | It mirrors a dim room. Raise `rough`, or use a brighter `.hdr`. |
+| Things float | Draw a floor, and give the light a `shadow`. |
+| A model is a dot, or missing | It is small, or the camera is far away: `kiln.scale(100)`, or a closer camera with `near=0.1`. |
+| It runs slowly | Try a smaller window, and `boxes`, `spheres` and `model.draw(xyz)` in place of loops. |
+
+What Kiln doesn't do: lamps with a place of their own (its light comes from one direction, like the
+sun), glass that bends light, and mirrors that show the other shapes.
+
+**Try it.** Take the first scene and make the ball a wet red apple, then a rusty cannonball, by changing
+only `fill` and `material`. Which of the two needs `metal=1`?

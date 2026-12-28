@@ -68,6 +68,8 @@ website:
           - text: "3D"
           - text: "3D"
             href: tutorials/3d.qmd
+          - text: "Realistic light and models"
+            href: tutorials/realistic.qmd
           - text: "---"
           - text: "GPU"
           - text: "Shaders"
