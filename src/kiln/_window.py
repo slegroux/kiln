@@ -475,6 +475,7 @@ class GlfwWindow:
         with_gui: bool = False,
         mouse: tuple[float, float] | None = None,
         draw: bool = True,
+        undrawn: int = 0,
     ) -> None:
         """Runs ``app``: setup, then update and draw each frame, then exit.
 
@@ -502,6 +503,8 @@ class GlfwWindow:
                 pointer happens to rest never changes what they draw.
             draw: False runs no ``app.draw`` and no Gui, and shows nothing; ``on_frame``
                 is then called with no pixels. See ``kiln.testing.run_frames``.
+            undrawn: How many frames, from the first, run as with ``draw=False``. See
+                ``kiln.film``.
 
         Raises:
             RuntimeError: A newer window replaced this window's zengl context.
@@ -566,7 +569,7 @@ class GlfwWindow:
                         getattr(self, "simulate_" + name)(*args)
                 app.update()
                 _state.run_frame_hooks()
-                if draw:
+                if draw and count >= undrawn:
                     ctx.new_frame()
                     renderer.begin_frame()
                     app.draw()

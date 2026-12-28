@@ -6,6 +6,12 @@ All notable changes to Kiln are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `kiln.film(app, "show.mp4", seconds=90)` films a sketch: every frame drawn, with the sound Kiln makes
+  or a sound file under it (`sound=`, `sound_at=`), whole or from a later moment (`start=`). A recorded
+  Ableton Live take films the same way, without Live. It needs the `video` extra.
+
 ## [0.3.1] - 2026-12-27
 
 For sketches that follow Ableton Live: a scene launch counts once, and the device that Kiln listens to

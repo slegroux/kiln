@@ -206,3 +206,25 @@ runs the five side by side on the same take, in a loop:
 ```bash
 uv run python examples/41_live_react.py
 ```
+
+## Film a take
+
+Record a performance once, with Live playing, by adding a line after the Set is made:
+
+```python
+self.live = kiln.live.Set(7400)
+self.live.record("take.jsonl")
+```
+
+From then on neither rehearsing nor filming needs Live. Make the Set with
+`kiln.live.Set.replay("take.jsonl")`, export the song from Live as a WAV, and film the
+sketch with it:
+
+```python
+kiln.film(Show(), "show.mp4", seconds=90, sound="song.wav", sound_at=2.0)
+```
+
+`sound_at` is the moment in the recording at which Live started to play: here you pressed
+play two seconds after the sketch opened. Without `sound`, the film has whatever Kiln's own
+instruments play. `kiln.film` needs the `video` extra; more about it is in
+[Video and webcam](video.qmd#film-your-own-sketch).

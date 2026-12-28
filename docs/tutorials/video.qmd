@@ -202,3 +202,37 @@ permission black frames, not an error. A closed privacy shutter or a covered len
 same. When a camera's first 60 frames are all black, Kiln warns and says where to look:
 **System Settings → Privacy & Security → Camera**, and switch on the app that runs your
 Python (Terminal, iTerm or your editor, not Python itself).
+
+## Film your own sketch
+
+`kiln.film` goes the other way: it runs a sketch and writes a video file. Call it where you
+would call `kiln.run`:
+
+```python
+kiln.film(Show(), "show.mp4", seconds=90)
+```
+
+Every frame is drawn, however long it takes, so a scene too heavy to run live still makes a
+smooth film. No window shows and nothing is heard while it works. The film has the sound the
+sketch's own instruments make; to put a recording under it instead, name the file:
+
+```python
+kiln.film(Show(), "show.mp4", seconds=90, sound="song.wav")
+```
+
+The file starts with the sketch. `sound_at=2.0` starts it two seconds in, and `sound_at=-0.5`
+cuts its first half second.
+
+To see one moment again without filming all that comes before it, say where to start:
+
+```python
+kiln.film(Show(), "chorus.mp4", seconds=20, sound="song.wav", start=60)
+```
+
+The sketch still runs from its beginning, so everything is where it would be, but it is not
+drawn until a second before `start`, and the sound stays lined up. A picture built up in an
+`Fbo` over more than that second, such as a long trail, is the one thing that differs from
+the whole film.
+
+A sketch that follows Ableton Live can be filmed without it: see
+[Film a take](live-react.qmd#film-a-take).
