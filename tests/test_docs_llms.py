@@ -1,4 +1,4 @@
-"""The page for coding agents (src/kiln/llms.txt): every example runs, every call it lists is so."""
+"""The page for coding agents (docs/llms.txt): every example runs, every call it lists is real."""
 
 import ast
 import functools
@@ -29,7 +29,7 @@ def _sketch(code: str) -> str:
 def test_the_page_is_short_and_is_published():
     assert len(PAGE.split()) < 2500
     assert len(EXAMPLES) >= 9
-    assert (ROOT / "docs" / "llms.txt").read_text() == PAGE  # a link to the package's copy
+    assert (ROOT / "docs" / "llms.txt").read_text() == PAGE  # the package's is a link
     assert "- llms.txt" in (ROOT / "docs" / "_quarto.yml").read_text()  # copied to the site's root
     assert "llms.txt" in (ROOT / "README.md").read_text()
 
