@@ -6,6 +6,10 @@ All notable changes to Kiln are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-28
+
+A monitor for an Ableton Live Set, and films that fade out, with mono sound at full loudness.
+
 ### Added
 
 - `kiln.film(..., fade=2)` fades the picture and the sound out over the film's last seconds.
