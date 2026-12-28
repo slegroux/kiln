@@ -50,15 +50,15 @@ def first_sound(sound, rate=48000):
     return np.argmax(np.abs(sound).max(axis=1) > 0.01) / rate
 
 
-def write_beep(path, at, seconds=1.0, rate=44100):
-    """A mono WAV, silent but for a tone from ``at`` seconds on."""
+def write_beep(path, at, seconds=1.0, rate=44100, channels=1):
+    """A WAV, silent but for a tone from ``at`` seconds on."""
     t = np.arange(round(seconds * rate)) / rate
     tone = np.where(t >= at, 0.5 * np.sin(2 * np.pi * 440 * t), 0.0)
     with wave.open(str(path), "wb") as out:
-        out.setnchannels(1)
+        out.setnchannels(channels)
         out.setsampwidth(2)
         out.setframerate(rate)
-        out.writeframes((tone * 32767).astype("<i2").tobytes())
+        out.writeframes(np.repeat(tone * 32767, channels).astype("<i2").tobytes())
     return path
 
 
@@ -100,6 +100,32 @@ def test_a_sound_file_is_laid_under_the_picture_in_the_sketchs_time(
 
 
 @pytest.mark.gpu
+@pytest.mark.parametrize("channels", [1, 2])
+def test_a_sound_file_keeps_its_loudness(tmp_path, channels):
+    beep = write_beep(tmp_path / "beep.wav", at=0.0, channels=channels)
+    kiln.film(Silent(), tmp_path / "a.mp4", 1.0, SIZE, fps=FPS, sound=beep)
+    sound = read(tmp_path / "a.mp4")[1][4800:43200]
+    assert np.sqrt(np.mean(sound**2, axis=0)) == pytest.approx([0.5 / np.sqrt(2)] * 2, rel=0.03)
+
+
+@pytest.mark.gpu
+def test_a_film_fades_out_to_black_and_silence(tmp_path):
+    kiln.film(Flash(), tmp_path / "a.mp4", 2.0, SIZE, fps=FPS)
+    kiln.film(Flash(), tmp_path / "b.mp4", 2.0, SIZE, fps=FPS, fade=1.0)
+    (whole, loud), (faded, quiet) = read(tmp_path / "a.mp4"), read(tmp_path / "b.mp4")
+    assert np.abs(whole[:20] - faded[:20]).max() <= 3  # nothing changes before the fade
+    assert faded[29][0] == pytest.approx(100, abs=4)  # half way through it
+    assert faded[-1].max() <= 3 and whole[-1][0] > 190
+
+    def loudness(sound, at):
+        return np.sqrt(np.mean(sound[round(at * 48000) :][:4800] ** 2))
+
+    assert loudness(quiet, 0.8) == pytest.approx(loudness(loud, 0.8), rel=0.05)
+    assert loudness(quiet, 1.45) == pytest.approx(loudness(loud, 1.45) / 2, rel=0.1)
+    assert loudness(quiet, 1.9) < loudness(loud, 1.9) / 10
+
+
+@pytest.mark.gpu
 def test_a_sketch_that_fails_leaves_the_old_film_and_the_audio_setting(tmp_path, monkeypatch):
     monkeypatch.setenv("KILN_AUDIO", "Offline")
 
@@ -136,6 +162,7 @@ def test_a_sketch_that_exits_ends_the_film(tmp_path):
         ({"path": "nowhere/a.mp4"}, FileNotFoundError, "no folder"),
         ({"seconds": 0}, ValueError, "seconds"),
         ({"start": -1}, ValueError, "start"),
+        ({"fade": -1}, ValueError, "fade"),
         ({"sound_at": float("nan")}, ValueError, "sound_at"),
         ({"fps": 0}, ValueError, "fps"),
         ({"size": (63, 48)}, ValueError, "even width and height"),

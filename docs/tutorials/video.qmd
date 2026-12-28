@@ -234,5 +234,7 @@ drawn until a second before `start`, and the sound stays lined up. A picture bui
 `Fbo` over more than that second, such as a long trail, is the one thing that differs from
 the whole film.
 
+`fade=2` ends the film with two seconds of fading to black and silence.
+
 A sketch that follows Ableton Live can be filmed without it: see
 [Film a take](live-react.qmd#film-a-take).

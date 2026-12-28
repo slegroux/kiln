@@ -7,6 +7,7 @@ it is imported when ``film`` is called.
 """
 
 import contextlib
+import itertools
 import math
 import os
 import sys
@@ -36,7 +37,10 @@ class _FileSound:
         if not self._file.streams.audio:
             self._file.close()
             raise ValueError(f"{path} has no sound in it")
-        self._resampler = av.AudioResampler("fltp", "stereo", _FILE_RATE)
+        # One channel stays one here, and is copied to both sides in _read: the resampler would
+        # turn it down by 3 dB on the way.
+        self._mono = self._file.streams.audio[0].codec_context.channels == 1
+        self._resampler = av.AudioResampler("fltp", "mono" if self._mono else "stereo", _FILE_RATE)
         self._chunks = self._read()
         self._left = np.zeros((max(-skip, 0), 2), np.float32)
         while skip > 0:
@@ -47,11 +51,10 @@ class _FileSound:
             skip -= len(chunk)
 
     def _read(self):
-        for frame in self._file.decode(audio=0):
+        for frame in itertools.chain(self._file.decode(audio=0), [None]):  # None: what is left
             for part in self._resampler.resample(frame):
-                yield part.to_ndarray().T
-        for part in self._resampler.resample(None):
-            yield part.to_ndarray().T
+                samples = part.to_ndarray().T
+                yield np.repeat(samples, 2, axis=1) if self._mono else samples
 
     def take(self, count: int) -> np.ndarray:
         """The next ``count`` samples, (count, 2); silence once the file is over."""
@@ -164,6 +167,7 @@ def film(
     sound: str | PathLike | None = None,
     sound_at: float = 0.0,
     start: float = 0.0,
+    fade: float = 0.0,
     fps: int = 60,
     pixel_ratio: float = 1.0,
 ) -> None:
@@ -202,6 +206,8 @@ def film(
         sound_at: When in the sketch's time, in seconds, the sound file starts. Below 0 its
             beginning is cut. It stays lined up whatever ``start`` is.
         start: When in the sketch's time, in seconds, the film starts.
+        fade: Seconds the picture and the sound take to fade out at the film's end, to black
+            and silence.
         fps: Frames per second.
         pixel_ratio: Pixels per point, as in ``kiln.testing.render_frames``: 2 films a
             960 x 540 sketch at 1920 x 1080.
@@ -229,6 +235,8 @@ def film(
         raise ValueError(f"seconds is how long the film is, above 0, got {seconds!r}")
     if not (math.isfinite(start) and start >= 0):
         raise ValueError(f"start is a time in seconds, 0 or more, got {start!r}")
+    if not (math.isfinite(fade) and fade >= 0):
+        raise ValueError(f"fade is a time in seconds, 0 or more, got {fade!r}")
     if not math.isfinite(sound_at):
         raise ValueError(f"sound_at is a time in seconds, got {sound_at!r}")
     if fps < 1:
@@ -263,6 +271,10 @@ def film(
             )
         if recorded is not None:
             own = recorded.take(round((n + 1) * _FILE_RATE / fps) - round(n * _FILE_RATE / fps))
+        if (left := total - count) < fade * fps:  # frames after this one; the last is black
+            pixels = np.rint(pixels * (left / (fade * fps))).astype(np.uint8)
+            until = left + 1 - np.arange(len(own)) / max(len(own), 1)  # frames to the film's end
+            own = own * np.minimum(until / (fade * fps), 1.0)[:, None]
         encoder.write(pixels, own)
 
     from kiln.testing import pinned_clock

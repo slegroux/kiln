@@ -412,7 +412,7 @@ kiln.OscSender.send_message(address, *args)
 kiln.Video(path)                              .play(), .draw(x, y), .pixels
 kiln.Webcam(device=None, size=(1280, 720), fps=30)
 
-kiln.film(app, path, seconds, size=(1920, 1080), *, sound=None, sound_at=0.0, start=0.0, fps=60, ...)
+kiln.film(app, path, seconds, size=(1920, 1080), *, sound=None, sound_at=0.0, start=0.0, fade=0.0, fps=60, ...)
 kiln.testing.render_frames(app, frames=1, size=(256, 256), *, pixel_ratio=1.0, on_frame=None, ...)
 ```
 
