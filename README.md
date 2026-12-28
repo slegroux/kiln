@@ -111,7 +111,7 @@ uv add "kiln-gl[sound] @ git+https://github.com/slegroux/kiln"     # with sound
 ```
 
 This installs the latest `main`, which this README and the docs describe. To stay on one version, add
-its tag: `...slegroux/kiln@v0.3.1`; the [releases](https://github.com/slegroux/kiln/releases) say what
+its tag: `...slegroux/kiln@v0.4.0`; the [releases](https://github.com/slegroux/kiln/releases) say what
 each one changed. `pip install kiln-gl` from PyPI gives 0.2.0 for now, an earlier version with an
 older API.
 
