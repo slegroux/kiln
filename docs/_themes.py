@@ -105,6 +105,11 @@ THEMES = {
             "3D",
             "A `kiln.Camera` and `with cam:`: lit boxes, spheres, planes and cylinders; textures, your own meshes, thousands of shapes in one call, 3D lines, orbiting with the mouse, labels at 3D points, and layering with 2D.",
         ),
+        Tutorial(
+            "realistic",
+            "Realistic light and models",
+            "Make 3D shapes look like things in a room: `kiln.environment`, metal and roughness, soft shadows, models from glTF files, and a physics engine to move them.",
+        ),
     ],
     "GPU": [
         Tutorial(

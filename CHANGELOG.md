@@ -12,6 +12,8 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 
 ### Added
 
+- The tutorial "Realistic light and models": a room to light the scene, metal and roughness, soft
+  shadows, models from files, and MuJoCo or Pymunk to move things.
 - `agents.wander(..., dt=)`: give the step's `dt` and headings spread as fast per second at any step
   rate. Without it, or at 60 Hz, the push is as before.
 - A docs page, How Kiln works: the parts, the steps of a frame, and one note followed from Ableton to
