@@ -5,7 +5,7 @@ rules are on the docs' Naming page.
 """
 
 # The package version, read by hatch for the distribution's metadata.
-__version__ = "0.3.1"
+__version__ = "0.4.0"
 
 import os as _os
 

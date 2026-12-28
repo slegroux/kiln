@@ -6,6 +6,10 @@ All notable changes to Kiln are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-27
+
+A sketch can be filmed: one call writes an .mp4 with its sound.
+
 ### Added
 
 - `kiln.film(app, "show.mp4", seconds=90)` films a sketch: every frame drawn, with the sound Kiln makes
