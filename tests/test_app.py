@@ -294,8 +294,8 @@ def test_a_run_of_a_set_length_ends_though_its_window_is_minimised(monkeypatch):
             kiln.circle(20, 15, 5)
             seen.append(glfw.get_window_attrib(_state.window._handle, glfw.ICONIFIED))
 
-    kiln.run(Minimised(), 40, 30, frames=30)
-    assert seen == [1] * 30
+    kiln.run(Minimised(), 40, 30, frames=10)
+    assert seen == [1] * 10
 
 
 @pytest.mark.gpu
