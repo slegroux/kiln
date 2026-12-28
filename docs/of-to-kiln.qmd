@@ -271,7 +271,9 @@ fails if a Kiln name here does not exist. The [API reference](reference/index.qm
 | `ofDrawBox`, `ofDrawSphere`, `ofDrawPlane`, `ofDrawCylinder` | `kiln.box`, `kiln.sphere`, `kiln.plane`, `kiln.cylinder` | Centred on the origin, moved by the transform; `sphere(r, detail=24)` takes a radius. They take `fill`, or the texture bound with `with image.texture:`. Only inside `with camera:`. |
 | `ofBoxPrimitive`, `ofSpherePrimitive` | `kiln.boxes`, `kiln.spheres` | Many at once from `(n, 3)` numpy arrays, one draw call: `boxes(xyz, size, color=None)`. There is no primitive object. |
 | `ofDrawLine(x1, y1, z1, x2, y2, z2)` | `kiln.line`, `kiln.lines` | Six numbers, or two `(n, 3)` arrays, inside `with camera:`; `stroke(width=)` is points on screen at any distance. |
-| `ofLight`, `ofEnableLighting`, `ofDisableLighting` | `kiln.light` | One directional light, on by default inside a camera: `light(x, y, z, color=, ambient=)`, and `light(None)` for flat colour. |
+| `ofLight`, `ofEnableLighting`, `ofDisableLighting` | `kiln.light` | One directional light, on by default inside a camera: `light(x, y, z, color=, ambient=, shadow=)`, and `light(None)` for flat colour. |
+| `ofMaterial`, `ofCubeMap` | `kiln.material`, `kiln.environment` | `material(metal=, rough=)` lasts, like `fill`; it shows under an `environment`, `"studio"` or an `.hdr` picture. See [Realistic light and models](tutorials/realistic.qmd). |
+| `ofxAssimpModelLoader`, `ofxGltf` | `kiln.Model` | glTF files (`.glb`), with their own materials. |
 | `ofMesh::draw` in a 3D scene | `kiln.Mesh.draw`, `kiln.Vbo.draw` | Inside `with camera:` they take the 3D transform and the light, and draw from both sides. A mesh without normals is flat-shaded. |
 
 ### Offscreen drawing
@@ -523,8 +525,8 @@ Kiln follows oF's defaults and semantics. These are the places where it does not
   Two blocks never hide each other: the later one draws over the earlier, and depth sorting
   is among the shapes inside one block. Anything drawn after the block, text and a GUI
   included, is 2D and lands on top; 2D shapes and text can't be drawn inside a camera.
-- **One light, no shadows, and MSAA always on.** Shapes are lit by the one directional light
-  and anti-aliased by 4x multisampling. Transparent shapes blend in draw order, so draw them
+- **One light, and MSAA always on.** Shapes are lit by the one directional light, with shadows when
+  you ask (`light(shadow=)`), and anti-aliased by 4x multisampling. Transparent shapes blend in draw order, so draw them
   last, back to front.
 - **No scene graph.** There is no `ofNode` and no parent and child; the transform stack,
   `with kiln.transform():`, places one shape inside another's frame. Shapes are drawn with
@@ -538,7 +540,7 @@ Outside `with camera:` Kiln draws in 2D, and inside it only a core of 3D exists.
 openFrameworks features do not exist yet:
 
 - `ofPolyline` as an object (custom shapes take its curves) and `ofRectangle`'s methods (`kiln.Rect` is a named tuple)
-- Scene nodes (`ofNode` and parent and child transforms), more than one light, point and spot lights, shadows, `ofMaterial` and anything past colour and texture, picking, `screenToWorld`, 3D primitive objects (`of3dPrimitive`), and 2D shapes and text placed in 3D space; the adjacency and patch primitive modes
+- Scene nodes (`ofNode` and parent and child transforms), more than one light, point and spot lights, picking, `screenToWorld`, 3D primitive objects (`of3dPrimitive`), and 2D shapes and text placed in 3D space; the adjacency and patch primitive modes
 - Streaming a sound file from disk (`Sample` loads a file whole), addons, and touch events
 - Mipmaps on an Fbo's texture; `RGBA16F` textures and Fbos are stored as 32-bit floats
 - `ofTrueTypeFont`'s contours, string meshes and full character set

@@ -403,3 +403,10 @@ $kg-pressed-fg: if($kg-light, #fff, #1a0d09);
   .gallery-showcase table td:first-child { font-weight: 600; }
   .gallery-showcase table td:last-child::before { content: "Learn more: "; opacity: .65; }
 }
+
+/* --- The menus ---------------------------------------------------------------------------
+   The Tutorials menu is longer than a laptop's window and the bar it hangs from is fixed, so
+   the page cannot be scrolled to its end: the menu scrolls instead. */
+@media (min-width: 992px) {
+  .navbar .dropdown-menu { max-height: calc(100vh - 5rem); overflow-y: auto; overscroll-behavior: contain; }
+}

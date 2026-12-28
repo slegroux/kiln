@@ -51,8 +51,8 @@ by line, lists the pitfalls, and ends with a table of the names you use most.
   `createCapture`; for the rest, Python's own libraries take the place of the web APIs.
 - **Most of WEBGL, and streaming sound.** Kiln has the core of 3D drawing (a camera, lit
   boxes, spheres, planes and cylinders, textures, meshes, thousands of shapes in one call; see
-  [3D](tutorials/3d.qmd)), but one light, no shadows, no `p5.Geometry` scene or materials such as
-  `specularMaterial`, and 2D shapes can't be drawn inside the 3D view. Sound is here: synths, drums, a sequencer, effects, MIDI and your
+  [3D](tutorials/3d.qmd)), and [realistic light](tutorials/realistic.qmd) with metal, roughness, soft
+  shadows and glTF models, but one light, no `p5.Geometry` scene, and 2D shapes can't be drawn inside the 3D view. Sound is here: synths, drums, a sequencer, effects, MIDI and your
   microphone (see [Sound](tutorials/sound.qmd)). A sound file plays from memory through
   `kiln.Sample`, which loads WAV, FLAC and the other formats `soundfile` reads, about 87
   seconds of stereo at 48 kHz in all; nothing streams a long file from disk yet.
@@ -257,7 +257,7 @@ the WebGL-only `createFramebuffer` and `buildGeometry`) have no Processing count
 | `perspective` | `perspective` | `kiln.Camera` | `fov` (degrees), `near` and `far` are the camera's arguments. There is no `ortho`. |
 | `box`, `sphere`, `plane`, `cylinder` | `box`, `sphere` | `kiln.box`, `kiln.sphere`, `kiln.plane`, `kiln.cylinder` | `box(w, h, d)`, `sphere(r)` (a radius, with `detail=` segments), `plane(w, h)`, `cylinder(r, h)`; all centred on the origin and filled with `kiln.fill`. `torus`, `cone` and `ellipsoid` are a `kiln.Mesh`. |
 | `rotateX`, `rotateY`, `rotateZ` | `rotateX`, `rotateY`, `rotateZ` | `kiln.rotate` | `kiln.rotate(angle, axis=(1, 0, 0))`, or any axis; one call, in radians. `translate(x, y, z)` and `scale(x, y, z)` take the third axis in the block. |
-| `ambientLight`, `directionalLight`, `lights` | `ambientLight`, `directionalLight`, `lights` | `kiln.light` | One light, on by default: `kiln.light(x, y, z, color=, ambient=)` is its direction, colour and ambient share. Point and spot lights are not there. |
+| `ambientLight`, `directionalLight`, `lights` | `ambientLight`, `directionalLight`, `lights` | `kiln.light` | One light, on by default: `kiln.light(x, y, z, color=, ambient=, shadow=)` is its direction, colour, ambient share and shadow. Point and spot lights are not there. |
 | `noLights` | `noLights` | `kiln.light` | `kiln.light(None)` draws flat colour. |
 | `texture` | `texture` | `kiln.Image.texture` | `with img.texture:` before `box`, `sphere` and the others; `fbo.texture` works the same way. |
 | `normalMaterial`, `ambientMaterial`, `specularMaterial`, `shininess` | `ambient`, `specular`, `shininess` | | No materials beyond colour and texture. |
