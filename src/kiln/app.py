@@ -277,7 +277,8 @@ def run(
         fps: The target frame rate, ``kiln.clock.target_fps``; 0 means no
             limit. ``None`` keeps the current target (none unless set before).
         frames: Stop after this many frames (handy for scripts, demos and smoke
-            tests). ``None`` runs until the window closes.
+            tests), minimised or not. ``None`` runs until the window closes, and
+            pauses while it is minimised.
         background: The colour of the automatic clear, ``kiln.window.background``
             (any colour ``fill`` takes); ``None`` keeps the default, gray 60.
         auto_clear: Whether each frame starts with a clear to the background,
@@ -297,7 +298,7 @@ def run(
     window = GlfwWindow(width, height, title=title, fullscreen=fullscreen, vsync=vsync)
     try:
         start_values(fps, background, auto_clear, exit_on_escape)
-        window.loop(app, frames=frames)
+        window.loop(app, frames=frames, pause_minimised=frames is None)
     except KeyboardInterrupt:
         # app.exit() has run; a traceback would only point into the frame loop.
         print("kiln: interrupted (Ctrl-C), window closed.", file=sys.stderr)

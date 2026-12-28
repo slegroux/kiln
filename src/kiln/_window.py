@@ -476,6 +476,7 @@ class GlfwWindow:
         mouse: tuple[float, float] | None = None,
         draw: bool = True,
         undrawn: int = 0,
+        pause_minimised: bool = True,
     ) -> None:
         """Runs ``app``: setup, then update and draw each frame, then exit.
 
@@ -505,6 +506,8 @@ class GlfwWindow:
                 is then called with no pixels. See ``kiln.testing.run_frames``.
             undrawn: How many frames, from the first, run as with ``draw=False``. See
                 ``kiln.film``.
+            pause_minimised: False draws on while the window is iconified, so a run of a
+                set length ends whatever is done to its window.
 
         Raises:
             RuntimeError: A newer window replaced this window's zengl context.
@@ -548,8 +551,8 @@ class GlfwWindow:
                 framebuffer_size = self.framebuffer_size
                 # GLFW on macOS keeps the framebuffer size of a minimised
                 # window, so the iconified attribute is the test that works there.
-                if min(framebuffer_size) <= 0 or glfw.get_window_attrib(
-                    self._handle, glfw.ICONIFIED
+                if min(framebuffer_size) <= 0 or (
+                    pause_minimised and glfw.get_window_attrib(self._handle, glfw.ICONIFIED)
                 ):
                     glfw.wait_events_timeout(_MINIMISED_WAIT)
                     minimised = True
