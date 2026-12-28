@@ -730,6 +730,9 @@ def test_minds_dropped_without_a_run_end_stop_their_workers(clock):
     mine = [f for f in weakref.finalize._registry if (f.peek() or (None,))[0] is minds]
     assert len(mine) == 1
     del mine
+    deadline = time.perf_counter() + 2.0  # the ended runs' workers stop, but nobody waits for them
+    while len(mind_threads()) > 4 and time.perf_counter() < deadline:
+        time.sleep(0.01)
     assert len(mind_threads()) == 4
     del minds
     gc.collect()

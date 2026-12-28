@@ -6,6 +6,10 @@ All notable changes to Kiln are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-28
+
+The guide for coding agents comes with Kiln, and the docs' install lines are right.
+
 ### Changed
 
 - The guide for coding agents, `llms.txt`, is installed with Kiln, beside `kiln/__init__.py`, so an agent
