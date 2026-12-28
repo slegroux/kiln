@@ -1348,9 +1348,11 @@ def test_showcase_names_every_public_api():
     sound -= {"Synth", "Pluck", "Kick", "Snare", "HiHat", "Sequencer", "Reverb", "master"}
     names = [*kiln.__all__, *kiln._SOUND_NAMES, *kiln._EFFECT_NAMES]
     names += agents.__all__  # the agents panel: a flock grazing moss, a predator and their tree
-    # The agents names the panel has no place for, each with where it is shown instead.
+    # The names the showcase has no place for, each with where it is shown instead.
     neuroevolution = "evolution and brains: examples/24_neuroevolution.py"
     elsewhere = {
+        # Called in place of kiln.run, never from a running sketch.
+        "film": "a sketch filmed: docs/tutorials/video.qmd",
         # The panel's leaves are always RUNNING, and its conditions return True or False.
         "SUCCESS": "a leaf that finishes: examples/17_predators.py (go_to_goal)",
         "FAILURE": "a leaf that fails: the agents.Agent reference",
