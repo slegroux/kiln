@@ -6,6 +6,11 @@ All notable changes to Kiln are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- `kiln.run(app, frames=...)` draws on while its window is minimised, so a scripted run always ends.
+  Without `frames` a minimised sketch still pauses.
+
 ## [0.5.0] - 2026-12-28
 
 A monitor for an Ableton Live Set, and films that fade out, with mono sound at full loudness.

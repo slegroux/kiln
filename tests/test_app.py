@@ -271,6 +271,33 @@ def test_iconified_window_pauses_the_loop(monkeypatch):
         window.close()
 
 
+@pytest.mark.gpu_timing
+@pytest.mark.gpu
+def test_a_run_of_a_set_length_ends_though_its_window_is_minimised(monkeypatch):
+    seen = []
+
+    def wait(timeout):  # the pause: this run would never end
+        raise AssertionError("the loop paused")
+
+    class Minimised(kiln.App):
+        def setup(self):
+            handle = _state.window._handle
+            glfw.iconify_window(handle)
+            deadline = time.perf_counter() + 5.0
+            while not glfw.get_window_attrib(handle, glfw.ICONIFIED):
+                assert time.perf_counter() < deadline, "the window never iconified"
+                glfw.poll_events()
+                time.sleep(0.02)
+            monkeypatch.setattr(glfw, "wait_events_timeout", wait)
+
+        def draw(self):
+            kiln.circle(20, 15, 5)
+            seen.append(glfw.get_window_attrib(_state.window._handle, glfw.ICONIFIED))
+
+    kiln.run(Minimised(), 40, 30, frames=10)
+    assert seen == [1] * 10
+
+
 @pytest.mark.gpu
 def test_ctrl_c_in_run_exits_quietly_after_app_exit(capsys):
     class Interrupted(RecordingApp):

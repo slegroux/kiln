@@ -1002,7 +1002,6 @@ def test_the_end_of_a_run_closes_a_recording_and_a_replay(tmp_path):
 # --- notes and scenes
 
 NOTES_FILE = Path(__file__).parent / "data" / "notes.jsonl"
-SONG_FILE = Path(__file__).parent / "data" / "song_excerpt.jsonl"
 
 
 def file_lines(path):
@@ -1381,29 +1380,51 @@ def test_one_launch_announced_by_every_device_is_one_change(lset):
     assert (lset.scene, lset.queued) == (3, None)
 
 
-def test_a_real_song_excerpt_replays_with_all_its_notes_and_scenes_in_order():
-    """``data/song_excerpt.jsonl`` is the first 31 s of a recording of a real song's stream.
+def busy_take():
+    """31 s of a made-up Set's stream, as dense as a real song's: 18 tracks whose numbers have
+    gaps, notes off the frames' grid with up to five at once, levels from four tracks a
+    frame, a beat line a beat, and two scenes, the first named with a non-ASCII ``·``."""
+    rng = random.Random(5)
+    tempo, tracks = 124.0, [i * 2 + (i > 4) for i in range(18)]
+    lines = [(0.0, "/kiln/meta", ["a made-up take"])]
+    lines += [(0.0, "/kiln/track", [i, f"TRACK {i}", 0.5, 0.5, 0.5]) for i in tracks]
+    lines.append((0.0, "/kiln/scene", [1, "First · 8 bars"]))
+    for beat in range(64):
+        start = beat * 60 / tempo
+        if beat == 32:
+            lines.append((start, "/kiln/scene", [2, "Second"]))
+        lines.append((start, "/kiln/beat", [float(beat), tempo, 1]))
+        for quarter in range(4):  # sixteenth notes
+            for i in rng.sample(tracks[:9], rng.choice((0, 1, 1, 2, 2, 3, 5))):
+                note = [i, rng.randint(36, 60), rng.randint(40, 102)]
+                lines.append((start + quarter * 15 / tempo, "/kiln/note", note))
+    for frame in range(31 * 60):
+        for i in rng.sample(tracks, 4):
+            level = round(rng.random(), 4)
+            lines.append((frame / 60, "/kiln/meter", [i, level] + [0] * 24))
+    return sorted(lines, key=lambda line: line[0])  # at one time, in the order written
 
-    It is the ``/kiln/meta`` line, the 18 ``/kiln/track`` lines and every line from time 0 up to
-    the third ``/kiln/scene``: 388 notes and two scenes, the first named with non-ASCII ``·``.
-    """
-    lines = file_lines(SONG_FILE)
-    scenes = [(a[0], a[1]) for _, address, a in lines if address == "/kiln/scene"]
-    total = sum(address == "/kiln/note" for _, address, _ in lines)
-    assert (total, len(scenes)) == (388, 2)
-    assert scenes[0] == (1, "Intro · dusk, pumpjacks · 8 bars")
-    notes = 0
+
+def test_a_busy_song_replays_with_all_its_notes_and_scenes_in_order(tmp_path):
+    lines = busy_take()
+    sent, heard = {}, {}
+    for _, address, a in lines:
+        if address == "/kiln/note":
+            sent.setdefault(a[0], []).append(live.Note(a[1], a[2] / 127))
+    assert sum(map(len, sent.values())) > 388  # a real song's first 31 s had as many
     changes = []
-    with Set.replay(SONG_FILE) as r:
-        for _ in range(round(32 * 60)):  # the excerpt is 31 s
+    with Set.replay(write_file(tmp_path / "song.jsonl", lines)) as r:
+        for _ in range(round(32 * 60)):  # the take is 31 s
             r.update(DT)
-            notes += sum(len(t.notes) for t in r.tracks)
+            for t in r.tracks:
+                if t.notes:
+                    heard.setdefault(t.index, []).extend(t.notes)
             if r.scene_changed:
                 changes.append((r.scene, r.scene_name))
         assert r.ignored == 1  # /kiln/meta
         assert any(t.pitch is not None for t in r.tracks)
-    assert notes == total
-    assert changes == [(i, name[:64]) for i, name in scenes]
+    assert heard == sent
+    assert changes == [(1, "First · 8 bars"), (2, "Second")]
 
 
 # --- a scene on its way
