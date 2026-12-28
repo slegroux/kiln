@@ -13,11 +13,7 @@ local LIMIT = 155
 
 local PAGES = {
   ["docs/index.qmd"] = { title = "Kiln: creative coding in Python with shaders, sound and agents",
-    description = "Kiln is a creative-coding framework for Python on macOS: 2D and 3D drawing, shaders, synths, MIDI and agents. A home for p5.js and openFrameworks sketches." },
-  ["docs/p5js-to-kiln.qmd"] = { title = "p5.js in Python: moving your sketches",
-    description = "Why you might move a p5.js sketch to Python, and how each p5.js habit maps to Kiln, a creative-coding framework for macOS." },
-  ["docs/of-to-kiln.qmd"] = { title = "openFrameworks in Python",
-    description = "Every openFrameworks name that Kiln implements in Python, and where Kiln does things differently." },
+    description = "Kiln is a creative-coding framework for Python on macOS: 2D and 3D drawing, shaders, synths, MIDI and agents. Sketch with agents, or sketch agents." },
   ["docs/gallery.qmd"] = { title = "Creative coding examples in Python",
     description = "Generative art, shader, sound and agent sketches written in Python with Kiln." },
   ["docs/tutorials/index.qmd"] = { title = "Creative coding tutorials in Python",
@@ -56,6 +52,10 @@ function Pandoc(doc)
       return doc
     end
   end
+  -- A migration page is searched for as "<framework> in Python". Its name comes from the
+  -- page's own title, since other files may not name it (tests/test_mentions.py).
+  local from = doc.meta.title and stringify(doc.meta.title):match("^Coming from (.+)$")
+  if from then doc.meta.pagetitle = from .. " in Python" end
   if doc.meta.description or doc.meta["description-meta"] then return nil end
   local sub = doc.meta.subtitle and stringify(doc.meta.subtitle) or ""
   local s = #sub >= 50 and sub or first_paragraph(doc.blocks)
