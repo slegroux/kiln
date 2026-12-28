@@ -696,6 +696,12 @@ quartodoc:
             - Sequencer
             - sound.Hit
             - sound.PRESETS
+            - name: sound.offline.render
+              package: kiln
+            - name: sound.offline.reset
+              package: kiln
+            - name: sound.offline.rendering
+              package: kiln
             - note_to_freq
     - title: Drums, plucks and sound effects
       desc: Synthesised drums after the TR-808 and TR-909, a synth pluck and retro game sound effects (sfxr).

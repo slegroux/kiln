@@ -134,11 +134,32 @@ def test_reset_matches_a_fresh_process():
     assert reset == fresh
 
 
+def test_the_public_reset_makes_a_render_repeat_whatever_played_before():
+    synth = kiln.Synth()
+    synth.fx = [kiln.Delay()]
+    synth.volume = 0.3
+    seq = kiln.Sequencer(bpm=120)
+    seq.pattern(synth, "x")
+
+    def take():
+        kiln.sound.offline.reset()
+        assert not seq.playing and kiln.master.time <= 0.0
+        synth.note_on(220)
+        return render(0.2)
+
+    first = take()
+    seq.start()
+    render(0.3)  # notes and echoes that must not reach the next take
+    assert np.abs(first).max() > 0.01
+    assert np.array_equal(take(), first)
+    assert synth.volume == pytest.approx(0.3)  # settings stay
+
+
 def test_reset_refuses_while_the_engine_runs(monkeypatch):
     monkeypatch.setattr(_shared, "engine_running", lambda: True)
     before = _shared.block[_shared.H_FRAMES]
     with pytest.raises(RuntimeError, match="audio device is running"):
-        offline._reset()
+        offline.reset()
     assert _shared.block[_shared.H_FRAMES] == before
 
 
