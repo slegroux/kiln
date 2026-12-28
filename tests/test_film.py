@@ -50,15 +50,15 @@ def first_sound(sound, rate=48000):
     return np.argmax(np.abs(sound).max(axis=1) > 0.01) / rate
 
 
-def write_beep(path, at, seconds=1.0, rate=44100):
-    """A mono WAV, silent but for a tone from ``at`` seconds on."""
+def write_beep(path, at, seconds=1.0, rate=44100, channels=1):
+    """A WAV, silent but for a tone from ``at`` seconds on."""
     t = np.arange(round(seconds * rate)) / rate
     tone = np.where(t >= at, 0.5 * np.sin(2 * np.pi * 440 * t), 0.0)
     with wave.open(str(path), "wb") as out:
-        out.setnchannels(1)
+        out.setnchannels(channels)
         out.setsampwidth(2)
         out.setframerate(rate)
-        out.writeframes((tone * 32767).astype("<i2").tobytes())
+        out.writeframes(np.repeat(tone * 32767, channels).astype("<i2").tobytes())
     return path
 
 
@@ -97,6 +97,15 @@ def test_a_sound_file_is_laid_under_the_picture_in_the_sketchs_time(
     out = tmp_path / "a.mp4"
     kiln.film(Silent(), out, 1.0, SIZE, fps=FPS, sound=beep, sound_at=sound_at, start=start)
     assert first_sound(read(out)[1]) == pytest.approx(heard, abs=0.02)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("channels", [1, 2])
+def test_a_sound_file_keeps_its_loudness(tmp_path, channels):
+    beep = write_beep(tmp_path / "beep.wav", at=0.0, channels=channels)
+    kiln.film(Silent(), tmp_path / "a.mp4", 1.0, SIZE, fps=FPS, sound=beep)
+    sound = read(tmp_path / "a.mp4")[1][4800:43200]
+    assert np.sqrt(np.mean(sound**2, axis=0)) == pytest.approx([0.5 / np.sqrt(2)] * 2, rel=0.03)
 
 
 @pytest.mark.gpu

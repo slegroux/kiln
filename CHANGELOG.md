@@ -13,6 +13,10 @@ All notable changes to Kiln are recorded here. The format follows
   spectrum, scenes and bars) and whether the stream is healthy. With `--forward` it shares the stream
   with the sketch that draws the show.
 
+### Fixed
+
+- `kiln.film`: a mono sound file came out 3 dB too quiet.
+
 ## [0.4.1] - 2026-12-28
 
 The guide for coding agents comes with Kiln, and the docs' install lines are right.

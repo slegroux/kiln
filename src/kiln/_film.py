@@ -7,6 +7,7 @@ it is imported when ``film`` is called.
 """
 
 import contextlib
+import itertools
 import math
 import os
 import sys
@@ -36,7 +37,10 @@ class _FileSound:
         if not self._file.streams.audio:
             self._file.close()
             raise ValueError(f"{path} has no sound in it")
-        self._resampler = av.AudioResampler("fltp", "stereo", _FILE_RATE)
+        # One channel stays one here, and is copied to both sides in _read: the resampler would
+        # turn it down by 3 dB on the way.
+        self._mono = self._file.streams.audio[0].codec_context.channels == 1
+        self._resampler = av.AudioResampler("fltp", "mono" if self._mono else "stereo", _FILE_RATE)
         self._chunks = self._read()
         self._left = np.zeros((max(-skip, 0), 2), np.float32)
         while skip > 0:
@@ -47,11 +51,10 @@ class _FileSound:
             skip -= len(chunk)
 
     def _read(self):
-        for frame in self._file.decode(audio=0):
+        for frame in itertools.chain(self._file.decode(audio=0), [None]):  # None: what is left
             for part in self._resampler.resample(frame):
-                yield part.to_ndarray().T
-        for part in self._resampler.resample(None):
-            yield part.to_ndarray().T
+                samples = part.to_ndarray().T
+                yield np.repeat(samples, 2, axis=1) if self._mono else samples
 
     def take(self, count: int) -> np.ndarray:
         """The next ``count`` samples, (count, 2); silence once the file is over."""
