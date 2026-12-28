@@ -1788,8 +1788,8 @@ def test_live_monitor_relay_goes_on_past_a_target_that_raises():
                 sender.sendto(bytes([n]), ("127.0.0.1", relay.port))
         assert [forward.recvfrom(16)[0] for _ in range(3)] == [b"\x00", b"\x01", b"\x02"]
         deadline = time.monotonic() + 5.0
-        while relay.failed < 3 and time.monotonic() < deadline:
-            time.sleep(0.01)
+        while relay.sent + relay.failed < 6 and time.monotonic() < deadline:
+            time.sleep(0.01)  # the counters follow the sends
         assert relay.alive and relay.failed == 3 and relay.sent == 3
     finally:
         relay.close()
