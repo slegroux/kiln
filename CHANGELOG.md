@@ -12,6 +12,8 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 
 ### Added
 
+- `kiln.sound.offline.reset`: back to silence at time 0, so a render does not depend on what played
+  before it. `offline.render` and `offline.rendering` are now in the reference too.
 - A `Sequencer` plays a `kiln.Sample`: `seq.pattern(clap, "....x...")` starts the file on each hit and
   lets it ring to its end, and `seq.ramp` moves its `volume`, `speed` or `pan`.
 - `Sequencer.next_step`: the first step that a change to a pattern can still reach.

@@ -117,11 +117,30 @@ def rendering() -> Iterator[None]:
         effects._offline_renders -= 1
 
 
-def _reset(collect: bool = True) -> None:
-    """Puts the offline engine back to silence at sample 0.
+def reset() -> None:
+    """Puts the sound back to silence at time 0, so the next ``render`` starts afresh.
 
-    Private: for deterministic offline renders, in the docs and the tests, so that
-    a render does not depend on what was played before it. Every voice stops and
+    Call it before a render that must not depend on what was played before it: the same
+    notes then give the same sound, sample for sample, every time::
+
+        kiln.sound.offline.reset()
+        synth.note_on(220)
+        audio = kiln.sound.offline.render(1.0)
+
+    Every note stops, echoes and reverbs forget their tails, and a playing ``Sequencer``
+    stops (``start()`` plays it again). Your instruments, effects and their settings stay.
+    Start notes after it, not before: a note already playing stops too.
+
+    Raises:
+        RuntimeError: The audio device is running; this is for renders without one.
+
+    See also: ``render``, ``rendering``.
+    """
+    _reset()
+
+
+def _reset(collect: bool = True) -> None:
+    """``reset``, with a say in the garbage collection. Every voice stops and
     every pending note is dropped; effects and the limiter forget their tails; the
     sample clock, the note counter and the analysis ring restart at 0. Instruments,
     effects and their settings stay, so they can play on. Call it before a cell's
