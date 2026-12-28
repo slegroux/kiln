@@ -206,6 +206,8 @@ def test_glfw_is_initialised_once_per_process(monkeypatch):
 
 
 def test_glfw_init_failure_explains_itself(monkeypatch):
+    # As on a Mac: off macOS the window refuses the platform before it reaches glfw.init.
+    monkeypatch.setattr(kiln_window, "_platform", lambda: "darwin")
     monkeypatch.setattr(kiln_window, "_glfw_ready", False)
     monkeypatch.setattr(glfw, "init", lambda: False)
     with pytest.raises(RuntimeError, match=r"glfw\.init\(\) failed"):
@@ -220,6 +222,7 @@ def test_run_stops_after_the_requested_frames():
     assert app.calls == ["setup"] + ["update", "draw"] * 3 + ["exit"]
 
 
+@pytest.mark.gpu_timing
 @pytest.mark.gpu
 def test_iconified_window_pauses_the_loop(monkeypatch):
     # GLFW on macOS keeps a minimised window's framebuffer size, so the loop

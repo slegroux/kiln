@@ -11,8 +11,9 @@ sketch loads it. ``KILN_AGENTS_CACHE=0`` turns that off.
 
 numba's cache knows only the file a function is in, so the loop's name carries what else
 the kernel depends on: the rewritten step, the values of the globals it reads, and the
-source of the steering functions and random draws it calls (``_one``, ``_rng``). A global
-that can't be pinned down that way turns the cache off for that class.
+source of the steering functions, random draws and field reads it calls (``_one``,
+``_rng``, ``_cell``). A global that can't be pinned down that way turns the cache off for
+that class.
 
 This module imports numba, as do ``_one`` (which it imports) and ``_advect`` (which
 ``Field.step`` imports at its first step with a flow); none of them is imported before it
@@ -42,15 +43,20 @@ from numba.core.errors import NumbaIRAssumptionWarning, TypingError
 from numba.core.registry import CPUDispatcher
 from numba.extending import overload
 
-from kiln.agents import _checks, _one, _rng, _tree
+from kiln.agents import _aliases, _cell, _checks, _one, _rng, _tree
 from kiln.agents._rewrite import (
+    BITS,
     COUNT,
     DONE,
     DRAW,
+    FLOATS,
+    GOTS,
+    KEEP,
     KEY,
     LISTS,
     ONE,
     REACH,
+    REACHED,
     ROW,
     STATUS,
     TEST,
@@ -71,13 +77,15 @@ CACHE = os.environ.get("KILN_AGENTS_CACHE", "1").strip().lower() not in ("0", "f
 # Part of every cache key. Bump it when what a cached kernel does changes in a way the
 # rewritten step's text and the loop's source don't show (numba's options, how run passes
 # the columns): tests/test_agents_class.py pins it to the rewrite's and the loop's output.
-VERSION = "12"
+VERSION = "17"  # 17: a step's takes from several fields share one cut (_kiln_got_<k>)
 
-# The steering functions and the random draws for one agent are inlined into the steps that
-# call them, and numba doesn't see them change: their source is part of those steps'
-# fingerprints.
+# The steering functions and the random draws for one agent, and the reads of a field's
+# grid, are inlined into the steps that call them, and numba doesn't see them change: their
+# source is part of those steps' fingerprints.
 _ONE = hashlib.sha1(inspect.getsource(_one).encode()).hexdigest()
 _RNG = hashlib.sha1(inspect.getsource(_rng).encode()).hexdigest()
+# _aliases' with _cell's: a step built under another alias search may have lost stores
+_CELL = hashlib.sha1((inspect.getsource(_cell) + inspect.getsource(_aliases)).encode()).hexdigest()
 
 PRANGE = "_kiln_prange"  # numba's prange, in the loop on all cores
 # On all cores numba drops an error raised in a thread (an index out of range): the rest of
@@ -243,7 +251,7 @@ def fingerprint(step: Step) -> str | None:
         text = f"{text}\n_returns={_RETURNS}"
     if text is None or not (step.steers or step.draws):
         return text
-    return f"{text}\n_one={_ONE}\n_rng={_RNG}"
+    return f"{text}\n_one={_ONE}\n_rng={_RNG}\n_cell={_CELL}"
 
 
 def _parallel(space: dict, names: frozenset, seen: set) -> bool:
@@ -284,6 +292,8 @@ def calls_parallel(step: Step) -> bool:
     """
     if step.parts:
         return any(calls_parallel(part) for part in step.parts)
+    if step.rest is not None and calls_parallel(step.rest):
+        return True
     return _parallel(step.one.__globals__, frozenset(_names(step.one.__code__)), set())
 
 
@@ -391,6 +401,8 @@ def loop_source(step: Step, name: str, cores: bool = False) -> str:
     instead (``spliced``).
     """
     passed = _passed(step)
+    if step.tail:
+        return _rest_source(step, name, cores, passed)
     if step.parts and not step.debug:
         body = "\n".join(f"    {line}" for line in step.tick)
     else:  # the step's own last parameter's name, for a call of more than 30 arguments
@@ -406,6 +418,94 @@ def loop_source(step: Step, name: str, cores: bool = False) -> str:
         body=body,
         done="" if step.debug else f"\n        {DONE}[{ROW}] = {FINISHED}",
     )
+
+
+_REST = """
+def {name}({header}):
+    for {row} in {loop}({count}):
+        if {reached}[{row}]:
+{start}{body}{done}
+"""
+
+
+def _rest_source(step: Step, name: str, cores: bool, passed: list) -> str:
+    """The loop of a step's second half (``Step.rest``): for every agent that reached the
+    takes, the rest of its step, given its grants and its carried locals.
+
+    Compiled, the locals are read back from the store as ``loads`` says, and the agents
+    that didn't reach the take are marked ``FINISHED`` before the loop; in debug mode the
+    store is a list of each agent's tuple of them.
+    """
+    gots = [f"{GOTS}_{t}" for t in range(len(step.tail) - len(step.carried))]  # one per take
+    grants = [f"{g}[{ROW}]" for g in gots]
+    if step.debug:
+        stores = [REACHED, *gots, KEEP]
+        given = ", ".join([ROW, *passed, *grants, f"*{KEEP}[{ROW}]"])
+        body = f"            {ONE}({given})"
+    else:
+        stores = [REACHED, *gots, BITS, FLOATS]
+        marks = [DONE] if step.stored else []
+        args = [ROW, *marks, *passed, *grants, *step.loads]
+        body = f"            {call(ONE, args, step.passed[-1])}"
+    return _REST.format(
+        name=name,
+        header=", ".join([COUNT, *([] if step.debug else [DONE]), *passed, *stores]),
+        row=ROW,
+        loop=PRANGE if cores else "range",
+        count=COUNT,
+        reached=REACHED,
+        start="" if step.debug else f"            {DONE}[{ROW}] = {STARTED}\n",
+        body=body,
+        done="" if step.debug else f"\n            {DONE}[{ROW}] = {FINISHED}",
+    )
+
+
+def _kinds(code: int) -> tuple[int, list[str]]:
+    """What ``_one.keep`` says of a carried local: its tuple's length (0 for a number), and
+    each number's type."""
+    count = code & 15
+    return count, [_one.KINDS[((code >> (4 + 4 * e)) & 15) - 1] for e in range(max(count, 1))]
+
+
+def loads(codes: tuple[int, ...]) -> tuple[str, ...]:
+    """How a second half's loop reads each carried local back from the store, as source,
+    from the kinds ``_one.keep`` wrote: the same type the first half's local had."""
+    out = []
+    for j, code in enumerate(codes):
+        count, kinds = _kinds(code)
+        parts = []
+        for e, kind in enumerate(kinds):
+            at = f"{_one.SLOTS * j + 1 + e}, {ROW}"
+            if kind == "float64":
+                parts.append(f"{FLOATS}[{at}]")
+            elif kind == "float32":
+                parts.append(f"_kiln_np.float32({FLOATS}[{at}])")
+            elif kind == "bool":
+                parts.append(f"{BITS}[{at}] != 0")
+            else:
+                parts.append(f"_kiln_np.{kind}({BITS}[{at}])")
+        out.append(parts[0] if count == 0 else f"({', '.join(parts)},)")
+    return tuple(out)
+
+
+def unload(codes: tuple[int, ...], bits: np.ndarray, row: int) -> tuple:
+    """An agent's carried locals, read back from the store as plain Python values, for the
+    replay that finds an error's line in a second half."""
+    floats = bits.view(np.float64)
+    out = []
+    for j, code in enumerate(codes):
+        count, kinds = _kinds(code)
+        parts = []
+        for e, kind in enumerate(kinds):
+            at = (_one.SLOTS * j + 1 + e, row)
+            if kind.startswith("float"):
+                parts.append(np.dtype(kind).type(floats[at]).item())
+            elif kind == "bool":
+                parts.append(bool(bits[at] != 0))
+            else:
+                parts.append(np.array(bits[at]).astype(kind).item())
+        out.append(parts[0] if count == 0 else tuple(parts))
+    return tuple(out)
 
 
 # A statement or expression whose meaning a step's lines would lose in the loop: a return
@@ -554,6 +654,8 @@ def spliceable(step: Step) -> bool:
     (``_kiln_*``) or ``range``, which the loop uses.
     """
     if step.debug or step.parts or step.role != "step" or not step.body or step.tree is None:
+        return False
+    if step.tail:  # a second half takes its grant and carried locals as parameters
         return False
     written = [n for n in ast.walk(step.tree) if isinstance(n, (ast.Name, ast.arg))]
     names = {n.id if isinstance(n, ast.Name) else n.arg for n in written}
@@ -1005,6 +1107,8 @@ def freeze(step: Step) -> None:
             freeze(part)
         _tree.link(step)
         return
+    if step.rest is not None:  # a step that takes: its second half reads the same module
+        freeze(step.rest)
     one = step.live = step.live or step.one
     space, names, seen = dict(one.__globals__), frozenset(_names(one.__code__)), {}
     space.update((n, _frozen(space[n], names, seen)) for n in names if n in space)
@@ -1037,7 +1141,7 @@ def recompile_helpers(step: Step, changed: bool) -> None:
     """
     found: list = []
     seen: set = set()
-    for part in step.parts or (step,):
+    for part in step.parts or (step, *((step.rest,) if step.rest else ())):
         _dispatchers(part.one.__globals__, frozenset(_names(part.one.__code__)), seen, found)
     for helper in found:
         text = _helper(helper, set())
@@ -1053,7 +1157,7 @@ def thaw(step: Step) -> None:
     For a step armed again (``agent.rearm``): its checks and ``calls_parallel`` then read
     the module as it is now, and ``freeze`` copies it anew.
     """
-    for part in step.parts or (step,):
+    for part in step.parts or (step, *((step.rest,) if step.rest else ())):
         if part.live is not None:
             part.one = part.live
 
@@ -1069,11 +1173,15 @@ def arm(step: Step) -> None:
         for part in step.parts:
             arm(part)
         return
+    if step.rest is not None:  # the halves of a step that takes share their closure
+        arm(step.rest)
     cells = dict(zip(step.one.__code__.co_freevars, step.one.__closure__ or (), strict=True))
-    for name in step.steers:
-        cells[cell(name)].cell_contents = getattr(_one, name)
+    for name in step.steers:  # a half has the cells it calls
+        if cell(name) in cells:
+            cells[cell(name)].cell_contents = getattr(_one, name)
     for name in step.draws:
-        cells[draw_cell(name)].cell_contents = getattr(_rng, name)
+        if draw_cell(name) in cells:
+            cells[draw_cell(name)].cell_contents = getattr(_rng, name)
     for name, check in ((STATUS, _tree.status), (TEST, _tree.test)):
         if name in cells:
             cells[name].cell_contents = check
@@ -1201,6 +1309,7 @@ def replay(
     args: tuple,
     want: Exception | None = None,
     done: np.ndarray | None = None,
+    each: Callable | None = None,
 ) -> Exception | None:
     """The step as plain Python, agent by agent, on copies: what the first failing one raised.
 
@@ -1216,7 +1325,8 @@ def replay(
     so its replay starts from where the run left it, not from where it started. Its error
     counts only if the replay read none of the cells the run may have written
     (``Step.taints``) before writing it itself: then it read what the run read, and met
-    the same line. Otherwise it is passed over, whether its replay raised or not.
+    the same line. Otherwise it is passed over, whether its replay raised or not. A second
+    half's ``fresh`` arrays are given as the first half left them, so they aren't tainted.
 
     Where the run started an agent, those it never started aren't replayed: the run's error
     is one of the started ones' (on all cores each of them failed in the run), and an agent
@@ -1243,6 +1353,8 @@ def replay(
         args: The step's own parameters, as passed.
         want: The compiled error to find, by type and message; None takes the first.
         done: The run's marks, (n,) (``DONE``); None in debug mode.
+        each: For a step's second half, what an agent's row is given after them: its grant
+            and its carried locals (``Step.tail``).
 
     Returns:
         The error, with its traceback; else the first error only Python raises; or None.
@@ -1250,7 +1362,7 @@ def replay(
     arrays = [_copy(a) for a in arrays]
     args = _copy(args)
     marks = (np.zeros_like(done),) if step.stored and done is not None else ()  # its own
-    names = step.passed[len(marks) :]  # what each of arrays and args is
+    names = step.passed[len(marks) : len(step.passed) - len(step.tail)]  # arrays and args
     states = random.getstate(), np.random.get_state()
     hint = None  # the first error only Python raises
     started = done is not None and bool(((done != 0) & (done != FINISHED)).any())
@@ -1267,12 +1379,13 @@ def replay(
             if mark >= WROTE:
                 k = mark - WROTE - 1
                 taint = step.taints[k] if 0 <= k < len(step.taints) else step.stored
+                taint = frozenset(taint) - frozenset(step.fresh)  # given as the half found them
                 given = [_watched(v, log, name in taint)
                          for name, v in zip(names, given, strict=True)]  # fmt: skip
                 if not opaque.isdisjoint(taint):  # np.asarray(arg) would read it unseen
                     log.append(...)
             try:
-                step.one(int(row), *marks, *given)
+                step.one(int(row), *marks, *given, *(each(int(row)) if each else ()))
             except Exception as error:
                 wanted = want is None or (type(error) is type(want) and str(error) == str(want))
                 if not log and _checks.python_only(error):
@@ -1348,7 +1461,7 @@ def build(step: Step, cores: bool = False, pinned: object = FRESH, typed: bool =
     # another agent's row. Division follows numpy's rule (x / 0 is inf or nan), on one
     # core as on all: numba's parallel loop can't raise ZeroDivisionError, so Python's
     # rule on one core would make a sketch fail at 4,999 agents and run at 5,001.
-    namespace = {"__name__": step.one.__module__, PRANGE: numba.prange}
+    namespace = {"__name__": step.one.__module__, PRANGE: numba.prange, "_kiln_np": np}
     if step.debug:
         namespace[ONE] = one
     elif inside:  # the step's lines read its globals, and its closure's twins as globals

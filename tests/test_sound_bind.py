@@ -82,7 +82,7 @@ def test_choice_switches_the_waveform():
     synth.osc2_level = 0.0
     synth.drift = 0.0
     synth.note_on(220)
-    wave = kiln.gui.Parameter("wave", "saw", kind=kiln.gui.parameter.choice_kind(("sine", "saw")))
+    wave = kiln.gui.Parameter("wave", "saw", kind=kiln.parameter.choice_kind(("sine", "saw")))
     synth.bind("osc1_wave", wave)
     saw = render(0.3)[4800:, 0]
     wave.value = "sine"
@@ -207,7 +207,7 @@ def test_mismatched_kinds_raise_type_error():
 
 def test_a_choice_option_the_control_lacks_raises_and_binds_nothing():
     synth = kiln.Synth()
-    odd = kiln.gui.Parameter("odd", "wobble", kind=kiln.gui.parameter.choice_kind(("wobble",)))
+    odd = kiln.gui.Parameter("odd", "wobble", kind=kiln.parameter.choice_kind(("wobble",)))
     with pytest.raises(ValueError, match="osc1_wave"):
         synth.bind("osc1_wave", odd)
     assert odd._listeners == []
@@ -237,7 +237,7 @@ def test_a_bound_control_still_glides():
 def test_a_choice_with_options_the_control_lacks_raises_naming_them():
     synth = kiln.Synth()
     wide = kiln.gui.Parameter(
-        "wide", "saw", kind=kiln.gui.parameter.choice_kind(("saw", "wobble", "wibble"))
+        "wide", "saw", kind=kiln.parameter.choice_kind(("saw", "wobble", "wibble"))
     )
     with pytest.raises(ValueError, match="'wobble', 'wibble'"):
         synth.bind("osc1_wave", wide)

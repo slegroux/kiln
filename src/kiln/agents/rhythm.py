@@ -68,8 +68,10 @@ from __future__ import annotations
 import math
 import sys
 import weakref
+from collections.abc import Sequence
 
 import numpy as np
+from numpy.typing import ArrayLike
 
 from kiln import _state, utils
 from kiln._modes import Mode
@@ -777,3 +779,62 @@ class Rhythm:
         """
         phase = self.phase(time)
         return _field_values(self.pop, self.depth, "depth") * _wave(self.wave, phase)
+
+
+def heard(times: Sequence[ArrayLike], t: float, n: int, hold: float) -> np.ndarray:
+    """Gives each agent a level, 0 to 1, that a recent event in its train lights and time dims.
+
+    ``times`` holds ``k`` trains of event times, in seconds, each sorted. Agent ``i``
+    listens to train ``i % k``: its level is 1 at the train's latest event at or before
+    ``t``, and falls from there as ``exp(-(t - last) / hold)``, so after ``hold`` seconds
+    1/e (37 %) is left. Before the train's first event, and for an empty train, it is 0.
+    Like a ``Rhythm``, it is a rule of time, not a counter stepped each frame: the same
+    ``t`` gives the same levels at any frame rate.
+
+    It is ``kiln.react.Pulse`` in its per-agent form, for recorded or generated event
+    trains: a ``Pulse`` follows one live track a frame at a time and keeps its level in
+    itself, and ``heard`` reads any ``t`` of ``k`` trains for ``n`` agents at once. Unlike
+    a ``Pulse``, every event lights to 1 (there is no brightness), and the tail is never
+    cut to 0. A spike train quickens agents::
+
+        level = agents.heard([kicks, snares], kiln.clock.time, len(pop), hold=0.3)
+        pop.vel[:] = heading * (speed * (1 + gain * level))[:, None]
+        pop.step(dt, max_speed=math.inf)
+
+    Args:
+        times: ``k`` trains, ``k`` 1 or more; each a sequence or 1-D array of finite event
+            times in seconds, in order (equal times are allowed), and possibly empty.
+        t: The time to read, in seconds, finite.
+        n: The number of agents, an int of 0 or more.
+        hold: Seconds the level takes to fall to 1/e, above 0 and finite.
+
+    Returns:
+        An ``(n,)`` float64 array, from 0 to 1.
+
+    Raises:
+        ValueError: If ``times`` has no train, a train is not 1-D, not finite or not in
+            order, ``t`` is not finite, ``n`` is negative or a bool, or ``hold`` is not a
+            finite number above 0.
+
+    See also: ``Rhythm``, ``kiln.react.Pulse``.
+    """
+    trains = [np.asarray(train, np.float64) for train in times]
+    if not trains:
+        raise ValueError("times must hold at least one train of event times")
+    for j, train in enumerate(trains):
+        if train.ndim != 1 or not np.isfinite(train).all():
+            raise ValueError(f"train {j} of times must be a 1-D array of finite times")
+        if (np.diff(train) < 0).any():
+            raise ValueError(f"train {j} of times must be sorted, earliest first")
+    if not math.isfinite(t):
+        raise ValueError(f"t must be finite, got {t!r}")
+    if isinstance(n, bool) or n < 0:
+        raise ValueError(f"n must be a whole number of 0 or more, got {n!r}")
+    if not (math.isfinite(hold) and hold > 0):
+        raise ValueError(f"hold must be finite and above 0, got {hold!r}")
+    levels = np.zeros(len(trains))
+    for j, train in enumerate(trains):
+        before = np.searchsorted(train, t, side="right")  # events at or before t
+        if before:
+            levels[j] = math.exp(-(t - train[before - 1]) / hold)
+    return levels[np.arange(n) % len(trains)]

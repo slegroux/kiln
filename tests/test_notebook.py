@@ -135,6 +135,7 @@ def test_show_error_raises_the_workers_message_and_the_sketchs_frames():
     assert "notebook.py" not in text  # not the plumbing's
 
 
+@pytest.mark.gpu_timing
 @gpu
 def test_show_keyboard_interrupt_stops_the_wait_and_keeps_the_worker():
     warm()
@@ -306,6 +307,7 @@ def test_launch_params_go_both_ways_and_stop_leaves_no_process(live):
     window.stop()  # twice is fine
 
 
+@pytest.mark.gpu_timing
 @gpu
 def test_launch_gui_changes_come_back_to_params(live):
     window, error = live("Drifts")
@@ -316,6 +318,7 @@ def test_launch_gui_changes_come_back_to_params(live):
     assert window.params.level == 0.75
 
 
+@pytest.mark.gpu_timing
 @gpu
 def test_launch_a_window_that_closes_itself_is_not_alive(live):
     window, error = live("Quits")
@@ -340,9 +343,11 @@ def test_snapshot_is_the_live_frame_and_the_trace_renders_it_again(live):
     window.params.level = 0.5
     snap = window.snapshot()
     assert snap.params == {"Tuned/level": 0.5} and snap.seed == 5 and snap.t[0] > 0
-    assert snap.arrays[0].shape[:2] == (48, 64) and snap.arrays[0][0, 0, 0] == 127
+    # The frame is in pixels of the display the window opened on (2 per point on a Retina one).
+    high, wide = round(48 * snap.pixel_ratio), round(64 * snap.pixel_ratio)
+    assert snap.arrays[0].shape[:2] == (high, wide) and snap.arrays[0][0, 0, 0] == 127
     assert snap.size == (64, 48) and snap.fps is None
-    assert Image.open(io.BytesIO(snap._repr_png_())).size[1] == 48 + 16
+    assert Image.open(io.BytesIO(snap._repr_png_())).size[1] == high + 16
     again, error = in_cell(
         lambda: kiln.show(
             f"{SKETCH}:Tuned",

@@ -71,6 +71,15 @@ class Sample:
         pad.play()
         pad.stop()             # every play of it fades out within 5 ms
 
+    A ``Sequencer`` plays a Sample as it plays a drum: each hit starts the file, on its exact
+    sample, and lets it ring to its end::
+
+        seq.pattern(kick, "x...x...x...x...")
+
+    A hit (``x``) plays at 0.8 of the Sample's volume and an accent (``X``) at all of it. A
+    note's pitch changes nothing: ``speed`` does. A looping Sample has no end, so the
+    sequencer holds it as it holds a synth's note, for ``gate`` of the step.
+
     Volume, speed and pan glide over about 5 ms, so changing them every frame never
     clicks, and they apply to the plays already sounding. At volume 1, speed 1 and the
     centre, a play is the file sample for sample (for a file at the stream's sample rate,
@@ -211,6 +220,31 @@ class Sample:
     def stop(self) -> None:
         """Stops every play of this Sample; each fades out within 5 ms."""
         self._last_stop = self._voices._push(EV_NOTE_OFF, 0.0, 0.0, 0.0)
+
+    # What a Sequencer asks of an instrument.
+
+    @property
+    def _ONE_SHOT(self) -> bool:  # noqa: N802  (as the instruments spell it)
+        return not self.loop  # a loop never ends by itself: the Sequencer releases it
+
+    def _note_on_at(self, at: float, freq: float, velocity: float) -> float:
+        self._last_play = self._voices._note_on_at(at, freq, velocity)
+        return self._last_play
+
+    def _note_off_at(self, at: float, freq: float | None, note: float = 0.0) -> None:
+        self._voices._note_off_at(at, freq, note)
+
+    def _control(self, name: str) -> _Control:
+        if name not in ("volume", "speed", "pan"):
+            raise ValueError(f"Sample has no control {name!r}; it has pan, speed, volume")
+        stereo_pan = name == "pan" and self._right is not None
+        return self._voices._control("balance" if stereo_pan else name)
+
+    def _control_at(self, at: float, name: str, value: float) -> None:
+        control = self._control(name)
+        self._voices._control_at(at, control.name, value)
+        if name == "pan":
+            self._pan = min(max(float(value), -1.0), 1.0)
 
     @property
     def playing(self) -> bool:

@@ -19,6 +19,8 @@ layout(location = 2) in vec2 in_uv;
 layout(location = 3) in vec4 in_color;     // unorm8x4, straight alpha
 #endif
 
+invariant gl_Position;  // the depths drawn first and the shading must agree to the bit
+
 out vec3 v_normal;  // world space, not unit length
 out vec3 v_world;   // world position, for the highlight
 out vec2 v_uv;

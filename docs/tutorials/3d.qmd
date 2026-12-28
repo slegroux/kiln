@@ -19,9 +19,10 @@ they should be, with smooth edges. The same block takes your own meshes, thousan
 shapes from numpy arrays in one call, and lines in space. Text, images and the GUI stay
 2D, and you draw them after the block, over the scene.
 
-This page covers what 3D drawing is, and what it is not: there is one light, no shadows and
-no physics. Kiln draws the shapes you place; if a simulator moves them, hand their positions
-over as arrays.
+This page covers drawing in 3D with the plain light, which suits diagrams, swarms and anything
+abstract. For shapes that look like objects in a room, with metal, shadows and models from files, go on to
+[Realistic light and models](realistic.qmd). Kiln draws the shapes you place; if a simulator moves
+them, hand their positions over as arrays.
 
 ## A camera and a box
 
@@ -469,16 +470,16 @@ hold an Fbo block.
 
 Kiln draws 3D shapes. It is not a game engine, and these limits are on purpose:
 
-- **One light**, a directional one, and no shadows. Shapes do not shade each other.
-- **Materials are colour and texture.** No metal, roughness or normal maps. A custom
-  `Shader` still works through a raw shader.
+- **One light**, a directional one, like the sun. No lamps with a place of their own.
+- **Materials need a room.** Metal and roughness show under `kiln.environment`, which
+  [Realistic light and models](realistic.qmd) teaches. In the plain light a shape has colour and texture.
 - **Transparent shapes blend in the order you draw them**, against what is already drawn.
   Draw them last, back to front, or a nearer one hides what is behind it.
 - **2D shapes and text cannot be drawn inside a camera.** `circle` and `text` inside a block
   raise an error that says to draw them after it; use `world_to_screen` for labels.
 - **No scene graph.** The transform stack is how you put one shape inside another's
   frame; there is no parent and child.
-- **No physics, no picking, no model loading beyond Meshes.** If a simulator moves the
+- **No physics and no picking.** If a simulator moves the
   bodies, give Kiln their positions as arrays, one `boxes` or `spheres` call a frame.
 
 ## Try this

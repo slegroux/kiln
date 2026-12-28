@@ -132,6 +132,18 @@ needs a voice for each: give it a `polyphony` of at least twice the biggest chor
 default 8 does for triads and four-note chords). With fewer voices the new chord takes
 the ones still releasing, and `chords` warns you.
 
+## Your own sounds
+
+A sound file is played like a drum. Load it as a `kiln.Sample` and give it a pattern:
+
+```python
+clap = kiln.Sample.load("clap.wav")
+seq.pattern(clap, "....x.......x...")
+```
+
+Each hit starts the file on its exact sample and lets it ring to its end, over the hits before it. The
+pattern says when, not which note: a Sample's pitch is its `speed`.
+
 ## Automation
 
 Some changes take bars, not steps: a filter that opens slowly over a whole build-up.
@@ -261,6 +273,7 @@ If the main thread stalls for longer than that (a slow load, a long computation 
 `update()`), the steps whose time has passed are **skipped**, not played late in a
 burst; the music carries on in time from the next step. Changes you make (a new
 pattern, `bpm`, `stop()`) apply to the steps not yet scheduled, about 0.1 s ahead.
+`seq.next_step` is the first of those, for a change that has to fall on a given step.
 
 If one sequencer fails while scheduling its steps, Kiln warns, stops that sequencer
 (releasing its notes) and the others play on.

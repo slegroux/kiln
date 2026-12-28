@@ -481,6 +481,58 @@ def test_an_fbo_cannot_start_inside_a_camera():
     render(draw)
 
 
+_RAW_VERTEX = """
+uniform mat4 view_projection;
+in vec4 position;
+void main() { gl_Position = view_projection * position; }
+"""
+
+
+def _raw_value_in_a_camera(pixel_format):
+    """The centre pixel after a raw shader writes (7.25, -3.5, 0.1234) through a camera block."""
+    seen = []
+
+    def draw():
+        fbo = kiln.Fbo(32, 32, pixel_format)
+        camera = kiln.Camera(position=(0, 0, 100))
+        square = [[-90, -90, 0], [90, -90, 0], [90, 90, 0], [-90, 90, 0]]
+        quad = kiln.Vbo(vertices=square, indices=[0, 1, 2, 0, 2, 3])
+        shader = kiln.Shader(
+            vertex=_RAW_VERTEX,
+            fragment="out vec4 o; void main() { o = vec4(7.25, -3.5, 0.1234, 1.0); }",
+        )
+        shader["view_projection"] = camera.view_projection(1.0)
+        with fbo, camera, shader:
+            quad.draw()
+        seen.append(fbo.read()[16, 16])
+
+    render(draw)
+    return seen[0]
+
+
+@pytest.mark.parametrize("pixel_format", ["rgba16f", "rgba32f"])
+def test_a_scene_in_a_float_fbo_keeps_values_outside_0_to_1_and_between_8_bit_steps(pixel_format):
+    value = _raw_value_in_a_camera(pixel_format)
+    assert value == pytest.approx([7.25, -3.5, 0.1234, 1.0], abs=1e-4)  # 16-bit steps near 0.12
+
+
+def test_a_scene_in_an_8_bit_fbo_clamps_to_0_to_1():
+    assert list(_raw_value_in_a_camera("rgba8")) == [255, 0, 31, 255]
+
+
+def test_only_a_float_fbo_gets_16_bit_scene_images():
+    def draw():
+        for pixel_format in ("rgba8", "rgba16f"):
+            with kiln.Fbo(32, 32, pixel_format), kiln.Camera():
+                kiln.box(20)
+        with kiln.Camera():
+            kiln.box(20)
+
+    _, app = render_app(draw)
+    formats = [images.colour.format for images in app.renderer._scene_images.values()]
+    assert sorted(formats) == ["rgba16float", "rgba8unorm", "rgba8unorm"]
+
+
 def test_scene_samples_stay_within_what_the_context_allows():
     def draw():
         with kiln.Camera():

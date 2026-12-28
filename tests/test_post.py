@@ -1729,3 +1729,230 @@ def test_a_3d_scene_drawn_in_an_fbo_with_effects_is_in_its_result():
     scene([kiln.Trails(0.9)])
     assert centres[False].min() > 200
     assert np.abs(centres[True] - centres[False]).max() <= 2
+
+
+# --- a Shader of the user's own in the list ---------------------------------------------------
+
+INVERT = "vec4 shade(Material m) { return vec4(1.0 - m.color.rgb, m.color.a); }"
+MIRROR = """
+uniform sampler2D frame;
+vec4 shade(Material m) { return texture(frame, vec2(1.0 - m.uv.x, m.uv.y)); }
+"""
+TINT = "uniform vec3 tint; vec4 shade(Material m) { return vec4(tint, 1.0); }"
+
+
+@pytest.mark.parametrize("ratio", [1, 2])
+def test_a_shader_in_window_fx_gets_the_frame_top_left_first(ratio):
+    def frame(source):
+        fx = None if source is None else [kiln.Shader(source)]
+        return render_frames(Scene(fx, square=(10, 20, 40, 30)), 2, size=SIZE, pixel_ratio=ratio)
+
+    plain = frame(None)
+    assert np.array_equal(frame("vec4 shade(Material m) { return m.color; }"), plain)
+    inverted = frame(INVERT)
+    assert np.array_equal(inverted[..., :3], 255 - plain[..., :3])
+    assert np.array_equal(frame(MIRROR), plain[:, ::-1])
+    texel = "uniform sampler2D frame; vec4 shade(Material m) { "
+    texel += f"return texelFetch(frame, ivec2(m.position * {ratio}.0), 0); }}"
+    assert np.array_equal(frame(texel), plain), "m.position is in points from the top left"
+    size = "vec4 shade(Material m) { return vec4(m.uv * m.resolution / 255.0, 0.0, 1.0); }"
+    corner = frame(size)[-1, -1, :2]
+    assert np.abs(corner.astype(int) - np.array(SIZE)).max() <= 1
+
+
+@pytest.mark.parametrize("order", ["shader first", "shader last", "between trails and bloom"])
+def test_a_shader_runs_in_list_order_with_bloom_and_trails(order):
+    bloom = kiln.Bloom(threshold=0.5, radius=12, strength=0.6)
+    if order == "shader first":  # a glow around what the mirror left
+        got, want = render([kiln.Shader(MIRROR), bloom]), reference(render()[:, ::-1], 0.5, 12, 0.6)
+    elif order == "shader last":
+        got, want = render([bloom, kiln.Shader(MIRROR)]), render([bloom])[:, ::-1, :3]
+    else:
+        got = render([kiln.Trails(0.9), kiln.Shader(MIRROR), kiln.Shader(INVERT), bloom])
+        want = reference(255 - render()[:, ::-1], 0.5, 12, 0.6)
+    assert np.abs(got[..., :3].astype(float) - want).max() <= 1.0
+
+
+def test_a_shader_effects_uniforms_can_change_between_frames_and_between_reads():
+    class Changing(Scene):
+        def setup(self):
+            self.shader = kiln.Shader(TINT)
+            self.seen = []
+            kiln.window.fx = [self.shader]
+
+        def draw(self):
+            self.shader["tint"] = (1.0, 0.0, 0.0) if kiln.clock.frame % 2 else (0.0, 1.0, 0.0)
+            super().draw()
+            self.seen.append(_state.renderer.read_pixels()[0, 0, :3].tolist())
+            self.shader["tint"] = (0.0, 0.0, 1.0)
+            self.seen.append(_state.renderer.read_pixels()[0, 0, :3].tolist())
+
+    app = Changing()
+    last = render_frames(app, frames=2, size=SIZE)
+    assert sorted(app.seen[::2]) == [[0, 255, 0], [255, 0, 0]]
+    assert app.seen[1::2] == [[0, 0, 255]] * 2
+    assert last[0, 0].tolist() == [0, 0, 255, 255]
+
+
+def test_a_shader_effect_runs_every_frame_on_a_canvas_that_is_not_redrawn():
+    shader = kiln.Shader("vec4 shade(Material m) { return vec4(vec3(m.time / 100.0), 1.0); }")
+
+    def later():
+        _state.start_time -= 50.0  # as if 50 seconds went by
+
+    seen = run_frames(Once([shader], {3: later}), frames=5)
+    assert [runs for _, runs, _ in seen] == [1, 2, 3, 4, 5]
+    grays = [int(pixels[0, 0, 0]) for pixels, _, _ in seen]
+    assert max(grays[:3]) < 20 and min(grays[3:]) > 120
+
+
+def test_a_shader_effect_reads_a_texture_of_its_own_and_follows_a_new_one():
+    source = "uniform sampler2D map; vec4 shade(Material m) { return texture(map, m.uv); }"
+
+    class Mapped(Scene):
+        def setup(self):
+            self.shader = kiln.Shader(source)
+            kiln.window.fx = [self.shader]
+
+        def draw(self):
+            super().draw()
+            fbo = kiln.Fbo(8, 8)
+            with fbo:
+                kiln.clear(*((0, 200, 0) if kiln.clock.frame % 2 else (200, 0, 0)))
+            self.shader["map"] = fbo
+
+    got = {tuple(render_frames(Mapped(), n, size=SIZE)[0, 0, :3].tolist()) for n in (2, 3)}
+    assert got == {(200, 0, 0), (0, 200, 0)}
+
+
+def test_a_shader_on_an_fbo_keeps_straight_alpha_and_the_uniforms_of_each_block():
+    class Blocks(kiln.App):
+        def setup(self):
+            self.shader = kiln.Shader(
+                "uniform float k;"
+                "vec4 shade(Material m) { return vec4(m.color.rgb * k, m.color.a); }"
+            )
+            self.a, self.b = kiln.Fbo(20, 10), kiln.Fbo(20, 10)
+            self.shader["k"] = 1.0
+            self.a.fx = self.b.fx = [self.shader]
+
+        def draw(self):
+            for fbo, k in ((self.a, 1.0), (self.b, 0.5)):
+                self.shader["k"] = k
+                with fbo:
+                    kiln.clear(0)
+                    kiln.stroke(None)
+                    kiln.fill(200, 100, 0, 128)
+                    kiln.rect(0, 0, 10, 10)
+            self.read = [f.read() for f in (self.a, self.b)]
+
+    app = Blocks()
+    render_frames(app, frames=2, size=SIZE)
+    for pixels, k in zip(app.read, (1.0, 0.5), strict=True):
+        want = np.array([200 * k, 100 * k, 0, 128])
+        assert np.abs(pixels[5, 5].astype(float) - want).max() <= 2
+        assert (pixels[5, 15] == 0).all(), "nothing drawn stays transparent"
+
+
+def test_a_shader_that_cannot_be_an_effect_says_why_and_leaves_the_list():
+    class Bad(kiln.App):
+        def setup(self):
+            fbo = kiln.Fbo(8, 8)
+            kept = kiln.Bloom()
+            raw = kiln.Shader(
+                vertex="in vec4 position; void main() { gl_Position = position; }",
+                fragment="out vec4 c; void main() { c = vec4(1.0); }",
+            )
+            for owner in (kiln.window, fbo):
+                owner.fx = [kept]
+                for shader, why in ((raw, "raw program"), (kiln.Shader(), "nothing is loaded")):
+                    with pytest.raises(RuntimeError, match=why):
+                        owner.fx = [shader]
+                assert owner.fx == [kept]
+
+    render_frames(Bad(), frames=1, size=SIZE)
+
+
+def test_a_shader_made_before_the_window_reports_its_error_when_the_list_is_set():
+    shader = kiln.Shader("vec4 shade(Material m) {\n    return nope;\n}")
+
+    class Late(kiln.App):
+        def setup(self):
+            with pytest.raises(kiln.ShaderError, match="nope"):
+                kiln.window.fx = [shader]
+            assert kiln.window.fx == []
+
+    render_frames(Late(), frames=1, size=SIZE)
+
+
+def test_no_cost_toggling_a_shader_effect_frees_its_images_and_pipelines():
+    counts = []
+
+    class Toggle(Scene):
+        def setup(self):
+            self.shader = kiln.Shader(MIRROR)
+
+        def draw(self):
+            super().draw()
+            on = kiln.clock.frame % 4 < 2
+            kiln.window.fx = [self.shader] if on else []
+            if not on:
+                counts.append(len(_state.renderer.pipelines))
+
+    render_frames(Toggle(), frames=40, size=SIZE)
+    assert len(set(counts[2:])) == 1, counts
+
+
+def test_a_shader_effect_follows_a_window_that_grows_past_its_target():
+    class Grow(Scene):
+        def draw(self):
+            super().draw()
+
+        def update(self):
+            if kiln.clock.frame == 2:
+                _state.renderer.resize((700, 600), (700, 600))
+
+    def final(fx):
+        pixels = run_frames(Grow(fx), 4)[-1][0]
+        assert pixels.shape == (600, 700, 4)
+        return pixels
+
+    plain = final(None)
+    assert np.array_equal(final([kiln.Shader(MIRROR)]), plain[:, ::-1])
+
+
+def test_a_shader_released_while_an_fbo_lists_it_raises_and_draws_go_back_to_the_window():
+    class Released(kiln.App):
+        def setup(self):
+            self.fbo = kiln.Fbo(32, 32)
+            self.effect = kiln.Shader("vec4 shade(Material m) { return m.color; }")
+            self.fbo.fx = [self.effect]
+            self.effect.release()
+
+        def draw(self):
+            kiln.background(0)
+            with pytest.raises(RuntimeError, match="nothing is loaded"), self.fbo:
+                kiln.background(0, 255, 0)
+            kiln.fill(255, 0, 0)
+            kiln.rect(0, 0, 64, 64)
+            self.fbo.fx = []  # not "being drawn into"
+
+    pixels = render_frames(Released(), size=(64, 64))
+    assert (pixels[32, 32] == (255, 0, 0, 255)).all()
+
+
+@pytest.mark.parametrize(
+    "source, error",
+    [("vec4 shade(Material m) { return nope; }", kiln.ShaderError), (None, RuntimeError)],
+)
+def test_an_unallocated_fbo_refuses_a_bad_shader_and_keeps_its_list(source, error):
+    class Unallocated(kiln.App):
+        def setup(self):
+            fbo = kiln.Fbo()
+            bloom = kiln.Bloom()
+            fbo.fx = [bloom]
+            with pytest.raises(error):
+                fbo.fx = [kiln.Shader(source) if source else kiln.Shader()]
+            assert fbo.fx == [bloom]
+
+    render_frames(Unallocated(), size=(16, 16))

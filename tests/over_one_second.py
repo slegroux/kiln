@@ -1,6 +1,6 @@
-"""The tests that may take over ``LIMIT`` (1.5 s) without being marked ``slow``.
+"""The tests that may take over a second without being marked ``slow``.
 
-The creep guard (``tests/_slow_report.py``) names every other one, and fails the run. Keys
+The creep guard (``tests/_slow_report.py``) names every other one, as a warning. Keys
 are ``fnmatch`` patterns on the test's node id. Name a test or a parametrized family, never
 a whole file: a file-wide entry hides the next slow test in it. Add an entry only when the
 time is the point of the test; otherwise speed the test up, or mark it ``slow``. Seeded
@@ -11,15 +11,19 @@ nine gate logs before it: a test near the limit moves in and out with the load.
 ALLOWED: dict[str, str] = {
     # Numba compiles an Agent class on first use (1-17 s each, more cold): that is what these
     # test, and a smaller class would test less. Named by test family, measured 2026-10-17
-    # (warm cache, 6 workers): a new slow test in these files is named, not hidden. The gate
-    # compiles the classes the agents tests define once, before the checked run (warm-classes in
-    # scripts/ci_local.sh), so only a test whose class is compiled again each run is named
-    # here: re-measured 2026-11-13 after a change to kiln/agents, 6 workers.
+    # (warm cache, 6 workers): a new slow test in these files is named, not hidden. After a
+    # change to kiln/agents every class compiles again, so the first gate run names more of them.
     "tests/test_agents_class_cache.py::*cache_cold_misses*": "fresh Pythons compile a class",
     "tests/test_agents_class_cache.py::*parallel_function*": "fresh Pythons and a parallel kernel",
     "tests/test_agents_class_cache.py::*two_threads_running*": "two threads share compiled cores",
     "tests/test_agents_class_cache.py::*import_and_class_load*": "a fresh Python imports and loads",
     "tests/test_agents_class_cache.py::*a_cell_numba*": "a class from a cell is compiled uncached",
+    "tests/test_agents_class_aliases.py::*is_the_next_one": "compiles its step uncached on purpose:"
+    " a kernel from the cache would hide numba's lost store",
+    "tests/test_agents_class_aliases.py::*still_loses_the_store*": "two fresh Pythons, stock numba"
+    " and Kiln's patch",
+    "tests/test_agents_primordial.py::*gathers_into_clusters": "1000 steps of a wrapped soup:"
+    " cells only form in one handedness of the turn, and only show after hundreds of steps",
     "tests/test_agents_class_cache.py::test_a_warm_first_step_is_fast": "two fresh Pythons, timed",
     "tests/test_agents_class_tree.py::*the_cache_holds_a_tree*": "compiles a tree class",
     "tests/test_agents_class_tree.py::*random_trees_match*": "compiles random trees",

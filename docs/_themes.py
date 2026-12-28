@@ -105,6 +105,11 @@ THEMES = {
             "3D",
             "A `kiln.Camera` and `with cam:`: lit boxes, spheres, planes and cylinders; textures, your own meshes, thousands of shapes in one call, 3D lines, orbiting with the mouse, labels at 3D points, and layering with 2D.",
         ),
+        Tutorial(
+            "realistic",
+            "Realistic light and models",
+            "Make 3D shapes look like things in a room: `kiln.environment`, metal and roughness, soft shadows, models from glTF files, and a physics engine to move them.",
+        ),
     ],
     "GPU": [
         Tutorial(
@@ -153,6 +158,11 @@ THEMES = {
             "osc",
             "OSC",
             "Receive and send OSC messages, to let music software drive a sketch: a mailbox that lands before `update`, and a bounded queue for floods.",
+        ),
+        Tutorial(
+            "live-react",
+            "Live reactors",
+            "Turn a track of an Ableton Live Set into movement, one line per mapping: a flash on a hit, a chase, a key per pitch, a glow that follows the loudness, a chord held while it sounds.",
         ),
     ],
     "Sound": [
@@ -232,6 +242,21 @@ THEMES = {
             "ecosystems",
             "Ecosystems",
             "Food `Field`s that agents eat and that grow back; genes, `metabolize`, `reproduce` and `die`, so traits evolve under selection; `rays`, batched `Brains` and `next_generation`, so foragers' brains evolve to find food.",
+        ),
+        Tutorial(
+            "living-patterns",
+            "Living patterns",
+            "Four rules from four papers, one at a time: `agents.sniff` grows a slime mould's network from its own trail, `primordial` gathers a soup of specks into colonies, `blocked` and a `Field` of permeability let termites wall the ground, and `heard` nudges agents with spike trains.",
+        ),
+        Tutorial(
+            "biome",
+            "Biome",
+            "Four species in one world that meet only through fields: primordial particles make nutrient, a Physarum mould follows its trail and the food, boids hunt and breathe, termites wall the ground; spike trains nudge.",
+        ),
+        Tutorial(
+            "modelling",
+            "How Kiln models agents",
+            "One object per agent, one array per field, or a class over arrays; what goes in a `step` and what is a call on the world; `Field` beside `FlowField`; direct sensing, fields and messages; and what is still outside a step.",
         ),
         Tutorial(
             "multimodal-agents",

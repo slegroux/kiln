@@ -26,6 +26,8 @@ dependencies = [
     "numpy>=2.0",
     "mapbox-earcut>=2.1,<3",
     "pillow>=11.0,<13",
+    # kiln.agents._aliases corrects numba 0.68's alias search: before widening this, rerun
+    # tests/test_agents_class_aliases.py (in full) on the new numba
     "numba>=0.68,<0.69",
 ]
 
@@ -34,7 +36,7 @@ Homepage = "https://github.com/slegroux/kiln"
 Sisyphe = "https://slegroux.github.io/sisyphe/"
 Source = "https://github.com/slegroux/kiln"
 Issues = "https://github.com/slegroux/kiln/issues"
-Documentation = "https://github.com/slegroux/kiln/tree/main/docs"
+Documentation = "https://slegroux.github.io/kiln/"
 Changelog = "https://github.com/slegroux/kiln/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
@@ -122,11 +124,14 @@ timeout = 300
 timeout_method = "thread"
 markers = [
     "slow: long churn, leak and randomized tests; deselect while iterating with -m \"not slow\". CI skips them, except the agent-class ones (ci-agents-slow.yml)",
-    "perf: timing-sensitive regression guards; run by default, deselect with -m 'not perf'",
+    "perf: timing-sensitive regression guards; run by default, deselect with -m 'not perf'. CI skips them (scripts/ci_local.sh --timing runs them)",
     "gpu: needs an OpenGL context (a display and GPU); CI deselects with -m 'not gpu'",
-    "gpu_heavy: the costly gpu tests (every-example renders, doc still frames, texture churn); with gpu, so -m \"gpu and not gpu_heavy\" is the smoke set. scripts/ci_local.sh --full runs them only when graphics code changed",
+    "gpu_heavy: the costly gpu tests (every-example renders, doc still frames, texture churn); with gpu, so -m \"gpu and not gpu_heavy\" is the smoke set",
+    "agents_slow: the slow agent-class tests (slow, not gpu or audio, in tests/test_agents_class*.py); set by tests/conftest.py. scripts/ci_local.sh runs them as its agents-slow step",
+    "gpu_timing: gpu or slow tests whose result depends on wall-clock time or on having the machine to itself (frame rate, latency, pacing, minimised windows, all-core runs); every `perf` test gets it from tests/conftest.py. scripts/ci_local.sh --timing runs them alone",
+    "long: the long form of a test that also has a short form (the same body, a longer run); skipped unless asked for: uv run pytest -m long. scripts/ci_local.sh --all runs them",
     "sim: long seeded simulation runs (10k-20k steps); skipped unless asked for: uv run pytest -m sim",
-    "kiln_messages: asserts Kiln's own error messages for a wrong type, reached only unchecked (KILN_TYPECHECK=0, where beartype doesn't answer first); the local CI's 3.11 step runs just these",
+    "kiln_messages: asserts Kiln's own error messages for a wrong type, reached only unchecked (KILN_TYPECHECK=0, where beartype doesn't answer first); GitHub's unchecked jobs run them",
     "audio: needs an audio output device; CI deselects with -m 'not audio'",
     "network: calls a real model (the minds extra and a Claude login); skipped unless asked for: uv run pytest -m network",
     "midi: opens real MIDI ports (the midi extra and macOS CoreMIDI virtual ports); skipped unless asked for: uv run --extra midi pytest -m midi",

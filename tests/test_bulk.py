@@ -390,6 +390,7 @@ def images_same(immediate, bulk, tolerance=1):
     assert np.abs(a.astype(int) - b.astype(int)).max() <= tolerance
 
 
+@pytest.mark.gpu
 def test_images_with_everything_match_the_loop():
     xy, w, angle, color = image_rows(60)
     h = w * 8 / 12
@@ -399,6 +400,7 @@ def test_images_with_everything_match_the_loop():
     )
 
 
+@pytest.mark.gpu
 def test_images_with_defaults_match_the_loop():
     xy, *_ = image_rows(40)
     own = np.full(40, 12.0)
@@ -408,6 +410,7 @@ def test_images_with_defaults_match_the_loop():
     )
 
 
+@pytest.mark.gpu
 def test_images_size_forms():
     xy, w, _, _ = image_rows(30)
     h = w * 0.3
@@ -430,6 +433,7 @@ def test_images_size_forms():
     )
 
 
+@pytest.mark.gpu
 def test_images_keep_the_aspect_when_given_a_width():
     xy = np.array([[100.0, 80.0]])
     pixels = image_sketch(lambda im: kiln.images(im, xy, 48))
@@ -438,6 +442,7 @@ def test_images_keep_the_aspect_when_given_a_width():
     assert np.ptp(drawn[:, 0]) + 1 == pytest.approx(32, abs=2)  # 48 * 8 / 12
 
 
+@pytest.mark.gpu
 def test_images_under_a_transform_and_a_blend_mode_match_the_loop():
     xy, w, angle, color = image_rows(30, 9)
     h = w * 8 / 12
@@ -459,6 +464,7 @@ def test_images_under_a_transform_and_a_blend_mode_match_the_loop():
     images_same(immediate, bulk)
 
 
+@pytest.mark.gpu
 def test_images_take_the_current_tint_and_a_three_channel_colour():
     xy, w, *_ = image_rows(20)
     h = w * 8 / 12
@@ -479,6 +485,7 @@ def test_images_take_the_current_tint_and_a_three_channel_colour():
     )
 
 
+@pytest.mark.gpu
 def test_images_are_one_segment_and_batch_with_image_draws():
     xy, w, angle, color = image_rows(500)
     seen = {}
@@ -494,6 +501,7 @@ def test_images_are_one_segment_and_batch_with_image_draws():
     assert seen["segments"][0][0] == kiln.graphics.renderer.TEX
 
 
+@pytest.mark.gpu
 def test_images_of_an_unloaded_image_warn_and_draw_nothing():
     def draw():
         kiln.images(kiln.Image(), [(10, 10), (20, 20)])
@@ -503,11 +511,13 @@ def test_images_of_an_unloaded_image_warn_and_draw_nothing():
     assert not np.any(pixels[:, :, :3] != (10, 20, 30))
 
 
+@pytest.mark.gpu
 def test_images_of_nothing_draw_nothing():
     pixels = image_sketch(lambda im: kiln.images(im, np.zeros((0, 2)), np.zeros(0)))
     assert not np.any(pixels[:, :, :3] != (10, 20, 30))
 
 
+@pytest.mark.gpu
 @pytest.mark.parametrize(
     "call",
     [
@@ -526,6 +536,7 @@ def test_images_with_wrong_shapes_raise_value_error(call):
         image_sketch(call)
 
 
+@pytest.mark.gpu
 def test_a_streamed_image_drawn_with_images_is_stamped_and_rotates():
     from kiln import _state
 
@@ -548,6 +559,7 @@ def test_a_streamed_image_drawn_with_images_is_stamped_and_rotates():
     assert abs(int(pixels[20, 20, 0]) - 17) <= 1  # the last upload shows
 
 
+@pytest.mark.gpu
 def test_images_accept_a_texture():
     texture_pixels = arrow_pixels()
     holder = {}
@@ -562,6 +574,7 @@ def test_images_accept_a_texture():
     assert np.array_equal(a, b)
 
 
+@pytest.mark.gpu
 def test_a_negative_width_mirrors_like_image_draw():
     xy, w, angle, _ = image_rows(20, 4)
     h = w * 8 / 12
@@ -579,6 +592,7 @@ def test_a_negative_width_mirrors_like_image_draw():
     )
 
 
+@pytest.mark.gpu
 def test_per_image_widths_are_widths_for_two_images_too():
     xy = np.array([[60.0, 60.0], [140.0, 90.0]])
     widths = np.array([30.0, 44.0])
@@ -590,6 +604,7 @@ def test_per_image_widths_are_widths_for_two_images_too():
         image_sketch(lambda im: kiln.images(im, np.zeros((3, 2)), np.array([10.0, 20.0])))
 
 
+@pytest.mark.gpu
 def test_images_ignore_rect_mode_and_anchor():
     xy = np.array([[60.0, 60.0], [140.0, 90.0]])
     plain = image_sketch(lambda im: kiln.images(im, xy, 30))
@@ -602,6 +617,7 @@ def test_images_ignore_rect_mode_and_anchor():
     assert np.array_equal(plain, image_sketch(odd))
 
 
+@pytest.mark.gpu
 def test_images_draw_an_fbo_texture():
     holder = {}
 
@@ -636,6 +652,7 @@ def test_images_draw_an_fbo_texture():
     assert np.abs(a.astype(int) - b.astype(int)).max() <= 1
 
 
+@pytest.mark.gpu
 def test_images_refuse_other_types_and_warn_for_an_unallocated_texture():
     with pytest.raises(Exception, match="Image"):  # TypeError, or beartype's under KILN_TYPECHECK
         render(lambda: kiln.images("fish.png", [(1, 1)]))  # pyright: ignore[reportArgumentType]
@@ -643,6 +660,7 @@ def test_images_refuse_other_types_and_warn_for_an_unallocated_texture():
         render(lambda: kiln.images(kiln.Texture(), [(1, 1)]))
 
 
+@pytest.mark.gpu
 def test_images_match_the_loop_for_a_float_image():
     held = {}
 
@@ -657,6 +675,7 @@ def test_images_match_the_loop_for_a_float_image():
     assert np.abs(a.astype(int) - b.astype(int)).max() <= 1
 
 
+@pytest.mark.gpu
 def test_images_match_the_loop_for_a_mipmapped_texture():
     held = {}
 
@@ -672,6 +691,7 @@ def test_images_match_the_loop_for_a_mipmapped_texture():
     assert np.abs(a.astype(int) - b.astype(int)).max() <= 1
 
 
+@pytest.mark.gpu
 def test_images_match_the_loop_at_pixel_ratio_2():
     held = {}
 

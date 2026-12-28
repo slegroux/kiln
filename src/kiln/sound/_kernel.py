@@ -1603,6 +1603,7 @@ def _render_sample(block, v, n, sr):
     pan1 = _settle(target + (pan0 - target) * k, target)
     l0, r0 = _pan(pan0)
     l1, r1 = _pan(pan1)
+    velocity = block[v + V_VELOCITY]  # 1 from ``Sample.play``
     loop = block[c + SM_LOOP] != 0.0
     stereo = channels == 2
     if stereo:
@@ -1627,7 +1628,7 @@ def _render_sample(block, v, n, sr):
             block[v + V_ACTIVE] = 0.0
             break
         t = (j + 1.0) / n
-        gain = gain0 + (gain1 - gain0) * t
+        gain = (gain0 + (gain1 - gain0) * t) * velocity
         if release > 0.0:
             gain *= 0.5 + 0.5 * math.cos(math.pi * (release - 1.0) / release_n)
             release += 1.0

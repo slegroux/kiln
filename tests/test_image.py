@@ -15,9 +15,10 @@ from PIL import Image as PILImage
 
 import kiln
 from kiln import _state
-from kiln.graphics import renderer as renderer_module
+from kiln.graphics import pools
 from kiln.graphics.image import _pixels_from_pil
-from kiln.graphics.renderer import MESH, SDF, TEX, _size_class
+from kiln.graphics.pools import _size_class
+from kiln.graphics.renderer import MESH, SDF, TEX
 from kiln.testing import render_frames
 
 # A 4x4 checker of four distinct colours (RGBA), top row first.
@@ -813,10 +814,15 @@ def test_textures_created_and_released_every_frame_reuse_one_image_and_pipeline(
     assert tuple(pixels[1, 1, :3]) == (255, 0, 0)
 
 
+# Each frame collects the garbage (a full collection, 0.6 s in a long session's heap): 12 frames
+# show a leak, one more image a frame, and the long form's 200 are for --all.
 @pytest.mark.gpu
 @pytest.mark.slow
 @pytest.mark.gpu_heavy
-def test_textures_dropped_without_release_are_reused_once_collected():
+@pytest.mark.parametrize(
+    "frames", [12, pytest.param(200, marks=pytest.mark.long)], ids=["short", "long"]
+)
+def test_textures_dropped_without_release_are_reused_once_collected(frames):
     counts = []
 
     def draw(app):
@@ -825,10 +831,10 @@ def test_textures_dropped_without_release_are_reused_once_collected():
         texture.draw(0, 0)
         del texture  # the frame keeps it until its draws are rendered
         gc.collect()
-        if kiln.clock.frame in (5, 199):
+        if kiln.clock.frame in (5, frames - 1):
             counts.append(_gpu_counts())
 
-    pixels, _ = render(draw, frames=200)
+    pixels, _ = render(draw, frames=frames)
     assert counts[0] == counts[1]
     assert counts[0][3] <= 2  # the image collected last frame comes back next frame
     assert tuple(pixels[1, 1, :3]) == (0, 255, 0)
@@ -913,8 +919,8 @@ def test_allocate_on_a_reused_image_starts_transparent():
 @pytest.mark.gpu
 def test_the_pool_drops_its_oldest_images_beyond_its_budget_and_warns_once(monkeypatch):
     # 16x16 RGBA8 images are 1 KB; a 2.5 KB budget keeps two free ones.
-    monkeypatch.setattr(renderer_module, "_POOL_BYTES", 2560)
-    monkeypatch.setattr(renderer_module, "_POOL_CHURN_WARNING", 2)
+    monkeypatch.setattr(pools, "_POOL_BYTES", 2560)
+    monkeypatch.setattr(pools, "_POOL_CHURN_WARNING", 2)
 
     def draw(app):
         r = _state.renderer
@@ -942,7 +948,7 @@ def _images(r):
 
 @pytest.mark.gpu
 def test_the_pool_keeps_a_few_free_exact_size_images_oldest_dropped_first(monkeypatch):
-    monkeypatch.setattr(renderer_module, "_POOL_EXACT_FREE", 4)
+    monkeypatch.setattr(pools, "_POOL_EXACT_FREE", 4)
 
     def draw(app):
         r = _state.renderer
@@ -991,7 +997,7 @@ def test_fbos_of_a_new_size_every_frame_warn_once_early_and_fixed_sizes_dont():
     assert len(churned) == 1, churned
     assert "Fbo" in churned[0] and "exact size" in churned[0]
 
-    sizes = [(20 + 3 * i, 30) for i in range(renderer_module._POOL_EXACT_FREE)]
+    sizes = [(20 + 3 * i, 30) for i in range(pools._POOL_EXACT_FREE)]
 
     def cycle(app):
         fbo = kiln.Fbo(*sizes[kiln.clock.frame % len(sizes)])
@@ -1041,7 +1047,7 @@ def test_3000_frames_of_random_size_fbos_and_repeating_textures_stay_bounded():
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)  # the churn warning, tested above
         render(draw, setup, size=(160, 120), frames=3000)
-    cap = renderer_module._POOL_EXACT_FREE
+    cap = pools._POOL_EXACT_FREE
     (b0, p0, f0, o0), (b1, p1, f1, o1) = samples[1000], samples[2999]
     # A new size builds the Fbo's circle pipeline, its TEX pipeline and the texture's
     # TEX pipeline: at most three a frame, fewer when a free image of the size is reused.

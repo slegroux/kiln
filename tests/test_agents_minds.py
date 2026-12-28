@@ -140,6 +140,7 @@ def test_a_mind_that_thinks_for_2_s_never_holds_up_a_frame():
     assert pop.goal[[1, 4]].tolist() == [[5.0, 6.0]] * 2 and think.calls == 2
 
 
+@pytest.mark.gpu_timing
 @pytest.mark.gpu
 @pytest.mark.gpu_heavy
 def test_a_running_sketch_keeps_its_frame_rate_while_minds_think():

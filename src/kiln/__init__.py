@@ -5,7 +5,7 @@ rules are on the docs' Naming page.
 """
 
 # The package version, read by hatch for the distribution's metadata.
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 import os as _os
 
@@ -31,7 +31,7 @@ if _os.environ.get("KILN_TYPECHECK", "").strip().lower() in ("1", "true", "yes",
             "KILN_TYPECHECK=1 checks Kiln's types with beartype, which is not installed: "
             "pip install beartype (or set KILN_TYPECHECK=0)"
         ) from _error
-    _parameter = _ForwardRef("kiln.gui.parameter.Parameter")  # imported when first checked
+    _parameter = _ForwardRef("kiln.parameter.Parameter")  # imported when first checked
     _beartype_this_package(
         conf=_BeartypeConf(
             hint_overrides=_FrozenDict(
@@ -103,11 +103,13 @@ from kiln.graphics import (
     cylinder,
     ellipse,
     ellipses,
+    environment,
     fill,
     images,
     light,
     line,
     lines,
+    material,
     next_contour,
     plane,
     rect,
@@ -135,6 +137,8 @@ from kiln.graphics.camera import Camera
 from kiln.graphics.fbo import Fbo
 from kiln.graphics.image import Image, save_screen
 from kiln.graphics.mesh import Mesh, PrimitiveMode
+from kiln.graphics.model import Model
+from kiln.graphics.nca import NCA, NCAModel
 from kiln.graphics.post import Bloom, Trails
 from kiln.graphics.shader import Shader, ShaderError
 from kiln.graphics.texture import Texture, TextureFilter, TextureFormat, TextureWrap
@@ -164,6 +168,7 @@ from kiln.utils import call_soon, clock, exit, window
 from kiln.video import Video, Webcam
 
 __all__ = [
+    "NCA",
     "App",
     "Blend",
     "Bloom",
@@ -178,9 +183,11 @@ __all__ = [
     "Key",
     "KeyEvent",
     "Mesh",
+    "Model",
     "Motion",
     "MouseButton",
     "MouseEvent",
+    "NCAModel",
     "Parameter",
     "PrimitiveMode",
     "Rect",
@@ -222,6 +229,7 @@ __all__ = [
     "dist_squared",
     "ellipse",
     "ellipses",
+    "environment",
     "exit",
     "fill",
     "images",
@@ -233,6 +241,7 @@ __all__ = [
     "line",
     "lines",
     "map",
+    "material",
     "mouse",
     "next_contour",
     "next_power_of_two",
@@ -317,8 +326,9 @@ if TYPE_CHECKING:
         MidiOutput,  # noqa: F401
     )
 
-# OSC names, and the `kiln.osc` module itself, resolve through __getattr__ as well: `import
-# kiln` never loads kiln.osc (and so its sockets and threads) until one is used.
+# OSC names, and the `kiln.osc`, `kiln.live` and `kiln.react` modules themselves, resolve through
+# __getattr__ as well: `import kiln` never loads kiln.osc (and so its sockets and threads) until
+# one is used.
 if TYPE_CHECKING:
     from kiln.osc import (
         OscBundle,  # noqa: F401
@@ -388,6 +398,10 @@ def __getattr__(name: str):
 
         osc = importlib.import_module("kiln.osc")
         return osc if name == "osc" else getattr(osc, name)
+    if name in ("live", "react"):
+        import importlib
+
+        return importlib.import_module(f"kiln.{name}")
     if name in _GUI_NAMES:
         from kiln.gui import synth_panel
 
@@ -407,6 +421,8 @@ def __dir__() -> list[str]:
             *_MIDI_NAMES,
             *_OSC_NAMES,
             "osc",
+            "live",
+            "react",
             *_NOTEBOOK_NAMES,
             *_SOUND_NAMES,
             *_EFFECT_NAMES,

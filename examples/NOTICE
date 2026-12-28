@@ -26,6 +26,9 @@ Robert E. Tod, 1937, accession 37.191.1. It is in the public domain (CC0), via
 the Met's Open Access program (https://www.metmuseum.org/art/collection/search/39666),
 centre-cropped and resized from the Met's photograph DP-32251-001.jpg.
 
+The chess pieces used by 46_chess.py, examples/assets/pieces.glb, are Kiln's own, made by a
+script. The physics engine it needs, MuJoCo, is not part of Kiln (Apache License 2.0).
+
 The picture used by 37_sprites.py and the fired-bodies tutorial is
 docs/assets/images/kiln-shelf.jpg (about 1700 x 1200 pixels). scripts/make_shelf.py composites it
 from ten museum photographs, fetched from the museums' open-access APIs; all are in the public

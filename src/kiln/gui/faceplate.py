@@ -37,8 +37,8 @@ from kiln.events import Key, MouseButton
 from kiln.graphics import apply_matrix, circle, fill, lines, rect, stroke, style, transform
 from kiln.graphics import text as _text
 from kiln.gui import theme
-from kiln.gui.parameter import Parameter
 from kiln.gui.widgets import Fonts, Widget, _bounds, is_double_click
+from kiln.parameter import Parameter
 
 # --- the look (panel units at scale 1, colours 0-255) --------------------------------------
 PANEL = (30, 31, 35, 255)

@@ -255,7 +255,7 @@ class Texture:
         height: int = 0,
         format: TextureFormat | TextureFormatValue = TextureFormat.RGBA8,
     ) -> None:
-        # The pooled image the pixels live in (a renderer.TextureSlot), or None.
+        # The pooled image the pixels live in (a pools.TextureSlot), or None.
         self._slot = None
         self._renderer = None
         # The other pooled images a streamed texture writes in turn (oldest first), and

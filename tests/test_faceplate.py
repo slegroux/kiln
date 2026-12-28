@@ -18,9 +18,9 @@ from kiln.events import Key, MouseButton
 from kiln.gui import faceplate, faceplate_layouts, synth_layouts, theme
 from kiln.gui.faceplate import TRAVEL, Button, Faceplate, Fader, Section
 from kiln.gui.layer import GuiLayer
-from kiln.gui.parameter import Parameter, choice_kind
 from kiln.gui.synth_panel import SynthPanel
 from kiln.midi import MidiInput
+from kiln.parameter import Parameter, choice_kind
 from kiln.sound import offline
 from kiln.sound.arpeggiator import Arpeggiator
 

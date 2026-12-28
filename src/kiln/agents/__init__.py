@@ -5,7 +5,10 @@ velocity, stable id, kind and the sketch's own fields as arrays. Once per simula
 step, ``pop.sense(radius)`` finds each agent's neighbours (``pop.senses``); the steering
 functions (``seek``, ``arrive``, ``flee``, ``pursue``, ``evade``, ``wander``,
 ``separate``, ``align``, ``cohere``, ``follow``, ``follow_path``, ``contain``, ``avoid``)
-turn them into forces, and ``drift`` gives the velocity a flow carries them at;
+turn them into forces, ``drift`` gives the velocity a flow carries them at and ``sniff`` the
+velocity that turns them toward a field's strongest sample ahead, and ``primordial`` the
+velocity that turns each by its neighbours' count and side, and ``blocked`` the one that
+keeps them out of a field's walls;
 ``pop.step`` moves the agents. A ``Field``
 holds amounts on a grid over the world (food, pheromone, paint) that agents deposit, sample
 and take, and that a flow can carry; a ``FlowField`` holds directions for ``follow`` and
@@ -32,7 +35,8 @@ of ``Sequence`` and ``Selector`` composites over its own methods marked ``@agent
 gives every agent a periodic quantity (breathing, a wingbeat) as a rule of time, read
 through a ``Wave`` and drawn by ``rhythm.value()``; ``Voices`` gives the most salient
 agents a voice each that plays the same rule, so what is seen breathing is heard
-breathing, in phase. ``Messages`` carries discrete events
+breathing, in phase; ``heard`` gives every agent a level that an event train lights and
+time dims, ``kiln.react.Pulse`` for many agents. ``Messages`` carries discrete events
 between agents, in topics with payload columns: ``send`` queues them, ``deliver`` turns a
 step's sends into inboxes for the next, and ``count`` and ``inbox`` read them. ``Minds``
 lets a model possess a few agents: off the frame loop, it sets their intent fields from a
@@ -51,13 +55,14 @@ from kiln.agents.life import die, metabolize, reproduce
 from kiln.agents.messages import Inbox, Messages
 from kiln.agents.minds import MindError, Minds
 from kiln.agents.population import Population
-from kiln.agents.rhythm import Rhythm, Wave
+from kiln.agents.rhythm import Rhythm, Wave, heard
 from kiln.agents.senses import Senses
 from kiln.agents.sensors import ray_directions, rays
 from kiln.agents.steer import (
     align,
     arrive,
     avoid,
+    blocked,
     cohere,
     contain,
     drift,
@@ -65,9 +70,11 @@ from kiln.agents.steer import (
     flee,
     follow,
     follow_path,
+    primordial,
     pursue,
     seek,
     separate,
+    sniff,
     wander,
 )
 from kiln.agents.tree import (
@@ -113,6 +120,7 @@ __all__ = [
     "align",
     "arrive",
     "avoid",
+    "blocked",
     "cohere",
     "condition",
     "contain",
@@ -123,16 +131,19 @@ __all__ = [
     "flee",
     "follow",
     "follow_path",
+    "heard",
     "is_kind",
     "leaf",
     "metabolize",
     "next_generation",
+    "primordial",
     "pursue",
     "ray_directions",
     "rays",
     "reproduce",
     "seek",
     "separate",
+    "sniff",
     "wander",
 ]
 

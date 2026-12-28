@@ -3,8 +3,8 @@
 # the code reads them only once they are set.
 """Renderer2D: the offscreen target and the per-frame draw batches.
 
-All GL work in Kiln lives in this module, so a different backend is a one-file
-swap. Drawing functions never call GL; they append to CPU batches that
+The GL work of drawing lives in this module; the images and buffers it reuses are in
+``pools``. Drawing functions never call GL; they append to CPU batches that
 ``end_frame`` flushes in a handful of draws.
 
 SDF instance records
@@ -181,7 +181,7 @@ Vbo batch
 ---------
 
 ``Vbo.draw`` appends one *draw record*, not vertices: the vertices already live
-in the Vbo's GPU buffers (a ``VboStorage``, below), uploaded when the Vbo was
+in the Vbo's GPU buffers (a ``VboStorage``, in ``pools``), uploaded when the Vbo was
 filled. A VBO segment counts draw records in ``Renderer2D.vbo_draws``, and each
 record holds that draw's uniforms: the matrix, the current colour, the bound
 texture's mapping, the point size and the range (``first`` and ``count``, in
@@ -383,16 +383,24 @@ mid-frame read, a changed setting) starts from the same history. The chain fades
 colour the window was last cleared to (``_window_clear``). A change of the window's pixel
 size, or taking the effect out of ``fx``, drops the history.
 
+A ``Shader`` in ``fx`` runs its material over the whole frame (``shade_frame``,
+``shaders/post_shade.frag``): ``Material.color`` is the frame's pixel, and a sampler2D named
+``frame`` reads the rest of it. Its pipelines are of the kind ``POST`` in the pipeline cache,
+from the shader's ``FrameSlot`` to the output's, compiled when the list is set. Its result is
+stale at every frame, as a stateful effect's is. ``states`` holds the uniforms as they were when
+the block ended, so a shader set again before the next block leaves this one as it was.
+
 An Fbo has the same list (``fbo.fx``), with nothing made while it is empty: the Fbo draws into
 its own image as ever. With effects it has a second image of the same size and format, the
 canvas, which its segments target (``Fbo._draw``; ``Fbo._slot`` stays the image that is shown
 and sampled, and the feedback checks compare it). The end of every ``with fbo:`` block queues a
-``POST`` pseudo-segment ``[POST, (fbo, step), 0, 1, canvas, None, None]``, so the effects run
-in order with the draws around it: ``PostChain.run`` reads the canvas and its result is copied
-into ``_slot``. The canvas keeps the Fbo's own pixels, ``draw``, ``texture`` and ``read`` show
-the result, and a stateful effect steps once per block, not per frame (``Fbo.clear`` is not
-a block). Emptying the list copies the canvas back into ``_slot`` and releases the canvas and
-the chain.
+``POST`` pseudo-segment ``[POST, (fbo, step, states), 0, 1, canvas, None, None]``, so the
+effects run in order with the draws around it: ``PostChain.run`` reads the canvas and its
+result is copied into ``_slot``. The canvas keeps the Fbo's own pixels, ``draw``, ``texture``
+and ``read`` show the result, and a stateful effect steps once per block, not per frame
+(``Fbo.clear`` is not a block). Emptying the list copies the canvas back into ``_slot`` and
+releases the canvas and the chain.
+
 Scenes (3D)
 -----------
 
@@ -468,7 +476,28 @@ from kiln.graphics._style import Blend, Style
 from kiln.graphics.matrix import IDENTITY
 from kiln.graphics.matrix3d import IDENTITY4, Matrix4, multiply
 from kiln.graphics.pipeline_cache import PipelineCache, next_owner_key
+from kiln.graphics.pools import (
+    _MAX_TEXTURE_SIDE,
+    TexturePool,
+    VboBinding,
+    VboPool,
+    _count_class,
+)
 from kiln.graphics.post import Bloom, PostChain, Trails
+from kiln.graphics.realistic import (
+    DEPTH,
+    DEPTH_LOOK,
+    HIDE,
+    HIDE_LOOK,
+    PLAIN,
+    REALISTIC,
+    SHADOW_PIXELS,
+    DepthImage,
+    Look,
+    Room,
+    shadow_view,
+    view_corners,
+)
 
 if TYPE_CHECKING:
     from kiln.graphics.shader import Shader
@@ -496,7 +525,9 @@ _SCENE_DRAW = 12  # a scene's primitive draw pipeline (never a segment's batch)
 _SCENE_LINES = 13  # a scene's line draw pipeline (never a segment's batch)
 _SCENE_RAW = 14  # a raw program's pipeline into a scene's images (never a segment's batch)
 _SCENE_VBO = 15  # a Vbo's draw pipeline into a scene's images (never a segment's batch)
-POST = 16  # an Fbo's effects step; its blend slot holds (fbo, step), see "Post effects"
+# An Fbo's effects step; its blend slot holds (fbo, step, states), see "Post effects". Also the
+# kind of the pipelines a Shader in an fx list runs with.
+POST = 16
 # The batches that run materials (see "Materials"), and how ShaderError names
 # them. Each one's fragment shader includes "kiln_material" and "kiln_shade",
 # and Shader compiles a material for every kind listed here: all but VBO
@@ -558,6 +589,33 @@ _SCENE_UNIFORMS = {
     "kiln_vertex_colors": 0,
     "kiln_point_size": 1.0,
 }
+_SHADOW_UNIFORMS = {
+    "kiln_shadows": 0,
+    "kiln_shadow_view": IDENTITY4,
+    "kiln_shadow_size": (1.0, 1.0, 0.0),
+}
+_SHADING = ("kiln_eye", "kiln_lit", "kiln_light_dir", "kiln_light_color", "kiln_ambient")
+_NORMALS = ("kiln_two_sided", "kiln_mirrored", "kiln_flat_normals")
+# The uniforms of the other programs that draw a scene's shapes (see realistic.Look).
+_LOOK_UNIFORMS = {
+    PLAIN: {**_SCENE_UNIFORMS, **_SHADOW_UNIFORMS},
+    REALISTIC: {
+        **{k: v for k, v in _SCENE_UNIFORMS.items() if k != "kiln_ambient"},
+        **_SHADOW_UNIFORMS,
+        "kiln_metal": 0.0,
+        "kiln_rough": 0.5,
+        "kiln_rough_mapped": 0,
+        "kiln_bump": 0.0,
+        "kiln_ahead_scale": (1.0, 1.0),
+    },
+    DEPTH: {
+        **{k: v for k, v in _SCENE_UNIFORMS.items() if k not in _SHADING + _NORMALS},
+        "kiln_ahead": 0,
+        "kiln_solid": 0.5,
+    },
+}
+_LOOK_UNIFORMS[HIDE] = _LOOK_UNIFORMS[DEPTH]
+_UNIT_BOX = ((0.0, 0.0, 0.0), (0.5, 0.5, 0.5))  # what every primitive fits in before its model
 # The uniforms of the scene line program (see scene_line.vert).
 _SCENE_LINE_UNIFORMS = {
     "kiln_view_projection": IDENTITY4,
@@ -617,6 +675,8 @@ RAW_UNIFORMS = {
 # The Kiln-only ones: a user-set value, or another declared type, wins.
 RAW_USER_UNIFORMS = frozenset(("resolution", "pixelRatio", "time", "mouse"))
 _IDENTITY_4 = array("f", (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1))
+# The uniforms vbo.vert reads; a Vbo draw record carries their values (Renderer2D.push_vbo).
+_VBO_UNIFORMS = ("kiln_matrix", "kiln_xf", "kiln_color", "kiln_uv", "kiln_tex")
 # The ones a raw draw record carries (Renderer2D.push_vbo), in record order.
 _RAW_DRAW_UNIFORMS = ("modelViewProjectionMatrix", "modelViewMatrix", "globalColor")
 # Before a raw stage that declares sampler2Ds: the lookups, reading texels as stored.
@@ -651,47 +711,14 @@ _TARGET_STEP = 256
 # max_samples (4 on Apple GPUs); 2 halves the cost of a pass at a visible price in edge quality.
 SCENE_SAMPLES = 4
 _SHRINK_AFTER_FRAMES = 120
-_MAX_TEXTURE_SIDE = 16384
 
 
 def _round_up(n: int) -> int:
     return min(-(-n // _TARGET_STEP) * _TARGET_STEP, _MAX_TEXTURE_SIDE)
 
 
-# Texture pool: free images kept for reuse, up to this many bytes (the most
-# recently freed image is always kept), and a one-time warning after this many
-# images have been dropped to stay under it.
-_POOL_BYTES = 64 << 20
-_POOL_CHURN_WARNING = 256
-# Free images of an exact size (Fbos, and wrapping or mipmapped Textures) only
-# serve that same size again: at most this many are kept, oldest dropped first,
-# and a one-time warning follows this many dropped of different sizes within
-# _EXACT_CHURN_FRAMES frames.
-_POOL_EXACT_FREE = 32
-_EXACT_CHURN_SIZES = 32
-_EXACT_CHURN_FRAMES = 300
-_BYTES_PER_PIXEL = {"rgba8unorm": 4, "rgba32float": 16}
-
-
 def _one() -> int:
     return 1
-
-
-def _size_class(n: int) -> int:
-    """Rounds a texture side up to its pool size class: 16, or 4 steps per octave above.
-
-    17-20 -> 20, 390 -> 448, 560 -> 640, 1920 -> 2048: at most 25% more per side.
-    """
-    size = _count_class(n)
-    return size if size <= _MAX_TEXTURE_SIDE else n
-
-
-def _count_class(n: int) -> int:
-    """Rounds an element count up to its buffer size class: 16, or 4 steps per octave above."""
-    if n <= 16:
-        return 16
-    step = (1 << ((n - 1).bit_length() - 1)) // 4
-    return -(-n // step) * step
 
 
 def unpremultiply_rgba8(pixels: np.ndarray) -> np.ndarray:
@@ -733,464 +760,18 @@ def premultiply_rgba8(pixels: np.ndarray) -> np.ndarray:
     return out
 
 
-class TextureSlot:
-    """A pooled zengl image that Textures store their pixels in.
-
-    A slot belongs to one Texture at a time, which uses its top-left corner.
-    It owns the TEX pipelines that sample it (it has a pipeline-cache
-    ``_key``), so those pipelines outlive the Texture and serve the next one.
-
-    Attributes:
-        image: The zengl image.
-        size: The image's (width, height), a size class per side.
-        format: The zengl format, ``"rgba8unorm"`` or ``"rgba32float"``.
-        sampler: The zengl sampler settings, a dict.
-        levels: Mipmap levels (1 without mipmaps).
-        key: The pool key, ``(size, format, sampler items, levels)``.
-        premultiplied: The pixels are premultiplied colour (an Fbo's), not
-            straight alpha (an image's).
-        bottom_up: The rows are stored bottom first (an Fbo's), which
-            Material.uv corrects for.
-        exact: The image was made for an exact size (an Fbo's, or a wrapping
-            or mipmapped Texture's), not a size class.
-    """
-
-    __slots__ = (
-        "_key",
-        "exact",
-        "image",
-        "size",
-        "format",
-        "sampler",
-        "levels",
-        "key",
-        "premultiplied",
-        "bottom_up",
-    )
-
-    def __init__(self, image, key, exact: bool = False) -> None:
-        self._key = next_owner_key()
-        self.exact = exact
-        self.image = image
-        self.key = key
-        self.size, self.format, sampler, self.levels = key
-        self.sampler = dict(sampler)
-        # The pixels hold premultiplied colour, stored bottom row first (an
-        # Fbo's); see "Textured quads".
-        self.premultiplied = False
-        self.bottom_up = False
-
-
-class TexturePool:
-    """Reuses the zengl images of released Textures.
-
-    zengl keeps about 2 KB of memory per pipeline it builds, even after
-    release, so a texture created and released every frame must not build a
-    pipeline every frame. Instead, released (and garbage-collected) textures
-    give their ``TextureSlot`` back here, keyed by size class, format and
-    sampler settings, and the next texture of a compatible size takes it, with
-    the pipelines already built for it. Free slots are kept up to
-    ``_POOL_BYTES``, oldest dropped first. The cap is soft: the most recently
-    released image is always kept, however big. Evicting it instead would make
-    a big texture created and released every frame build a new image and
-    pipeline each frame, which leaks (about 2 KB of pipeline memory, plus the
-    image's churn) and costs far more than holding one image until the next
-    release.
-
-    A free image of an exact size (an Fbo's, or a wrapping or mipmapped
-    Texture's) serves only that size again, so at most ``_POOL_EXACT_FREE`` of
-    them are kept, oldest dropped first: Fbos of a new size every frame keep a
-    bounded number of images and pipelines, though each new size still builds
-    its own. Dropping ``_EXACT_CHURN_SIZES`` of different sizes within
-    ``_EXACT_CHURN_FRAMES`` frames warns once.
-
-    Args:
-        ctx: The zengl context.
-        pipelines: The renderer's PipelineCache, to drop a slot's pipelines.
-
-    Attributes:
-        created: How many images the pool has created, for tests.
-        dropped: How many free images it has released to stay in budget.
-    """
-
-    def __init__(self, ctx, pipelines) -> None:
-        self.ctx = ctx
-        self.pipelines = pipelines
-        self.created = 0
-        self.dropped = 0
-        self._free = {}  # key -> [slot, ...], most recent last
-        self._lru = {}  # slot -> None, oldest first (dicts keep insertion order)
-        self._exact = {}  # the free slots with slot.exact, the same way
-        self._bytes = 0
-        self._bytes_dropped = 0  # to stay under _POOL_BYTES, for its warning
-        self._exact_drops = {}  # exact size -> frame it was last dropped
-        self._exact_warned = False
-        # Slots of textures collected by the GC, freed at the next safe point
-        # (finalisers make no GL calls and touch no dict).
-        self._collected = []
-
-    @staticmethod
-    def key_for(
-        width: int, height: int, format: str, sampler: dict, levels: int = 1, exact: bool = False
-    ) -> tuple:
-        """Returns the pool key of a ``width`` x ``height`` texture.
-
-        ``exact`` asks for an image of exactly that size (for wrapping and
-        mipmaps), not a size class.
-        """
-        size = (width, height) if exact else (_size_class(width), _size_class(height))
-        return size, format, tuple(sorted(sampler.items())), levels
-
-    def acquire(
-        self,
-        width: int,
-        height: int,
-        format: str,
-        sampler: dict,
-        levels: int = 1,
-        exact: bool = False,
-    ):
-        """Returns ``(slot, reused)``: a free slot that fits, or a new one.
-
-        Args:
-            width: The texture's width in pixels.
-            height: The texture's height in pixels.
-            format: The zengl format.
-            sampler: The zengl sampler settings.
-            levels: Mipmap levels.
-            exact: Make the image exactly ``width`` x ``height`` rather than a
-                size class (an Fbo renders into its whole image; wrapping and
-                mipmaps need it too).
-        """
-        self.drain()
-        key = self.key_for(width, height, format, sampler, levels, exact)
-        free = self._free.get(key)
-        if free:
-            slot = free.pop()
-            del self._lru[slot]
-            self._exact.pop(slot, None)
-            self._bytes -= self._nbytes(slot)
-            slot.premultiplied = slot.bottom_up = False  # an Fbo sets them again
-            return slot, True
-        self.created += 1
-        return TextureSlot(self.ctx.image(key[0], format, levels=levels), key, exact), False
-
-    def release(self, slot: TextureSlot) -> None:
-        """Takes back a slot no Texture uses any more."""
-        self._free.setdefault(slot.key, []).append(slot)
-        self._lru[slot] = None
-        if slot.exact:
-            self._exact[slot] = None
-            if len(self._exact) > _POOL_EXACT_FREE:
-                self._drop(next(iter(self._exact)))
-        self._bytes += self._nbytes(slot)
-        while self._bytes > _POOL_BYTES and len(self._lru) > 1:
-            self._drop(next(iter(self._lru)))
-            self._bytes_dropped += 1
-            if self._bytes_dropped == _POOL_CHURN_WARNING:
-                warnings.warn(
-                    f"Kiln has freed {self._bytes_dropped} pooled textures to stay under "
-                    f"{_POOL_BYTES >> 20} MB: textures are being created faster than they can "
-                    "be reused, and each new one costs a pipeline build. Keep a Texture and "
-                    "upload() into it instead. (Warned once.)",
-                    RuntimeWarning,
-                    stacklevel=4,
-                )
-
-    def _drop(self, slot: TextureSlot) -> None:
-        """Releases a free slot's image and pipelines; warns once on exact-size churn."""
-        del self._lru[slot]
-        free = self._free[slot.key]
-        free.remove(slot)
-        if not free:
-            del self._free[slot.key]
-        self._bytes -= self._nbytes(slot)
-        self.pipelines.release_owner(slot)
-        self.ctx.release(slot.image)
-        self.dropped += 1
-        if self._exact.pop(slot, False) is None and not self._exact_warned:
-            now = _state.frame_num
-            drops = self._exact_drops
-            drops[slot.size] = now
-            if len(drops) >= _EXACT_CHURN_SIZES:
-                for size, frame in list(drops.items()):
-                    if frame < now - _EXACT_CHURN_FRAMES:
-                        del drops[size]
-            if len(drops) >= _EXACT_CHURN_SIZES:
-                self._exact_warned = True
-                warnings.warn(
-                    f"Kiln has freed pooled images of {len(drops)} different exact sizes in "
-                    f"{_EXACT_CHURN_FRAMES} frames. An Fbo (or a Texture that repeats, mirrors "
-                    "or has mipmaps) gets an image of exactly its size, and every new size "
-                    "costs a new image and pipelines: give it a fixed size and keep it, rather "
-                    "than one sized to each frame's content. (Warned once.)",
-                    RuntimeWarning,
-                    stacklevel=5,
-                )
-
-    def release_later(self, slot: TextureSlot) -> None:
-        """Takes back the slot of a garbage-collected Texture, at the next ``drain``."""
-        self._collected.append(slot)
-
-    def drain(self) -> None:
-        """Takes back the slots of collected textures (from ``begin_frame`` and ``acquire``)."""
-        collected = self._collected
-        while collected:
-            self.release(collected.pop())
-
-    @staticmethod
-    def _nbytes(slot: TextureSlot) -> int:
-        n = slot.size[0] * slot.size[1] * _BYTES_PER_PIXEL[slot.format]
-        return n * 4 // 3 if slot.levels > 1 else n
-
-
-class VboStorage:
-    """The pooled GPU buffers of a Vbo.
-
-    Like a ``TextureSlot`` it belongs to one Vbo at a time and owns the
-    pipelines that draw it (it has a pipeline-cache ``_key``), so they
-    outlive the Vbo and serve the next one.
-
-    Attributes:
-        key: The pool key, ``(vertex capacity, index capacity, attributes,
-            access)``; ``attributes`` is a sorted tuple of ``(buffer, zengl
-            format)`` for the buffers besides vertices and indices.
-        buffers: The zengl buffers by name: ``"vertices"`` (float32x3),
-            ``"colors"`` (unorm8x4, straight alpha), ``"tex_coords"``
-            (float32x2), ``"normals"`` (float32x3), ``"@" + name`` for a named
-            attribute, and ``"indices"`` (uint32); all but the vertices only if
-            the key has them. Each holds its capacity's elements.
-        formats: The zengl format of each buffer but the indices; a per-instance
-            one ends ``" /i"``.
-        generations: Per buffer rewritten mid-frame, every generation of it
-            (see "Vbo batch"); ``buffers`` holds the current one.
-        current: The buffers whose current generation isn't 0, name -> index.
-        read_serial: The frame serial of the last draw of this storage.
-        read_gens: The ``VboBinding.gens`` that frame's draws read.
-    """
-
-    __slots__ = (
-        "_key",
-        "key",
-        "buffers",
-        "formats",
-        "generations",
-        "current",
-        "read_serial",
-        "read_gens",
-    )
-
-    def __init__(self, key, buffers) -> None:
-        self._key = next_owner_key()
-        self.key = key
-        self.buffers = buffers
-        self.formats = {"vertices": "3f", **dict(key[3])}
-        self.generations = {}
-        self.current = {}
-        self.read_serial = -1
-        self.read_gens = set()
-
-
-class VboBinding:
-    """What a Vbo segment's pipeline bakes in.
-
-    Its ``_key`` is the pipeline-cache key part ``(storage key, texture slot
-    key or 0, mode, indexed, gens)``; the first two are owners, so releasing
-    either releases the pipelines.
-
-    Attributes:
-        storage: The VboStorage drawn.
-        slot: The TextureSlot sampled, or None.
-        mode: The PrimitiveMode value, zengl's name of the topology.
-        indexed: Drawn with the storage's index buffer.
-        gens: The storage's ``current`` generations when drawn, as sorted
-            ``(buffer, generation)`` pairs; ``()`` when all are 0.
-    """
-
-    __slots__ = ("storage", "slot", "mode", "indexed", "gens", "_key")
-
-    def __init__(self, storage, slot, mode: str, indexed: bool) -> None:
-        self.storage = storage
-        self.slot = slot
-        self.mode = mode
-        self.indexed = indexed
-        self.gens = tuple(sorted(storage.current.items())) if storage.current else ()
-        self._key = (storage._key, 0 if slot is None else slot._key, mode, indexed, self.gens)
-
-    def buffer(self, name: str):
-        """The zengl buffer ``name`` of the generation this draw reads."""
-        generations = self.storage.generations.get(name)
-        if generations is None:
-            return self.storage.buffers[name]
-        return generations[dict(self.gens).get(name, 0)]
-
-    def __eq__(self, other) -> bool:
-        return type(other) is VboBinding and other._key == self._key
-
-    def __hash__(self) -> int:
-        return hash(self._key)
-
-
-# The bytes per element of each built-in Vbo buffer, and their zengl formats.
-_VBO_STRIDE = {"vertices": 12, "colors": 4, "tex_coords": 8, "normals": 12, "indices": 4}
-_VBO_FORMAT = {"vertices": "3f", "colors": "4nu1", "tex_coords": "2f", "normals": "3f"}
-# The uniforms vbo.vert reads; a Vbo draw record carries their values (Renderer2D.push_vbo).
-_VBO_UNIFORMS = ("kiln_matrix", "kiln_xf", "kiln_color", "kiln_uv", "kiln_tex")
-# Free Vbo storages kept for reuse, up to this many bytes (the most recently freed is always kept).
-_VBO_POOL_BYTES = 128 << 20
-# At most this many generations of one buffer per frame (see "Vbo batch"); a rewrite
-# beyond them renders the frame so far first instead.
-_MAX_GENERATIONS = 16
-
-
-class VboPool:
-    """Reuses the GPU buffers of released Vbos.
-
-    The same idea as ``TexturePool``: zengl keeps memory for every pipeline it
-    builds, and a pipeline bakes in its buffers, so a Vbo created and dropped
-    every frame must not build pipelines every frame. A released or
-    garbage-collected Vbo gives its ``VboStorage`` back here, keyed by size
-    class and attributes, and the next compatible Vbo takes it with the
-    pipelines already built.
-
-    Args:
-        ctx: The zengl context.
-        pipelines: The renderer's PipelineCache, to drop an evicted storage's pipelines.
-
-    Attributes:
-        created: How many storages the pool has created, for tests.
-        dropped: How many free storages it has released to stay in budget.
-    """
-
-    def __init__(self, ctx, pipelines) -> None:
-        self.ctx = ctx
-        self.pipelines = pipelines
-        self.created = 0
-        self.dropped = 0
-        self._free = {}  # key -> [storage, ...], most recent last
-        self._lru = {}  # storage -> None, oldest first
-        self._bytes = 0
-        self._collected = []  # storages of collected Vbos, freed at the next safe point
-
-    @staticmethod
-    def key_for(
-        vertices: int, indices: int, instances: int, attributes: dict, access: str
-    ) -> tuple:
-        """Returns the pool key for a Vbo of these element counts and buffers.
-
-        Args:
-            vertices: The vertex count.
-            indices: The index count.
-            instances: The largest per-instance attribute's count (0: none).
-            attributes: Buffer name -> zengl format, for the buffers besides
-                the vertices and indices (per-instance formats end ``" /i"``).
-            access: The zengl buffer access hint.
-        """
-        return (
-            _count_class(vertices),
-            _count_class(indices) if indices else 0,
-            _count_class(instances) if instances else 0,
-            tuple(sorted(attributes.items())),
-            access,
-        )
-
-    def acquire(self, key: tuple) -> VboStorage:
-        """Returns a free storage with this key, or a new one (``created`` counts those)."""
-        self.drain()
-        free = self._free.get(key)
-        if free:
-            storage = free.pop()
-            del self._lru[storage]
-            self._bytes -= self._nbytes(storage)
-            return storage
-        self.created += 1
-        cap, index_cap, instance_cap, attributes, access = key
-        make = self.ctx.buffer
-        buffers = {"vertices": make(size=cap * 12, access=access)}
-        for name, layout in attributes:
-            n = instance_cap if layout.endswith("/i") else cap
-            buffers[name] = make(size=n * zengl.calcsize(layout), access=access)
-        if index_cap:
-            buffers["indices"] = make(size=index_cap * 4, access=access, index=True)
-        return VboStorage(key, buffers)
-
-    def release(self, storage: VboStorage) -> None:
-        """Takes back a storage no Vbo uses any more, at generation 0."""
-        for name in storage.current:
-            storage.buffers[name] = storage.generations[name][0]
-        storage.current.clear()
-        storage.read_serial = -1
-        storage.read_gens = set()
-        self._free.setdefault(storage.key, []).append(storage)
-        self._lru[storage] = None
-        self._bytes += self._nbytes(storage)
-        while self._bytes > _VBO_POOL_BYTES and len(self._lru) > 1:
-            oldest = next(iter(self._lru))
-            del self._lru[oldest]
-            free = self._free[oldest.key]
-            free.remove(oldest)
-            if not free:
-                del self._free[oldest.key]
-            self._bytes -= self._nbytes(oldest)
-            self.pipelines.release_owner(oldest)
-            for name, buffer in oldest.buffers.items():
-                for generation in oldest.generations.get(name, (buffer,)):
-                    self.ctx.release(generation)
-            self.dropped += 1
-
-    def rewrite_target(self, storage: VboStorage, name: str, serial: int):
-        """Returns the buffer a whole rewrite of ``name`` writes into (see "Vbo batch").
-
-        It is the lowest generation of the buffer that no draw of frame
-        ``serial`` has read, made on first use, and becomes the current one.
-        Returns None when ``_MAX_GENERATIONS`` are all read this frame.
-        """
-        read = set()
-        if storage.read_serial == serial:
-            read = {dict(gens).get(name, 0) for gens in storage.read_gens}
-        generation = 0
-        while generation in read:
-            generation += 1
-        if generation >= _MAX_GENERATIONS:
-            return None
-        generations = storage.generations.get(name)
-        if generations is None:
-            if generation == 0:
-                return storage.buffers[name]  # the usual case: no draw read it this frame
-            # buffers[name] is generation 0 until a first switch.
-            generations = storage.generations[name] = [storage.buffers[name]]
-        while len(generations) <= generation:
-            size = generations[0].size
-            index = name == "indices"
-            generations.append(self.ctx.buffer(size=size, access=storage.key[-1], index=index))
-        storage.buffers[name] = generations[generation]
-        if generation:
-            storage.current[name] = generation
-        else:
-            storage.current.pop(name, None)
-        return generations[generation]
-
-    def release_later(self, storage: VboStorage) -> None:
-        """Takes back the storage of a garbage-collected Vbo, at the next ``drain``."""
-        self._collected.append(storage)
-
-    def drain(self) -> None:
-        """Takes back the storages of collected Vbos (from ``begin_frame`` and ``acquire``)."""
-        collected = self._collected
-        while collected:
-            self.release(collected.pop())
-
-    @staticmethod
-    def _nbytes(storage: VboStorage) -> int:
-        buffers = storage.buffers
-        extra = sum(b.size for gens in storage.generations.values() for b in gens[1:])
-        return sum(b.size for b in buffers.values()) + extra
-
-
 # Blend state per mode, for premultiplied shader output (k = a * coverage).
 # The alpha channel always composes "over", so the target stays opaque over an
 # opaque background. At k = 1 every mode is the standard GL blend equation.
 _ALPHA_OVER = {"src_alpha": "one", "dst_alpha": "one_minus_src_alpha", "op_alpha": "add"}
+# Leaves the colour as it is: for a pass that only draws depths.
+_KEEP = {
+    "enable": True,
+    "src_color": "zero",
+    "dst_color": "one",
+    "src_alpha": "zero",
+    "dst_alpha": "one",
+}
 _BLEND = {
     Blend.REPLACE: None,
     # src * k + dst * (1 - k)
@@ -1287,9 +868,13 @@ class _SceneImages:
 
     Attributes:
         size: The images' size in pixels.
-        colour: The multisampled ``rgba8unorm`` colour image the scene draws into.
+        colour: The multisampled colour image the scene draws into: ``rgba16float`` for a float
+            target, which keeps values outside 0-1, and ``rgba8unorm`` for any other.
         depth: The multisampled depth image.
         resolved: The single-sample image ``colour`` is resolved into.
+        shadow: The DepthImage of the shadow map, or None until a light first casts shadows.
+        ahead: The DepthImage of what is ahead of the camera, or None until an environment is
+            first used.
         last_used: The frame number this was last rendered in.
         oversized_frames: Consecutive frames the images were over twice the area needed.
         rendered: True once a scene has drawn into them (the depth holds its depths).
@@ -1303,16 +888,22 @@ class _SceneImages:
         "oversized_frames",
         "rendered",
         "resolved",
+        "ahead",
+        "shadow",
         "size",
     )
 
-    def __init__(self, ctx, size: tuple[int, int], samples: int) -> None:
+    def __init__(self, ctx, size: tuple[int, int], samples: int, floats: bool) -> None:
         self._key = next_owner_key()
         self.rendered = False
         self.size = size
-        self.colour = ctx.image(size, "rgba8unorm", samples=samples)
+        # 16 bits even for an RGBA32F target: 32 take a fifth longer to draw a heavy scene.
+        pixels = "rgba16float" if floats else "rgba8unorm"
+        self.colour = ctx.image(size, pixels, samples=samples)
         self.depth = ctx.image(size, "depth24plus", samples=samples)
-        self.resolved = ctx.image(size, "rgba8unorm")
+        self.resolved = ctx.image(size, pixels)
+        self.ahead: DepthImage | None = None
+        self.shadow: DepthImage | None = None
         self.last_used = _state.frame_num
         self.oversized_frames = 0
 
@@ -1326,11 +917,12 @@ _SCENE_LINE_RUN = 1 << 25
 
 def _mirrors(model: Matrix4) -> bool:
     """Whether the 4x4 ``model`` mirrors: its upper 3x3 has a negative determinant."""
-    return (
+    size = (
         (model[0] * model[5] - model[1] * model[4]) * model[10]
         + (model[2] * model[4] - model[0] * model[6]) * model[9]
         + (model[1] * model[6] - model[2] * model[5]) * model[8]
-    ) < 0.0
+    )
+    return bool(size < 0.0)  # numpy's own bool where the sketch gave numpy numbers
 
 
 class _SceneDraw:
@@ -1366,11 +958,23 @@ class _SceneVbo:
         mirrored: The model matrix mirrors, so its triangles are wound the other way.
         lit: The light applies: the Vbo has normals, or draws triangles (flat normals).
         flat: The Vbo has no normals: the fragment shader derives them.
+        bounds: Its vertices' ``(centre, half size)``, or None when it draws no surface.
         colors: The Vbo has vertex colours.
         point: The size in pixels of POINTS.
     """
 
-    __slots__ = ("_key", "binding", "colors", "count", "first", "flat", "lit", "mirrored", "point")
+    __slots__ = (
+        "_key",
+        "binding",
+        "bounds",
+        "colors",
+        "count",
+        "first",
+        "flat",
+        "lit",
+        "mirrored",
+        "point",
+    )
 
     def __init__(self, binding, first, count, mirrored, vbo, point) -> None:
         self.binding = binding
@@ -1378,7 +982,9 @@ class _SceneVbo:
         self.count = count
         self.mirrored = mirrored
         self.flat = not vbo.has_normals()
-        self.lit = not self.flat or binding.mode in _TRIANGLE_TOPOLOGIES
+        surface = binding.mode in _TRIANGLE_TOPOLOGIES
+        self.lit = not self.flat or surface
+        self.bounds = vbo._bounds if surface else None
         self.colors = vbo.has_colors()
         self.point = point
         self._key = (*binding._key, mirrored)
@@ -1422,14 +1028,17 @@ class _SceneBlock:
         eye: The camera's position, for the highlight.
         matrix: The 2D matrix to restore at the block's end.
         light: The ``Light`` (or None) of the draws in ``kinds``.
-        kinds: The 20-float records so far under ``light``, by ``(kind, texture)``, where
-            ``texture`` is ``(slot, uv, uv_max)`` or None.
-        parts: ``(light, kinds)`` of the draws before the last change of light.
+        environment: The name of the room that lights them, or None.
+        kinds: The 20-float records so far under both, by ``(kind, texture, surface)``, where
+            ``texture`` is ``(slot, uv, uv_max)`` or None, and ``surface`` the ``Surface``
+            under an environment, else None.
+        parts: ``(light, environment, kinds)`` of the draws before the last change of either.
         resumed: True once a flush rendered some of the block's draws: the rest draw over
             their depths.
     """
 
     __slots__ = (
+        "environment",
         "eye",
         "kinds",
         "light",
@@ -1441,11 +1050,12 @@ class _SceneBlock:
         "view_projection",
     )
 
-    def __init__(self, view_projection: Matrix4, eye, matrix: tuple, light) -> None:
+    def __init__(self, view_projection: Matrix4, eye, matrix: tuple, style: Style) -> None:
         self.view_projection = view_projection
         self.eye = eye
         self.matrix = matrix
-        self.light = light
+        self.light = style.light
+        self.environment = style.environment
         self.kinds = {}
         self.parts = []
         self.resumed = False
@@ -1517,6 +1127,7 @@ class Renderer2D:
         self._scene_images = {}
         self._scene_samples = min(SCENE_SAMPLES, ctx.info["max_samples"])
         self._scene_buffers = {}
+        self._rooms = {}  # an environment's name -> its Room
         self._warned_unended_fbo = False
         self._warned_unended_shader = False
         # True while flush() renders mid-frame (end_frame then keeps the target stack).
@@ -1551,9 +1162,10 @@ class Renderer2D:
         self.overlay_shown = False
         # Post effects (see "Post effects"): the window's fx list; the chain that runs it,
         # made on the first run of a non-empty list; whether its result is current.
-        self._fx: list[Bloom | Trails] = []
+        self._fx: list = []  # of Bloom, Trails and Shader
         self._post: PostChain | None = None
-        self._post_stateful = False  # whether some effect in fx is stateful (Trails)
+        # Whether the result is stale at every frame: some effect in fx is a Trails or a Shader.
+        self._post_stateful = False
         self._post_step = 0  # the frame number a stateful effect steps by; see present
         self._window_clear = DEFAULT_BACKGROUND  # the colour the window was last cleared to
         self.post_collected: list[PostChain] = []  # chains of collected Fbos, freed at begin_frame
@@ -1594,9 +1206,13 @@ class Renderer2D:
             "kiln_material": MATERIAL_PRELUDE,
             # The built-in material (see "Materials"); a Shader replaces it.
             "kiln_shade": BUILTIN_SHADE,
+            "kiln_scene_surface": (_SHADER_DIR / "scene_surface.glsl").read_text(),
+            "kiln_shadow": (_SHADER_DIR / "shadow.glsl").read_text(),
         }
         self._scene_vert = (_SHADER_DIR / "scene.vert").read_text()
         self._scene_frag = (_SHADER_DIR / "scene.frag").read_text()
+        self._depth_frag = (_SHADER_DIR / "depth.frag").read_text()
+        self._realistic_frag = (_SHADER_DIR / "realistic.frag").read_text()
         self._scene_line_vert = (_SHADER_DIR / "scene_line.vert").read_text()
         self._scene_line_frag = (_SHADER_DIR / "scene_line.frag").read_text()
         self._sdf_vert = (_SHADER_DIR / "sdf.vert").read_text()
@@ -1619,6 +1235,7 @@ class Renderer2D:
         self._tex_vert = (_SHADER_DIR / "tex.vert").read_text()
         self._tex_frag = (_SHADER_DIR / "tex.frag").read_text()
         self._bend_vert = (_SHADER_DIR / "bend.vert").read_text()
+        self._shade_frag = (_SHADER_DIR / "post_shade.frag").read_text()
         # Permanent stand-ins that the pipeline templates are built against.
         self._placeholder = ctx.image((1, 1), "rgba8unorm")
         # What a material's unbound sampler2D reads: transparent black.
@@ -1643,6 +1260,7 @@ class Renderer2D:
         self.pipelines.register(TMESH, self._build_tmesh)
         self.pipelines.register(VBO, self._build_vbo)
         self.pipelines.register(RAW, self._build_raw)
+        self.pipelines.register(POST, self._build_shade)
         self.pipelines.register(_OPAQUE, self._build_opaque)
         self.pipelines.register(_SCENE_COMPOSITE, self._build_scene_composite)
         self.pipelines.register(_SCENE_DRAW, self._build_scene_draw)
@@ -2146,7 +1764,7 @@ class Renderer2D:
                     location = int(unused.group(1))
                     attributes = {n: loc for n, loc in attributes.items() if loc != location}
                     continue
-                raise program.error(str(error), MATERIAL_KINDS.get(kind, "")) from None
+                raise program.error(str(error), MATERIAL_KINDS.get(kind, "an fx list")) from None
         program.active[kind] = (frozenset(candidates), frozenset(samplers))
         if attributes is not None:
             program.active_attributes = attributes
@@ -2177,6 +1795,43 @@ class Renderer2D:
                 sampler.update(image=slot.image, **slot.sampler)
             samplers.append(sampler)
         kwargs["resources"] = kwargs.get("resources", []) + samplers
+
+    def _build_shade(self, blend, target, texture, shader, template):
+        """A Shader's pass in an fx list, from the FrameSlot ``texture`` to the one ``target``."""
+        if template is None:
+            return self._compile(
+                POST,
+                shader,
+                vertex_shader=_FULLSCREEN_VERT,
+                fragment_shader=self._shade_frag,
+                includes=self._includes,
+                layout=[{"name": "kiln_frame", "binding": 0}],
+                resources=[{"type": "sampler", "binding": 0, "image": self._placeholder}],
+                topology="triangles",
+                vertex_count=3,
+                **self._template_settings(),
+            )
+        source = {
+            "type": "sampler",
+            "image": texture.image,
+            "min_filter": "linear",
+            "mag_filter": "linear",
+            "wrap_x": "clamp_to_edge",
+            "wrap_y": "clamp_to_edge",
+        }
+        kwargs = {
+            "framebuffer": [target.image],
+            "resources": [{**source, "binding": 0}],
+            "uniforms": {"kiln_blend_disabled": 0},
+        }
+        self._material_settings(POST, shader, kwargs)
+        if "frame" in shader.program.samplers:  # the frame, whatever the user bound to it
+            binding = MATERIAL_SAMPLER_BINDING + shader.program.samplers.index("frame")
+            kwargs["resources"] = [
+                {**source, "binding": binding} if r["binding"] == binding else r
+                for r in kwargs["resources"]
+            ]
+        return self.ctx.pipeline(template=template, viewport=(0, 0, 1, 1), **kwargs)
 
     def _build_opaque(self, blend, target, texture, shader, template):
         if template is None:
@@ -2547,13 +2202,15 @@ class Renderer2D:
         """
         stack = self.target_stack
         entry = stack[-n]
-        for i in range(len(stack) - 1, len(stack) - n - 1, -1):  # innermost first
-            if post and stack[i][0]._fx:
-                self.queue_fbo_post(stack[i][0])
-        del stack[-n:]
-        _, self.current_target, self.matrix, style = entry
-        self.open_batch = None
-        self.restore_style(style)
+        try:
+            for i in range(len(stack) - 1, len(stack) - n - 1, -1):  # innermost first
+                if post and stack[i][0]._fx:
+                    self.queue_fbo_post(stack[i][0])  # raises for a Shader released since listed
+        finally:  # the Fbos have ended all the same: later draws go where they did before
+            del stack[-n:]
+            _, self.current_target, self.matrix, style = entry
+            self.open_batch = None
+            self.restore_style(style)
 
     def _end_unended_targets(self) -> None:
         """Ends the Fbos still open at the frame's end, so events and update draw to the window."""
@@ -2587,14 +2244,74 @@ class Renderer2D:
 
         Args:
             effects: A checked list (``post.check_effects``).
+
+        Raises:
+            ShaderError: A Shader in it doesn't compile; the list stays as it was.
+            RuntimeError: A Shader in it has no material loaded.
         """
+        self._fx_states(effects, set())
         self._fx = effects
         self._post_valid = False
-        self._post_stateful = any(e.stateful for e in effects)
+        self._post_stateful = any(not isinstance(e, Bloom) for e in effects)
         if not effects:
             self._release_post()
         elif self._post is not None:
             self._post.forget(effects)  # an effect taken out leaves nothing behind
+
+    def _fx_states(self, effects: list, used: set) -> dict:
+        """Returns the state each Shader in ``effects`` runs with now, compiling a new one.
+
+        Args:
+            effects: A checked list (``post.check_effects``).
+            used: Gets the shaders and the textures they sample, as ``open_segment``'s does.
+
+        Raises:
+            ShaderError: A Shader doesn't compile.
+            RuntimeError: A Shader has no material loaded (or a raw program).
+        """
+        states = {}
+        for shader in effects:
+            if isinstance(shader, (Bloom, Trails)):
+                continue
+            if shader._program is None or shader._raw:
+                raise RuntimeError(
+                    "fx: a Shader in the list needs a material, vec4 shade(Material m) "
+                    f"({'it holds a raw program' if shader._raw else 'nothing is loaded'}); "
+                    "call load_material()"
+                )
+            if shader._renderer is not self:
+                shader._compile(self)
+            used.add(shader)
+            states[shader] = state = shader._segment_state(used)
+            self.pipelines.template(POST, state)
+        return states
+
+    def shade_frame(self, state, source, target, pixel_size: tuple[int, int], ratio: float) -> None:
+        """Runs a Shader's material over a frame: the pass of a Shader in an fx list.
+
+        Args:
+            state: The ShaderState it runs with.
+            source: The FrameSlot of the image read.
+            target: The FrameSlot of the image written.
+            pixel_size: The frame's size; it is in the bottom left corner of both images.
+            ratio: Pixels per point.
+        """
+        pipeline, _ = self.pipelines.get(POST, None, target, source, state)
+        state.apply(pipeline)
+        w, h = pixel_size
+        image_w, image_h = source.image.size
+        values = {
+            "kiln_size": ("f", (w / ratio, h / ratio)),
+            "kiln_pixel_ratio": ("f", (ratio,)),
+            "kiln_rect_frame": ("f", (0.0, h / image_h, w / image_w, 0.0)),  # top row last
+            "kiln_premultiplied_frame": ("i", (1,)),
+        }
+        for name, (code, value) in values.items():
+            view = pipeline.uniforms.get(name)
+            if view is not None:  # a material may not use it
+                view.cast(code)[:] = array(code, value)
+        pipeline.viewport = (0, 0, w, h)
+        pipeline.render()
 
     def _release_post(self) -> None:
         post = self._post
@@ -2603,6 +2320,9 @@ class Renderer2D:
             post.release()
         self._post_image = None
         self._post_valid = False
+
+    def _new_chain(self, target) -> PostChain:
+        return PostChain(self.ctx, _FULLSCREEN_VERT, target, self.shade_frame, self.pipelines)
 
     def _frame_image(self):
         """The window's finished frame so far: the target, or the effects' result over it.
@@ -2614,12 +2334,18 @@ class Renderer2D:
             return self.target
         post = self._post
         if post is None:
-            post = self._post = PostChain(self.ctx, _FULLSCREEN_VERT, self.target)
-        key = tuple(e.settings for e in self._fx)
+            post = self._post = self._new_chain(self.target)
+        states = self._fx_states(self._fx, set())
+        key = tuple(
+            e.settings
+            if isinstance(e, (Bloom, Trails))
+            else (states[e]._key, *states[e].values.items())
+            for e in self._fx
+        )
         if not self._post_valid or key != self._post_key:
             ratio = self.pixel_size[0] / self.size[0]
             self._post_image = post.run(
-                self._fx, self.pixel_size, ratio, self._post_step, self._window_clear
+                self._fx, states, self.pixel_size, ratio, self._post_step, self._window_clear
             )
             self._post_key = key
             self._post_valid = True
@@ -2645,7 +2371,7 @@ class Renderer2D:
         )
         slot.image.blit(canvas.image)
         fbo._canvas = fbo._draw = canvas
-        fbo._post = PostChain(self.ctx, _FULLSCREEN_VERT, canvas.image)
+        fbo._post = self._new_chain(canvas.image)
         fbo._post_step = 0
         self.open_batch = None
 
@@ -2681,6 +2407,7 @@ class Renderer2D:
             fbo: An allocated Fbo of this renderer, not being drawn into.
             effects: A checked list (``post.check_effects``).
         """
+        self._fx_states(effects, set())  # one that doesn't compile leaves the list as it was
         had = bool(fbo._fx)
         self.flush_if_used(fbo)
         fbo._fx = effects
@@ -2710,16 +2437,17 @@ class Renderer2D:
             if segments[-1][3] == 0:
                 segments.pop()
         self._used.add(fbo)
-        segments.append([POST, (fbo, fbo._post_step), 0, 1, fbo._draw, None, None])
+        states = self._fx_states(fbo._fx, self._used)
+        segments.append([POST, (fbo, fbo._post_step, states), 0, 1, fbo._draw, None, None])
         self.open_batch = None
         self.open_texture = None
 
-    def _run_fbo_post(self, fbo, step: int) -> None:
+    def _run_fbo_post(self, fbo, step: int, states: dict) -> None:
         """Runs an Fbo's effects over its canvas and copies the result into the image it shows."""
         post = fbo._post
         if post is None or not fbo._fx:  # released or emptied since it was queued
             return
-        result = post.run(fbo._fx, (fbo.width, fbo.height), 1.0, step, (0.0, 0.0, 0.0, 0.0))
+        result = post.run(fbo._fx, states, (fbo.width, fbo.height), 1.0, step, (0.0, 0.0, 0.0, 0.0))
         result.blit(fbo._slot.image)
 
     def _frame_composited_over(self, image) -> tuple[int, int, int, int] | None:
@@ -2907,7 +2635,7 @@ class Renderer2D:
                 continue
             if count == 0:
                 continue
-            if batch == POST:  # an Fbo's effects step; blend holds (fbo, step)
+            if batch == POST:  # an Fbo's effects step; blend holds (fbo, step, states)
                 self._run_fbo_post(*blend)
                 continue
             if blend != Blend.ALPHA:
@@ -3043,7 +2771,7 @@ class Renderer2D:
             self._close_segment()
             if segments[-1][3] == 0:
                 segments.pop()
-        self._scene = _SceneBlock(view_projection, camera.position, self.matrix, self.style.light)
+        self._scene = _SceneBlock(view_projection, camera.position, self.matrix, self.style)
         self._scene.view, self._scene.projection = camera.matrices(width / height)
         self.matrix3d = IDENTITY4
         # Nothing equals this, so every 2D draw goes through open_segment, which raises.
@@ -3069,20 +2797,20 @@ class Renderer2D:
         ``end_scene`` calls it for the block's end, ``flush`` for a block that stays open: the
         block's later draws then draw over the depths of these (see ``_SceneBlock.resumed``).
         """
-        parts = [*block.parts, (block.light, block.kinds)]
+        parts = [*block.parts, (block.light, block.environment, block.kinds)]
         block.parts = []
         block.kinds = {}
         entries = []
         instances = self.instances
         continues = block.resumed  # only the rest of a block cut by a flush keeps its depths
-        for light, kinds in parts:
+        for light, environment, kinds in parts:
             if not kinds:
                 continue
             runs = []
-            for (kind, texture), records in kinds.items():
-                runs.append((kind, texture, self._sdf_len(), len(records) // 20))
+            for (kind, texture, surface), records in kinds.items():
+                runs.append((kind, texture, surface, self._sdf_len(), len(records) // 20))
                 instances.extend(records)
-            entries.append((block.view_projection, block.eye, light, runs, continues))
+            entries.append((block.view_projection, block.eye, light, environment, runs, continues))
             continues = True  # a change of light splits one block: its parts share the depths
         if not entries:
             return
@@ -3143,38 +2871,47 @@ class Renderer2D:
             + (model[1] * model[6] - model[2] * model[5]) * model[8]
         ) < 0.0:  # a mirrored model turns triangles inside out: cull the other side
             kind |= _MIRRORED
-        light = self.style.light
-        if light != block.light:
-            if block.kinds:
-                block.parts.append((block.light, block.kinds))
-                block.kinds = {}
-            block.light = light
-        key = (kind, None)
         if texture is not None:
-            target = self.current_target
-            if target is not None and texture._slot is target._slot:
-                raise ValueError(
-                    "Can't draw an Fbo's texture into the same Fbo (a feedback loop): draw into "
-                    "a second Fbo and swap them each step (ping-pong)"
-                )
-            self._used.add(texture)
-            texture._drawn = _state.frame_num  # the GPU may read it for a few frames
-            key = (kind, (texture._slot, texture._uv, texture._uv_max))
-        records = block.kinds.get(key)
+            texture = self._scene_texture(texture)
+        kinds, surface = self._scene_kinds()
+        key = (kind, texture, surface)
+        records = kinds.get(key)
         if records is None:
-            records = block.kinds[key] = array("f")
+            records = kinds[key] = array("f")
         records.frombytes(_PACK_SCENE(*model, *rgba))
 
-    def _scene_kinds(self) -> dict:
-        """The open block's records for the current light: a change of light starts a new part."""
+    def _scene_texture(self, texture) -> tuple:
+        """Notes that a scene draw samples ``texture`` and returns its part of a run's key.
+
+        Raises:
+            ValueError: It is the texture of the Fbo being drawn into.
+        """
+        target = self.current_target
+        if target is not None and texture._slot is target._slot:
+            raise ValueError(
+                "Can't draw an Fbo's texture into the same Fbo (a feedback loop): draw into "
+                "a second Fbo and swap them each step (ping-pong)"
+            )
+        self._used.add(texture)
+        texture._drawn = _state.frame_num  # the GPU may read it for a few frames
+        return (texture._slot, texture._uv, texture._uv_max)
+
+    def _scene_kinds(self) -> tuple:
+        """The open block's records for the current light, and the surface to key them by.
+
+        A change of the light or the environment starts a new part of the block. The surface
+        is None without an environment: it changes nothing then, so it splits no run.
+        """
         block = self._scene
-        light = self.style.light
-        if light != block.light:
+        style = self.style
+        light, environment = style.light, style.environment
+        if light != block.light or environment != block.environment:
             if block.kinds:
-                block.parts.append((block.light, block.kinds))
+                block.parts.append((block.light, block.environment, block.kinds))
                 block.kinds = {}
             block.light = light
-        return block.kinds
+            block.environment = environment
+        return block.kinds, None if environment is None else style.surface
 
     def _note_vbo_read(self, vbo, texture, mode: str, indexed: bool) -> VboBinding:
         """Returns the VboBinding of a draw of ``vbo`` and notes what this frame reads of it."""
@@ -3215,15 +2952,7 @@ class Renderer2D:
             ValueError: ``texture`` is the texture of the Fbo being drawn into.
         """
         self._reject_material_in_scene()
-        key = None
-        if texture is not None:
-            target = self.current_target
-            if target is not None and texture._slot is target._slot:
-                raise ValueError(
-                    "Can't draw an Fbo's texture into the same Fbo (a feedback loop): draw into "
-                    "a second Fbo and swap them each step (ping-pong)"
-                )
-            key = (texture._slot, texture._uv, texture._uv_max)
+        key = None if texture is None else self._scene_texture(texture)
         model = self.matrix3d
         binding = self._note_vbo_read(vbo, texture, mode, indexed)
         target = self.current_target
@@ -3233,7 +2962,34 @@ class Renderer2D:
         draw = _SceneVbo(binding, first, count, _mirrors(model), vbo, point)
         records = array("f")
         records.frombytes(_PACK_SCENE(*model, *self.style._tint_rgba))
-        self._scene_kinds()[(draw, key)] = records
+        kinds, surface = self._scene_kinds()
+        kinds[(draw, key, surface)] = records
+
+    def scene_model_draw(self, vbo, texture, surface, records: np.ndarray) -> None:
+        """Adds copies of one part of a ``kiln.Model`` to the open ``with camera:`` block.
+
+        Args:
+            vbo: The part's Vbo, triangles with indices and every attribute.
+            texture: Its colour's Texture, or None.
+            surface: Its Surface, which counts under an environment.
+            records: ``(n, 20)`` float32 scene records, one a copy.
+
+        Raises:
+            RuntimeError: A material (``with shader:``) is active.
+        """
+        self._reject_material_in_scene()
+        key = None if texture is None else self._scene_texture(texture)
+        if surface.maps is not None:
+            for picture in surface.maps[:2]:
+                if picture is not None:
+                    self._scene_texture(picture)
+        binding = self._note_vbo_read(vbo, texture, "triangles", True)
+        mirrored = _mirrors(self.matrix3d)
+        draw = _SceneVbo(binding, 0, vbo.index_count, mirrored, vbo, 1.0)
+        kinds, style_surface = self._scene_kinds()
+        kinds[(draw, key, None if style_surface is None else surface)] = array(
+            "f", records.tobytes()
+        )
 
     def _scene_raw_draw(
         self, vbo, mode: str, indexed: bool, first: int, count: int, instances: int
@@ -3256,33 +3012,114 @@ class Renderer2D:
             block.projection,
         )
         draw = _SceneRaw(binding, state, first, count, instances, matrices, self.style._tint_rgba)
-        self._scene_kinds()[(draw, None)] = array("f")
+        kinds, _ = self._scene_kinds()
+        kinds[(draw, None, None)] = array("f")
+
+    def _scene_program(self, look, vbo: bool) -> dict:
+        """The settings of a scene shape's template, for the program of ``look``.
+
+        Args:
+            look: A Look, or None for the plain light without shadows.
+            vbo: The program of a Vbo's draws, which has the vertex colour input.
+        """
+        vertex = self._scene_vert
+        if vbo:
+            vertex = vertex.replace("#version 330 core", "#version 330 core\n#define KILN_VBO", 1)
+        names = {"kiln_records": 0, "kiln_texture": 1}
+        fragment, uniforms = self._scene_frag, _SCENE_UNIFORMS
+        if look is not None:
+            uniforms = _LOOK_UNIFORMS[look.program]
+            if look.program in (DEPTH, HIDE):
+                fragment = self._depth_frag
+            else:
+                names["kiln_shadow_map"] = 4
+                if look.program == REALISTIC:
+                    fragment = self._realistic_frag
+                    names.update(
+                        kiln_room=2,
+                        kiln_soft_room=3,
+                        kiln_rough_map=5,
+                        kiln_bump_map=6,
+                        kiln_ahead_map=7,
+                    )
+                else:
+                    fragment = fragment.replace(
+                        "#version 330 core", "#version 330 core\n#define KILN_SHADOWS", 1
+                    )
+        return {
+            "vertex_shader": vertex,
+            "fragment_shader": fragment,
+            "includes": self._includes,
+            "layout": [{"name": name, "binding": i} for name, i in names.items()],
+            "resources": [
+                {"type": "sampler", "binding": i, "image": self._placeholder}
+                for i in names.values()
+            ],
+            "uniforms": uniforms,
+            "topology": "triangles",
+            "vertex_count": 3,
+            **self._template_settings(),
+        }
+
+    def _scene_settings(self, look, sampler: dict, uniforms: dict) -> dict:
+        """What a scene shape's pipeline takes from ``look``, beside the shape's own settings."""
+        resources = [self._records_sampler(), sampler]
+        if look is None:
+            values = _SCENE_UNIFORMS
+        else:
+            values = _LOOK_UNIFORMS[look.program]
+            if look.room is not None:
+                resources += look.room.samplers()
+            if look.shadow is not None:
+                resources.append(look.shadow.sampler(4))
+            elif look.program == REALISTIC:
+                resources.append({"type": "sampler", "binding": 4, "image": self._placeholder})
+            if look.program == REALISTIC:
+                for binding, slot in zip((5, 6), look.slots or (None, None), strict=True):
+                    image = {"image": self._placeholder}
+                    if slot is not None:
+                        image = {"image": slot.image, **slot.sampler}
+                    resources.append({"type": "sampler", "binding": binding, **image})
+                resources.append(look.ahead.sampler(7))
+        return {
+            "resources": resources,
+            "uniforms": {**values, **{k: v for k, v in uniforms.items() if k in values}},
+            # premultiplied over, in draw order; a depth is not blended, and one drawn into the
+            # scene leaves its colours alone
+            "blend": None
+            if look is DEPTH_LOOK
+            else _KEEP
+            if look is HIDE_LOOK
+            else _BLEND[Blend.ALPHA],
+            "depth": {
+                "func": "lequal" if look is not None and look.program == REALISTIC else "less",
+                "write": True,
+            },
+        }
+
+    def _look(
+        self, environment: str | None, shadow: DepthImage | None, ahead=None, maps=None
+    ) -> Look | None:
+        """The Look of an environment, a shadow map, the corners' depths and a material's ``Maps``.
+
+        None is the plain light alone, which knows no materials.
+        """
+        if environment is None:
+            return None if shadow is None else Look(PLAIN, None, shadow)
+        room = self._rooms.get(environment)
+        if room is None:  # its images are made on first use, and kept
+            room = self._rooms[environment] = Room(self.ctx, environment)
+        return Look(REALISTIC, room, shadow, ahead, maps)
 
     def _build_scene_vbo(self, blend, images, draw, shader, template):
         """Builds the pipeline drawing a Vbo's buffers into ``images`` (see ``_SceneVbo``)."""
-        if template is None:  # the scene program again, with the vertex colour input
+        if template is None:
             return self.ctx.pipeline(
-                vertex_shader=self._scene_vert.replace(
-                    "#version 330 core", "#version 330 core\n#define KILN_VBO", 1
-                ),
-                fragment_shader=self._scene_frag,
-                includes=self._includes,
-                layout=[
-                    {"name": "kiln_records", "binding": 0},
-                    {"name": "kiln_texture", "binding": 1},
-                ],
-                resources=[
-                    self._records_sampler(self._placeholder),
-                    {"type": "sampler", "binding": 1, "image": self._placeholder},
-                ],
-                uniforms=_SCENE_UNIFORMS,
-                topology="triangles",
-                vertex_count=3,
                 vertex_buffers=[
                     *zengl.bind(self._placeholder_buffer, "3f 3f 2f", 0, 1, 2),
                     *zengl.bind(self._placeholder_buffer, "4nu1", 3, instance=True),
                 ],
-                **self._template_settings(),
+                **self._scene_program(shader, vbo=True),
             )
         binding = draw.binding
         buffers, buffer = binding.storage.buffers, binding.buffer
@@ -3311,23 +3148,23 @@ class Renderer2D:
             kwargs["index_buffer"] = buffer("indices")
         return self.ctx.pipeline(
             template=template,
-            resources=[self._records_sampler(), sampler],
-            uniforms={
-                **_SCENE_UNIFORMS,
-                "kiln_v_up": 0,  # a mesh's v = 0 is the top row
-                # a back face is lit by the flipped normal, as a plane's is (a mirroring model
-                # winds its front side the other way); flat normals face the viewer already
-                "kiln_two_sided": 1,
-                "kiln_mirrored": int(draw.mirrored),
-                "kiln_textured": int(slot is not None),
-                "kiln_premultiplied": int(slot is not None and slot.premultiplied),
-            },
+            **self._scene_settings(
+                shader,
+                sampler,
+                {
+                    "kiln_v_up": 0,  # a mesh's v = 0 is the top row
+                    # a back face is lit by the flipped normal, as a plane's is (a mirroring
+                    # model winds its front side the other way); flat normals face the viewer
+                    "kiln_two_sided": 1,
+                    "kiln_mirrored": int(draw.mirrored),
+                    "kiln_textured": int(slot is not None),
+                    "kiln_premultiplied": int(slot is not None and slot.premultiplied),
+                },
+            ),
             framebuffer=[images.colour, images.depth],
             viewport=(0, 0, *images.size),
-            blend=_BLEND[Blend.ALPHA],  # premultiplied over, in draw order
             topology=binding.mode,  # a PrimitiveMode value is zengl's name
             cull_face="none",  # both sides draw: the winding of a mesh is the user's business
-            depth={"func": "less", "write": True},
             vertex_buffers=vertex_buffers,
             **kwargs,
         )
@@ -3365,22 +3202,8 @@ class Renderer2D:
         """Builds the pipeline drawing ``draw.kind`` into ``images``, sampling ``draw.slot``."""
         if template is None:
             return self.ctx.pipeline(
-                vertex_shader=self._scene_vert,
-                fragment_shader=self._scene_frag,
-                includes=self._includes,
-                layout=[
-                    {"name": "kiln_records", "binding": 0},
-                    {"name": "kiln_texture", "binding": 1},
-                ],
-                resources=[
-                    self._records_sampler(self._placeholder),
-                    {"type": "sampler", "binding": 1, "image": self._placeholder},
-                ],
-                uniforms=_SCENE_UNIFORMS,
-                topology="triangles",
-                vertex_count=3,
                 vertex_buffers=zengl.bind(self._placeholder_buffer, "3f 3f 2f", 0, 1, 2),
-                **self._template_settings(),
+                **self._scene_program(shader, vbo=False),
             )
         slot = draw.slot
         shape = draw.kind & ~_MIRRORED
@@ -3396,22 +3219,22 @@ class Renderer2D:
             sampler.update(image=slot.image, **slot.sampler)
         return self.ctx.pipeline(
             template=template,
-            resources=[self._records_sampler(), sampler],
-            uniforms={
-                **_SCENE_UNIFORMS,
-                "kiln_two_sided": int(shape == primitives3d.PLANE),
-                "kiln_mirrored": int(draw.kind & _MIRRORED != 0),
-                "kiln_textured": int(slot is not None),
-                "kiln_premultiplied": int(slot is not None and slot.premultiplied),
-            },
+            **self._scene_settings(
+                shader,
+                sampler,
+                {
+                    "kiln_two_sided": int(shape == primitives3d.PLANE),
+                    "kiln_mirrored": int(draw.kind & _MIRRORED != 0),
+                    "kiln_textured": int(slot is not None),
+                    "kiln_premultiplied": int(slot is not None and slot.premultiplied),
+                },
+            ),
             framebuffer=[images.colour, images.depth],
             viewport=(0, 0, *images.size),
-            blend=_BLEND[Blend.ALPHA],  # premultiplied over, in draw order
             topology="triangles",
             cull_face="none"
             if shape == primitives3d.PLANE
             else ("front" if draw.kind & _MIRRORED else "back"),
-            depth={"func": "less", "write": True},
             vertex_buffers=zengl.bind(buffer[0], "3f 3f 2f", 0, 1, 2),
             vertex_count=buffer[1],
         )
@@ -3432,35 +3255,19 @@ class Renderer2D:
             RuntimeError: No ``with camera:`` block is open, or a material is active.
             ValueError: ``texture`` is the texture of the Fbo being drawn into.
         """
-        block = self._scene
-        if block is None:
+        if self._scene is None:
             raise RuntimeError("3D shapes draw inside `with camera:`; draw them in its block")
         self._reject_material_in_scene()
-        light = self.style.light
-        if light != block.light:
-            if block.kinds:
-                block.parts.append((block.light, block.kinds))
-                block.kinds = {}
-            block.light = light
-        texture_key = None
-        if texture is not None:
-            target = self.current_target
-            if target is not None and texture._slot is target._slot:
-                raise ValueError(
-                    "Can't draw an Fbo's texture into the same Fbo (a feedback loop): draw into "
-                    "a second Fbo and swap them each step (ping-pong)"
-                )
-            self._used.add(texture)
-            texture._drawn = _state.frame_num  # the GPU may read it for a few frames
-            texture_key = (texture._slot, texture._uv, texture._uv_max)
+        texture_key = None if texture is None else self._scene_texture(texture)
+        kinds, surface = self._scene_kinds()
         m0, m1, m2 = records[:, 0:3], records[:, 4:7], records[:, 8:11]
         mirrored = np.einsum("ij,ij->i", m0, np.cross(m1, m2)) < 0.0
         for flag, rows in ((False, records[~mirrored]), (True, records[mirrored])):
             if len(rows):
-                key = (kind | _MIRRORED if flag else kind, texture_key)
-                target_records = block.kinds.get(key)
+                key = (kind | _MIRRORED if flag else kind, texture_key, surface)
+                target_records = kinds.get(key)
                 if target_records is None:
-                    target_records = block.kinds[key] = array("f")
+                    target_records = kinds[key] = array("f")
                 target_records.frombytes(np.ascontiguousarray(rows, dtype=np.float32).tobytes())
 
     def scene_line_block(self, records: np.ndarray) -> None:
@@ -3478,7 +3285,7 @@ class Renderer2D:
         if block is None:
             raise RuntimeError("3D lines draw inside `with camera:`; draw them in its block")
         self._reject_material_in_scene()
-        key = (_SCENE_LINE_RUN, None)
+        key = (_SCENE_LINE_RUN, None, None)
         target_records = block.kinds.get(key)
         if target_records is None:
             target_records = block.kinds[key] = array("f")
@@ -3534,16 +3341,37 @@ class Renderer2D:
         images = self._scene_images_for(None if window else target, size)
         images.colour.clear_value = (0.0, 0.0, 0.0, 0.0)
         images.colour.clear()
-        if not (blocks[0][4] and images.rendered):  # not the rest of a block a flush cut short
+        if not (blocks[0][-1] and images.rendered):  # not the rest of a block a flush cut short
             images.depth.clear_value = 1.0
             images.depth.clear()
         images.rendered = True
         draws = 0
-        cache = self.pipelines
-        for index, (view_projection, eye, light, runs, continues) in enumerate(blocks):
-            if index and not continues:
-                images.depth.clear()  # a new block draws over the ones before it
-            for kind, texture, first, count in runs:
+        mapped = None  # the light the shadow map was drawn for
+        looked = False  # whether what is ahead was drawn for this block, for its corners
+        seen = [n / whole for n, whole in zip(size, images.size, strict=True)]
+        for index, (view_projection, eye, light, environment, runs, continues) in enumerate(blocks):
+            if not continues:
+                mapped, looked = None, False
+                if index:
+                    images.depth.clear()  # a new block draws over the ones before it
+            shadow = view = None
+            if light is not None and light.shadow is not None:
+                if mapped is None or mapped[0] != light:
+                    view, passes = self._render_shadows(images, light, blocks, index)
+                    draws += passes
+                    mapped = (light, view)
+                view = mapped[1]
+                shadow = images.shadow if view is not None else None
+            if environment is not None and not looked:
+                if images.ahead is None:
+                    images.ahead = DepthImage(self.ctx, images.size, empty=1e30)
+                solid = self._solid_runs(blocks, index)
+                draws += self._render_depths(images.ahead, solid, view_projection, size, True)
+                looked = True
+            if environment is not None:
+                draws += self._hide(images, runs, view_projection, size)
+            look = plain = self._look(environment, shadow, images.ahead)
+            for kind, texture, surface, first, count in runs:
                 if type(kind) is _SceneRaw:
                     self._render_scene_raw(kind, images, target, size)
                     draws += 1
@@ -3553,29 +3381,34 @@ class Renderer2D:
                     draws += 1
                     continue
                 vbo = type(kind) is _SceneVbo
-                slot = None if texture is None else texture[0]
-                draw = kind if vbo else _SceneDraw(kind, slot)
-                pipeline, base = cache.get(
-                    _SCENE_VBO if vbo else _SCENE_DRAW, Blend.ALPHA, images, draw
-                )
+                maps = None if surface is None else surface.maps
+                if maps is not None:
+                    look = self._look(environment, shadow, images.ahead, maps)
+                pipeline = self._scene_pipeline(images, kind, texture, look, view_projection)
                 uniforms = pipeline.uniforms
-                uniforms["kiln_view_projection"].cast("f")[:] = array("f", view_projection)
                 uniforms["kiln_eye"].cast("f")[:] = array("f", eye)
                 uniforms["kiln_lit"].cast("i")[0] = light is not None and (not vbo or kind.lit)
                 if vbo:
                     uniforms["kiln_flat_normals"].cast("i")[0] = kind.flat
-                    uniforms["kiln_vertex_colors"].cast("i")[0] = kind.colors
-                    uniforms["kiln_point_size"].cast("f")[0] = kind.point
-                    pipeline.first_vertex = kind.first
-                    pipeline.vertex_count = kind.count
                 if light is not None:
                     uniforms["kiln_light_dir"].cast("f")[:] = array("f", light.direction)
                     uniforms["kiln_light_color"].cast("f")[:] = array("f", light.color)
-                    uniforms["kiln_ambient"].cast("f")[0] = light.ambient
-                if texture is not None:
-                    uniforms["kiln_uv"].cast("f")[:] = array("f", texture[1])
-                    uniforms["kiln_uv_max"].cast("f")[:] = array("f", texture[2])
-                base[0] = first
+                    if environment is None:
+                        uniforms["kiln_ambient"].cast("f")[0] = light.ambient
+                if look is not None:
+                    uniforms["kiln_shadows"].cast("i")[0] = view is not None
+                    if view is not None:
+                        uniforms["kiln_shadow_view"].cast("f")[:] = array("f", view.matrix)
+                        uniforms["kiln_shadow_size"].cast("f")[:] = array("f", view.size)
+                if environment is not None:
+                    uniforms["kiln_ahead_scale"].cast("f")[:] = array("f", seen)
+                    uniforms["kiln_metal"].cast("f")[0] = surface.metal
+                    uniforms["kiln_rough"].cast("f")[0] = surface.rough
+                    if maps is not None:
+                        uniforms["kiln_rough_mapped"].cast("i")[0] = maps.rough is not None
+                        uniforms["kiln_bump"].cast("f")[0] = maps.strength if maps.bump else 0.0
+                        look = plain
+                uniforms["kiln_base"].cast("i")[0] = first
                 pipeline.instance_count = count
                 pipeline.viewport = (0, 0, *size)
                 pipeline.render()
@@ -3583,6 +3416,111 @@ class Renderer2D:
         images.colour.blit(images.resolved, size=size, crop=(0, 0, *size))
         self.pipelines.get(_SCENE_COMPOSITE, blend, target, images)[0].render()
         return draws + 1
+
+    def _scene_pipeline(self, images, kind, texture, look, view_projection):
+        """The pipeline of a run of shapes into ``images``, with what every program reads set."""
+        vbo = type(kind) is _SceneVbo
+        draw = kind if vbo else _SceneDraw(kind, None if texture is None else texture[0])
+        pipeline, _ = self.pipelines.get(
+            _SCENE_VBO if vbo else _SCENE_DRAW, Blend.ALPHA, images, draw, look
+        )
+        uniforms = pipeline.uniforms
+        uniforms["kiln_view_projection"].cast("f")[:] = array("f", view_projection)
+        if vbo:
+            uniforms["kiln_vertex_colors"].cast("i")[0] = kind.colors
+            uniforms["kiln_point_size"].cast("f")[0] = kind.point
+            pipeline.first_vertex = kind.first
+            pipeline.vertex_count = kind.count
+        if texture is not None:
+            uniforms["kiln_uv"].cast("f")[:] = array("f", texture[1])
+            uniforms["kiln_uv_max"].cast("f")[:] = array("f", texture[2])
+        return pipeline
+
+    @staticmethod
+    def _solid_runs(blocks, index: int) -> list:
+        """The runs of surfaces in the camera block that has the part ``blocks[index]``.
+
+        They are what hides light, whatever light they were drawn under: not points, lines and
+        raw programs.
+        """
+        start = index
+        while blocks[start][-1] and start:  # the parts of the block before this one
+            start -= 1
+        runs = []
+        for part in range(start, len(blocks)):
+            if part > start and not blocks[part][-1]:
+                break
+            runs += [
+                run
+                for run in blocks[part][-2]
+                if type(run[0]) is not _SceneRaw
+                and run[0] != _SCENE_LINE_RUN
+                and (type(run[0]) is not _SceneVbo or run[0].bounds is not None)
+            ]
+        return runs
+
+    def _render_depths(self, image, runs, view_projection, size, ahead: bool) -> int:
+        """Draws the depths of ``runs`` into ``image``, a DepthImage, and returns the draw calls.
+
+        Args:
+            image: The DepthImage, cleared first.
+            runs: From ``_solid_runs``.
+            view_projection: The matrix they are seen through.
+            size: The part of the image to draw into, from its corner.
+            ahead: World units ahead of a camera, rather than the depth buffer's numbers.
+        """
+        image.clear()
+        for kind, texture, _, first, count in runs:
+            pipeline = self._scene_pipeline(image, kind, texture, DEPTH_LOOK, view_projection)
+            pipeline.uniforms["kiln_base"].cast("i")[0] = first
+            pipeline.uniforms["kiln_ahead"].cast("i")[0] = ahead
+            pipeline.uniforms["kiln_solid"].cast("f")[0] = 0.5
+            pipeline.instance_count = count
+            pipeline.viewport = (0, 0, *size)
+            pipeline.render()
+        return len(runs)
+
+    def _hide(self, images, runs, view_projection, size) -> int:
+        """Draws the depths of the solid shapes of ``runs`` into the scene's own depth buffer.
+
+        Then only the nearest is lit at each pixel, however many are behind it.
+        """
+        draws = 0
+        for kind, texture, _, first, count in runs:
+            if type(kind) is _SceneRaw or kind == _SCENE_LINE_RUN:
+                continue
+            if type(kind) is _SceneVbo and kind.bounds is None:
+                continue
+            pipeline = self._scene_pipeline(images, kind, texture, HIDE_LOOK, view_projection)
+            pipeline.uniforms["kiln_base"].cast("i")[0] = first
+            pipeline.uniforms["kiln_solid"].cast("f")[0] = 1.0
+            pipeline.instance_count = count
+            pipeline.viewport = (0, 0, *size)
+            pipeline.render()
+            draws += 1
+        return draws
+
+    def _render_shadows(self, images, light, blocks, index: int) -> tuple:
+        """Draws the shadow map of ``light`` for the camera block with the part ``blocks[index]``.
+
+        Returns:
+            ``(view, draws)``: the ShadowView the map was drawn from, None when there is
+            nothing to see, and the draw calls issued.
+        """
+        runs = self._solid_runs(blocks, index)
+        boxes = []
+        records = np.frombuffer(self.instances, np.float32).reshape(-1, FLOATS_PER_INSTANCE)
+        for kind, _, _, first, count in runs:
+            bounds = getattr(kind, "bounds", None) or _UNIT_BOX  # a primitive's kind is a number
+            boxes.append((records[first : first + count, :16], *bounds))
+        view = shadow_view(light, view_corners(blocks[index][0]), boxes)
+        del records, boxes  # they hold the records' memory, which grows with the next draw
+        if view is None:
+            return None, 0
+        if images.shadow is None:
+            images.shadow = DepthImage(self.ctx, (SHADOW_PIXELS, SHADOW_PIXELS))
+        shadow = images.shadow
+        return view, self._render_depths(shadow, runs, view.matrix, shadow.size, False)
 
     def _scene_images_for(self, key, size: tuple[int, int]) -> _SceneImages:
         """Returns the scene images of the target ``key`` (None: the window) fit for ``size``.
@@ -3604,7 +3542,9 @@ class Renderer2D:
             else:
                 w, h = max(w, cw), max(h, ch)  # never narrow a side
             self._release_scene_images(images)
-        images = self._scene_images[key] = _SceneImages(self.ctx, (w, h), self._scene_samples)
+        images = self._scene_images[key] = _SceneImages(
+            self.ctx, (w, h), self._scene_samples, key is not None and "float" in key.format
+        )
         return images
 
     def _release_scene_images(self, images: _SceneImages) -> None:
@@ -3612,6 +3552,11 @@ class Renderer2D:
         self.pipelines.release_owner(images)
         for image in (images.colour, images.depth, images.resolved):
             self.ctx.release(image)
+        for depths in (images.shadow, images.ahead):
+            if depths is not None:
+                self.pipelines.release_owner(depths)
+                self.ctx.release(depths.colour)
+                self.ctx.release(depths.depth)
 
     def _sweep_scene_images(self) -> None:
         """Releases the scene images no scene has used for ``_SHRINK_AFTER_FRAMES`` frames."""

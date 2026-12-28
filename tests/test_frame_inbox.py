@@ -318,6 +318,7 @@ def test_calls_run_before_scripted_input_events_and_update():
     assert log == ["call", "event", ("update", 0)]
 
 
+@pytest.mark.gpu_timing
 @pytest.mark.gpu
 def test_calls_run_while_the_window_is_minimised():
     log = []

@@ -1,7 +1,7 @@
 # The slow half of the agent-class tests (fresh Pythons, hundreds of compiled classes,
 # 500 random trees): about two and a half minutes, so not on every pull request. It runs
 # nightly, by hand, and on changes to the agents. In its own file because the triggers of
-# ci.yml are file-wide (every push to main and every pull request). macos-14, where numba's
+# ci.yml are file-wide (every push to main and every pull request). On macOS, where numba's
 # threads abort the process if two Python threads run parallel kernels at once.
 # The path argument matters: `-m slow` alone would also pull in tests/test_demo_track.py.
 name: CI agents slow
@@ -33,7 +33,7 @@ concurrency:
 
 jobs:
   test-slow-agents:
-    runs-on: macos-14
+    runs-on: macos-15
     env:
       UV_PYTHON: "3.13"
     steps:

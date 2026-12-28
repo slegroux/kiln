@@ -420,6 +420,17 @@ class Field(_Grid):
         a deposit takes past its cap is set to its cap. Cells the deposit doesn't reach
         are left as they are, even above their cap.
 
+        Inside an ``Agent``'s ``step``, with the field passed to ``run``,
+        ``trail.deposit(self.pos, amount)`` is this agent's deposit: one point, and a number
+        (for a field of channels, one number for every channel, or an array of one per
+        channel). It is
+        recorded, and ``run`` adds every agent's after all of them have stepped, in agent
+        order, so the field is what this call on the recorded points and amounts would give,
+        on any number of cores. Every read in a step sees the field as it was when ``run``
+        began, a read after a deposit too: an agent's own deposit, and its neighbours', show
+        from the next run. A step may deposit on several lines, added in the order of the
+        source, inside an ``if`` too, but not inside a loop.
+
         Args:
             pos: (n, 2) positions in world units.
             amount: The amount each position adds: one for all, or (n,). Finite, 0 or
@@ -433,19 +444,26 @@ class Field(_Grid):
                 negative, not finite or of another shape.
         """
         pos = self._points(pos)
-        index, weight = self._corners(pos)
-        amounts = self._asked(amount, len(pos), "deposit")
+        self._splat(pos, self._asked(amount, len(pos), "deposit"))
+
+    def _splat(self, pos: np.ndarray, amounts: np.ndarray) -> None:
+        """Adds checked ``amounts`` (n, channels) at checked positions (n, 2), in order:
+        ``deposit``, and what a class's step deposited (``Agent.run``), whose amounts are 0
+        for an agent that didn't reach the deposit."""
         from kiln.agents import _splat  # numba loads here, not when kiln.agents does
 
-        cap = (
-            np.empty(0)
-            if self._cap is None
-            else np.asarray(self._cap, dtype=np.float64).reshape(-1)
-        )
-        _splat.splat(self._flat(), index, weight, amounts, cap)
+        nx, ny = self.shape
+        width, height = self._cell
+        wrap = self._edge is FieldEdge.WRAP
+        cap = np.empty(0) if self._cap is None else np.asarray(self._cap, np.float64).reshape(-1)
+        _splat.splat(self._flat(), pos, amounts, nx, ny, width, height, wrap, cap)
 
     def sample(self, pos: ArrayLike) -> np.ndarray:
         """The field at each position, interpolated bilinearly between cell centres.
+
+        Inside an ``Agent``'s ``step``, with the field passed to ``run``,
+        ``food.sample(self.pos)`` is the field at one point, compiled: a number, or for a
+        field of channels an array of one per channel.
 
         Args:
             pos: (n, 2) positions in world units.
@@ -466,6 +484,10 @@ class Field(_Grid):
         per world unit. ``agents.seek`` toward ``pos + gradient`` climbs toward more food.
         Across the edges, the neighbours are those of the diffusion: wrapped, or with
         closed edges the edge cell itself, so the slope there is half the one-sided one.
+
+        Inside an ``Agent``'s ``step``, with the field passed to ``run``, ``gx, gy =
+        food.gradient(self.pos)`` is the slope at one point, compiled; for a field of
+        channels, ``food.gradient(self.pos)[k]`` is channel ``k``'s ``(gx, gy)``.
 
         Args:
             pos: (n, 2) positions in world units.
@@ -495,6 +517,21 @@ class Field(_Grid):
 
             pop.energy += food.take(pop.pos, bite * dt)
 
+        Inside an ``Agent``'s ``step``, with the field passed to ``run``, ``got =
+        food.take(self.pos, bite)`` is what this agent gets: a number (for a field of
+        channels, an array of one per channel), the same as this call would give it if it were
+        made once with every agent's point and ask at the moment each reached its take, on
+        any number of cores. ``run`` stops each agent's step at the take, shares the cells
+        out, and runs the rest of the step with the grant; the cells lose what was taken
+        once every agent has finished its step, before the step's deposits are added, so
+        every read in the step, after the take too, sees the field as ``run`` found it. A
+        step takes once from a field, on a line of its own at its top level (``got =
+        food.take(...)``, ``self.energy += 2.0 * food.take(...)``), not in an ``if`` or a
+        loop: to take only sometimes, ask for 0. Takes from several fields go on consecutive
+        lines, each shared out as its own ``take`` would. An agent whose step returns before
+        the take asks nothing. A run that raises takes nothing from the field, and the agents
+        keep what their steps did, grants included.
+
         Args:
             pos: (n, 2) positions in world units.
             amount: How much each agent tries to take: one for all, or (n,). Finite, 0 or
@@ -511,19 +548,28 @@ class Field(_Grid):
                 negative, not finite or of another shape.
         """
         pos = self._points(pos)
-        asked = self._asked(amount, len(pos), "take")
-        cell = self._cells(pos)
-        flat = self._flat()
-        got = np.empty(asked.shape)
-        for k in range(self._channels):
-            column = flat[:, k]
-            wanted = np.bincount(cell, asked[:, k], len(column))
-            held = np.maximum(column, 0.0)
-            short = wanted > held
-            share = np.where(short, held / np.where(short, wanted, 1.0), 1.0)
-            got[:, k] = np.minimum(asked[:, k] * share[cell], held[cell])
-            column[:] = np.where(short, column - held, column - wanted)
+        got, wanted = self._share(pos, self._asked(amount, len(pos), "take"))
+        self._debit(wanted)
         return self._out(got)
+
+    def _share(self, pos: np.ndarray, asked: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """What ``take`` gives checked positions (n, 2) asking ``asked`` (n, channels), and
+        what each cell is asked for in all, (cells, channels), without changing the field:
+        ``take``, and a class's step that takes (``Agent.run``, which debits the cells once
+        the whole step has run; an agent that didn't reach the take asks 0, which changes
+        nothing). One compiled pass in agent order (``_take``)."""
+        from kiln.agents import _take  # numba loads here, not when kiln.agents does
+
+        nx, ny = self.shape
+        width, height = self._cell
+        wrap = self._edge is FieldEdge.WRAP
+        return _take.share(self._flat(), pos, asked, nx, ny, width, height, wrap)
+
+    def _debit(self, wanted: np.ndarray) -> None:
+        """Takes out of the cells what ``_share`` granted, given what each was asked for."""
+        from kiln.agents import _take
+
+        _take.debit(self._flat(), wanted)
 
     def step(self, dt: float, *, flow: FlowField | None = None) -> None:
         """Advances the field by ``dt`` seconds: advection, diffusion, decay, regrowth.

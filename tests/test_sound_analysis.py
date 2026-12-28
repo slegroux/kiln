@@ -260,6 +260,7 @@ def test_waveform_never_reads_the_chunk_being_written():
     assert wave.shape == (an.MAX_WAVEFORM,) and np.abs(wave).max() <= 1.0
 
 
+@pytest.mark.gpu_timing
 @pytest.mark.slow
 def test_reader_never_tears_against_a_paced_writer():
     """A thread writes 256-frame chunks every 5.3 ms, as the audio thread does; reads stay whole."""

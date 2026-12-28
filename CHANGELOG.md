@@ -6,12 +6,161 @@ All notable changes to Kiln are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-27
+
+Kiln goes 3D: a camera, shapes lit by a room, metal, soft shadows and models from files. It listens
+to a Live Set, MIDI and OSC, and plays sounds built after classic synths. It draws video, the webcam
+and post effects, and grows whole colonies of agents. A minor version may break your sketch: read
+Changed and Removed below before you update.
+
 Agents are written as a class: one agent's fields and its `step` in plain Python, which Kiln
 runs for every agent, compiled. It is the way to write agent behaviour in Kiln: the Agents
 tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel use it.
 
 ### Added
 
+- `kiln.sound.offline.reset`: back to silence at time 0, so a render does not depend on what played
+  before it. `offline.render` and `offline.rendering` are now in the reference too.
+- A `Sequencer` plays a `kiln.Sample`: `seq.pattern(clap, "....x...")` starts the file on each hit and
+  lets it ring to its end, and `seq.ramp` moves its `volume`, `speed` or `pan`.
+- `Sequencer.next_step`: the first step that a change to a pattern can still reach.
+- `kiln.testing.run_frames`: runs a sketch without drawing it, to keep its sound or test what its
+  `update` does. It takes `render_frames`' scripted input, and is faster by the time drawing takes.
+- The tutorial "Realistic light and models": a room to light the scene, metal and roughness, soft
+  shadows, models from files, and MuJoCo or Pymunk to move things.
+- `agents.wander(..., dt=)`: give the step's `dt` and headings spread as fast per second at any step
+  rate. Without it, or at 60 Hz, the push is as before.
+- A docs page, How Kiln works: the parts, the steps of a frame, and one note followed from Ableton to
+  the screen.
+- Example 46, `46_chess.py`: chess pieces from a glTF file fall on a mirrored marble board, moved by
+  MuJoCo, which only the example needs.
+- Under `kiln.environment`, corners and the places where shapes touch get less of the room's
+  light.
+- Many turned copies in one draw call: `model.draw(xyz, turn=)` and `kiln.boxes(xyz, size, turn=)`,
+  with a quaternion `(w, x, y, z)` for each, as physics engines give them.
+- `kiln.Model("king.glb")` loads a 3D model from a glTF file (.glb or .gltf) with its colours,
+  pictures, bumps and materials, and `model.draw()` draws it inside `with camera:`.
+- Shadows in 3D: `kiln.light(..., shadow=0.3)` makes the shapes, meshes and Vbos of a `with
+  camera:` block cast shadows on each other, from sharp at 0 to very soft at 1, softer the
+  farther they fall, with or without an environment. Without it there are none, as before.
+- Realistic light in 3D: `kiln.environment("studio")`, or a `.hdr` picture of your own, lights the
+  shapes of a `with camera:` block by the room around them, and `kiln.material(metal=, rough=)`
+  says what they are made of. `kiln.light` adds its light on top. Without an environment nothing
+  changes.
+- `llms.txt`, one page for coding agents: the shape of a sketch, how to render and look at it,
+  the calls that cover most pieces and the mistakes to avoid. A test runs every example on it.
+- `kiln.window.fx` and `fbo.fx` take your own `kiln.Shader` beside `Bloom` and `Trails`, in any
+  order: its `shade` runs over the whole frame, `m.color` is the frame's pixel, and a `uniform
+  sampler2D frame;` reads the frame anywhere else, for a shift, a blur or a bend.
+- A `Field` passed to an agent class's `run` is read in its `step` with the same words as
+  outside it: `food.sample(self.pos)`, a number (an array of one per channel), and `gx, gy =
+  food.gradient(self.pos)`, at the agent's position or any point, compiled, on any number of
+  cores, and in a tree's leaves. Example 23's grazers look for moss in their step.
+- `agents.sniff(self, trail, angle, reach, turn)`, `agents.blocked(self, walls, dt)` and
+  `agents.primordial(self, radius, alpha, beta)` in a class's step give this agent's new velocity,
+  `(vx, vy)`, as their array forms give its row: `self.vel = agents.sniff(...)`. `sniff`'s coin
+  is the agent's own random number, so a tie may turn the other way from the array form's.
+- `trail.deposit(self.pos, amount)` in a class's step, on a `Field` passed to `run`: each agent's
+  deposit is recorded, and `run` adds them all after the agents have stepped, in agent order, so
+  the field is what `Field.deposit` of the recorded points gives, the same on one core or all, and
+  the step stays on all cores. Reads in the step see the field as the run found it. Example 42's
+  mould is a class, `Mould`, whose step sniffs, moves and deposits: 10.6 ms a step at 400,000
+  agents against 16.2 ms for the array calls. `Field.deposit` runs the same compiled pass, which
+  finds each position's cells itself: half the time at 400,000 points, the same field to the bit.
+- `got = food.take(self.pos, bite)` in a class's step, on a `Field` passed to `run`: each agent
+  gets what `Field.take` would give it if it were called once with every agent's point and ask,
+  to the bit, on one core, all cores or `debug=True`. Kiln runs the step in two halves around the
+  take, carrying the agent's locals and random numbers across it; the field loses what was taken
+  after the whole step, before its deposits. A step takes once from a field, on a line of its own
+  at its top level (`got = food.take(...)`, `self.energy += GAIN * food.take(...)`); Kiln's error
+  names the line of a take it can't split at.
+- A step takes from several fields at once, on consecutive lines: `air = oxygen.take(self.pos,
+  BREATH)` then `got = nutrient.take(self.pos, BITE)`, each field shared out as its own
+  `Field.take` would. `Field.take` runs the same compiled share: 0.6 ms at 100,000 agents
+  where it took 1.2 ms, the same grants and field to the bit. The first `Field.take` or
+  `Field.deposit` in a process loads numba, about 0.2 s once.
+- The Agents tutorial's section "Fields in a step": a class that reads (`gradient`), eats (`take`)
+  and marks (`deposit`) a `Field` passed to `run`, and the rules that make the result the same on
+  any number of cores. The Living patterns, Biome and Ecosystems tutorials write their species as
+  classes, and "How Kiln models agents" says what is still outside a step.
+- The tutorial "Living patterns": `agents.sniff`, `agents.primordial`, `agents.blocked` and `agents.heard`
+  one at a time, each with its rule, what each parameter does to the pattern, a small run, the pitfalls
+  and the paper.
+- The tutorial "How Kiln models agents": one object per agent, one array per field and a class
+  over arrays side by side; what goes in a `step` and what is a call on the world; `Field` and
+  `FlowField`; direct sensing, fields and messages; and what a step can do with a field and what is still
+  outside it.
+- Example 45, `45_biome.py`, and the Biome tutorial: a slime mould, three flocks of boids, primordial
+  particles and termites share nutrient, oxygen, scent and wall fields and meet only through them.
+  The particles make the nutrient, the mould and the boids eat it, the boids breathe the oxygen, the
+  termites close the ground, and spike trains nudge. `--bench` prints what each species costs a step.
+- `agents.blocked(pop, walls, dt, below=0.5)`: the velocities that keep each agent out of the cells
+  of a `Field` of permeability that are walls (under `below`), for `pop.vel[:] = agents.blocked(
+  pop, walls, dt)` before `pop.step`. An agent about to enter a wall slides along it, dropping the
+  blocked axis's component, and stops only in a corner; one already inside a wall keeps its
+  velocity so it can walk out. Example 44 has termites closing the ground under them, and a crowd
+  that routes round what they build.
+- `agents.heard(times, t, n, hold)`: each agent gets a level, 0 to 1, from an event train: agent
+  `i` reads train `i % k` of `times`, and its level is 1 at the train's latest event at or
+  before `t` and falls as `exp(-(t - last) / hold)`, 0 before the first. It is `kiln.react.Pulse`
+  in its per-agent form, for recorded or generated spike trains, and a rule of time like a
+  `Rhythm`: the same `t` gives the same levels at any frame rate.
+- `agents.primordial(pop, radius, alpha, beta)`: each agent turns by `alpha`
+  plus `beta` for every neighbour within `radius`, toward the side of its heading that holds fewer of them, by
+  the motion law of Schmickl, Stefanec and Crailsheim's primordial particle systems (2016). It
+  returns the new velocities, speeds kept, so `pop.vel[:] = agents.primordial(...)`. Example 43
+  runs the paper's regime: a soup of identical particles that gathers into colonies.
+- `agents.sniff(pop, field, angle, reach, turn, rng)`: each agent samples a `Field` at three
+  points ahead of it (left, centre, right) and turns toward the strongest, by Jones's rule for
+  Physarum (2010), in one compiled pass on all cores. It returns the new velocities, speeds
+  kept, so `pop.vel[:] = agents.sniff(...)`. Example 42 grows a transport network with 400,000
+  agents, and `--bench` times its step at 100,000 to a million.
+- A Live Set in a sketch: `kiln.live.Set(port=7400)` listens for the OSC that a device on each
+  Ableton track sends (`/kiln/track` with a name and colour, `/kiln/meter` with a level and 24
+  log-spaced frequency bands, each the peak over the packet interval, 62.5 packets a second,
+  and `/kiln/beat` with the position, tempo and play state), and `set.update(kiln.clock.dt)` in
+  `update` takes what arrived. `set.tracks` lists a `kiln.live.Track` for every track that has
+  sent anything, in track order, each with a `name`, a `color`, a smoothed `level` and `bands`,
+  the `centroid` of the energy, an `onset` that jumps to the strength of a hit and falls from
+  there, and `present`, which is `True` from the track's first meter, turns `False` after 2 s
+  without one and `True` again, on the same `Track`, when it returns. A hit is found in the
+  log-compressed bands by log-filtered spectral flux, a max filter over neighbouring bands, a
+  local-maximum test and an adaptive threshold: a pad's tremolo or vibrato of moderate depth
+  gives none, a crescendo that is linear in amplitude gives one (a fast riser that is linear
+  in dB can still give a few hits), and the decision holds down to about 20 dB above the
+  noise floor (the bands are in units where a full-scale tone at a band's centre reads 1); a
+  quiet track near the floor stops finding hits, and there is no automatic gain control yet.
+  Messages with an unknown address or arguments that do not fit are ignored and counted in
+  `set.ignored`. The packets are the clock: a stream gives the same tracks to the last bit
+  however its packets fall into frames, so a recording replays exactly: `set.record("run.jsonl")`
+  writes what a running set receives (one `[seconds, address, args]` JSON array per line), and
+  `kiln.live.Set.replay("run.jsonl")` is a set that plays the file back from `update(dt)`, with
+  no socket and no Ableton, giving the same tracks to the last bit when stepped with the same
+  `dt` (frames at least 0.1 ms apart); a replayed set refuses `record`; at the end of the file it goes quiet, as when Live stops.
+  Notes and scenes: `/kiln/note <track> <pitch> <velocity>` (a note-on, ints) makes the track's
+  `onset` jump to 1 and sets its `pitch` and `velocity`, and from its first note on the track
+  finds no onsets in its bands until it is another track (it leaves for 2 s, or `/kiln/track` gives
+  its index a new name: then it finds hits in its bands again until a note arrives; a track that never sends a note is unchanged); `track.notes`
+  holds every `kiln.live.Note(pitch, velocity)` the last `update` took, so a chord or sixteenths
+  at a low frame rate lose none. To react to a hit on any track, loop over `track.hits`: a tuple
+  with the strength (0 to 1) of each hit the last `update` took, in order, for a track whose hits
+  are found in its bands (the strength `onset` jumps to) and for one that sends notes (one for
+  each note-on, its velocity); `onset` is a pulse to draw with, and a threshold on it or a test
+  for a jump misses ghost notes and counts fast patterns twice. `/kiln/scene <index> <name>` sets `set.scene` and
+  `set.scene_name`, and `set.scene_changed` is true for the `update` that took it.
+  `/kiln/queued <index> <beats>`, sent when a scene is clicked and waits for its launch quantization,
+  sets `set.queued` (the scene's index, `None` when none is on its way) and `set.queued_in` (seconds to
+  its start, `beats * 60 / tempo` at the first message, counting down in `update`; repeats from the
+  other devices do not restart it); `set.queued_changed` is true for the `update` that took a new
+  index, and `queued` clears in the `update` that takes `/kiln/scene`, or 2 s after its time came.
+- Neural cellular automata: `kiln.NCA(width, height, model)` steps a grid of cells by a small learned
+  rule as shaders, on a torus (so what it grows tiles and scrolls without a seam), and
+  `kiln.NCAModel` is the rule, the micro NCA of arXiv 2111.13545: a 3x3 filter for each channel
+  and `4C^2 + C` numbers (68 for 4 channels, 588 for 12). `step(n)`, `reset(seed)`, `draw` (the first
+  three channels), `texture` and `textures` to sample in your own shader, and `read` for numpy.
+  `NCAModel.load` and `save` an `.npz`, `random` makes a rule for tests, and `reference_step` is the
+  same rule in numpy. Kiln ships no trained rule and trains nothing. The GPGPU tutorial has a
+  section on it.
 - OSC in and out: `kiln.OscReceiver(port)` listens on a UDP port and `kiln.OscSender(host, port)`
   sends, with no dependency (the OSC 1.0 codec is in `kiln.osc`, `encode` and `decode`): ints,
   32-bit floats, strings and blobs, and bundles of messages and bundles. A receiver's thread
@@ -316,6 +465,12 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 
 ### Fixed
 
+- A `with camera:` block drawn into an `rgba16f` or `rgba32f` `Fbo` keeps values above 1, below 0
+  and between 8-bit steps, at 16 bits a channel. It was cut to 0-1 and 8 bits on the way.
+- Once Kiln first compiles in a process, it corrects numba 0.68's alias search for every
+  function numba compiles after that, Kiln's or not: the search could miss that an array is
+  one of the function's arguments, and numba then deleted stores into it as dead, so a
+  compiled step drew the same random number twice or lost what it had written.
 - A capture of a window with a transparent background no longer has dark edges: `read_pixels`,
   `save_screen` and `Image.grab_screen` returned the anti-aliased edge of a white circle as grey
   (the window stores blended colour times its coverage, as an Fbo does, but only the Fbo's

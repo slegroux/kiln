@@ -86,6 +86,7 @@ def control():
         return upload_ms(IMAGES)
 
 
+@pytest.mark.gpu_timing
 @pytest.mark.slow
 @pytest.mark.gpu_heavy
 @pytest.mark.parametrize("name", CADENCES)

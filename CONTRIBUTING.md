@@ -45,12 +45,15 @@ The markers (`[tool.pytest.ini_options]` in `pyproject.toml`) select what runs:
 | `gpu_heavy` | the costly GPU tests (every-example renders, doc stills, texture churn) | `-m "gpu and not gpu_heavy"` is the smoke set |
 | `slow` | long churn, leak and randomised tests | deselect while iterating with `-m "not slow"` |
 | `sim` | seeded simulation runs of `kiln.agents`, 10k-20k steps each | skipped unless asked for: `uv run pytest -m sim` |
+| `long` | the long form of a test that also has a short form in the other steps | left out unless named: `uv run pytest -m long`; `scripts/ci_local.sh --all` runs it |
+| `agents_slow` | the slow agent-class tests (`tests/test_agents_class*.py`, set by `tests/conftest.py`) | the local CI's `agents-slow` step, when the change needs them |
 | `perf` | timing-sensitive regression guards | run by default; `-m "not perf"` drops them |
+| `gpu_timing` | a gpu or slow test whose result depends on wall-clock time or on having the machine to itself (frame rate, latency, pacing, minimised windows, all-core runs); every `perf` test has it (`tests/conftest.py`). Mark a new test of that kind | `scripts/ci_local.sh --timing`, alone; every other gpu or slow test runs side by side in its `gpu` step |
 | `audio` | needs an audio output device | deselect with `-m "not audio"` |
 | `midi` | opens real MIDI ports | `uv run --extra midi pytest -m midi` |
 | `camera` | opens a real camera (`KILN_CAMERA_DEVICE`, default "EMEET PIXY") | `uv run pytest -m camera` |
 | `network` | calls a real model (the `minds` extra and a login) | `uv run pytest -m network` |
-| `kiln_messages` | asserts Kiln's own error messages, reached only with `KILN_TYPECHECK=0` | the local CI's 3.11 step |
+| `kiln_messages` | asserts Kiln's own error messages, reached only with `KILN_TYPECHECK=0` | GitHub's unchecked jobs, and `scripts/ci_local.sh --all` |
 
 A test that renders a frame or runs an app is marked `gpu`: without the mark it runs in
 the GL-free selection and fails where there is no display. Every test has a 300 s
@@ -58,36 +61,51 @@ timeout (`timeout_method = "thread"`, so a test stuck in C code still dies): nev
 `--timeout=0` or `-p no:timeout`; give one test longer with `@pytest.mark.timeout(N)`.
 The local CI's test steps print a `WARN  slow test:` line for each unmarked test over a
 second, unless `tests/over_one_second.py` allows it (`KILN_SLOW_REPORT=1` turns it on for a
-plain pytest run).
+plain pytest run). It is only a warning.
 
 ## Before a merge: local CI
 
-GitHub Actions stopped running when the repo went private, so `scripts/ci_local.sh` is the
-merge gate. It checks the exact commit in a clean checkout (reset to it, untracked files
-removed) and installs every environment from `uv.lock`, so nothing uncommitted and no stale
-lock can make it pass. It repeats what the three workflows checked, step for step:
-
-- ruff, pyright and the GL-free tests, type-checked on Python 3.13; on 3.11 every test is
-  collected and the `kiln_messages` ones run unchecked;
-- the API-map checker (`scripts/check_api_map.py`), the Python version and the build;
-- the slow agent-class tests, when the commit changes agent code against main;
-- the docs: the API reference built, every page rendered from its frozen output, the
-  gallery tests. A page whose `.qmd` changed without a re-render fails it, naming the page,
-  and so does a render that changes any `_freeze/` file.
+GitHub's runners have no OpenGL 4.1 context, so the workflows there run only the tests that
+need no window, and `scripts/ci_local.sh` is the merge gate. It checks the exact commit in a
+clean checkout and installs every environment from `uv.lock`, so nothing uncommitted and no
+stale lock can make it pass.
 
 ```bash
-scripts/ci_local.sh                 # the CI checks on HEAD (after a rebase, say)
-scripts/ci_local.sh --full --post   # before a PR: everything, recorded as `local-ci` on GitHub
-scripts/ci_local.sh --all           # the slow agent and gpu_heavy tests whatever changed
-scripts/ci_local.sh --docs-only     # only the docs step; --skip-docs leaves it out
-scripts/ci_local.sh 1a2b3c4         # another commit
+scripts/ci_local.sh            # the gate, on HEAD (or name another commit)
+scripts/ci_local.sh --plan     # what it would run, without running it
+scripts/ci_local.sh --post     # and record the result as `local-ci` on GitHub
+scripts/ci_local.sh --fresh    # run again what already passed on this commit
+scripts/ci_local.sh --timing   # only the speed checks, on a quiet Mac
+scripts/ci_local.sh --all      # every test, whatever changed
 ```
 
-`--full` adds everything CI never ran, the window, audio and slow tests, runs the whole
-selection on 3.11 unchecked, and is the one full-suite run a PR needs; the `gpu_heavy` tests run under it only when the commit changes
-graphics paths against main. It prints one line per step, ends with `LOCAL CI PASSED <sha>`,
-and exits nonzero as soon as a step fails, naming the step and its log (under
-`~/.cache/kiln-ci/<sha>`).
+**Always run:** ruff, pyright, the API map, the build, every windowless test on Python 3.13,
+the import and collection of every test on 3.11 (GitHub runs them there), and the docs: the API
+reference, every page rendered from its frozen output, the gallery tests. A page whose `.qmd`
+changed without a re-render fails.
+
+**Run when the change needs them:** the window, audio and slow agent-class tests, by the folder
+of each changed file (against `origin/main`).
+
+| Changed | Also runs |
+| --- | --- |
+| `src/kiln/graphics`, `src/kiln/gui` | every window test |
+| `src/kiln/sound` | every window and audio test |
+| anything else in `src/kiln`, the test helpers, `pyproject.toml`, `uv.lock`, the script itself, or a path not named here | every window, audio and slow agent-class test |
+| a test file | that file |
+| `docs`, `examples` | the test files that read them |
+| prose, `.github`, the docs scripts | nothing more |
+
+`select_tests` in the script is this table.
+
+**Speed checks are separate.** The `perf` and `gpu_timing` tests measure wall-clock time, so a
+busy Mac fails them with nothing wrong. Run `--timing` before a release and after a change that
+could make Kiln slower. A test that measures time must carry `gpu_timing`: unmarked, it would
+share the machine with two other windows and fail only in the gate.
+
+The first failing step stops the others and is named with its log (under
+`~/.cache/kiln-ci/<sha>`). A pass ends with `LOCAL CI PASSED <sha> in <N> s (<what ran>)`. A
+step that passed on a commit is not run again on it.
 
 ## Benchmarks
 

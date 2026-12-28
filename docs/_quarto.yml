@@ -1,6 +1,7 @@
 project:
   type: website
   resources:
+    - llms.txt
     - assets/brand/*.svg
     - tutorials/media/*.mp3
     - tutorials/media/*.flac
@@ -67,6 +68,8 @@ website:
           - text: "3D"
           - text: "3D"
             href: tutorials/3d.qmd
+          - text: "Realistic light and models"
+            href: tutorials/realistic.qmd
           - text: "---"
           - text: "GPU"
           - text: "Shaders"
@@ -89,6 +92,8 @@ website:
             href: tutorials/gui.qmd
           - text: "OSC"
             href: tutorials/osc.qmd
+          - text: "Live reactors"
+            href: tutorials/live-react.qmd
           - text: "---"
           - text: "Sound"
           - text: "Sound"
@@ -123,6 +128,12 @@ website:
             href: tutorials/flows-and-currents.qmd
           - text: "Ecosystems"
             href: tutorials/ecosystems.qmd
+          - text: "Living patterns"
+            href: tutorials/living-patterns.qmd
+          - text: "Biome"
+            href: tutorials/biome.qmd
+          - text: "How Kiln models agents"
+            href: tutorials/modelling.qmd
           - text: "Multimodal agents"
             href: tutorials/multimodal-agents.qmd
           - text: "Agent minds"
@@ -140,6 +151,10 @@ website:
         href: gallery.qmd
       - text: Reference
         href: reference/index.qmd
+      - text: How it works
+        menu:
+          - { text: How Kiln works, href: how-kiln-works.qmd }
+          - { text: "How Kiln's sound works", href: how-sound-works.qmd }
       - text: Coming from
         menu:
           - { text: p5.js, href: p5js-to-kiln.qmd }
@@ -311,6 +326,9 @@ quartodoc:
             - boxes
             - spheres
             - light
+            - environment
+            - material
+            - Model
     - title: Custom shapes
       desc: Polygons, holes, curves and beziers in a with shape() block.
       contents:
@@ -462,6 +480,19 @@ quartodoc:
             - Fbo.fx
             - Bloom
             - Trails
+    - title: Neural cellular automata
+      desc: A grid of cells that a small learned rule updates, run as shaders on a torus.
+      contents:
+        - kind: page
+          path: nca
+          summary:
+            name: Neural cellular automata
+            desc: |
+              A grid of cells that a small learned rule updates, run as shaders on a torus.
+              Taught in: [GPGPU](../tutorials/gpgpu.qmd#cells-that-learn-neural-cellular-automata)
+          contents:
+            - NCA
+            - NCAModel
     - title: Agent class
       desc: An agent class with a per-agent step, its population and its senses.
       contents:
@@ -507,6 +538,12 @@ quartodoc:
             - name: agents.follow
               package: kiln
             - name: agents.drift
+              package: kiln
+            - name: agents.sniff
+              package: kiln
+            - name: agents.primordial
+              package: kiln
+            - name: agents.blocked
               package: kiln
             - name: agents.pursue
               package: kiln
@@ -618,6 +655,8 @@ quartodoc:
               package: kiln
             - name: agents.Wave
               package: kiln
+            - name: agents.heard
+              package: kiln
             - name: agents.Voices
               package: kiln
     - title: Messages and minds
@@ -657,6 +696,12 @@ quartodoc:
             - Sequencer
             - sound.Hit
             - sound.PRESETS
+            - name: sound.offline.render
+              package: kiln
+            - name: sound.offline.reset
+              package: kiln
+            - name: sound.offline.rendering
+              package: kiln
             - note_to_freq
     - title: Drums, plucks and sound effects
       desc: Synthesised drums after the TR-808 and TR-909, a synth pluck and retro game sound effects (sfxr).
@@ -734,15 +779,15 @@ quartodoc:
             - name: midi.outputs
               package: kiln
     - title: OSC
-      desc: Messages to and from music software and other programs, over UDP.
+      desc: Messages to and from music software and other programs, over UDP, a Live Set read from them, and reactors that turn its tracks into levels to draw with.
       contents:
         - kind: page
           path: osc
           summary:
             name: OSC
             desc: |
-              Messages to and from music software and other programs, over UDP.
-              Taught in: [OSC](../tutorials/osc.qmd)
+              Messages to and from music software and other programs, over UDP, a Live Set read from them, and reactors that turn its tracks into levels to draw with.
+              Taught in: [OSC](../tutorials/osc.qmd), [Live reactors](../tutorials/live-react.qmd)
           contents:
             - OscReceiver
             - OscMessage
@@ -751,6 +796,22 @@ quartodoc:
             - name: osc.encode
               package: kiln
             - name: osc.decode
+              package: kiln
+            - name: live.Set
+              package: kiln
+            - name: live.Track
+              package: kiln
+            - name: react.Pulse
+              package: kiln
+            - name: react.Step
+              package: kiln
+            - name: react.Slot
+              package: kiln
+            - name: react.Follow
+              package: kiln
+            - name: react.Hold
+              package: kiln
+            - name: react.brightness
               package: kiln
     - title: GUI
       desc: Control panels drawn by Kiln on top of the sketch, and the Parameters their controls edit.
@@ -807,6 +868,8 @@ quartodoc:
               Taught in: [Sketch with agents](../index.qmd#sketch-with-agents)
           contents:
             - name: testing.render_frames
+              package: kiln
+            - name: testing.run_frames
               package: kiln
             - name: testing.drain_calls
               package: kiln

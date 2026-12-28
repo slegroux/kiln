@@ -47,7 +47,7 @@ def test_numpy_numbers_and_number_parameters_pass_as_numbers():
     # The check passes, so the call reaches Kiln, which wants a running App.
     result = _run(
         "import numpy as np, kiln\n"
-        "from kiln.gui.parameter import Parameter\n"
+        "from kiln.parameter import Parameter\n"
         "r = Parameter('r', 5.0, 0.0, 10.0)\n"
         "kiln.circle(np.float32(1), np.int64(2), r)"
     )
