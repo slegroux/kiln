@@ -1,13 +1,17 @@
-# Publishes a release to PyPI when a version tag is pushed: `git tag v0.2.0 && git push
-# origin v0.2.0`. The tag must match `__version__` in src/kiln/__init__.py, or nothing is
-# published. PyPI trusts this workflow through trusted publishing (OIDC), so no token is
-# stored anywhere: the `kiln-gl` project on pypi.org names this repository, this file and
-# the `pypi` environment as its publisher. The same files are attached to a GitHub release.
+# Makes a GitHub release when a version tag is pushed: `git tag -a v0.3.0 -m "Kiln 0.3.0" &&
+# git push origin v0.3.0`. The tag must match `__version__` in src/kiln/__init__.py, or nothing
+# is released. The notes are the version's part of CHANGELOG.md, and the built files are attached.
+#
+# PyPI is a separate step, by hand, as a version there can never be replaced: run this workflow
+# on the tag (`gh workflow run release.yml --ref v0.3.0`). PyPI trusts it through trusted
+# publishing (OIDC), so no token is stored anywhere: the `kiln-gl` project on pypi.org names this
+# repository, this file and the `pypi` environment as its publisher.
 name: Release
 
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -34,12 +38,19 @@ jobs:
         run: uv build
       - name: Check the metadata PyPI will show
         run: uvx twine check --strict dist/*
+      - name: Notes from the changelog
+        run: python3 scripts/release_notes.py "${GITHUB_REF_NAME#v}" > notes.md
       - uses: actions/upload-artifact@v7
         with:
           name: dist
           path: dist/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: notes
+          path: notes.md
 
   pypi:
+    if: github.event_name == 'workflow_dispatch'
     needs: build
     runs-on: ubuntu-latest
     environment:
@@ -59,7 +70,8 @@ jobs:
           skip-existing: true
 
   github-release:
-    needs: pypi
+    if: github.event_name == 'push'
+    needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -68,10 +80,13 @@ jobs:
         with:
           name: dist
           path: dist/
+      - uses: actions/download-artifact@v8
+        with:
+          name: notes
       - name: GitHub release with the built files
         env:
           GH_TOKEN: ${{ github.token }}
         run: >
           gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY"
           --title "Kiln ${GITHUB_REF_NAME#v}"
-          --notes "See the [changelog](https://github.com/$GITHUB_REPOSITORY/blob/main/CHANGELOG.md)."
+          --notes-file notes.md --verify-tag
