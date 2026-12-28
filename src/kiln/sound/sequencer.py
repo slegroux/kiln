@@ -171,8 +171,9 @@ class Sequencer:
         bpm: Tempo, beats per minute; a change applies from the next step.
         swing: The swing amount; a change applies from the next step.
         playing: True from ``start()`` until ``stop()`` (read-only).
+        next_step: The first step a change can still reach (read-only).
 
-    See also: ``Hit``, ``Synth``, ``Kick``.
+    See also: ``Hit``, ``Synth``, ``Kick``, ``Sample``.
     """
 
     def __init__(self, bpm: float = 120.0, swing: float = 0.0, steps_per_beat: int = 4):
@@ -232,13 +233,14 @@ class Sequencer:
 
         ``x`` is a hit, ``X`` an accented (louder) hit, ``.`` a rest; spaces and ``|``
         are ignored, so ``"x... x... | x... x..."`` reads in beats. A hit is a
-        ``note_on`` at ``note`` (drums, which are one-shots, get no ``note_off``);
+        ``note_on`` at ``note`` (drums and Samples ring to their own end);
         synths are released after ``gate`` of the step. The pattern replaces the
         instrument's previous pattern or notes, from the next step; an empty pattern
         removes the instrument.
 
         Args:
-            instrument (Instrument): The instrument to play (a ``Synth``, a drum, ...).
+            instrument (Instrument): The instrument to play (a ``Synth``, a drum, a
+                ``Sample``, ...).
             steps: The rhythm, such as ``"x...x...X..x...."``.
             note: The pitch of every hit: a name ("A1", "C#4") or a MIDI number. By
                 default a drum plays at its ``tune`` (as ``hit()`` does), anything
@@ -482,6 +484,21 @@ class Sequencer:
     def playing(self) -> bool:
         """True from ``start()`` until ``stop()``."""
         return self._running
+
+    @property
+    def next_step(self) -> int:
+        """The first step not scheduled yet, counted from 0 at ``start()``, never wrapping.
+
+        The steps before it are already on their way to the speaker, up to ``LOOKAHEAD_S``
+        ahead of what you hear: a change to a pattern is heard from this step on. Use it to
+        write a change that has to fall on a given step, such as a fill::
+
+            fill_at = (seq.next_step // 16 + 1) * 16  # the start of the next whole bar
+
+        To know where the music is, use ``beat``. Before ``start()`` it is 0, and after
+        ``stop()`` it stays where the music ended.
+        """
+        return self._step
 
     @property
     def beat(self) -> float:
