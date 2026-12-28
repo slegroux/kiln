@@ -6,6 +6,13 @@ All notable changes to Kiln are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-27
+
+Kiln goes 3D: a camera, shapes lit by a room, metal, soft shadows and models from files. It listens
+to a Live Set, MIDI and OSC, and plays sounds built after classic synths. It draws video, the webcam
+and post effects, and grows whole colonies of agents. A minor version may break your sketch: read
+Changed and Removed below before you update.
+
 Agents are written as a class: one agent's fields and its `step` in plain Python, which Kiln
 runs for every agent, compiled. It is the way to write agent behaviour in Kiln: the Agents
 tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel use it.

@@ -110,8 +110,10 @@ uv add "kiln-gl @ git+https://github.com/slegroux/kiln"            # or: pip ins
 uv add "kiln-gl[sound] @ git+https://github.com/slegroux/kiln"     # with sound
 ```
 
-This installs the version this README and the docs describe. `pip install kiln-gl` from PyPI
-gives 0.2.0 for now, an earlier version with an older API, until the next release.
+This installs the latest `main`, which this README and the docs describe. To stay on one version, add
+its tag: `...slegroux/kiln@v0.3.0`; the [releases](https://github.com/slegroux/kiln/releases) say what
+each one changed. `pip install kiln-gl` from PyPI gives 0.2.0 for now, an earlier version with an
+older API.
 
 The extras are `sound`, `minds`, `video`, `midi` and `notebook`;
 [Getting started](https://slegroux.github.io/kiln/getting-started.html) has the table of what each brings and which
