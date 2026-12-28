@@ -12,6 +12,9 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 
 ### Added
 
+- A `Sequencer` plays a `kiln.Sample`: `seq.pattern(clap, "....x...")` starts the file on each hit and
+  lets it ring to its end, and `seq.ramp` moves its `volume`, `speed` or `pan`.
+- `Sequencer.next_step`: the first step that a change to a pattern can still reach.
 - `kiln.testing.run_frames`: runs a sketch without drawing it, to keep its sound or test what its
   `update` does. It takes `render_frames`' scripted input, and is faster by the time drawing takes.
 - The tutorial "Realistic light and models": a room to light the scene, metal and roughness, soft

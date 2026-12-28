@@ -345,7 +345,7 @@ kiln.Model(path, name=None)
 
 kiln.Sample.load(path, loop=False)            a WAV or FLAC file; .play(), .stop(), .volume
 kiln.Sequencer(bpm=120.0, swing=0.0, steps_per_beat=4)
-kiln.Sequencer.pattern(instrument, steps, note=None, gate=0.5)
+kiln.Sequencer.pattern(instrument, steps, note=None, gate=0.5)      instrument: a synth, a drum or a kiln.Sample
 kiln.Sequencer.notes(instrument, notes, gate=0.5)
 kiln.Synth(polyphony=None, preset=None)
 kiln.Synth.note_on(freq, velocity=1.0)        freq in Hz: kiln.note_to_freq("A2")

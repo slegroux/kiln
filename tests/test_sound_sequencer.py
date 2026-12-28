@@ -1031,3 +1031,19 @@ def test_a_tied_note_ends_after_the_transpose_changed():
     mine = (voices[:, V_ACTIVE] == 1.0) & (voices[:, V_GEN] == synth._gen)
     assert (voices[mine, V_GATE] > 0.0).sum() == 0
     render(0.1)
+
+
+def test_next_step_is_the_first_step_a_change_reaches():
+    seq, synth = Sequencer(bpm=120), Recorder(one_shot=True)
+    assert seq.next_step == 0
+    seq.pattern(synth, ".")
+    seq.start()
+    render(1.0)
+    first = seq.next_step
+    assert first * 6000 >= sample_time(block)  # ahead of the clock
+    seq.pattern(synth, "x")
+    render(0.5)
+    assert seq.next_step > first
+    assert len(synth.events) == seq.next_step - first
+    seq.stop()
+    assert seq.next_step == first + len(synth.events)

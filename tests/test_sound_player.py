@@ -14,7 +14,8 @@ import soundfile
 import kiln
 from kiln.sound import _shared
 from kiln.sound._shared import KIND_SAMPLE, V_ACTIVE, V_KIND, VOICE_W
-from kiln.sound.offline import render
+from kiln.sound.offline import _reset, render
+from kiln.sound.sequencer import VELOCITY
 
 SR = 48000
 BUFFER = 256  # offline renders run in buffers of this many frames; a play starts on one
@@ -388,7 +389,8 @@ def test_no_pool_before_the_first_load(tmp_path):
     code = f"""
 import kiln
 from kiln.sound import _shared
-from kiln.sound.offline import render
+from kiln.sound.offline import _reset, render
+from kiln.sound.sequencer import VELOCITY
 synth = kiln.Synth()
 synth.note_on(220)
 render(0.05)
@@ -651,3 +653,52 @@ def test_a_device_error_after_the_last_slot_is_taken_reaches_the_caller(tmp_path
     monkeypatch.setattr(instrument, "_ensure_output", no_device)
     with pytest.raises(RuntimeError, match="no default output audio device"):
         kiln.Sample.load(write(tmp_path / "m.wav", noise(100)))
+
+
+@pytest.mark.parametrize("channels", [1, 2])
+def test_a_sequencer_plays_a_sample_to_its_end(tmp_path, channels):
+    x = noise(9000, channels)  # longer than a step (6000 frames at 120 bpm), so two hits overlap
+    clap = kiln.Sample.load(write(tmp_path / "clap.wav", x))
+    seq = kiln.Sequencer(bpm=120)
+    seq.pattern(clap, "xX..............", gate=0.1)
+    _reset()
+    seq.start()
+    out = heard(0.5)
+    want = np.zeros((24000, 2))
+    want[:9000] += VELOCITY * x
+    want[6000:15000] += x
+    assert np.allclose(out, want, atol=1e-6)
+    assert [(h.instrument, h.step) for h in seq.heard()] == [(clap, 0), (clap, 1)]
+    seq.stop()
+
+
+def test_a_sequencer_holds_a_looping_sample_for_its_gate(tmp_path):
+    pad = kiln.Sample.load(write(tmp_path / "pad.wav", noise(1000)), loop=True)
+    seq = kiln.Sequencer(bpm=120)
+    seq.pattern(pad, "x...............", gate=0.5)
+    _reset()
+    seq.start()
+    out = heard(0.25)
+    assert np.abs(out[:3000]).min() > 0.0  # half a step
+    assert not out[3000 + 480 :].any()  # then its short fade
+    seq.stop()
+
+
+@pytest.mark.parametrize("channels", [1, 2])
+def test_a_ramp_moves_a_samples_controls(tmp_path, channels):
+    pad = kiln.Sample.load(write(tmp_path / "pad.wav", noise(1000, channels)), loop=True)
+    seq = kiln.Sequencer(bpm=240)
+    seq.ramp(pad, "pan", 0.0, 1.0, bars=1)
+    seq.ramp(pad, "volume", 1.0, 0.5, bars=1)
+    _reset()
+    pad.play()
+    seq.start()
+    out = heard(1.3)
+    assert np.abs(out[:2000, 0]).max() > 0.05 and np.abs(out[-2000:, 0]).max() < 1e-3
+    assert np.abs(out[-2000:, 1]).max() > 0.0
+    assert (pad.pan, pad.volume) == (1.0, 0.5)
+    with pytest.raises(ValueError, match="it has pan, speed, volume"):
+        seq.ramp(pad, "cutoff", 1.0, 2.0, bars=1)
+    seq.stop()
+    pad.stop()
+    render(0.05)
