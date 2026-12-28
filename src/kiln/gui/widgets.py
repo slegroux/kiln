@@ -26,7 +26,7 @@ from kiln.graphics import text as _text
 from kiln.graphics.mesh import Mesh
 from kiln.graphics.renderer import FLOATS_PER_INSTANCE, KIND_RECT_ROUNDED, STROKE_FILL
 from kiln.gui import theme
-from kiln.gui.parameter import GridParameter, Parameter
+from kiln.parameter import GridParameter, Parameter
 
 if TYPE_CHECKING:
     from kiln.gui.panel import Gui

@@ -9,6 +9,7 @@ see the measured values.
 import ctypes
 import gc
 import inspect
+import platform
 import sys
 from pathlib import Path
 
@@ -1176,12 +1177,15 @@ def test_juno_chorus_modes_sweep_their_range_at_their_rate(mode, rate):
 
 def test_free_chorus_is_unchanged_by_the_modes():
     # The default mode runs the chorus as before the modes: bit for bit against
-    # tests/data/free_chorus_before_modes.npy, rendered by this same call at 825ab85f~1.
+    # tests/data/free_chorus_before_modes.npy, rendered by this same call at 825ab85f~1 on
+    # Apple Silicon. Another processor rounds the last bits of a double its own way.
+    slack = 0.0 if platform.machine() == "arm64" else 1e-9
     rng = np.random.default_rng(11)
     left, right = rng.standard_normal(4096), rng.standard_normal(4096)
     before = np.load(Path(__file__).parent / "data" / "free_chorus_before_modes.npy")
-    assert np.array_equal(run_effect(kiln.Chorus, left, right), before)
-    assert np.array_equal(run_effect(kiln.Chorus, left, right, mode="free"), before)
+    for values in ({}, {"mode": "free"}):
+        after = run_effect(kiln.Chorus, left, right, **values)
+        np.testing.assert_allclose(after, before, rtol=0.0, atol=slack)
     x = np.random.default_rng(1).standard_normal(SR // 2)
     a = run_effect(kiln.Chorus, x, mix=1.0)
     juno = run_effect(kiln.Chorus, x, mix=1.0, mode="II")

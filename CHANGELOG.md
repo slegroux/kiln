@@ -12,6 +12,28 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 
 ### Added
 
+- A docs page, How Kiln works: the parts, the steps of a frame, and one note followed from Ableton to
+  the screen.
+- Example 46, `46_chess.py`: chess pieces from a glTF file fall on a mirrored marble board, moved by
+  MuJoCo, which only the example needs.
+- Under `kiln.environment`, corners and the places where shapes touch get less of the room's
+  light.
+- Many turned copies in one draw call: `model.draw(xyz, turn=)` and `kiln.boxes(xyz, size, turn=)`,
+  with a quaternion `(w, x, y, z)` for each, as physics engines give them.
+- `kiln.Model("king.glb")` loads a 3D model from a glTF file (.glb or .gltf) with its colours,
+  pictures, bumps and materials, and `model.draw()` draws it inside `with camera:`.
+- Shadows in 3D: `kiln.light(..., shadow=0.3)` makes the shapes, meshes and Vbos of a `with
+  camera:` block cast shadows on each other, from sharp at 0 to very soft at 1, softer the
+  farther they fall, with or without an environment. Without it there are none, as before.
+- Realistic light in 3D: `kiln.environment("studio")`, or a `.hdr` picture of your own, lights the
+  shapes of a `with camera:` block by the room around them, and `kiln.material(metal=, rough=)`
+  says what they are made of. `kiln.light` adds its light on top. Without an environment nothing
+  changes.
+- `llms.txt`, one page for coding agents: the shape of a sketch, how to render and look at it,
+  the calls that cover most pieces and the mistakes to avoid. A test runs every example on it.
+- `kiln.window.fx` and `fbo.fx` take your own `kiln.Shader` beside `Bloom` and `Trails`, in any
+  order: its `shade` runs over the whole frame, `m.color` is the frame's pixel, and a `uniform
+  sampler2D frame;` reads the frame anywhere else, for a shift, a blur or a bend.
 - A `Field` passed to an agent class's `run` is read in its `step` with the same words as
   outside it: `food.sample(self.pos)`, a number (an array of one per channel), and `gx, gy =
   food.gradient(self.pos)`, at the agent's position or any point, compiled, on any number of
@@ -425,6 +447,8 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 
 ### Fixed
 
+- A `with camera:` block drawn into an `rgba16f` or `rgba32f` `Fbo` keeps values above 1, below 0
+  and between 8-bit steps, at 16 bits a channel. It was cut to 0-1 and 8 bits on the way.
 - Once Kiln first compiles in a process, it corrects numba 0.68's alias search for every
   function numba compiles after that, Kiln's or not: the search could miss that an array is
   one of the function's arguments, and numba then deleted stores into it as dead, so a

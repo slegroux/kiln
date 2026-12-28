@@ -969,6 +969,10 @@ class Shader:
     Raises:
         TypeError: Both a material and a raw program, or only half of one.
 
+    **On the whole frame.** A material can also go in ``kiln.window.fx`` or ``fbo.fx``,
+    where ``m.color`` is the finished frame's pixel and a ``uniform sampler2D frame;`` reads
+    the frame anywhere (see ``kiln.window.fx``).
+
     See also: ``Fbo``, ``Texture``, ``Vbo``.
     See the Raw shaders tutorial, and the Shaders tutorial for materials.
     """

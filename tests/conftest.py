@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-# The creep guard: fails the run for a non-slow test over 1.5 s that is not allowed
+# The creep guard: names a non-slow test over a second that is not allowed
 # (KILN_SLOW_REPORT=1).
 pytest_plugins = ["_slow_report"]
 pytest.register_assert_rewrite("_class_helpers")  # imported by the test files before pytest sees it
@@ -236,11 +236,11 @@ def pytest_collection_modifyitems(config, items):
 
     Marks the slow agent-class tests (``slow``, neither ``gpu`` nor ``audio``, in
     ``tests/test_agents_class*.py``) as ``agents_slow``: the one definition the local CI's
-    ``agents-slow`` step selects and its ``--full`` gpu/slow step leaves out.
+    ``agents-slow`` step selects and its ``gpu`` step leaves out.
 
     Marks every ``perf`` test as ``gpu_timing`` too: a test that measures time never shares
-    the machine, so the local CI's ``--full`` gpu/slow selection runs it in the serial
-    ``full-gpu-timing`` step, after the pixel tests that run side by side. Other tests whose
+    the machine, so the local CI runs it alone, in the ``gpu-timing`` step of ``--timing``,
+    not among the pixel tests that run side by side. Other tests whose
     result depends on wall-clock time carry ``gpu_timing`` by decorator.
 
     Leaves out the ``sim``, ``network``, ``camera``, ``midi`` and ``long`` tests unless the

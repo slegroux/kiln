@@ -15,9 +15,10 @@ from PIL import Image as PILImage
 
 import kiln
 from kiln import _state
-from kiln.graphics import renderer as renderer_module
+from kiln.graphics import pools
 from kiln.graphics.image import _pixels_from_pil
-from kiln.graphics.renderer import MESH, SDF, TEX, _size_class
+from kiln.graphics.pools import _size_class
+from kiln.graphics.renderer import MESH, SDF, TEX
 from kiln.testing import render_frames
 
 # A 4x4 checker of four distinct colours (RGBA), top row first.
@@ -918,8 +919,8 @@ def test_allocate_on_a_reused_image_starts_transparent():
 @pytest.mark.gpu
 def test_the_pool_drops_its_oldest_images_beyond_its_budget_and_warns_once(monkeypatch):
     # 16x16 RGBA8 images are 1 KB; a 2.5 KB budget keeps two free ones.
-    monkeypatch.setattr(renderer_module, "_POOL_BYTES", 2560)
-    monkeypatch.setattr(renderer_module, "_POOL_CHURN_WARNING", 2)
+    monkeypatch.setattr(pools, "_POOL_BYTES", 2560)
+    monkeypatch.setattr(pools, "_POOL_CHURN_WARNING", 2)
 
     def draw(app):
         r = _state.renderer
@@ -947,7 +948,7 @@ def _images(r):
 
 @pytest.mark.gpu
 def test_the_pool_keeps_a_few_free_exact_size_images_oldest_dropped_first(monkeypatch):
-    monkeypatch.setattr(renderer_module, "_POOL_EXACT_FREE", 4)
+    monkeypatch.setattr(pools, "_POOL_EXACT_FREE", 4)
 
     def draw(app):
         r = _state.renderer
@@ -996,7 +997,7 @@ def test_fbos_of_a_new_size_every_frame_warn_once_early_and_fixed_sizes_dont():
     assert len(churned) == 1, churned
     assert "Fbo" in churned[0] and "exact size" in churned[0]
 
-    sizes = [(20 + 3 * i, 30) for i in range(renderer_module._POOL_EXACT_FREE)]
+    sizes = [(20 + 3 * i, 30) for i in range(pools._POOL_EXACT_FREE)]
 
     def cycle(app):
         fbo = kiln.Fbo(*sizes[kiln.clock.frame % len(sizes)])
@@ -1046,7 +1047,7 @@ def test_3000_frames_of_random_size_fbos_and_repeating_textures_stay_bounded():
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)  # the churn warning, tested above
         render(draw, setup, size=(160, 120), frames=3000)
-    cap = renderer_module._POOL_EXACT_FREE
+    cap = pools._POOL_EXACT_FREE
     (b0, p0, f0, o0), (b1, p1, f1, o1) = samples[1000], samples[2999]
     # A new size builds the Fbo's circle pipeline, its TEX pipeline and the texture's
     # TEX pipeline: at most three a frame, fewer when a free image of the size is reused.

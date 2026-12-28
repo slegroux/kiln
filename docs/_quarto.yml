@@ -1,6 +1,7 @@
 project:
   type: website
   resources:
+    - llms.txt
     - assets/brand/*.svg
     - tutorials/media/*.mp3
     - tutorials/media/*.flac
@@ -148,6 +149,10 @@ website:
         href: gallery.qmd
       - text: Reference
         href: reference/index.qmd
+      - text: How it works
+        menu:
+          - { text: How Kiln works, href: how-kiln-works.qmd }
+          - { text: "How Kiln's sound works", href: how-sound-works.qmd }
       - text: Coming from
         menu:
           - { text: p5.js, href: p5js-to-kiln.qmd }
@@ -319,6 +324,9 @@ quartodoc:
             - boxes
             - spheres
             - light
+            - environment
+            - material
+            - Model
     - title: Custom shapes
       desc: Polygons, holes, curves and beziers in a with shape() block.
       contents:

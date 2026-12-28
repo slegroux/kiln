@@ -340,6 +340,8 @@ def test_no_ports_says_so(monkeypatch):
 
 
 def test_missing_extra_names_the_install(monkeypatch):
+    # A test that imported docs/_render.py earlier in the run leaves the fake backend asked for.
+    monkeypatch.delenv("KILN_MIDI_BACKEND", raising=False)
     monkeypatch.setattr(midi, "_backend", None)
     monkeypatch.setitem(sys.modules, "rtmidi", None)  # makes `import rtmidi` fail
     for call in (midi.inputs, midi.outputs, lambda: MidiInput("SFC")):
@@ -865,9 +867,11 @@ def test_leading_clock_sends_pulses_and_transport(fake):
         clock = kiln.MidiClock(out, bpm=600)  # a pulse every 4.2 ms
         assert clock.leading and "leading" in repr(clock)
         time.sleep(0.1)
+        began = time.perf_counter()
         clock.start()
         time.sleep(0.25)
         clock.stop()
+        played = time.perf_counter() - began  # a busy machine sleeps longer than asked
         time.sleep(0.05)
         beat = clock.beat
         clock.seek(8)
@@ -884,7 +888,7 @@ def test_leading_clock_sends_pulses_and_transport(fake):
     assert sent[kinds.index(0xFB) - 1] == bytes([0xF2, 32, 0])  # 8 beats: sixteenth 32
     assert set(kinds) == {0xF8, 0xFA, 0xFC, 0xF2, 0xFB}
     pulses_playing = kinds[kinds.index(0xFA) : kinds.index(0xFC)].count(0xF8)
-    assert 0.25 / (60 / 600 / 24) * 0.8 < pulses_playing < 0.25 / (60 / 600 / 24) * 1.2
+    assert played / (60 / 600 / 24) * 0.8 < pulses_playing < played / (60 / 600 / 24) * 1.2
     assert beat == pytest.approx((pulses_playing - 1) / 24, abs=2 / 24)
     with pytest.raises(ValueError):
         kiln.MidiClock(kiln.MidiOutput.virtual("x"), bpm=10)

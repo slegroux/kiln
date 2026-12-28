@@ -19,8 +19,8 @@ they should be, with smooth edges. The same block takes your own meshes, thousan
 shapes from numpy arrays in one call, and lines in space. Text, images and the GUI stay
 2D, and you draw them after the block, over the scene.
 
-This page covers what 3D drawing is, and what it is not: there is one light, no shadows and
-no physics. Kiln draws the shapes you place; if a simulator moves them, hand their positions
+This page covers what 3D drawing is, and what it is not: there is one light, and
+no physics. Shadows are off until you ask for them with `kiln.light(..., shadow=0.3)`. Kiln draws the shapes you place; if a simulator moves them, hand their positions
 over as arrays.
 
 ## A camera and a box

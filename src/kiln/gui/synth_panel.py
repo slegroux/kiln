@@ -14,8 +14,8 @@ from typing import Any
 from kiln import _state
 from kiln.gui import faceplate, faceplate_layouts, synth_layouts
 from kiln.gui.panel import Gui, _write_atomic
-from kiln.gui.parameter import Parameter, choice_kind
 from kiln.midi import MidiInput
+from kiln.parameter import Parameter, choice_kind
 from kiln.sound import _shared, effects, instrument, note_to_freq, presets
 from kiln.sound.arpeggiator import Arpeggiator
 from kiln.sound.instrument import Synth

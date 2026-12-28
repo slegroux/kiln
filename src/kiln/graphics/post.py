@@ -6,6 +6,10 @@ image of its own, and the last one's image is what ``present``, ``read_pixels`` 
 overlay's copy start from (see "Post effects" in renderer.py). With the list empty (the
 default) no ``PostChain`` exists: no images, no pipelines, no passes.
 
+A ``Shader`` in the list is an effect of the user's own: its ``shade`` runs over the frame, one
+full-screen pass (``Renderer2D.shade_frame``, with the pipelines in the renderer's cache).
+It may read the time, the mouse or a texture that changed, so it runs again every frame.
+
 A ``PostChain`` owns the images and pipelines of the passes, made on the first run and
 dropped when the list is emptied or the window's target is replaced. Its images are sized
 from the target's, which only grows in steps, and a frame uses their ``pixel_size`` corner,
@@ -49,6 +53,8 @@ import math
 import struct
 from collections.abc import Iterable
 from pathlib import Path
+
+from kiln.graphics.pipeline_cache import next_owner_key
 
 _SHADER_DIR = Path(__file__).parent / "shaders"
 
@@ -269,12 +275,14 @@ class Trails:
 
 def check_effects(value: object) -> list:
     """Returns ``value`` as a new list of effects, or raises the error ``fx = value`` shows."""
+    from kiln.graphics.shader import Shader  # it imports the renderer, which imports this
+
     if isinstance(value, (str, bytes)) or not isinstance(value, Iterable):
         raise TypeError(f"fx takes a list of effects such as [kiln.Bloom()], got {value!r}")
     effects = list(value)
     for effect in effects:
-        if not isinstance(effect, (Bloom, Trails)):
-            raise TypeError(f"fx takes effects (Bloom, Trails), got {effect!r}")
+        if not isinstance(effect, (Bloom, Trails, Shader)):
+            raise TypeError(f"fx takes effects (Bloom, Trails or a Shader), got {effect!r}")
     if len({id(e) for e in effects}) != len(effects):
         raise ValueError("an effect can only appear once in an fx list")
     return effects
@@ -282,6 +290,16 @@ def check_effects(value: object) -> list:
 
 def _halved(size: tuple[int, int]) -> tuple[int, int]:
     return (size[0] + 1) // 2, (size[1] + 1) // 2
+
+
+class FrameSlot:
+    """One of a chain's images as an owner of the pipelines that shade it (``PipelineCache``)."""
+
+    __slots__ = ("_key", "image")
+
+    def __init__(self, image) -> None:
+        self._key = next_owner_key()
+        self.image = image
 
 
 class PostChain:
@@ -292,11 +310,16 @@ class PostChain:
         vertex_shader: The full-screen triangle's vertex shader, source text.
         target: The image the frame is read from (the window's target, or an Fbo's drawing
             image), which the chain's own images are sized and formatted by.
+        shade: ``Renderer2D.shade_frame``, which runs a Shader's pass.
+        pipelines: The renderer's ``PipelineCache``, which holds the pipelines of those passes.
     """
 
-    def __init__(self, ctx, vertex_shader: str, target) -> None:
+    def __init__(self, ctx, vertex_shader: str, target, shade, pipelines) -> None:
         self.ctx = ctx
         self.target = target
+        self._shade = shade
+        self._cache = pipelines
+        self._frame_slots: dict[str, FrameSlot] = {}  # image name -> its slot, once shaded
         self._vertex = vertex_shader
         self._images = {}  # name -> zengl image
         self._pipelines = {}  # (shader, destination name, source names) -> pipeline
@@ -313,6 +336,8 @@ class PostChain:
 
     def release(self) -> None:
         """Releases every image and pipeline; a later ``run`` makes them again."""
+        for name in list(self._frame_slots):
+            self._drop_slot(name)
         for pipeline in self._pipelines.values():
             self.ctx.release(pipeline)
         for image in self._images.values():
@@ -345,11 +370,25 @@ class PostChain:
         for key in [k for k in self._pipelines if k[1] in names or names & set(k[2])]:
             self.ctx.release(self._pipelines.pop(key))
         for name in names & self._images.keys():
+            self._drop_slot(name)
             self.ctx.release(self._images.pop(name))
+
+    def _slot(self, name: str, image) -> FrameSlot:
+        slot = self._frame_slots.get(name)
+        if slot is None:
+            slot = self._frame_slots[name] = FrameSlot(image)
+        return slot
+
+    def _drop_slot(self, name: str) -> None:
+        """Releases the shaders' pipelines that read or draw the image ``name``, before it goes."""
+        slot = self._frame_slots.pop(name, None)
+        if slot is not None:
+            self._cache.release_owner(slot)
 
     def run(
         self,
         effects: list,
+        states: dict,
         pixel_size: tuple[int, int],
         ratio: float,
         step: int,
@@ -359,6 +398,7 @@ class PostChain:
 
         Args:
             effects: The ``fx`` list; not empty.
+            states: The ``ShaderState`` each Shader in it runs with.
             pixel_size: The frame's size in pixels.
             ratio: Pixels per point.
             step: Which frame this is. A stateful effect moves its history on when it
@@ -374,18 +414,23 @@ class PostChain:
         self._used_images.clear()
         self._used_pipelines.clear()
         source, source_name = self.target, "target"
-        for i, effect in enumerate(effects):
-            if effect.stateful:
+        for effect in effects:
+            if isinstance(effect, Trails):
                 source_name = self._trails(
                     effect, source, source_name, pixel_size, step, background
                 )
                 source = self._images[source_name]
                 continue
-            if effect.strength == 0.0:  # adds nothing
+            bloom = isinstance(effect, Bloom)
+            if bloom and effect.strength == 0.0:  # adds nothing
                 continue
-            name = f"out{i % 2}"
+            name = "out1" if source_name == "out0" else "out0"  # never the image it reads
             out = self._image(name, self.target.size, self.target.format)
-            self._bloom(effect, source, source_name, out, name, pixel_size, ratio)
+            if bloom:
+                self._bloom(effect, source, source_name, out, name, pixel_size, ratio)
+            else:
+                slots = self._slot(source_name, source), self._slot(name, out)
+                self._shade(states[effect], *slots, pixel_size, ratio)
             source, source_name = out, name
         self._release_unused()
         return source
@@ -398,6 +443,7 @@ class PostChain:
         for key in [k for k in self._pipelines if k not in self._used_pipelines]:
             self.ctx.release(self._pipelines.pop(key))
         for name in [n for n in self._images if n not in self._used_images]:
+            self._drop_slot(name)
             self.ctx.release(self._images.pop(name))
 
     def _image(self, name: str, size: tuple[int, int], fmt: str):

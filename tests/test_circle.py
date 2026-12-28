@@ -266,6 +266,7 @@ def test_a_value_past_float32_range_is_stored_as_infinity():
     render(draw)
 
 
+@pytest.mark.gpu
 def test_shape_record_bytes():
     """Every SDF call's records, byte for byte: matrix, geometry, colour, kind, stroke."""
 

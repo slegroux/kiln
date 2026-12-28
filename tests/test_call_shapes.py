@@ -315,7 +315,7 @@ def test_mesh_attributes_are_a_checked_mapping():
 
 
 def test_grid_patterns_are_keyed_by_track():
-    grid = kiln.gui.parameter.GridParameter("beat", ("kick", "hat"), steps=4)
+    grid = kiln.parameter.GridParameter("beat", ("kick", "hat"), steps=4)
     grid.patterns["kick"] = "x. |X."
     assert grid.patterns["kick"] == "x.X." and grid.patterns[0] == "x.X."
     assert grid.patterns["hat"] == "...."
@@ -363,7 +363,7 @@ GONE = [  # (owner, space-separated old names)
     (kiln, "deg_to_rad rad_to_deg random_uniform"),
     (kiln.Vbo, "draw_instanced draw_elements_instanced"),
     (kiln.Vbo, "get_attribute_names has_attribute"),
-    (kiln.gui.parameter.GridParameter, "pattern set_pattern"),
+    (kiln.parameter.GridParameter, "pattern set_pattern"),
 ]
 
 

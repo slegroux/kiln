@@ -12,8 +12,8 @@ from kiln import _state
 from kiln.events import Key
 from kiln.graphics.renderer import SDF, TEX, Renderer2D
 from kiln.gui import theme
-from kiln.gui.parameter import Parameter
 from kiln.gui.widgets import Dropdown, OptionList, Segmented
+from kiln.parameter import Parameter
 from kiln.testing import KeyPress, KeyRelease, MouseMove, MousePress, MouseRelease, render_frames
 
 pytestmark = pytest.mark.gpu

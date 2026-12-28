@@ -8,3 +8,4 @@ build/
 docs/_site/
 docs/.quarto/
 docs/reference/
+bench/reports/

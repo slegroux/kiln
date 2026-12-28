@@ -1,6 +1,6 @@
-"""The tests that may take over ``LIMIT`` (1.5 s) without being marked ``slow``.
+"""The tests that may take over a second without being marked ``slow``.
 
-The creep guard (``tests/_slow_report.py``) names every other one, and fails the run. Keys
+The creep guard (``tests/_slow_report.py``) names every other one, as a warning. Keys
 are ``fnmatch`` patterns on the test's node id. Name a test or a parametrized family, never
 a whole file: a file-wide entry hides the next slow test in it. Add an entry only when the
 time is the point of the test; otherwise speed the test up, or mark it ``slow``. Seeded
@@ -11,10 +11,8 @@ nine gate logs before it: a test near the limit moves in and out with the load.
 ALLOWED: dict[str, str] = {
     # Numba compiles an Agent class on first use (1-17 s each, more cold): that is what these
     # test, and a smaller class would test less. Named by test family, measured 2026-10-17
-    # (warm cache, 6 workers): a new slow test in these files is named, not hidden. The gate
-    # compiles the classes the agents tests define once, before the checked run (warm-classes in
-    # scripts/ci_local.sh), so only a test whose class is compiled again each run is named
-    # here: re-measured 2026-11-13 after a change to kiln/agents, 6 workers.
+    # (warm cache, 6 workers): a new slow test in these files is named, not hidden. After a
+    # change to kiln/agents every class compiles again, so the first gate run names more of them.
     "tests/test_agents_class_cache.py::*cache_cold_misses*": "fresh Pythons compile a class",
     "tests/test_agents_class_cache.py::*parallel_function*": "fresh Pythons and a parallel kernel",
     "tests/test_agents_class_cache.py::*two_threads_running*": "two threads share compiled cores",

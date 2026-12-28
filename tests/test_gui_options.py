@@ -2,7 +2,7 @@
 
 import pytest
 
-from kiln.gui.parameter import Parameter, choice_kind
+from kiln.parameter import Parameter, choice_kind
 
 
 def test_a_choice_lists_its_options_in_order():

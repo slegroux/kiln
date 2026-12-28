@@ -31,7 +31,7 @@ if _os.environ.get("KILN_TYPECHECK", "").strip().lower() in ("1", "true", "yes",
             "KILN_TYPECHECK=1 checks Kiln's types with beartype, which is not installed: "
             "pip install beartype (or set KILN_TYPECHECK=0)"
         ) from _error
-    _parameter = _ForwardRef("kiln.gui.parameter.Parameter")  # imported when first checked
+    _parameter = _ForwardRef("kiln.parameter.Parameter")  # imported when first checked
     _beartype_this_package(
         conf=_BeartypeConf(
             hint_overrides=_FrozenDict(
@@ -103,11 +103,13 @@ from kiln.graphics import (
     cylinder,
     ellipse,
     ellipses,
+    environment,
     fill,
     images,
     light,
     line,
     lines,
+    material,
     next_contour,
     plane,
     rect,
@@ -135,6 +137,7 @@ from kiln.graphics.camera import Camera
 from kiln.graphics.fbo import Fbo
 from kiln.graphics.image import Image, save_screen
 from kiln.graphics.mesh import Mesh, PrimitiveMode
+from kiln.graphics.model import Model
 from kiln.graphics.nca import NCA, NCAModel
 from kiln.graphics.post import Bloom, Trails
 from kiln.graphics.shader import Shader, ShaderError
@@ -180,6 +183,7 @@ __all__ = [
     "Key",
     "KeyEvent",
     "Mesh",
+    "Model",
     "Motion",
     "MouseButton",
     "MouseEvent",
@@ -225,6 +229,7 @@ __all__ = [
     "dist_squared",
     "ellipse",
     "ellipses",
+    "environment",
     "exit",
     "fill",
     "images",
@@ -236,6 +241,7 @@ __all__ = [
     "line",
     "lines",
     "map",
+    "material",
     "mouse",
     "next_contour",
     "next_power_of_two",
