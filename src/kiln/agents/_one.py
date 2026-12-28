@@ -283,13 +283,16 @@ def evade(i, pos, vel, threat, threat_vel, max_speed, radius=math.inf, max_lead=
 
 
 @_kernel
-def wander(i, vel, key, ident, draws, row, strength):
+def wander(i, vel, key, ident, draws, row, strength, dt=1 / 60):
+    if not 0 <= dt < math.inf:  # also NaN
+        _refuse("dt must be 0 or more and finite")
     px, py = gauss(key, ident, take(draws, row))  # the agent's draw, as self.normal() takes it
     vx, vy = vel[i, 0], vel[i, 1]
     speed = math.sqrt(vx * vx + vy * vy)
     hx, hy = vx / (speed if speed > 0 else math.inf), vy / (speed if speed > 0 else math.inf)
     along = px * hx + py * hy
-    return (px - along * hx) * strength, (py - along * hy) * strength
+    k = strength * (math.sqrt((1 / 60) / dt) if dt > 0 else 0.0)  # steer._wander_scale
+    return (px - along * hx) * k, (py - along * hy) * k
 
 
 @_kernel
