@@ -1,11 +1,16 @@
 // kiln_tap.js: the brain of the Kiln Tap Max for Live device (one per track).
 //
 // The patcher splits the track's audio into 24 log-spaced bands, takes each band's peak over
-// 16 ms (peakamp~) and the whole signal's peak, and sends them here. This script tells
-// Kiln, over the udpsend next to it, what the track is and how loud it is:
+// 16 ms (peakamp~) and the whole signal's peak, and sends them to Kiln over the udpsend. The
+// meters never pass through this script: it does LiveAPI work (note timing, following clips, observers)
+// on Max's low-priority thread, and a meter that waits behind that stalls every track's stream at once
+// (measured 2026-11-18: 0.25 to 0.67 s every second or two, 1.8 s after a scene launch). So `pack` ->
+// `prepend /kiln/meter <track>` -> `udpsend` is in the patcher, and this script only sets what it needs
+// (see "Messages out" below). Through the udpsend next to it, this script tells Kiln what the track is:
 //
-//   /kiln/meter <track:int> <level:float> <b0..b23:float>   every 16 ms: linear 0..1, peak-held;
-//                                                           all zero while the track is muted
+//   /kiln/meter <track:int> <level:float> <b0..b23:float>   (the patcher, not this script) every 16 ms:
+//                                                           linear 0..1, peak-held; all zero while
+//                                                           the track is muted
 //   /kiln/track <track:int> <name:str> <r:float> <g:float> <b:float>   at load, and every second
 //   /kiln/scene <index:int> <name:str>                      when a clip of this track starts: the
 //                                                           scene (row) it is in; and at load
@@ -64,40 +69,31 @@
 // time it fires: at most 40 per clip), error (an exception in a Task, an observer callback or a note
 // function: its name and message). Nothing is sent unless NOTES_DEBUG is true.
 //
-// Messages in: `init` (from live.thisdevice), `meter <level> <b0..b23>` (once per 16 ms packet: the
-// whole signal's peak and the 24 bands' peaks, from one `pack` whose first inlet is the packet clock).
-// `level <v>` and `band <i> <v>` (25 messages per packet) are what the first patcher sent; they still
-// work, because a device already open in a Set keeps its old patcher until the Set is reopened.
+// Messages in: `init` (from live.thisdevice).
+// Messages out, besides the udpsend's: outlet 1 `set /kiln/meter <index:int>` into the meter's `prepend`
+// (when the index is first known, and when it changes: the one-second refresh sends only a change);
+// outlet 3 `1` into the `gate` in front of the udpsend, after the first set, so no meter leaves before
+// the index is known; outlet 2 `0` or `1` into the `*~` before the analysis, 0 while the track is muted
+// or muted via solo (the packets go on, as zeros).
 
 autowatch = 1;
 inlets = 1;
-outlets = 1;
+outlets = 4;  // 0: udpsend; 1: meter index; 2: mute gain; 3: meter gate (header)
 
-var NBANDS = 24;
-// Measured in Live 12 (2026-11-16) with a sine at each band's centre, 0.5 amplitude: the
-// filter bank returns the sine's own amplitude in bands 0-14, about 0.7 in bands 15-21, 0.56 in
-// band 22 and 0.09 in band 23 (16 kHz, near Nyquist). This puts them all at unity, so a tone at
-// a band's centre reads its amplitude in every band.
-var BAND_GAIN = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.38, 1.39, 1.39, 1.4, 1.42, 1.46, 1.53, 1.78, 11.69];
 var TRACK_EVERY_MS = 1000;
 
-var bands = [];
-for (var i = 0; i < NBANDS; i++) bands.push(0);
 var track = -1;
+var meterIndex = null;  // the index last sent to the meter's prepend
 var name = "";
 var rgb = [0.5, 0.5, 0.5];
 var refreshTask = null;
 // The tap sits in the device chain, before the mute button: a muted track would go on sending
-// its sound. The script watches the track's mute and "muted via solo" and sends silence then.
+// its sound. The script watches the track's mute and "muted via solo" and closes the patcher's
+// `*~` mute gain then (outlet 2).
 var gate = 1;
 var muted = 0;
 var mutedBySolo = 0;
 var watchers = [];
-
-function clamp01(x) {
-    if (!(x > 0)) return 0;  // also NaN
-    return x > 1 ? 1 : x;
-}
 
 // ---- Notes -----------------------------------------------------------------------------------
 // The functions down to "Following the clip" are pure (no LiveAPI): test_notes.js loads them in node.
@@ -642,6 +638,11 @@ function refresh() {
     var idx = indexOfPath(String(parent.path));
     if (idx < 0) return;
     track = idx;
+    if (meterIndex !== idx) {  // the meter's prepend, then its gate; only on a change
+        outlet(1, "set", "/kiln/meter", idx);
+        outlet(3, 1);
+        meterIndex = idx;
+    }
     name = String(parent.get("name"));
     var c = parseInt(parent.get("color"), 10);
     if (c >= 0) rgb = [((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255];
@@ -686,6 +687,7 @@ function watch(property) {
             if (property === "mute") muted = on;
             else mutedBySolo = on;
             gate = muted || mutedBySolo ? 0 : 1;
+            outlet(2, gate);
         }, "this_device canonical_parent");
         api.property = property;
         watchers.push(api);  // kept: a LiveAPI that is collected stops observing
@@ -772,40 +774,4 @@ function init() {
         refreshTask.interval = TRACK_EVERY_MS;
         refreshTask.repeat();
     }
-}
-
-function band(i, v) {
-    if (i >= 0 && i < NBANDS) bands[i] = clamp01(v * BAND_GAIN[i]);
-}
-
-// The packet, built once: [outlet 0, address, track, level, b0..b23]
-var packet = [0, "/kiln/meter", 0, 0];
-for (var k = 0; k < NBANDS; k++) packet.push(0);
-
-// The packet: the level, gated, then the bands, gated; the bands hold what band() last set.
-function sendPacket(v) {
-    packet[2] = track;
-    packet[3] = clamp01(v) * gate;
-    for (var i = 0; i < NBANDS; i++) packet[4 + i] = bands[i] * gate;
-    outlet.apply(this, packet);
-}
-
-// The level from the whole signal's peakamp~ is the packet clock: one packet per 16 ms.
-function level(v) {
-    if (track < 0) {  // not initialised yet, or the script was reloaded: find the track now
-        init();
-        if (track < 0) return;
-    }
-    sendPacket(v);
-}
-
-// The whole packet in one message: `meter <level> <b0..b23>`, the bands as the peakamp~ objects gave
-// them. Does what band() x24 and level() did, with one call into the script instead of 25.
-function meter(v) {
-    if (track < 0) {  // as level()
-        init();
-        if (track < 0) return;
-    }
-    for (var i = 0; i < NBANDS; i++) bands[i] = clamp01(arguments[1 + i] * BAND_GAIN[i]);
-    sendPacket(v);
 }

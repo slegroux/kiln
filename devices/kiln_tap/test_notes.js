@@ -197,55 +197,54 @@ test("fire loop: each fire sends what is due and plans the next; the notes come 
     assert.ok(fires < 40, "about one read per note group, plus the 2-beat cap: " + fires);
 });
 
-// ---- meter: one message with the whole packet = band() x24 + level(), the same bytes out
+// ---- the meter path is the patcher's: the script sets the index, the gate and the mute gain
 function loadScript() {
     var out = [];
     var vm = require("vm");
     var ctx = vm.createContext({ outlet: function () { out.push([].slice.call(arguments)); } });
     vm.runInContext(require("fs").readFileSync(require("path").join(__dirname, "kiln_tap.js"), "utf8"), ctx);
-    vm.runInContext("track = 7;", ctx);
     return { ctx: ctx, out: out };
 }
-test("meter sends the packet that band x24 + level sent, gate open", function () {
-    var inputs = [];
-    for (var i = 0; i < 24; i++) inputs.push([0, 0.01, 0.2, 0.5, 0.9, 1.7, -0.3, NaN][i % 8] * (1 + i / 50));
-    var a = loadScript(), b = loadScript();
-    for (var j = 0; j < 24; j++) a.ctx.band(j, inputs[j]);
-    a.ctx.level(0.8);
-    b.ctx.meter.apply(null, [0.8].concat(inputs));
-    assert.strictEqual(a.out.length, 1);
-    assert.deepStrictEqual(b.out, a.out);
-    assert.strictEqual(b.out[0].length, 28, "outlet 0, address, track, level, 24 bands");
-    assert.deepStrictEqual(b.out[0].slice(0, 4), [0, "/kiln/meter", 7, 0.8]);
-});
-test("meter sends the packet that band x24 + level sent, gate closed (muted): all zero", function () {
-    var a = loadScript(), b = loadScript();
-    a.ctx.gate = 0; b.ctx.gate = 0;
-    for (var j = 0; j < 24; j++) a.ctx.band(j, 0.5);
-    a.ctx.level(0.8);
-    b.ctx.meter.apply(null, [0.8].concat(new Array(24).fill(0.5)));
-    assert.deepStrictEqual(b.out, a.out);
-    assert.ok(b.out[0].slice(3).every(function (x) { return x === 0; }));
-});
-test("meter applies the band gains (a tone at a band's centre reads its amplitude), clamps, and keeps the array it sends", function () {
+test("the script has no meter handler: meters are the patcher's", function () {
     var a = loadScript();
-    var gains = a.ctx.BAND_GAIN;
-    a.ctx.meter.apply(null, [2].concat(gains.map(function (g) { return 0.5 / g; })));
-    var first = a.out[0].slice();
-    assert.strictEqual(first[3], 1, "level clamped to 1");
-    first.slice(4).forEach(function (x) { assert.ok(Math.abs(x - 0.5) < 1e-9, x); });
-    a.ctx.meter.apply(null, [0.1].concat(new Array(24).fill(0.01)));
-    assert.strictEqual(a.out[0][3], 1, "the first packet is a copy: the next one does not change it");
-    assert.strictEqual(a.out[1][3], 0.1);
+    ["meter", "level", "band", "sendPacket"].forEach(function (f) {
+        assert.strictEqual(typeof a.ctx[f], "undefined", f);
+    });
+    assert.strictEqual(a.ctx.outlets, 4);
 });
-test("meter with a short message sends zero bands rather than NaN; level() still works alone", function () {
+test("a mute change goes to outlet 2 as 0, and unmuting as 1; solo mutes the same way", function () {
     var a = loadScript();
-    a.ctx.meter(0.3, 0.2);
-    var p = a.out[0];
-    assert.strictEqual(p[3], 0.3);
-    assert.ok(p.slice(5).every(function (x) { return x === 0; }), JSON.stringify(p));
-    a.ctx.level(0.4);
-    assert.strictEqual(a.out[1][3], 0.4);
+    var seen = [];
+    a.ctx.LiveAPI = function (cb) { seen.push(cb); this.cb = cb; };
+    a.ctx.watch("mute");
+    a.ctx.watch("muted_via_solo");
+    seen[0](["mute", 1]);
+    seen[1](["muted_via_solo", 1]);
+    seen[0](["mute", 0]);      // still muted via solo
+    seen[1](["muted_via_solo", 0]);
+    seen[0]([new String("mute"), 1]);   // Live may hand the property over as a String object
+    var gains = a.out.filter(function (o) { return o[0] === 2; }).map(function (o) { return o[1]; });
+    assert.deepStrictEqual(gains, [0, 0, 0, 1, 0]);
+    assert.strictEqual(a.ctx.gate, 0);
+});
+
+test("refresh sets the meter index (int) then opens the gate, once; again only when the index changes", function () {
+    var a = loadScript();
+    var path = "live_set tracks 7";
+    a.ctx.LiveAPI = function (cb, p) {
+        this.path = p === "live_set" ? "live_set" : path;
+        this.get = function (k) { return { name: "BASS", color: 255, tempo: 120, current_song_time: 1, is_playing: 1 }[k]; };
+    };
+    a.ctx.refresh();
+    a.ctx.refresh();
+    var meterOut = a.out.filter(function (o) { return o[0] === 1 || o[0] === 3; });
+    assert.deepStrictEqual(meterOut, [[1, "set", "/kiln/meter", 7], [3, 1]], "index first, then the gate");
+    assert.ok(Number.isInteger(meterOut[0][3]));
+    assert.strictEqual(a.out.filter(function (o) { return o[1] === "/kiln/track"; }).length, 2, "the track message still every refresh");
+    path = "live_set tracks 8";
+    a.ctx.refresh();
+    meterOut = a.out.filter(function (o) { return o[0] === 1 || o[0] === 3; });
+    assert.deepStrictEqual(meterOut.slice(2), [[1, "set", "/kiln/meter", 8], [3, 1]]);
 });
 
 var failed = 0;

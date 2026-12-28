@@ -59,51 +59,92 @@ def test_every_line_joins_boxes_that_exist_through_outlets_they_have(patcher):
         assert inlet < boxes[destination]["numinlets"], (destination, inlet)
 
 
-def test_the_whole_packet_reaches_the_script_as_one_message_and_the_script_reaches_the_network(patcher):
+def pairs_of(patcher):
+    return [(e["patchline"]["source"], e["patchline"]["destination"]) for e in patcher["lines"]]
+
+
+def test_the_meter_goes_from_pack_to_the_network_without_the_script(patcher):
     named = texts(patcher)
     boxes = {box["box"]["id"]: box["box"] for box in patcher["boxes"]}
-    pairs = [(e["patchline"]["source"], e["patchline"]["destination"]) for e in patcher["lines"]]
+    pairs = pairs_of(patcher)
     # one `pack` of 25 floats: the whole signal's peak in the hot (left) inlet, band i in inlet i + 1
     assert named["pack"] == "pack " + " ".join(["0."] * (build.BANDS + 1))
     assert boxes["pack"]["numinlets"] == build.BANDS + 1 and boxes["pack"]["numoutlets"] == 1
-    assert (["whole", 0], ["pack", 0]) in pairs
+    assert (["wholeclip", 0], ["pack", 0]) in pairs
     for i in range(build.BANDS):
         assert (["bank", i], [f"peak{i}", 0]) in pairs
-        assert (["peak" + str(i), 0], ["pack", i + 1]) in pairs
+        assert ([f"clip{i}", 0], ["pack", i + 1]) in pairs
     assert sum(1 for _, d in pairs if d[0] == "pack") == build.BANDS + 1  # each inlet fed once
-    # and ONE line from there into the script, as `meter <level> <b0..b23>`
-    assert named["meter"] == "prepend meter"
-    assert (["pack", 0], ["meter", 0]) in pairs and (["meter", 0], ["brain", 0]) in pairs
-    into_brain = [(s_, d) for s_, d in pairs if d[0] == "brain"]
-    assert sorted(s_[0] for s_, _ in into_brain) == ["init", "meter"]  # the meter path and `init`
-    assert (["brain", 0], ["send", 0]) in pairs
-    assert named["send"] == f"udpsend 127.0.0.1 {build.PORT}"
+    # pack -> prepend /kiln/meter <track> -> gate -> udpsend: the script is nowhere on this path
+    assert named["meter"] == "prepend /kiln/meter -1"  # -1: an index Kiln ignores, until the script sets it
+    assert named["open"] == "gate" and named["send"] == f"udpsend 127.0.0.1 {build.PORT}"
+    assert (["pack", 0], ["meter", 0]) in pairs
+    assert (["meter", 0], ["open", 1]) in pairs  # data inlet of the gate
+    assert (["open", 0], ["send", 0]) in pairs
+    assert sum(1 for s_, _ in pairs if s_[0] == "pack") == 1
+    assert sum(1 for s_, _ in pairs if s_[0] == "meter") == 1
+    assert sum(1 for s_, _ in pairs if s_[0] == "open") == 1
     assert named["brain"] == "js kiln_tap.js"
+    # nothing the meter path is made of is fed by the script, except through the control inlets below
+    path = {"whole", "wholeclip", "pack", "meter", "open", "send"} | {f"peak{i}" for i in range(build.BANDS)}
+    path |= {f"clip{i}" for i in range(build.BANDS)} | {f"gain{i}" for i in range(build.BANDS) if build.BAND_GAIN[i] != 1.0}
+    assert not [1 for s_, d in pairs if s_[0] == "brain" and d[0] in path - {"meter", "open", "send"}]
+
+
+def test_the_script_sets_the_index_opens_the_gate_and_drives_the_mute_gain(patcher):
+    boxes = {box["box"]["id"]: box["box"] for box in patcher["boxes"]}
+    pairs = pairs_of(patcher)
+    assert boxes["brain"]["numoutlets"] == 4
+    assert (["brain", 0], ["send", 0]) in pairs  # notes, scene, queued, beat, track, debug
+    assert (["brain", 1], ["meter", 0]) in pairs  # `set /kiln/meter <index>` into the prepend
+    assert (["brain", 2], ["mutegain", 1]) in pairs  # 0 or 1 into the *~
+    assert (["brain", 3], ["open", 0]) in pairs  # 1 into the gate's control inlet
+    assert sorted(s_[0] for s_, d in pairs if d[0] == "brain") == ["init"]  # only `init` goes in
+    assert boxes["open"]["numinlets"] == 2 and boxes["open"]["numoutlets"] == 1
+
+
+def test_the_mute_gain_sits_before_the_analysis(patcher):
+    named = texts(patcher)
+    pairs = pairs_of(patcher)
+    assert named["mutegain"] == "*~ 1."  # open until the script says otherwise
+    assert (["half", 0], ["mutegain", 0]) in pairs
+    assert (["mutegain", 0], ["bank", 0]) in pairs and (["mutegain", 0], ["whole", 0]) in pairs
+    # the analysis is fed only through the mute gain, and the pass-through does not go through it
+    assert sorted(s_[0] for s_, d in pairs if d[0] in ("bank", "whole")) == ["mutegain", "mutegain"]
+    assert not [1 for s_, d in pairs if d[0] == "plugout" and s_[0] == "mutegain"]
+
+
+def test_the_band_calibration_and_the_clamp_are_in_the_patcher(patcher):
+    named = texts(patcher)
+    pairs = pairs_of(patcher)
+    gains = build.BAND_GAIN
+    assert len(gains) == build.BANDS and all(g >= 1.0 for g in gains)  # a correction, never a cut
+    assert gains[0] == 1.0 and gains[-1] == 11.69
+    for i in range(build.BANDS):
+        assert named[f"clip{i}"] == "clip 0. 1."
+        if gains[i] == 1.0:
+            assert f"gain{i}" not in named
+            assert ([f"peak{i}", 0], [f"clip{i}", 0]) in pairs
+        else:
+            assert named[f"gain{i}"] == f"* {gains[i]}"  # a float argument: `* 2` would truncate a float input
+            assert ([f"peak{i}", 0], [f"gain{i}", 0]) in pairs and ([f"gain{i}", 0], [f"clip{i}", 0]) in pairs
+    assert named["wholeclip"] == "clip 0. 1." and (["whole", 0], ["wholeclip", 0]) in pairs
 
 
 def test_the_script_names_the_messages_the_patcher_sends_it():
     script = (DEVICE / "kiln_tap.js").read_text()
-    for handler in ("function init", "function meter", "function band", "function level"):
-        assert handler in script
-    assert "/kiln/meter" in script and "/kiln/track" in script
-    assert f"var NBANDS = {build.BANDS};" in script
+    assert "function init" in script
+    for dead in ("function meter", "function band", "function level", "function sendPacket", "BAND_GAIN"):
+        assert dead not in script
+    assert "/kiln/track" in script and "outlets = 4;" in script
+    assert 'outlet(1, "set", "/kiln/meter", idx)' in script and "outlet(3, 1)" in script
 
 
-def test_the_script_calibrates_every_band_and_starts_itself():
-    script = (DEVICE / "kiln_tap.js").read_text()
-    table = re.search(r"var BAND_GAIN = \[([^\]]*)\];", script)
-    gains = [float(x) for x in table.group(1).split(",")]
-    assert len(gains) == build.BANDS and all(g >= 1.0 for g in gains)  # a correction, never a cut
-    assert "clamp01(v * BAND_GAIN[i])" in script
-    # a reloaded script has forgotten its track: the first level message finds it again
-    assert re.search(r"function level\(v\) \{\s*if \(track < 0\) \{[^}]*init\(\);", script)
-
-
-def test_the_script_goes_silent_while_the_track_is_muted_or_muted_by_solo():
+def test_the_script_closes_the_mute_gain_while_the_track_is_muted_or_muted_by_solo():
     script = (DEVICE / "kiln_tap.js").read_text()
     # Live may hand the property over as a String object, which never === the primitive: a plain
     # `args[0] !== property` returned before the gate changed (found on the real Set, 2026-11-16)
     assert "String(args[0]) !== property" in script
     assert "args[0] !== property" not in script.replace("String(args[0]) !== property", "")
     assert 'watch("mute")' in script and 'watch("muted_via_solo")' in script
-    assert "clamp01(v) * gate" in script and "bands[i] * gate" in script
+    assert "outlet(2, gate);" in script  # the patcher's *~ before the analysis

@@ -8,18 +8,27 @@ name and colour. The analysis that needs thought (smoothing, onsets) is in Kiln.
 
 Signal path::
 
-    plugin~ -> +~ -> *~ 0.5 -> fffb~ 24 40 1.2976 4 -> peakamp~ 16 (x24) -> pack (inlets 1..24) \\
-                         \\--> peakamp~ 16 ------------------------------> pack (inlet 0, hot) -> prepend meter
-                                                                                  -> js -> udpsend 127.0.0.1 7400
+    plugin~ -> +~ -> *~ 0.5 -> *~ 1. (mute) -> fffb~ 24 40 1.2976 4 -> peakamp~ 16 (x24) -> [* gain] -> clip 0. 1. -> pack (inlets 1..24) \\
+                                         \\--> peakamp~ 16 ---------------------------> clip 0. 1. -> pack (inlet 0, hot) \\
+        -> prepend /kiln/meter <track> -> gate -> udpsend 127.0.0.1 7400
     plugin~ -> plugout~     (the track's sound is not changed)
 
-The script gets ONE message per 16 ms, ``meter <level> <b0..b23>``, not 25: with 29 devices at 62.5
-packets a second, 25 messages each made about 45,000 calls a second on Max's low-priority queue, where
-the script's Tasks and observer callbacks wait too. ``pack`` only outputs when its leftmost inlet
+The meters never pass through the script: ``kiln_tap.js`` does LiveAPI work (note timing, following a
+clip's notes and observers) on Max's low-priority thread, and in a Set of 29 devices the meters that
+waited behind it stalled together for 0.25 to 0.67 s every second or two, and for 1.8 s after a scene
+launch (measured 2026-11-18). Here ``pack`` -> ``prepend`` ->
+``udpsend`` stay in the scheduler's path. The script reaches the meter path with control messages only,
+which are rare: its outlet 1 sets the track index in the ``prepend`` (``set /kiln/meter <index>``,
+an int, so the OSC argument is an ``i``); outlet 3 opens the ``gate`` once the index is set, so a wrong
+index never goes out; outlet 2 sets the ``*~`` mute gain before the analysis to 0 or 1 (track muted,
+or muted via solo), so the packets keep flowing as zeros. The band calibration (``BAND_GAIN``)
+and the clamp to 0..1 that the script did are a ``* gain`` and a ``clip 0. 1.`` per peak follower: a
+peak scales with the signal, so ``* gain`` after ``peakamp~`` is what the script's ``v * gain`` was.
+
+The packet is ONE ``pack`` of 25 floats per 16 ms. ``pack`` only outputs when its leftmost inlet
 gets a value, so the whole-signal peak (the packet clock) is that inlet, and the bands wait in the
 others. The peak followers all run on 16 ms clocks of their own; a band whose clock fires after the
-whole-signal one in a tick reaches the script one packet (16 ms) late, as it did before (the script
-held the last band values and sent them with the next level).
+whole-signal one in a tick reaches the packet one packet (16 ms) late.
 
 An ``.amxd`` is a patcher (the JSON of a ``.maxpat``) in a small container:
 ``'ampf' u32(4) 'aaaa' 'meta' u32(4) u32(1) 'ptch' u32(len) <json> NUL`` (``aaaa``: audio
@@ -51,6 +60,11 @@ HIGHEST_HZ = 16000.0
 RATIO = (HIGHEST_HZ / LOWEST_HZ) ** (1 / (BANDS - 1))  # 1.2976
 Q = 4.0  # about a third of an octave wide: neighbouring bands overlap at -3 dB
 INTERVAL_MS = 16  # peakamp~ reports every 16 ms: 62.5 packets a second
+# Measured in Live 12 (2026-11-16) with a sine at each band's centre, 0.5 amplitude: the filter bank
+# returns the sine's own amplitude in bands 0-14, about 0.7 in bands 15-21, 0.56 in band 22 and 0.09 in
+# band 23 (16 kHz, near Nyquist). This puts them all at unity, so a tone at a band's centre reads its
+# amplitude in every band. A correction, never a cut: 1.0 needs no box.
+BAND_GAIN = [1.0] * 15 + [1.38, 1.39, 1.39, 1.4, 1.42, 1.46, 1.53, 1.78, 11.69]
 
 BOX_H = 22.0
 
@@ -90,33 +104,40 @@ def patcher() -> dict:
         box("plugout", "plugout~", 2, 0, 420, 20, w=62),
         box("sum", "+~", 2, 1, 30, 60, w=30, outlettype=["signal"]),
         box("half", "*~ 0.5", 2, 1, 30, 95, w=50, outlettype=["signal"]),
+        # the mute gain: the script sets its right inlet to 0 or 1 (outlet 2); before the analysis,
+        # so the packets go on as zeros
+        box("mutegain", "*~ 1.", 2, 1, 30, 120, w=50, outlettype=["signal"]),
         box(
             "bank",
             f"fffb~ {BANDS} {LOWEST_HZ} {RATIO:.4f} {Q}",
             1,
             BANDS,
             30,
-            135,
+            150,
             w=330,
             outlettype=["signal"] * BANDS,
         ),
-        box("whole", f"peakamp~ {INTERVAL_MS}", 2, 1, 420, 135, w=90),
-        box("pack", "pack " + " ".join(["0."] * (BANDS + 1)), BANDS + 1, 1, 30, 420, w=330),
-        box("meter", "prepend meter", 1, 1, 30, 445, w=95),
-        box("brain", f"js {JS.name}", 1, 1, 30, 470, w=200),
+        box("whole", f"peakamp~ {INTERVAL_MS}", 2, 1, 420, 150, w=90),
+        box("wholeclip", "clip 0. 1.", 3, 1, 420, 175, w=70, outlettype=[""]),
+        box("pack", "pack " + " ".join(["0."] * (BANDS + 1)), BANDS + 1, 1, 30, 570, w=330),
+        # `prepend /kiln/meter <track>`: the script sets the track with `set /kiln/meter <index>` (outlet 1)
+        box("meter", "prepend /kiln/meter -1", 1, 1, 30, 600, w=150),
+        # closed until the script has set the index (outlet 3 sends 1)
+        box("open", "gate", 2, 1, 30, 630, w=40),
+        box("brain", f"js {JS.name}", 1, 4, 420, 600, w=200),
         box(
             "thisdevice",
             "live.thisdevice",
             1,
             3,
             420,
-            420,
+            540,
             w=100,
             maxclass="newobj",
             outlettype=["bang", "int", "int"],
         ),
-        box("init", "prepend init", 1, 1, 420, 450, w=95),
-        box("send", f"udpsend 127.0.0.1 {PORT}", 1, 0, 30, 520, w=190),
+        box("init", "prepend init", 1, 1, 420, 570, w=95),
+        box("send", f"udpsend 127.0.0.1 {PORT}", 1, 0, 30, 660, w=190),
     ]
     lines = [
         line("plugin", 0, "plugout", 0),
@@ -124,21 +145,34 @@ def patcher() -> dict:
         line("plugin", 0, "sum", 0),
         line("plugin", 1, "sum", 1),
         line("sum", 0, "half", 0),
-        line("half", 0, "bank", 0),
-        line("half", 0, "whole", 0),
-        line("whole", 0, "pack", 0),
+        line("half", 0, "mutegain", 0),
+        line("mutegain", 0, "bank", 0),
+        line("mutegain", 0, "whole", 0),
+        line("whole", 0, "wholeclip", 0),
+        line("wholeclip", 0, "pack", 0),
         line("pack", 0, "meter", 0),
-        line("meter", 0, "brain", 0),
+        line("meter", 0, "open", 1),
+        line("open", 0, "send", 0),
         line("thisdevice", 0, "init", 0),
         line("init", 0, "brain", 0),
-        line("brain", 0, "send", 0),
+        line("brain", 0, "send", 0),  # notes, scene, queued, beat, track, debug
+        line("brain", 1, "meter", 0),  # set /kiln/meter <index>
+        line("brain", 2, "mutegain", 1),  # 0 or 1
+        line("brain", 3, "open", 0),  # 1, once the index is set
     ]
     for i in range(BANDS):
         peak = f"peak{i}"
-        x, y = 30 + (i % 6) * 110, 180 + (i // 6) * 55
+        x, y = 30 + (i % 6) * 110, 195 + (i // 6) * 90
         boxes.append(box(peak, f"peakamp~ {INTERVAL_MS}", 2, 1, x, y, w=90))
         lines.append(line("bank", i, peak, 0))
-        lines.append(line(peak, 0, "pack", i + 1))
+        source = peak
+        if BAND_GAIN[i] != 1.0:
+            boxes.append(box(f"gain{i}", f"* {BAND_GAIN[i]}", 2, 1, x, y + 28, w=60))
+            lines.append(line(peak, 0, f"gain{i}", 0))
+            source = f"gain{i}"
+        boxes.append(box(f"clip{i}", "clip 0. 1.", 3, 1, x, y + 56, w=70))
+        lines.append(line(source, 0, f"clip{i}", 0))
+        lines.append(line(f"clip{i}", 0, "pack", i + 1))
     return {
         "patcher": {
             "fileversion": 1,
@@ -150,7 +184,7 @@ def patcher() -> dict:
                 "modernui": 1,
             },
             "classnamespace": "box",
-            "rect": [40.0, 80.0, 720.0, 600.0],
+            "rect": [40.0, 80.0, 720.0, 720.0],
             "gridsize": [15.0, 15.0],
             "dependency_cache": [{"name": JS.name, "type": "TEXT", "implicit": 1}],
             "autosave": 0,
