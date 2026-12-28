@@ -65,8 +65,11 @@ it, or a test for a jump, misses hits and counts others twice.
 
 ``Set.scene``, ``Set.scene_name`` and ``Set.scene_changed`` give the scene last launched
 (``/kiln/scene``: the Set's scene row, and its name): ``scene_changed`` is true for the
-``update`` that took a scene message, even one for the scene already playing (a relaunch), and
-false after the next. ``/kiln/meta`` from other tools' recordings is ignored and counted.
+``update`` that took a launch, even one of the scene already playing (a relaunch), and false
+after the next. Every device with a clip in that row sends the message, up to a few tenths of a
+second apart in a large Set: the same scene again within ``SCENE_TOGETHER`` (0.5 s) of the last
+such message is the same launch, not a change. ``/kiln/meta`` from other tools' recordings is
+ignored and counted.
 
 **A scene on its way.** When the user clicks a scene, Live waits for the launch quantization
 (usually the next bar line) before its clips start, and the device sends ``/kiln/queued`` then:
@@ -147,6 +150,7 @@ with the same ones it was played with):
 - ``FLUX_MEAN`` 0.75, ``FLUX_DELTA`` 1.5 and ``FLUX_FULL`` 12: see the onsets, below.
 - ``STALL`` 0.25 and ``PRESENT_TIMEOUT`` 2, in seconds of ``dt``.
 - ``MAX_TRACK`` 255: the highest track index.
+- ``SCENE_TOGETHER`` 0.5, in seconds of ``dt``: see the scenes, above.
 
 **Onsets.** Kiln finds them from the bands; the device sends no flag. The recipe is the
 log-filtered spectral flux of Boeck, Krebs and Schedl (2012), with the max filter of
@@ -214,6 +218,7 @@ STALL = 0.25
 PRESENT_TIMEOUT = 2.0
 MAX_TRACK = 255
 MAX_SCENE = 2**31 - 1  # an OSC int
+SCENE_TOGETHER = 0.5  # seconds within which a scene's messages, one per device, are one launch
 QUEUED_LOST = 2.0  # seconds a queued scene may stay past its start before it is given up
 
 _MEAN_PACKETS = round(FLUX_MEAN * PACKET_RATE)  # packets the threshold's mean looks back over
@@ -654,6 +659,7 @@ class Set:
         self._scene_name = ""
         self._scene_changed = False
         self._scene_fresh = False  # a scene message was taken and not yet published
+        self._scene_time = -math.inf  # when the last scene message was taken
         self._queued: int | None = None
         self._queued_left = 0.0  # seconds to the queued scene's start; below 0 once it is due
         self._queued_changed = False
@@ -908,6 +914,13 @@ class Set:
         index, name = args
         if not _is_scene(index) or not isinstance(name, str):
             return False
+        together = self._time - self._scene_time < SCENE_TOGETHER
+        self._scene_time = self._time
+        if index == self._scene and together:  # the same launch, from another device
+            if self._queued == index:  # as that device's own message just before said
+                self._queued = None
+                self._queued_fresh = False
+            return True
         self._scene = index
         self._scene_name = name[:_NAME_LENGTH]
         self._scene_fresh = True

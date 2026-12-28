@@ -1359,10 +1359,26 @@ def test_a_scene_message_changes_the_scene_in_its_update_and_the_signal_lasts_on
     assert (lset.scene, lset.scene_name, lset.scene_changed) == (3, "Breakdown", True)
     lset.update(DT)
     assert (lset.scene, lset.scene_name, lset.scene_changed) == (3, "Breakdown", False)
+    lset.update(live.SCENE_TOGETHER)
     lset._apply(OscMessage("/kiln/scene", 3, "Breakdown"))  # a relaunch is a change
+    lset.update(DT)
+    assert (lset.scene, lset.scene_changed) == (3, True)
     lset._apply(OscMessage("/kiln/scene", 4, "x" * 200))  # two in a frame: the last stands
     lset.update(DT)
     assert (lset.scene, len(lset.scene_name), lset.scene_changed) == (4, 64, True)
+
+
+def test_one_launch_announced_by_every_device_is_one_change(lset):
+    changes = []
+    for frame in range(30):
+        for device in range(27):  # as measured in Live: 27 devices, over 170 ms
+            if int(device * 0.17 / 27 * 60) == frame:
+                lset._apply(OscMessage("/kiln/queued", 3, 0.0))  # nothing quantized: just before
+                lset._apply(OscMessage("/kiln/scene", 3, "Breakdown"))
+        lset.update(1 / 60)
+        changes.append(lset.scene_changed)
+    assert changes == [True] + [False] * 29
+    assert (lset.scene, lset.queued) == (3, None)
 
 
 def test_a_real_song_excerpt_replays_with_all_its_notes_and_scenes_in_order():

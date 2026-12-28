@@ -6,6 +6,22 @@ All notable changes to Kiln are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-27
+
+For sketches that follow Ableton Live: a scene launch counts once, and the device that Kiln listens to
+is now in the repository.
+
+### Added
+
+- Kiln Tap, the Max for Live device that sends a track's level, bands, notes and scenes to
+  `kiln.live.Set`, is in `devices/kiln_tap`. From a clone, `python3 devices/kiln_tap/build.py` puts it in
+  Live's User Library.
+
+### Fixed
+
+- `kiln.live.Set.scene_changed` is true once per launch. Every track's device announces the scene, up
+  to 0.17 s apart in a Set of 29 devices, and one launch read as several.
+
 ## [0.3.0] - 2026-12-27
 
 Kiln goes 3D: a camera, shapes lit by a room, metal, soft shadows and models from files. It listens
