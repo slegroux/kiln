@@ -6,24 +6,27 @@ Kiln (``kiln.live.Set``, UDP port 7400) how loud the track is and where its ener
 24 log-spaced bands from 40 Hz to 16 kHz, each the peak over 16 ms, plus the track's
 name and colour. The analysis that needs thought (smoothing, onsets) is in Kiln.
 
-Signal path::
+Signal path (the whole signal and each of the 24 bands has its own ``peakamp~`` and ``clip``)::
 
-    plugin~ -> +~ -> *~ 0.5 -> *~ 1. (mute) -> fffb~ 24 40 1.2976 4 -> peakamp~ 16 (x24) -> [* gain] -> clip 0. 1. -> pack (inlets 1..24) \\
-                                         \\--> peakamp~ 16 ---------------------------> clip 0. 1. -> pack (inlet 0, hot) \\
-        -> prepend /kiln/meter <track> -> gate -> udpsend 127.0.0.1 7400
     plugin~ -> plugout~     (the track's sound is not changed)
+    plugin~ -> +~ -> *~ 0.5 -> *~ 1. (mute) -> A and B
+    A: peakamp~ 16 -> clip 0. 1. -> pack (inlet 0, hot)
+    B: fffb~ 24 40 1.2976 4 -> peakamp~ 16 -> [* gain] -> clip 0. 1. -> pack (inlets 1..24)
+    pack -> prepend /kiln/meter <track> -> gate -> udpsend 127.0.0.1 7400
 
-The meters never pass through the script: ``kiln_tap.js`` does LiveAPI work (note timing, following a
-clip's notes and observers) on Max's low-priority thread, and in a Set of 29 devices the meters that
-waited behind it stalled together for 0.25 to 0.67 s every second or two, and for 1.8 s after a scene
-launch (measured 2026-11-18). Here ``pack`` -> ``prepend`` ->
-``udpsend`` stay in the scheduler's path. The script reaches the meter path with control messages only,
-which are rare: its outlet 1 sets the track index in the ``prepend`` (``set /kiln/meter <index>``,
-an int, so the OSC argument is an ``i``); outlet 3 opens the ``gate`` once the index is set, so a wrong
-index never goes out; outlet 2 sets the ``*~`` mute gain before the analysis to 0 or 1 (track muted,
-or muted via solo), so the packets keep flowing as zeros. The band calibration (``BAND_GAIN``)
-and the clamp to 0..1 that the script did are a ``* gain`` and a ``clip 0. 1.`` per peak follower: a
-peak scales with the signal, so ``* gain`` after ``peakamp~`` is what the script's ``v * gain`` was.
+The meters never pass through the script: ``kiln_tap.js`` does LiveAPI work (note timing,
+following a clip's notes and observers) on Max's low-priority thread, and in a Set of 29 devices
+the meters that waited behind it stalled together for 0.25 to 0.67 s every second or two, and for
+1.8 s after a scene launch (measured 2026-11-18). Here ``pack`` -> ``prepend`` -> ``udpsend`` stay
+in the scheduler's path: with 29 devices and four scene launches no meter paused for more than
+39 ms (measured 2026-12-27). The script reaches the meter path with control messages only, which
+are rare: its outlet 1 sets the track index in the ``prepend`` (``set /kiln/meter <index>``, an
+int, so the OSC argument is an ``i``); outlet 3 opens the ``gate`` once the index is set, so a
+wrong index never goes out; outlet 2 sets the ``*~`` mute gain before the analysis to 0 or 1
+(track muted, or muted via solo), so the packets keep flowing as zeros. The band calibration
+(``BAND_GAIN``) and the clamp to 0..1 that the script did are a ``* gain`` and a ``clip 0. 1.``
+per peak follower: a peak scales with the signal, so ``* gain`` after ``peakamp~`` is what the
+script's ``v * gain`` was.
 
 The packet is ONE ``pack`` of 25 floats per 16 ms. ``pack`` only outputs when its leftmost inlet
 gets a value, so the whole-signal peak (the packet clock) is that inlet, and the bands wait in the
@@ -60,10 +63,10 @@ HIGHEST_HZ = 16000.0
 RATIO = (HIGHEST_HZ / LOWEST_HZ) ** (1 / (BANDS - 1))  # 1.2976
 Q = 4.0  # about a third of an octave wide: neighbouring bands overlap at -3 dB
 INTERVAL_MS = 16  # peakamp~ reports every 16 ms: 62.5 packets a second
-# Measured in Live 12 (2026-11-16) with a sine at each band's centre, 0.5 amplitude: the filter bank
-# returns the sine's own amplitude in bands 0-14, about 0.7 in bands 15-21, 0.56 in band 22 and 0.09 in
-# band 23 (16 kHz, near Nyquist). This puts them all at unity, so a tone at a band's centre reads its
-# amplitude in every band. A correction, never a cut: 1.0 needs no box.
+# Measured in Live 12 (2026-11-16) with a sine at each band's centre, 0.5 amplitude: the filter
+# bank returns the sine's own amplitude in bands 0-14, about 0.7 in bands 15-21, 0.56 in band 22
+# and 0.09 in band 23 (16 kHz, near Nyquist). This puts them all at unity, so a tone at a band's
+# centre reads its amplitude in every band. A correction, never a cut: 1.0 needs no box.
 BAND_GAIN = [1.0] * 15 + [1.38, 1.39, 1.39, 1.4, 1.42, 1.46, 1.53, 1.78, 11.69]
 
 BOX_H = 22.0
@@ -120,7 +123,7 @@ def patcher() -> dict:
         box("whole", f"peakamp~ {INTERVAL_MS}", 2, 1, 420, 150, w=90),
         box("wholeclip", "clip 0. 1.", 3, 1, 420, 175, w=70, outlettype=[""]),
         box("pack", "pack " + " ".join(["0."] * (BANDS + 1)), BANDS + 1, 1, 30, 570, w=330),
-        # `prepend /kiln/meter <track>`: the script sets the track with `set /kiln/meter <index>` (outlet 1)
+        # `prepend /kiln/meter <track>`: set by the script (outlet 1)
         box("meter", "prepend /kiln/meter -1", 1, 1, 30, 600, w=150),
         # closed until the script has set the index (outlet 3 sends 1)
         box("open", "gate", 2, 1, 30, 630, w=40),
