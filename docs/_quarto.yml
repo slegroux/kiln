@@ -18,11 +18,14 @@ metadata-files:
 
 website:
   title: "Kiln"
+  description: "A creative-coding framework for Python on macOS, by Sisyphe."
+  # Makes Quarto write sitemap.xml, canonical links and absolute share-image URLs.
+  site-url: https://slegroux.github.io/kiln/
   bread-crumbs: false
   open-graph:
-    image: assets/logo/social-card.png
+    image: https://slegroux.github.io/kiln/assets/logo/social-card.png
   twitter-card:
-    image: assets/logo/social-card.png
+    image: https://slegroux.github.io/kiln/assets/logo/social-card.png
   favicon: assets/logo/favicon.svg
   navbar:
     logo: assets/logo/kiln-mark-navbar.svg
@@ -174,8 +177,10 @@ format:
     code-copy: true
     code-overflow: wrap
     toc: true
+    canonical-url: true
     include-after-body: assets/lazy-video.html
     filters:
+      - _seo.lua  # search titles and descriptions; nothing visible
       - _gallery.lua  # the gallery's tiles; a no-op on every other page
 
 execute:
