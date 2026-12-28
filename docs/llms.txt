@@ -278,7 +278,8 @@ if __name__ == "__main__":
 To check sound with no speaker, set `KILN_AUDIO=offline` before importing Kiln, play a note, and
 measure `kiln.sound.offline.render(1.0)`, a `(48000, 2)` float array. Music time moves only as
 sound is rendered, so for pictures of a sketch with sound, render a frame's worth each frame:
-`render_frames(app, frames=60, on_frame=lambda _: kiln.sound.offline.render(1 / 60))`.
+`render_frames(app, frames=60, on_frame=lambda _: kiln.sound.offline.render(1 / 60))`. For the sound
+alone, `kiln.testing.run_frames(app, frames=60, on_frame=lambda: ...)` never calls `draw`, so it is faster.
 
 ## The calls you are most likely to need
 

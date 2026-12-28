@@ -863,6 +863,8 @@ quartodoc:
           contents:
             - name: testing.render_frames
               package: kiln
+            - name: testing.run_frames
+              package: kiln
             - name: testing.drain_calls
               package: kiln
             - name: testing.pinned_clock
