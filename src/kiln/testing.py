@@ -180,6 +180,26 @@ def _steps(event) -> list[tuple[str, tuple]]:
     return event._steps()
 
 
+def _schedule(events: Sequence[tuple[int, object]], frames: int) -> dict[int, list]:
+    """The scripted ``events`` by frame, as ``GlfwWindow.loop`` takes them, each one checked."""
+    schedule: dict[int, list] = {}
+    for pair in events:
+        if not isinstance(pair, (tuple, list)) or len(pair) != 2:
+            raise ValueError(
+                f"bad simulated event {pair!r}: give (frame, event) pairs such as "
+                "(0, MouseMove(x, y)); the (frame, name, *args) tuples were removed in 0.2.0"
+            )
+        frame, event = pair
+        if not 0 <= frame < frames:
+            raise ValueError(f"simulated event {pair!r} is outside {frames} frames")
+        try:
+            steps = _steps(event)
+        except (ValueError, TypeError) as error:
+            raise ValueError(f"bad simulated event {pair!r}: {error}") from None
+        schedule.setdefault(frame, []).extend(steps)
+    return schedule
+
+
 def drain_calls() -> None:
     """Runs the calls queued by ``kiln.call_soon``, in order, on the calling thread.
 
@@ -348,21 +368,7 @@ def render_frames(
     _require_main_thread()
     if frames < 1:
         raise ValueError(f"render_frames needs at least 1 frame, got {frames}")
-    schedule: dict[int, list] = {}
-    for pair in events:
-        if not isinstance(pair, (tuple, list)) or len(pair) != 2:
-            raise ValueError(
-                f"bad simulated event {pair!r}: give (frame, event) pairs such as "
-                "(0, MouseMove(x, y)); the (frame, name, *args) tuples were removed in 0.2.0"
-            )
-        frame, event = pair
-        if not 0 <= frame < frames:
-            raise ValueError(f"simulated event {pair!r} is outside {frames} frames")
-        try:
-            steps = _steps(event)
-        except (ValueError, TypeError) as error:
-            raise ValueError(f"bad simulated event {pair!r}: {error}") from None
-        schedule.setdefault(frame, []).extend(steps)
+    schedule = _schedule(events, frames)
     window = GlfwWindow(
         size[0], size[1], title="kiln-test", visible=False, vsync=False, pixel_ratio=pixel_ratio
     )
@@ -383,6 +389,63 @@ def render_frames(
         window.close()
 
 
+def run_frames(
+    app: App,
+    frames: int = 1,
+    size: tuple[int, int] = (256, 256),
+    *,
+    on_frame: Callable[[], None] | None = None,
+    events: Sequence[tuple[int, object]] = (),
+) -> None:
+    """Runs ``app`` for ``frames`` frames without drawing: for its sound, or its state.
+
+    ``render_frames`` with the picture left out: setup, then each frame its input, its
+    ``update`` and whatever Kiln runs every frame (a ``Sequencer`` sends its notes), then
+    exit. ``draw`` never runs and no pixels are read, which is often most of a run's time.
+    To keep a piece's sound, on a pinned clock so that it is the same every time::
+
+        sound = []
+        with kiln.testing.pinned_clock(60), kiln.sound.offline.rendering():
+            run_frames(
+                MyApp(),
+                frames=600,
+                on_frame=lambda: sound.append(kiln.sound.offline.render(1 / 60)),
+            )
+
+    What a sketch works out in ``draw`` does not happen here, so keep sound and movement in
+    ``update``. ``setup`` can make shaders, images and Gui panels as usual: a hidden window
+    is still opened for them, so this needs a machine that can open one.
+
+    Args:
+        app: The sketch to run.
+        frames: Number of frames to run, at least 1.
+        size: Window size in points, (width, height).
+        on_frame: Called after each frame's ``update``, with nothing.
+        events: Scripted input, as ``render_frames`` takes it.
+
+    Raises:
+        ValueError: ``frames`` is less than 1, or a bad event, as for ``render_frames``.
+        RuntimeError: Called off the main thread, or no OpenGL 4.1 context is available
+            (no GUI session).
+
+    See also: ``render_frames``, ``pinned_clock``, ``kiln.sound.offline.render``.
+    """
+    _require_main_thread()
+    if frames < 1:
+        raise ValueError(f"run_frames needs at least 1 frame, got {frames}")
+    schedule = _schedule(events, frames)
+    window = GlfwWindow(
+        size[0], size[1], title="kiln-test", visible=False, vsync=False, pixel_ratio=1.0
+    )
+    try:
+        start_values(None, None, True, None)
+        window.loop(
+            app, frames=frames, on_frame=on_frame, events=schedule, mouse=(-1.0, -1.0), draw=False
+        )
+    finally:
+        window.close()
+
+
 __all__ = [
     "Drop",
     "KeyPress",
@@ -396,4 +459,5 @@ __all__ = [
     "drain_calls",
     "pinned_clock",
     "render_frames",
+    "run_frames",
 ]

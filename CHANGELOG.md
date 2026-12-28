@@ -12,6 +12,8 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 
 ### Added
 
+- `kiln.testing.run_frames`: runs a sketch without drawing it, to keep its sound or test what its
+  `update` does. It takes `render_frames`' scripted input, and is faster by the time drawing takes.
 - The tutorial "Realistic light and models": a room to light the scene, metal and roughness, soft
   shadows, models from files, and MuJoCo or Pymunk to move things.
 - `agents.wander(..., dt=)`: give the step's `dt` and headings spread as fast per second at any step

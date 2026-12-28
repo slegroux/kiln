@@ -12,7 +12,7 @@ from conftest import raises_bad_type
 
 import kiln
 from kiln import _state, utils
-from kiln.testing import pinned_clock, render_frames
+from kiln.testing import KeyPress, pinned_clock, render_frames, run_frames
 
 COUNTERS = ("start_time", "frame_start", "frame_num", "frame_rate", "last_frame_time")
 
@@ -233,3 +233,64 @@ def test_a_window_off_the_main_thread_is_refused_with_a_message():
         [sys.executable, "-c", THREAD_SCRIPT], capture_output=True, text=True, timeout=60
     )
     assert done.returncode == 0, (done.returncode, done.stderr[-2000:])
+
+
+class Tune(kiln.App):
+    """Plays a sequence from the frame hooks, writes down its life, and is quiet about drawing."""
+
+    def __init__(self):
+        self.life = []
+
+    def setup(self):
+        self.life.append("setup")
+        self.synth = kiln.Synth()
+        self.seq = kiln.Sequencer(bpm=240)
+        self.seq.notes(self.synth, ["C4", None, "G4", None])
+        self.seq.start()
+
+    def update(self):
+        self.life.append(("update", kiln.clock.frame, kiln.clock.time))
+
+    def key_pressed(self, key):
+        self.life.append(("key", key))
+
+    def draw(self):
+        self.life.append("draw")
+
+    def exit(self):
+        self.life.append("exit")
+
+
+@pytest.mark.gpu
+def test_run_frames_runs_all_but_the_drawing():
+    drawn, undrawn, events = Tune(), Tune(), [(1, KeyPress(ord("a")))]
+    with pinned_clock(30):
+        render_frames(drawn, frames=3, events=events)
+        run_frames(undrawn, frames=3, events=events)
+    assert "draw" in drawn.life and "draw" not in undrawn.life
+    assert undrawn.life == [step for step in drawn.life if step != "draw"]
+    assert [step for step in undrawn.life if step[0] == "key"] == [("key", ord("a"))]
+
+
+@pytest.mark.gpu
+def test_run_frames_gives_the_sound_of_the_drawn_run():
+    from kiln.sound import offline
+
+    def sound(run):
+        heard = []
+        offline._reset()
+        with pinned_clock(30), offline.rendering():
+            run(lambda *_: heard.append(offline.render(1 / 30)))
+        return np.concatenate(heard)
+
+    drawn = sound(lambda keep: render_frames(Tune(), frames=20, on_frame=keep))
+    undrawn = sound(lambda keep: run_frames(Tune(), frames=20, on_frame=keep))
+    assert np.abs(drawn).max() > 0.01
+    assert np.array_equal(drawn, undrawn)
+
+
+def test_run_frames_checks_its_arguments_before_opening_a_window():
+    with pytest.raises(ValueError, match="run_frames needs at least 1 frame"):
+        run_frames(Tune(), frames=0)
+    with pytest.raises(ValueError, match="outside 2 frames"):
+        run_frames(Tune(), frames=2, events=[(2, KeyPress(ord("a")))])

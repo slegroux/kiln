@@ -474,6 +474,7 @@ class GlfwWindow:
         events=None,
         with_gui: bool = False,
         mouse: tuple[float, float] | None = None,
+        draw: bool = True,
     ) -> None:
         """Runs ``app``: setup, then update and draw each frame, then exit.
 
@@ -499,6 +500,8 @@ class GlfwWindow:
             mouse: Where the mouse starts, in points; None reads the real cursor.
                 Scripted runs pass a point outside the window, so where the real
                 pointer happens to rest never changes what they draw.
+            draw: False runs no ``app.draw`` and no Gui, and shows nothing; ``on_frame``
+                is then called with no pixels. See ``kiln.testing.run_frames``.
 
         Raises:
             RuntimeError: A newer window replaced this window's zengl context.
@@ -563,17 +566,20 @@ class GlfwWindow:
                         getattr(self, "simulate_" + name)(*args)
                 app.update()
                 _state.run_frame_hooks()
-                ctx.new_frame()
-                renderer.begin_frame()
-                app.draw()
-                renderer.end_frame()
-                if self.gui_layer.panels:
-                    self.gui_layer.draw()  # on a copy of the frame (see Renderer2D, "Overlay")
-                if on_frame is not None:
-                    on_frame(renderer.read_pixels(overlay=with_gui))
-                renderer.present(framebuffer_size)
-                ctx.end_frame()
-                glfw.swap_buffers(self._handle)
+                if draw:
+                    ctx.new_frame()
+                    renderer.begin_frame()
+                    app.draw()
+                    renderer.end_frame()
+                    if self.gui_layer.panels:
+                        self.gui_layer.draw()  # on a copy of the frame (see Renderer2D, "Overlay")
+                    if on_frame is not None:
+                        on_frame(renderer.read_pixels(overlay=with_gui))
+                    renderer.present(framebuffer_size)
+                    ctx.end_frame()
+                    glfw.swap_buffers(self._handle)
+                elif on_frame is not None:
+                    on_frame()
                 _state.finish_frame()
                 count += 1
         finally:

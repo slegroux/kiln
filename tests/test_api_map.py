@@ -71,4 +71,5 @@ def test_kiln_testing_star_import_exports_only_its_helpers():
         "drain_calls",
         "pinned_clock",
         "render_frames",
+        "run_frames",
     }
