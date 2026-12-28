@@ -149,8 +149,10 @@ hold up.
 The two sides share one block of memory. When you call `note_on`, Python writes the note there,
 and the sound thread picks it up the next time it needs samples. A slow `draw()` makes the picture
 stutter, but not the sound. The sequencer goes further and hands its notes over about 0.1 s early,
-each marked with the exact sample to start on. *(`sound/_shared.py`, `sound/_engine.py` and
-`sound/sequencer.py`)*
+each marked with the exact sample to start on. A freeze longer than that makes it skip notes.
+*(`sound/_shared.py`, `sound/_engine.py` and `sound/sequencer.py`)*
+
+[How Kiln's sound works](how-sound-works.qmd) follows one note all the way to the speaker.
 
 ## When something goes wrong
 
@@ -161,6 +163,7 @@ each marked with the exact sample to start on. *(`sound/_shared.py`, `sound/_eng
 | Some hits are missing | Loop over `track.hits`. `track.onset` is a fading value to draw with, not a trigger. |
 | Everything reacts, but late | `kiln.clock.fps`: a slow frame delays everything behind it. |
 | The picture stutters, the sound doesn't | Something slow in `update` or `draw`. |
+| The sequencer skips notes | A freeze of more than about 0.1 s in `update` or `draw`. |
 
 ## Reading the code
 

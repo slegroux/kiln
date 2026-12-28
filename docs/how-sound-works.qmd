@@ -1,0 +1,217 @@
+---
+title: "How Kiln's sound works"
+subtitle: "Two threads, one block of memory, and one note's journey to the speaker"
+---
+
+[How Kiln works](how-kiln-works.qmd) follows a note from Ableton to the screen. This page follows
+one the other way, from your sketch to the speaker. Like that page, it is for reading Kiln, not
+for using it: to make sound, start with the [Sound](tutorials/sound.qmd) tutorial.
+
+## A deadline 188 times a second
+
+A speaker needs 48,000 numbers a second for each side, left and right. The sound card doesn't ask
+for them one at a time. It asks for a **block** of 256 (a "buffer" in the code), which lasts
+5.3 ms, and wants the next one before that one runs out.
+
+If the block is late, you hear a click. A late picture is only a picture shown twice, but there is
+no hiding a hole in a sound. Everything on this page follows from that.
+
+Python can't promise to meet that deadline, because any part of your sketch may hold it up. So the
+work is split between two threads that share one block of memory:
+
+```{=html}
+<figure style="max-width:460px;margin:1.5rem auto"><svg viewBox="0 0 400 318" width="100%" role="img" aria-label="Two threads share one block of memory: the main thread writes notes and knobs, the sound thread reads them, plays, and writes back the sound it made" font-family="system-ui, sans-serif" font-size="15" fill="#23201d">
+<rect width="400" height="318" rx="10" fill="#f6f3ee"/>
+<text x="16" y="28" font-weight="600">Main thread, Python</text>
+<rect x="16" y="40" width="368" height="54" rx="6" fill="#e8622c"/><text x="200" y="63" text-anchor="middle" font-weight="600" fill="#1b0d05">Your sketch, the sequencer</text><text x="200" y="82" text-anchor="middle" font-size="13" fill="#1b0d05">about 60 times a second</text>
+<path d="M106 94V121" stroke="#5b5148" stroke-width="1.6"/><path d="M101 120L106 128L111 120Z" fill="#5b5148"/>
+<text x="118" y="116" font-size="13">notes, knobs</text>
+<path d="M294 130V103" stroke="#5b5148" stroke-width="1.6"/><path d="M289 104L294 96L299 104Z" fill="#5b5148"/>
+<text x="306" y="116" font-size="13">recent sound</text>
+<rect x="16" y="130" width="368" height="54" rx="6" fill="#2b2622"/><text x="200" y="153" text-anchor="middle" font-weight="600" fill="#f6f3ee">Shared memory</text><text x="200" y="172" text-anchor="middle" font-size="13" fill="#f6f3ee">one block, allocated once</text>
+<path d="M106 184V211" stroke="#5b5148" stroke-width="1.6"/><path d="M101 210L106 218L111 210Z" fill="#5b5148"/>
+<path d="M294 220V193" stroke="#5b5148" stroke-width="1.6"/><path d="M289 194L294 186L299 194Z" fill="#5b5148"/>
+<rect x="16" y="220" width="368" height="54" rx="6" fill="#fff" stroke="#b9afa3"/><text x="200" y="243" text-anchor="middle" font-weight="600" fill="#23201d">The mixer</text><text x="200" y="262" text-anchor="middle" font-size="13" fill="#23201d">188 times a second</text>
+<text x="16" y="300" font-weight="600">Sound thread, compiled code</text>
+</svg></figure>
+```
+
+The sound thread runs **compiled code** only. Kiln's mixer is written in Python, but Numba turns it
+into machine code before the first note, and from then on it needs nothing from Python. The sound
+card calls it directly. *(`sound/_engine.py`, `_callback`)*
+
+## The shared memory
+
+The memory is one long row of numbers, about 81 MB, allocated once and never moved. Each part has a
+fixed place and, with few exceptions, only one side writes to it:
+
+| Part | Written by | Holds |
+|---|---|---|
+| Queue | your sketch | notes, in the order you played them |
+| Knobs | your sketch | the volume, cutoff and other controls of each instrument |
+| Voices | sound thread | the notes sounding now, and where each one has got to |
+| Effects' memory | sound thread | echoes and reverb still ringing |
+| Recent sound | sound thread | the last samples played, for you to draw with |
+
+Neither side ever waits for the other. The writer puts the data down first and only then moves a
+counter that says "there is one more". The reader looks at the counter first, so it never sees half
+a note. *(`sound/_shared.py`, `sound/_atomics.py`)*
+
+## The journey of a note
+
+Here is a whole sketch: press the mouse, hear a note, and see it.
+
+```python
+import kiln
+
+class Bell(kiln.App):
+    def setup(self):
+        self.synth = kiln.Synth()
+
+    def mouse_pressed(self, x, y, button):
+        self.synth.note_on(220)
+
+    def mouse_released(self, x, y, button):
+        self.synth.note_off()
+
+    def draw(self):
+        kiln.background(10, 10, 16)
+        kiln.fill(255, 180, 40)
+        kiln.circle(320, 180, 40 + 800 * kiln.master.level())
+
+if __name__ == "__main__":
+    kiln.run(Bell(), 640, 360)
+```
+
+```{=html}
+<figure style="max-width:460px;margin:1.5rem auto"><svg viewBox="0 0 400 612" width="100%" role="img" aria-label="A note goes from note_on into the queue on the main thread, then on the sound thread through a voice, the mix and the limiter to the speaker, with the time each stretch takes" font-family="system-ui, sans-serif" font-size="15" fill="#23201d">
+<rect width="400" height="612" rx="10" fill="#f6f3ee"/>
+<text x="16" y="28" font-weight="600">Main thread</text>
+<rect x="16" y="40" width="246" height="54" rx="6" fill="#fff" stroke="#b9afa3"/><text x="139" y="63" text-anchor="middle" font-weight="600" fill="#23201d">1. note_on</text><text x="139" y="82" text-anchor="middle" font-size="13" fill="#23201d">220 Hz, full velocity</text>
+<rect x="16" y="118" width="246" height="54" rx="6" fill="#2b2622"/><text x="139" y="141" text-anchor="middle" font-weight="600" fill="#f6f3ee">2. Queue</text><text x="139" y="160" text-anchor="middle" font-size="13" fill="#f6f3ee">five numbers in a row</text>
+<rect x="16" y="230" width="246" height="54" rx="6" fill="#fff" stroke="#b9afa3"/><text x="139" y="253" text-anchor="middle" font-weight="600" fill="#23201d">3. Next block</text><text x="139" y="272" text-anchor="middle" font-size="13" fill="#23201d">a free voice takes the note</text>
+<path d="M16 197H190M210 197H262" stroke="#7d7166" stroke-dasharray="4 4"/><text x="16" y="217" font-weight="600">Sound thread</text>
+<rect x="16" y="308" width="246" height="54" rx="6" fill="#fff" stroke="#b9afa3"/><text x="139" y="331" text-anchor="middle" font-weight="600" fill="#23201d">4. Voice</text><text x="139" y="350" text-anchor="middle" font-size="13" fill="#23201d">wave, filter, envelope</text>
+<rect x="16" y="386" width="246" height="54" rx="6" fill="#fff" stroke="#b9afa3"/><text x="139" y="409" text-anchor="middle" font-weight="600" fill="#23201d">5. Mix</text><text x="139" y="428" text-anchor="middle" font-size="13" fill="#23201d">pan, effects, sum</text>
+<rect x="16" y="464" width="246" height="54" rx="6" fill="#fff" stroke="#b9afa3"/><text x="139" y="487" text-anchor="middle" font-weight="600" fill="#23201d">6. Limiter</text><text x="139" y="506" text-anchor="middle" font-size="13" fill="#23201d">2 ms look ahead</text>
+<rect x="16" y="542" width="246" height="54" rx="6" fill="#e8622c"/><text x="139" y="565" text-anchor="middle" font-weight="600" fill="#1b0d05">7. Speaker</text><text x="139" y="584" text-anchor="middle" font-size="13" fill="#1b0d05">and a copy for draw()</text>
+<path d="M200 94V109" stroke="#5b5148" stroke-width="1.6"/><path d="M195 108L200 116L205 108Z" fill="#5b5148"/>
+<path d="M200 172V221" stroke="#5b5148" stroke-width="1.6"/><path d="M195 220L200 228L205 220Z" fill="#5b5148"/>
+<path d="M200 284V299" stroke="#5b5148" stroke-width="1.6"/><path d="M195 298L200 306L205 298Z" fill="#5b5148"/>
+<path d="M200 362V377" stroke="#5b5148" stroke-width="1.6"/><path d="M195 376L200 384L205 376Z" fill="#5b5148"/>
+<path d="M200 440V455" stroke="#5b5148" stroke-width="1.6"/><path d="M195 454L200 462L205 454Z" fill="#5b5148"/>
+<path d="M200 518V533" stroke="#5b5148" stroke-width="1.6"/><path d="M195 532L200 540L205 532Z" fill="#5b5148"/>
+<rect x="278" y="40" width="8" height="132" rx="3" fill="#2b2622"/><text x="296" y="105" font-weight="600">2.7 ms</text><text x="296" y="122" font-size="13">waiting</text>
+<rect x="278" y="230" width="8" height="210" rx="3" fill="#b9afa3"/><text x="296" y="334" font-weight="600">8.3 ms</text><text x="296" y="351" font-size="13">queued to play</text>
+<rect x="278" y="464" width="8" height="132" rx="3" fill="#e8622c"/><text x="296" y="529" font-weight="600">2.0 ms</text><text x="296" y="546" font-size="13">limiter</text>
+</svg></figure>
+```
+
+1. **`note_on` checks the note** and returns. It makes no sound itself.
+   *(`sound/instrument.py`, `Instrument._push`)*
+2. **The note goes in the queue** as five numbers: which instrument, "note on", 220, 1.0 for the
+   velocity, and 0 for "as soon as you can". This takes about 0.03 ms. *(`sound/_events.py`,
+   `push_event`)*
+3. **The next block picks it up.** Before making any sound, the mixer reads the queue and gives the
+   note a free voice, one of the places in memory where a note can sound. *(`sound/_kernel.py`,
+   `_drain_events` and `_note_on`)*
+4. **The voice makes the wave.** Two sawtooth waves run through a filter that takes off the
+   brightness, and then an envelope that fades the note in over 5 ms, so it doesn't start with a click.
+   *(`_render_analog`)*
+5. **The mixer adds everything up.** Each instrument is placed between left and right and goes
+   through its own effects. Then all of them are summed, and the sum goes through the master's
+   effects. *(`_buses`)*
+6. **The limiter keeps it safe.** It holds the sound back by 2 ms so that it can see a peak coming
+   and turn it down in time. *(`_output`, `sound/dsp/fx.py`)*
+7. **The block goes to the speaker,** and a copy goes to the recent sound. That copy is what
+   `kiln.master.level()` reads in `draw`, so the circle swells with what you hear.
+   *(`sound/analysis.py`)*
+
+`note_off` takes the same road. The voice fades out over 0.15 s, and then its place is free again.
+
+**Knobs skip the queue.** `synth.cutoff = 800` writes one number, and the next block reads it. The
+voice then glides to the new value over about 5 ms, so turning a knob never makes a zipper sound.
+
+### How long it takes
+
+We played 200 notes at random moments on a MacBook Pro's own speakers, with the usual blocks of 256:
+
+| Stretch | Typical | Slowest |
+|---|---|---|
+| `note_on` to the block that picks it up (steps 1 to 3) | 2.7 ms | 6.7 ms |
+| `note_on` to the block reaching the speaker | 11.0 ms | 15.0 ms |
+| The limiter's 2 ms on top: **the whole way** | **13.0 ms** | **17.0 ms** |
+
+The second row relies on the delay the Mac reports for its speakers. We didn't check it with a
+microphone. Wireless speakers and headphones add much more.
+
+A mouse click has one more wait before step 1, because Kiln looks at the mouse once a frame: up to
+17 ms at 60 frames a second. A MIDI keyboard doesn't have that wait. With `synth.play(keys)` its
+notes go into the queue the moment they arrive.
+
+## How much fits in a block
+
+The mixer has 5.3 ms to make 5.3 ms of sound. On the same Mac it needs:
+
+| Playing | Time per block | Share of the deadline |
+|---|---|---|
+| Nothing | 0.003 ms | almost none |
+| 1 synth note | 0.09 ms | 2 % |
+| 8 synth notes | 0.73 ms | 14 % |
+
+To stay inside the deadline, Kiln limits how much sounds at once to the cost of about 24 plain synth
+notes. Past that, it quickly fades out a note, one already released if there is one. Losing a quiet
+tail is better than a click. *(`sound/_kernel.py`, `_budget`)*
+
+## The sequencer looks ahead
+
+A beat can't wait for whichever block comes next: 5 ms of wobble is enough to spoil a groove. So the
+sequencer gives every note an exact sample to start on, and hands it over about 0.1 s early. When a
+note is due in the middle of a block, the mixer splits the block there. *(`sound/sequencer.py`,
+`Sequencer._tick`)*
+
+The sequencer itself is Python, and runs once a frame on the main thread. That sets a limit worth
+knowing. We froze a sketch on purpose, while it played 16th notes at 120 beats a minute:
+
+| Python frozen for | The sound thread | The sequencer |
+|---|---|---|
+| 0.08 s | never missed a block | played every step |
+| 0.5 s | never missed a block | skipped 4 steps, then carried on in time |
+
+So a slow frame never breaks up a sound that is already playing, and up to about 0.1 s it doesn't
+touch the beat either. After a longer freeze, new notes are missing. In an installation, load files
+and build heavy things in `setup`, not while the music plays.
+
+## When something goes wrong
+
+`kiln.SoundStream().stats` shows the sound thread's own counters.
+
+| What you hear | Where to look first |
+|---|---|
+| Nothing | Is the instrument kept, as in `self.synth`? One that nothing refers to is gone, and so is its sound. |
+| Notes missing after a freeze | Something slow in `update` or `draw`: see the sequencer, above. |
+| Notes cut short in a dense passage | `stats.steals` or `stats.budget_fades` rises: too much is sounding at once. |
+| Clicks | The computer is too busy. Try a bigger block, with `buffer_size=512` in `kiln.SoundStream().open`. |
+| Everything late | The speakers first, above all wireless ones. Then the block size. |
+| Silence for about a second, then sound again | The device went away. Kiln notices and opens it again, or the default one if yours is gone. |
+
+On a Mac, don't rely on `stats.underruns`, the count of late blocks: macOS doesn't report them, so it
+stays at 0.
+
+## Reading the code
+
+In this order, each file makes the next one easier:
+
+1. `sound/_events.py`: how one note is handed over, in about 50 lines.
+2. The top of `sound/_shared.py`: the map of the shared memory.
+3. `sound/_kernel.py`, only `mix`, at the very end: one block, from start to finish.
+4. `sound/dsp/env.py`, then `osc.py` and `filter.py`: the parts of a voice.
+5. `sound/sequencer.py`, only `_tick`: looking ahead.
+6. `sound/_engine.py`: the sound card, and what happens when it disappears.
+
+One rule holds for everything the sound thread runs: it never asks for memory, never waits for a
+lock and never touches a Python object. Each of those can take longer than a block.
+
+**Try it.** In the sketch above, add `time.sleep(0.5)` at the end of `draw`, and `import time` at
+the top. Hold the mouse button down. The picture crawls, but is the note broken? Now click quickly a
+few times. What happened to the notes, and why?
