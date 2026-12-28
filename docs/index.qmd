@@ -48,6 +48,10 @@ edit in place. Every code cell in these docs is executed when the site is built,
 examples an agent learns from are known to run; from a notebook, `kiln.show`, `kiln.sweep`
 and `kiln.launch` give stills, contact sheets and a live window ([Dandelion](tutorials/dandelion.qmd)).
 
+Point your agent at [llms.txt](https://slegroux.github.io/kiln/llms.txt): one page with the shape of a
+sketch, how to look at what it drew, the exact calls and the mistakes to avoid. It is installed with
+Kiln too, so the copy beside the package matches your version.
+
 ## Sketch agents
 
 `kiln.agents` puts agents inside the sketch. You write one agent as a class, its fields and
@@ -101,8 +105,13 @@ or [openFrameworks](of-to-kiln.qmd)? A page for each maps its names to Kiln's.
 
 ## Install
 
-Kiln needs macOS on Apple Silicon, Python 3.11 or newer and OpenGL 4.1: `pip install kiln-gl`
-(or `uv add kiln-gl`). Sound, video, MIDI, notebooks and minds are extras, and
+Kiln needs macOS on Apple Silicon, Python 3.11 or newer and OpenGL 4.1:
+
+```bash
+uv add "kiln-gl @ git+https://github.com/slegroux/kiln"     # or: pip install "kiln-gl @ git+https://github.com/slegroux/kiln"
+```
+
+Sound, video, MIDI, notebooks and minds are extras, and
 [Getting started](getting-started.qmd#install) has the table of what each brings. Kiln is
 0.x; the README's [Status](https://github.com/slegroux/kiln/blob/main/README.md#status) says
 which parts are stable and which may change in any release. Head to

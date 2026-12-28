@@ -1,7 +1,8 @@
 """Kiln: shape ideas in code, fire them into art. Creative coding for Python.
 
 The module is the namespace: ``kiln.circle``, ``kiln.App``, ``kiln.mouse``. The naming
-rules are on the docs' Naming page.
+rules are on the docs' Naming page. ``llms.txt``, beside this file, is the guide for coding agents:
+the shape of a sketch, how to look at what it drew, the calls and the mistakes to avoid.
 """
 
 # The package version, read by hatch for the distribution's metadata.

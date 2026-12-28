@@ -361,6 +361,13 @@ def reset_sound(*_) -> None:
     _reset()
 
 
+class _Previous(tuple):
+    """What ``sound_page`` replaces. A cell that ends with that call shows nothing for it."""
+
+    def _ipython_display_(self) -> None:
+        pass
+
+
 def sound_page(slug: str, count: int = 0) -> tuple[str, int]:
     """Names this page's sound files ``media/<slug>-<n>.mp3``, counting from 1.
 
@@ -379,7 +386,7 @@ def sound_page(slug: str, count: int = 0) -> tuple[str, int]:
     prints) an exception raised in ``pre_run_cell``, so a failed reset would not stop the
     cell; it can only fail while a live stream runs, which never happens in the docs.
     """
-    previous = (_sound["page"], _sound["count"])
+    previous = _Previous((_sound["page"], _sound["count"]))
     _sound["page"] = slug
     _sound["count"] = count
     from IPython import get_ipython

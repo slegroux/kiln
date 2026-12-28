@@ -286,6 +286,46 @@ To give someone a video of the sketch, call `kiln.film(Pulse(), "pulse.mp4", sec
 with the sketch's own sound, or a sound file with `sound="song.wav"`. It needs the `video` extra. Do not
 write your own ffmpeg loop.
 
+## Sliders, Ableton Live, MIDI and the camera
+
+`kiln.Gui` draws a panel over the sketch, and a control's `.value` is read every frame, and can be set; to see the
+panel in a render, pass `with_gui=True`. `kiln.live.Set(7400)` hears Ableton Live, from the Kiln Tap
+device on its tracks. Call `record("take.jsonl")` on it once while Live plays; `Set.replay` then plays
+that take back without Live, which is how to work and render; it plays once, then goes quiet, so make the set again to loop.
+A reactor from `kiln.react` turns a track into a level, 0 to 1, or a row of them.
+
+```python
+import kiln
+
+class Lamp(kiln.App):
+    def setup(self):
+        self.gui = kiln.Gui("Lamp")
+        self.size = self.gui.slider("size", 120, 20, 300)
+        self.live = kiln.live.Set.replay("take.jsonl")     # kiln.live.Set(7400) for Live itself
+        self.kick = kiln.react.Pulse(fall=0.25)            # the others are in the list of calls
+        self.glow = 0.0
+
+    def update(self):
+        self.live.update(kiln.clock.dt)                    # first, every frame
+        track = next((t for t in self.live.tracks if t.name == "KICK"), None)
+        self.glow = self.kick.update(track, kiln.clock.dt)     # None is fine: it stays at rest
+
+    def draw(self):
+        kiln.background(14)
+        kiln.fill(255, 180, 64, 40 + 215 * self.glow)
+        kiln.circle(320, 180, self.size.value * (0.6 + 0.4 * self.glow))
+
+if __name__ == "__main__":
+    kiln.run(Lamp(), 640, 360)
+```
+
+A sketch doesn't know the tracks' names in advance: `[t.name for t in self.live.tracks]` lists them
+once the take has played a moment. A track also has `level`, `bands`, `notes` and `hits`; the set has `tempo`, `beat`, `scene` and
+`scene_changed`. MIDI messages (the `midi` extra) reach `App.midi_received(message)`: `type`, `note`,
+`control`, and `value` from 0 to 1. For OSC, `for message in receiver:` in `update` gives `address`
+and `args`. A `Video` or `Webcam` (the `video` extra) draws like an `Image`; set `KILN_CAMERA=none` in
+scripts, so none opens the real camera.
+
 ## The calls you are most likely to need
 
 Exact arguments, checked by a test: those after `*` go by name, and `...` means there are more.
@@ -354,6 +394,24 @@ kiln.Sequencer.pattern(instrument, steps, note=None, gate=0.5)      instrument: 
 kiln.Sequencer.notes(instrument, notes, gate=0.5)
 kiln.Synth(polyphony=None, preset=None)
 kiln.Synth.note_on(freq, velocity=1.0)        freq in Hz: kiln.note_to_freq("A2")
+kiln.Gui(title='Controls', x=16, y=16, width=260)
+kiln.Gui.slider(name, value, min, max, *, format=None, tip=None)
+kiln.Gui.toggle(name, value=False, *, tip=None)
+kiln.Gui.button(name, on_click, *, tip=None)
+kiln.Gui.color(name, value, *, tip=None)
+kiln.live.Set(port=7400, host='127.0.0.1')
+kiln.react.Pulse(fall=0.25)
+kiln.react.Follow(ease=0.1)                   how loud, against the track's own loudest
+kiln.react.Step(n, fall=0.33, rest=1.5)       a chase: each hit lights the next of n; returns n levels
+kiln.react.Slot(n, fall=0.3)                  n lights placed by pitch, each lit by its notes
+kiln.react.Hold(n, release=1.4)               the same, lit for as long as the track sounds
+kiln.MidiInput(name)                          part of the name is enough; kiln.midi.inputs() lists them
+kiln.OscReceiver(port, host='127.0.0.1')
+kiln.OscSender(host, port)
+kiln.OscSender.send_message(address, *args)
+kiln.Video(path)                              .play(), .draw(x, y), .pixels
+kiln.Webcam(device=None, size=(1280, 720), fps=30)
+
 kiln.film(app, path, seconds, size=(1920, 1080), *, sound=None, sound_at=0.0, start=0.0, fps=60, ...)
 kiln.testing.render_frames(app, frames=1, size=(256, 256), *, pixel_ratio=1.0, on_frame=None, ...)
 ```

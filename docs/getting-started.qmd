@@ -20,11 +20,15 @@ colours it, makes a first sound and runs a first population of agents.
 Kiln needs macOS on Apple Silicon, Python 3.11 or newer and OpenGL 4.1:
 
 ```bash
-pip install kiln-gl     # or: uv add kiln-gl
+uv add "kiln-gl @ git+https://github.com/slegroux/kiln"     # or: pip install "kiln-gl @ git+https://github.com/slegroux/kiln"
 ```
 
-The rest comes as extras, so you install only what a sketch uses: `pip install "kiln-gl[sound]"`
-(or `uv add "kiln-gl[sound]"`), and `"kiln-gl[sound,midi]"` for several at once.
+This is the version these pages describe. `pip install kiln-gl` alone gives 0.2.0, an earlier
+version with an older API, on which many of the examples here do not run.
+
+The rest comes as extras, so you install only what a sketch uses: put them after the name, as in
+`"kiln-gl[sound] @ git+https://github.com/slegroux/kiln"`, or `[sound,midi]` for several at once. Once
+Kiln is installed, `uv add "kiln-gl[sound]"` (or `pip install "kiln-gl[sound]"`) adds an extra to it.
 
 | Extra | What it brings | Needed by |
 |---|---|---|
