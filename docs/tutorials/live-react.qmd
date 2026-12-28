@@ -207,6 +207,31 @@ runs the five side by side on the same take, in a loop:
 uv run python examples/41_live_react.py
 ```
 
+## See what Live sends
+
+When a sketch does not answer the music, first look at what arrives.
+[`12_live_monitor.py`](https://github.com/slegroux/kiln/blob/main/examples/12_live_monitor.py)
+draws the whole Set: for each track its level, its hits as upright lines, its notes as dots
+and its spectrum now, and under them the scenes and the bars:
+
+```bash
+uv run python examples/12_live_monitor.py --replay tests/data/notes.jsonl
+```
+
+```{python}
+#| echo: false
+sys.path.insert(0, "../../examples")
+from importlib import import_module
+
+monitor = import_module("12_live_monitor")
+still(monitor.LiveMonitor(kiln.live.Set.replay(TAKE), window=4, source="notes.jsonl"),
+      frames=270, size=(1600, 300), jpeg_quality=90, width=1200)
+```
+
+Without `--replay` it listens to Live. Only one program can listen on a port, so to run it
+beside your own sketch, start it first with `--forward 7410`, which sends everything on, and
+have the sketch use `kiln.live.Set(7410)`.
+
 ## Film a take
 
 Record a performance once, with Live playing, by adding a line after the Set is made:

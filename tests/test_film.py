@@ -100,6 +100,23 @@ def test_a_sound_file_is_laid_under_the_picture_in_the_sketchs_time(
 
 
 @pytest.mark.gpu
+def test_a_film_fades_out_to_black_and_silence(tmp_path):
+    kiln.film(Flash(), tmp_path / "a.mp4", 2.0, SIZE, fps=FPS)
+    kiln.film(Flash(), tmp_path / "b.mp4", 2.0, SIZE, fps=FPS, fade=1.0)
+    (whole, loud), (faded, quiet) = read(tmp_path / "a.mp4"), read(tmp_path / "b.mp4")
+    assert np.abs(whole[:20] - faded[:20]).max() <= 3  # nothing changes before the fade
+    assert faded[29][0] == pytest.approx(100, abs=4)  # half way through it
+    assert faded[-1].max() <= 3 and whole[-1][0] > 190
+
+    def loudness(sound, at):
+        return np.sqrt(np.mean(sound[round(at * 48000) :][:4800] ** 2))
+
+    assert loudness(quiet, 0.8) == pytest.approx(loudness(loud, 0.8), rel=0.05)
+    assert loudness(quiet, 1.45) == pytest.approx(loudness(loud, 1.45) / 2, rel=0.1)
+    assert loudness(quiet, 1.9) < loudness(loud, 1.9) / 10
+
+
+@pytest.mark.gpu
 def test_a_sketch_that_fails_leaves_the_old_film_and_the_audio_setting(tmp_path, monkeypatch):
     monkeypatch.setenv("KILN_AUDIO", "Offline")
 
@@ -136,6 +153,7 @@ def test_a_sketch_that_exits_ends_the_film(tmp_path):
         ({"path": "nowhere/a.mp4"}, FileNotFoundError, "no folder"),
         ({"seconds": 0}, ValueError, "seconds"),
         ({"start": -1}, ValueError, "start"),
+        ({"fade": -1}, ValueError, "fade"),
         ({"sound_at": float("nan")}, ValueError, "sound_at"),
         ({"fps": 0}, ValueError, "fps"),
         ({"size": (63, 48)}, ValueError, "even width and height"),
