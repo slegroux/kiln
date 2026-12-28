@@ -426,9 +426,10 @@ quartodoc:
           summary:
             name: Video and camera
             desc: |
-              Video files, the webcam, and the motion between frames.
+              Video files, the webcam, the motion between frames, and filming a sketch.
               Taught in: [Video](../tutorials/video.qmd)
           contents:
+            - film
             - Video
             - Webcam
             - Motion

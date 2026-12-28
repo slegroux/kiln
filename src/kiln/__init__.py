@@ -71,6 +71,7 @@ if _os.environ.get("KILN_TYPECHECK", "").strip().lower() in ("1", "true", "yes",
 
 from typing import TYPE_CHECKING
 
+from kiln._film import film
 from kiln.app import App, run
 from kiln.color import Color
 from kiln.events import (
@@ -232,6 +233,7 @@ __all__ = [
     "environment",
     "exit",
     "fill",
+    "film",
     "images",
     "in_range",
     "is_power_of_two",

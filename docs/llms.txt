@@ -282,6 +282,10 @@ sound is rendered, so for pictures of a sketch with sound, render a frame's wort
 alone, `kiln.testing.run_frames(app, frames=60, on_frame=lambda: ...)` never calls `draw`, so it is
 faster. `kiln.sound.offline.reset()` before a render makes it start from silence.
 
+To give someone a video of the sketch, call `kiln.film(Pulse(), "pulse.mp4", seconds=10)`: every frame,
+with the sketch's own sound, or a sound file with `sound="song.wav"`. It needs the `video` extra. Do not
+write your own ffmpeg loop.
+
 ## The calls you are most likely to need
 
 Exact arguments, checked by a test: those after `*` go by name, and `...` means there are more.
@@ -350,6 +354,7 @@ kiln.Sequencer.pattern(instrument, steps, note=None, gate=0.5)      instrument: 
 kiln.Sequencer.notes(instrument, notes, gate=0.5)
 kiln.Synth(polyphony=None, preset=None)
 kiln.Synth.note_on(freq, velocity=1.0)        freq in Hz: kiln.note_to_freq("A2")
+kiln.film(app, path, seconds, size=(1920, 1080), *, sound=None, sound_at=0.0, start=0.0, fps=60, ...)
 kiln.testing.render_frames(app, frames=1, size=(256, 256), *, pixel_ratio=1.0, on_frame=None, ...)
 ```
 
