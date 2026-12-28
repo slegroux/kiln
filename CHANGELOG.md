@@ -12,6 +12,11 @@ All notable changes to Kiln are recorded here. The format follows
   or a sound file under it (`sound=`, `sound_at=`), whole or from a later moment (`start=`). A recorded
   Ableton Live take films the same way, without Live. It needs the `video` extra.
 
+### Changed
+
+- The guide for coding agents, `llms.txt`, is installed with Kiln, beside `kiln/__init__.py`, so an agent
+  reads the one for the version it runs. It now covers sliders, Ableton Live, MIDI, OSC and the camera.
+
 ## [0.3.1] - 2026-12-27
 
 For sketches that follow Ableton Live: a scene launch counts once, and the device that Kiln listens to
