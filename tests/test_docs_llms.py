@@ -19,6 +19,7 @@ PAGE = (Path(kiln.__file__).parent / "llms.txt").read_text()  # installed with t
 CALLS = re.findall(
     r"^(kiln\.[\w.]+)\((.*?)\)(?:  .*)?$", PAGE.split("```text\n")[1].split("```")[0], re.M
 )
+PAGES_WITH_INSTALL = ("index.qmd", "getting-started.qmd", "llms.txt")
 EXAMPLES = re.findall(r"^```python\n(.*?)^```", PAGE, re.S | re.M)
 
 
@@ -89,3 +90,21 @@ def test_every_example_runs_and_draws(code, tmp_path, monkeypatch):
     assert (frames[2] != frames[-1]).any(), "nothing moves"
     if "save(" in code:
         assert (tmp_path / "frame.png").is_file()
+
+
+def test_every_install_line_is_for_this_version():
+    # The wheel's address holds the version twice; a release that forgets one leaves an old link.
+    pages = [ROOT / "README.md", *(ROOT / "docs" / p for p in PAGES_WITH_INSTALL)]
+    for page in pages:
+        wheels = re.findall(r"releases/download/v([\d.]+)/kiln_gl-([\d.]+)-py3", page.read_text())
+        assert wheels, page
+        assert set(wheels) == {(kiln.__version__, kiln.__version__)}, page
+
+
+def test_no_page_installs_kiln_by_its_name_alone():
+    # By name alone, someone without Kiln gets PyPI's 0.2.0. Getting started says when that works.
+    for page in [ROOT / "README.md", *(ROOT / "docs").rglob("*.qmd"), ROOT / "docs" / "llms.txt"]:
+        if page.name != "getting-started.qmd" and "reference" not in page.parts:
+            assert not re.search(
+                r'(pip install|uv add) "?kiln-gl(\[[\w,]+\])?["`]', page.read_text()
+            ), page

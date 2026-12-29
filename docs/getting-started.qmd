@@ -20,15 +20,17 @@ colours it, makes a first sound and runs a first population of agents.
 Kiln needs macOS on Apple Silicon, Python 3.11 or newer and OpenGL 4.1:
 
 ```bash
-uv add "kiln-gl @ git+https://github.com/slegroux/kiln"     # or: pip install "kiln-gl @ git+https://github.com/slegroux/kiln"
+uv add "kiln-gl[sound] @ https://github.com/slegroux/kiln/releases/download/v0.5.0/kiln_gl-0.5.0-py3-none-any.whl"
 ```
 
-This is the version these pages describe. `pip install kiln-gl` alone gives 0.2.0, an earlier
-version with an older API, on which many of the examples here do not run.
+With pip, write `pip install` for `uv add`. This is the last release, a 1 MB file. For what is on
+`main` since, put `git+https://github.com/slegroux/kiln` after the `@`; it downloads the whole
+repository, over 170 MB. Don't install `kiln-gl` by its name alone: PyPI still has 0.2.0, with an older
+API, on which many of the examples here do not run.
 
-The rest comes as extras, so you install only what a sketch uses: put them after the name, as in
-`"kiln-gl[sound] @ git+https://github.com/slegroux/kiln"`, or `[sound,midi]` for several at once. Once
-Kiln is installed, `uv add "kiln-gl[sound]"` (or `pip install "kiln-gl[sound]"`) adds an extra to it.
+`[sound]` is an extra: Kiln installs only what a sketch uses, and the rest comes when you name it.
+Leave it out for drawing alone, or name several, as in `[sound,midi]`. Once Kiln is installed,
+`uv add "kiln-gl[midi]"` (or `pip install "kiln-gl[midi]"`) adds an extra to it.
 
 | Extra | What it brings | Needed by |
 |---|---|---|

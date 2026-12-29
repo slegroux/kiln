@@ -258,7 +258,7 @@ fails if a Kiln name here does not exist. The [API reference](reference/index.qm
 
 | oF | Kiln | Notes |
 |---|---|---|
-| `ofVideoPlayer` | `kiln.Video` | Needs the video extra (`pip install "kiln-gl[video]"`, macOS 14 or later); see [Video and webcam](tutorials/video.qmd). Plays on Kiln's clock and needs no `update` call; a slow `draw` skips frames instead of slowing the video. `play`, `pause`, `stop`, `time` (set it to seek), `speed`, `loop`, `pixels`, `texture`, `draw`. No sound track. |
+| `ofVideoPlayer` | `kiln.Video` | Needs the video extra ([Install](getting-started.qmd#install), macOS 14 or later); see [Video and webcam](tutorials/video.qmd). Plays on Kiln's clock and needs no `update` call; a slow `draw` skips frames instead of slowing the video. `play`, `pause`, `stop`, `time` (set it to seek), `speed`, `loop`, `pixels`, `texture`, `draw`. No sound track. |
 | `ofVideoGrabber` | `kiln.Webcam` | Opens the camera by name (`Webcam.list_devices()`) on a worker thread, so the sketch never waits. Same `pixels`, `texture`, `draw` and `new_frame` as `Video`. |
 
 ### 3D

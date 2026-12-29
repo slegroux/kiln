@@ -24,11 +24,8 @@ first notes; [Synth](synth.qmd) then shapes the sound, [Drums](drums.qmd) adds a
 kit and [Sequencer](sequencer.qmd) keeps time. Every control named here is listed
 on the [Instruments](../reference/sound.qmd) reference page.
 
-Sound is an optional part of Kiln. Install it once:
-
-```bash
-pip install "kiln-gl[sound]"     # or: uv add "kiln-gl[sound]"
-```
+Sound is an optional part of Kiln, the sound extra: [Install](../getting-started.qmd#install)
+has the line that brings it.
 
 In a sketch, sound plays live through your speakers. On this page every example
 is recorded instead: `with record():` captures what happens inside it, and

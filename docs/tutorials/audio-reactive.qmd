@@ -34,7 +34,7 @@ the speakers, with its instrument, step and pitch.
 Everything on this page is real: each animation is drawn from the spectrum of the
 sound in the same video. Press play to hear it.
 
-You need the sound extra: `pip install "kiln-gl[sound]"`.
+You need the sound extra ([Install](../getting-started.qmd#install)).
 
 ## Loudness
 

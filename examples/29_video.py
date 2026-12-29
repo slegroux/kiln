@@ -10,7 +10,7 @@ up and down arrows double and halve the speed, l turns looping on and off.
 
 Without a file it plays a 4-second clip it makes first, into a temporary directory, with
 PyAV (a moving colour wheel and a frame counter), so it runs anywhere the "video" extra is
-installed: pip install "kiln-gl[video]".
+installed: uv sync --extra video.
 
 Run: uv run python examples/29_video.py [movie.mp4] [--frames N]
 """

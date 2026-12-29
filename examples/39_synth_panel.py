@@ -6,7 +6,7 @@ panels in place and the sound stays. MIDI is optional: a keyboard plays the synt
 (`Synth.play`), and an SFC-60 moves the knobs through its built-in map (`panel.map`). Click
 the on-screen keyboard and play the computer keys otherwise. Set SoundForce controllers to
 Jump pickup so a slider only takes over when it passes the knob. Needs the sound extra:
-pip install "kiln-gl[sound]"; MIDI needs pip install "kiln-gl[midi]".
+uv sync --extra sound --extra midi (midi for a controller).
 
 Controls:
 

@@ -4,7 +4,7 @@ Left to right is pitch, from 55 Hz to 880 Hz (four octaves). Bottom to top is
 the filter cutoff, from dark (200 Hz) to bright (8 kHz). Press to start a note,
 release to stop it; dragging glides from one pitch to the next.
 
-Needs the sound extra: pip install "kiln-gl[sound]".
+Needs the sound extra: uv sync --extra sound.
 
 Run: uv run python examples/10_synth.py [--frames N]
 """

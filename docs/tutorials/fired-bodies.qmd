@@ -33,7 +33,7 @@ as a body, make the bodies swim, and let the same swimming be heard: everything 
 4. an `agents.Rhythm` that follows each agent's speed drives the bodies, and an
    `agents.Voices` bound to the same rhythm plays them.
 
-The last step needs the sound extra: `pip install "kiln-gl[sound]"`. [Images](images.qmd) and
+The last step needs the sound extra ([Install](../getting-started.qmd#install)). [Images](images.qmd) and
 [Multimodal agents](multimodal-agents.qmd) are the pages to read alongside.
 
 ## Cut the figures off a picture

@@ -5,7 +5,7 @@ to a `Synth` set up like a Juno-60. The window is sized to fit the plate on your
 large as 85% of it allows. With the real SFC-60 plugged in, `panel.map` moves the on-screen
 faders with it, and a MIDI keyboard plays the synth. With no hardware the mouse works on
 every control. Needs the sound extra:
-pip install "kiln-gl[sound]"; MIDI needs pip install "kiln-gl[midi]".
+uv sync --extra sound --extra midi (midi for a controller).
 
 Run: uv run python examples/38_sfc60.py [--frames N]
 """

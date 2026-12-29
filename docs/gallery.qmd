@@ -656,7 +656,7 @@ Run it with `uv run python examples/37_sprites.py`. Source:
 
 ## Sound
 
-These examples need the sound extra (`pip install "kiln-gl[sound]"`) and play through your
+These examples need the sound extra ([Install](getting-started.qmd#install)) and play through your
 speakers. Each card is a video of the example running, with its sound rendered offline
 (the tiles play silently; open one to hear it). Each has a tutorial with the sound on it.
 

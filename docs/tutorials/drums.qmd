@@ -34,7 +34,7 @@ as on the real machines.
 | `kiln.Cowbell` | two square waves, band-passed |
 | `kiln.Cymbal` | the hi-hat's squares in two bands, ringing long |
 
-You need the sound extra: `pip install "kiln-gl[sound]"`. As on the
+You need the sound extra ([Install](../getting-started.qmd#install)). As on the
 [Sound](sound.qmd) page, the examples here are recorded with `with record():` and
 `wait(seconds)`, and each recording is raised to a comfortable listening level. Every
 drum's knobs are on the [Drums, plucks and sound effects](../reference/drums.qmd)

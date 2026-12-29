@@ -497,6 +497,11 @@ class Instrument(Bindable):
             ValueError: ``freq`` is not a positive, finite number, or ``velocity``
                 is not finite.
         """
+        if isinstance(freq, str):
+            raise ValueError(
+                f"freq is a pitch in Hz, got {freq!r}; for a note's name write "
+                f"note_on(kiln.note_to_freq({freq!r}))"
+            )
         self._note_on_at(0.0, freq, velocity)
 
     def _note_on_at(self, at: float, freq: float, velocity: float) -> float:
@@ -1107,8 +1112,14 @@ class Synth(Instrument):
                 None keeps ``Synth.bend_range`` (2 at first, the MIDI convention).
 
         Raises:
+            TypeError: ``midi_input`` is not a ``kiln.MidiInput``; ``note_on`` plays one note.
             ValueError: ``channel`` is not 1 to 16 or None, or ``bend_range`` not 0 to 48.
         """
+        if not hasattr(midi_input, "_listen"):
+            raise TypeError(
+                f"play takes a kiln.MidiInput, a keyboard to play from, got {midi_input!r}; to "
+                'play one note write note_on(kiln.note_to_freq("C4"))'
+            )
         if channel is not None and channel not in range(1, 17):
             raise ValueError(f"channel is 1 to 16, or None for every channel; got {channel!r}")
         bend_range = self._bend_range if bend_range is None else float(bend_range)

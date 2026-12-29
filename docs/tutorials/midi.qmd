@@ -27,7 +27,7 @@ fake = install(["Keys", "Pads"], ["IAC Driver Bus 1"])
 
 Kiln talks to keyboards, controllers and other programs over MIDI: it receives notes, knobs
 and clock, plays a `Synth` from them, and sends notes, controllers and clock out, to
-Ableton Live for one. You need the midi extra, `pip install "kiln-gl[midi]"`; nothing loads
+Ableton Live for one. You need the midi extra ([Install](../getting-started.qmd#install)); nothing loads
 it until you list or open a port. Values are 0 to 1 (not 0 to 127) and channels are 1 to 16.
 Every class and message type is on the [MIDI](../reference/midi.qmd) reference page.
 

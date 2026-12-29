@@ -413,7 +413,9 @@ def __getattr__(name: str):
         from kiln import notebook
 
         return getattr(notebook, name)
-    raise AttributeError(f"module 'kiln' has no attribute {name!r}")
+    from kiln._hints import missing  # not `from kiln import _hints`, which would ask here first
+
+    raise AttributeError(missing(name, __dir__()))
 
 
 def __dir__() -> list[str]:

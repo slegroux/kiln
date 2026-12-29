@@ -19,7 +19,7 @@ Controls:
 - r: a random sound, with a new seed.
 
 Under ``--frames N`` the sketch plays silently. Needs the sound extra:
-pip install "kiln-gl[sound]".
+uv sync --extra sound.
 
 Run: uv run python examples/13_sfx.py [--frames N]
 """

@@ -21,7 +21,7 @@ Controls (what you do changes the sound, and the picture follows):
 Under `--frames N` the sketch plays silently, and under KILN_AUDIO=offline it
 has no device at all (tests and docs).
 
-Needs the sound extra: pip install "kiln-gl[sound]".
+Needs the sound extra: uv sync --extra sound.
 
 Run: uv run python examples/11_audio_reactive.py [--frames N] [--mic]
 """

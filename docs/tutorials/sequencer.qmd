@@ -30,8 +30,8 @@ each note to the audio thread with the exact sample it starts on. Every note lan
 the grid, to the sample, however busy the frame.
 
 As in the [Sound](sound.qmd) tutorial, the examples on this page are recorded:
-`wait(seconds)` lets that much music go by. You need the sound extra:
-`pip install "kiln-gl[sound]"`.
+`wait(seconds)` lets that much music go by. You need the sound extra
+([Install](../getting-started.qmd#install)).
 
 ## A first beat
 

@@ -13,7 +13,7 @@ Controls:
 - up and down arrows: tempo, 90 to 150 BPM.
 
 Under ``--frames N`` the sketch plays silently. Needs the sound extra:
-pip install "kiln-gl[sound]".
+uv sync --extra sound.
 
 Run: uv run python examples/14_drums.py [--frames N]
 """

@@ -106,14 +106,13 @@ handful of GPU calls ([performance](https://slegroux.github.io/kiln/tutorials/pe
 Kiln needs macOS on Apple Silicon, Python 3.11 or newer and OpenGL 4.1:
 
 ```bash
-uv add "kiln-gl @ git+https://github.com/slegroux/kiln"            # or: pip install "kiln-gl @ git+https://github.com/slegroux/kiln"
-uv add "kiln-gl[sound] @ git+https://github.com/slegroux/kiln"     # with sound
+uv add "kiln-gl[sound] @ https://github.com/slegroux/kiln/releases/download/v0.5.0/kiln_gl-0.5.0-py3-none-any.whl"
 ```
 
-This installs the latest `main`, which this README and the docs describe. To stay on one version, add
-its tag: `...slegroux/kiln@v0.5.0`; the [releases](https://github.com/slegroux/kiln/releases) say what
-each one changed. `pip install kiln-gl` from PyPI gives 0.2.0 for now, an earlier version with an
-older API.
+With pip, write `pip install` for `uv add`. This is the last release, a 1 MB file; the
+[releases](https://github.com/slegroux/kiln/releases) say what each one changed. For what is on `main`
+since, put `git+https://github.com/slegroux/kiln` after the `@` (it downloads the whole repository,
+over 170 MB). Don't install `kiln-gl` by its name alone: PyPI still has 0.2.0, with an older API.
 
 The extras are `sound`, `minds`, `video`, `midi` and `notebook`;
 [Getting started](https://slegroux.github.io/kiln/getting-started.html) has the table of what each brings and which

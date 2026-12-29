@@ -108,10 +108,10 @@ or [openFrameworks](of-to-kiln.qmd)? A page for each maps its names to Kiln's.
 Kiln needs macOS on Apple Silicon, Python 3.11 or newer and OpenGL 4.1:
 
 ```bash
-uv add "kiln-gl @ git+https://github.com/slegroux/kiln"     # or: pip install "kiln-gl @ git+https://github.com/slegroux/kiln"
+uv add "kiln-gl[sound] @ https://github.com/slegroux/kiln/releases/download/v0.5.0/kiln_gl-0.5.0-py3-none-any.whl"
 ```
 
-Sound, video, MIDI, notebooks and minds are extras, and
+With pip, write `pip install` for `uv add`. Sound, video, MIDI, notebooks and minds are extras, and
 [Getting started](getting-started.qmd#install) has the table of what each brings. Kiln is
 0.x; the README's [Status](https://github.com/slegroux/kiln/blob/main/README.md#status) says
 which parts are stable and which may change in any release. Head to

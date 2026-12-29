@@ -13,7 +13,7 @@ Controls:
 
 The output is the first one named IAC, or a virtual port called "Kiln" when there is none
 (Live lists it as an input). With no MIDI at all (or without the midi extra,
-`pip install "kiln-gl[midi]"`) the example sends to a fake output and says so.
+`uv sync --extra midi`) the example sends to a fake output and says so.
 
 Run: uv run python examples/36_midi_out.py [--frames N]
 """
