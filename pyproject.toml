@@ -17,6 +17,7 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Artistic Software",
     "Topic :: Multimedia :: Graphics",
 ]
@@ -123,7 +124,7 @@ testpaths = ["tests"]
 timeout = 300
 timeout_method = "thread"
 markers = [
-    "slow: long churn, leak and randomized tests; deselect while iterating with -m \"not slow\". CI skips them, except the agent-class ones (ci-agents-slow.yml)",
+    "slow: long churn, leak and randomized tests; deselect while iterating with -m \"not slow\". CI skips them; scripts/ci_local.sh runs the agent-class ones when the agents change",
     "perf: timing-sensitive regression guards; run by default, deselect with -m 'not perf'. CI skips them (scripts/ci_local.sh --timing runs them)",
     "gpu: needs an OpenGL context (a display and GPU); CI deselects with -m 'not gpu'",
     "gpu_heavy: the costly gpu tests (every-example renders, doc still frames, texture churn); with gpu, so -m \"gpu and not gpu_heavy\" is the smoke set",

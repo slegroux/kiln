@@ -1,0 +1,42 @@
+# The windowless tests, and the slow agent-class ones, on a clean Mac. Started by hand
+# (`gh workflow run macos.yml`, before a release say), not on a push, a pull request or a
+# schedule: a run GitHub finds no Mac for counts as failed on the commit with nothing wrong.
+# scripts/ci_local.sh, the merge gate, runs these same tests on a Mac.
+name: macOS
+
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windowless
+            tests: -m "not gpu and not audio and not slow and not perf" -n 3 --dist loadfile
+          # Named by file: `-m slow` alone would also pull in tests/test_demo_track.py.
+          - name: slow agent classes
+            tests: -m "slow and not gpu and not audio" tests/test_agents_class*.py
+    env:
+      UV_PYTHON: "3.13"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Install (fails if uv.lock is out of date with pyproject.toml)
+        run: uv sync --locked --extra sound --extra video
+      # Compiled once here, or every test worker compiles the same functions for itself.
+      - name: Compile the sound engine, the tessellator and the agents' kernels
+        env:
+          KILN_AUDIO: offline
+        run: |
+          uv run --no-sync python scripts/warm_agents.py & agents=$!
+          uv run --no-sync python -c "import kiln; kiln.Synth(); from kiln.sound import _engine, offline; offline.render(0.05); from kiln.graphics import _tessellate_kernels; _tessellate_kernels.warm_up()"
+          wait $agents
+      - name: Tests
+        run: uv run --no-sync pytest -q --durations=15 ${{ matrix.tests }}

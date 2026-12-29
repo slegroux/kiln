@@ -12,8 +12,10 @@
 # reached. Each pass is a job of its own, in three parts (the agent classes' tests and the
 # other agents' tests, which mostly wait for numba, and all the rest), so nothing waits for anything else.
 # Tests marked `slow` (whole-track renders, large randomized checks) run locally before merges,
-# not here, except the agent-class ones: ci-agents-slow.yml runs those nightly and on changes
-# to the agents.
+# not here.
+# The tests run on the oldest Python Kiln supports and the newest; the local gate runs them on 3.13.
+# Nothing here needs a Mac: GitHub often had none free, which failed the run with nothing wrong.
+# scripts/ci_local.sh runs all of it on one, and macos.yml runs it on a clean one, by hand.
 # `import kiln` does not open a window or touch OpenGL, so no display is needed.
 # Sound tests that need an audio device are marked `audio` and run locally too; the
 # offline sound tests (the "sound" extra, no device, no libportaudio) run here.
@@ -44,7 +46,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.11", "3.13"]
+        python: ["3.11", "3.13", "3.14"]
     env:
       # Pin every uv command to the matrix Python; without it each `uv run` re-syncs to
       # .python-version (3.13), drops the sound extra, and the tests never run on
@@ -80,7 +82,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.11", "3.13"]
+        python: ["3.11", "3.14"]
         mode: [checked, unchecked]
         part: [classes, agents, others]
         include:
@@ -123,24 +125,3 @@ jobs:
           uv run --no-sync pytest -q -m "not gpu and not audio and not slow and not perf"
           -n 4 --dist loadfile --durations=15
           ${{ matrix.files }}
-
-  # Kiln ships for macOS on Apple Silicon, so the GL-free tests run there too.
-  test-macos:
-    runs-on: macos-15
-    env:
-      UV_PYTHON: "3.13"
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-      - name: Install (fails if uv.lock is out of date with pyproject.toml)
-        run: uv sync --locked --extra sound --extra video
-      # Compiled once here, or every test worker compiles the same functions for itself.
-      - name: Compile the sound engine, the tessellator and the agents' kernels
-        env:
-          KILN_AUDIO: offline
-        run: |
-          uv run --no-sync python scripts/warm_agents.py & agents=$!
-          uv run --no-sync python -c "import kiln; kiln.Synth(); from kiln.sound import _engine, offline; offline.render(0.05); from kiln.graphics import _tessellate_kernels; _tessellate_kernels.warm_up()"
-          wait $agents
-      - name: Tests (gpu, audio, slow and perf tests run locally only)
-        run: uv run --no-sync pytest -q -m "not gpu and not audio and not slow and not perf" -n 3 --dist loadfile --durations=15

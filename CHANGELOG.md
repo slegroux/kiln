@@ -6,6 +6,15 @@ All notable changes to Kiln are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Python 3.14 is supported: the tests run on it.
+
+### Fixed
+
+- On Python 3.14, an agent's step that took the square root or the logarithm of a negative number
+  before failing was reported without saying that compiled code goes on with nan there.
+
 ### Changed
 
 - `kiln.run(app, frames=...)` draws on while its window is minimised, so a scripted run always ends.
