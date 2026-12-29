@@ -80,9 +80,9 @@ scripts/ci_local.sh --all      # every test, whatever changed
 ```
 
 **Always run:** ruff, pyright, the API map, the build, every windowless test on Python 3.13,
-the import and collection of every test on 3.11 (GitHub runs them there), and the docs: the API
-reference, every page rendered from its frozen output, the gallery tests. A page whose `.qmd`
-changed without a re-render fails.
+the import and collection of every test on 3.11 (GitHub runs them there and on 3.14), and the
+docs: the API reference, every page rendered from its frozen output, the gallery tests. A page
+whose `.qmd` changed without a re-render fails.
 
 **Run when the change needs them:** the window, audio and slow agent-class tests, by the folder
 of each changed file (against `origin/main`).
@@ -97,6 +97,10 @@ of each changed file (against `origin/main`).
 | prose, `.github`, the docs scripts | nothing more |
 
 `select_tests` in the script is this table.
+
+**A clean Mac.** `gh workflow run macos.yml` runs the windowless and the slow agent-class tests on
+one of GitHub's, before a release say. It is started by hand because GitHub often has none free,
+and a run that waits in vain counts as failed.
 
 **Speed checks are separate.** The `perf` and `gpu_timing` tests measure wall-clock time, so a
 busy Mac fails them with nothing wrong. Run `--timing` before a release and after a change that

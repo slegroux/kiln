@@ -21,7 +21,7 @@ from conftest import TYPECHECKED
 from numba.core.errors import NumbaPerformanceWarning
 
 from kiln import agents
-from kiln.agents import _compile, _rewrite
+from kiln.agents import _checks, _compile, _rewrite
 from kiln.agents import agent as agent_module
 from kiln.agents import senses as agent_senses
 
@@ -195,6 +195,25 @@ def test_a_hoisted_read_out_of_range_for_every_agent_is_named_on_its_line(monkey
     assert not pop.x.any()
 
 
+# What math.sqrt of a negative number says up to Python 3.13, and since 3.14.
+_NO_ROOT = r"(math domain error|expected a nonnegative input, got -[\d.]+)"
+
+
+@pytest.mark.parametrize(
+    "call, value",
+    [(math.sqrt, -1.0), (math.log, 0.0), (math.log1p, -2.0), (math.sin, math.inf)]
+    + [(math.acos, 2.0), (math.atanh, 1.0), (math.acosh, 0.0), (math.gamma, -1.0), (int, math.nan)],
+)
+def test_what_only_python_raises_is_known_in_every_pythons_words(call, value):
+    with pytest.raises(ValueError) as got:
+        call(value)
+    assert _checks.python_only(got.value), got.value
+
+
+def test_a_steps_own_value_error_is_not_python_only():
+    assert not _checks.python_only(ValueError("expected a positive speed"))
+
+
 class DividesThenOverreaches(agents.Agent):  # compiled, 1 / 0 is inf, which sends it out
     x: float = 0.0
 
@@ -218,8 +237,8 @@ class RootsThenOverreaches(agents.Agent):  # compiled, the root of -1 is nan
 @pytest.mark.parametrize(
     "kind, line, said",
     [
-        (DividesThenOverreaches, 2, r"`q = 1.0 / d`: ZeroDivisionError: float division by zero"),
-        (RootsThenOverreaches, 1, r"`v = math.sqrt\(self.x\) .*`: ValueError: math domain error"),
+        (DividesThenOverreaches, 2, r"`q = 1.0 / d`: ZeroDivisionError: (float )?division by zero"),
+        (RootsThenOverreaches, 1, rf"`v = math.sqrt\(self.x\) .*`: ValueError: {_NO_ROOT}"),
     ],
 )
 def test_what_only_python_raises_names_the_line_when_it_is_all_the_replay_finds(
@@ -385,7 +404,7 @@ def test_an_agent_cut_short_ends_the_replay_of_those_never_started(monkeypatch, 
         assert last in said and "index 31 " not in said  # not agent 8's
     else:
         assert last not in said and "arr[int(r != r) + 20]" not in said
-        assert "math domain error as plain Python" in said
+        assert re.search(f"{_NO_ROOT} as plain Python", said)
 
 
 @numba.njit

@@ -911,10 +911,16 @@ def python_only(error: BaseException) -> bool:
     """
     if isinstance(error, ArithmeticError):
         return True
-    return isinstance(error, ValueError) and str(error) in _PYTHON_ONLY
+    return isinstance(error, ValueError) and _PYTHON_ONLY.match(str(error)) is not None
 
 
-_PYTHON_ONLY = ("math domain error", "cannot convert float NaN to integer")
+# What the math module says outside a function's domain: three words up to Python 3.13, and what
+# it expected instead since 3.14 ("expected a nonnegative input, got -1.0").
+_PYTHON_ONLY = re.compile(
+    r"(math domain error|cannot convert float NaN to integer)$"
+    r"|expected (a (finite|nonnegative|positive) input|a number (between|in range from) -1 "
+    r"|a noninteger or positive integer|argument value (>|not less than) )"
+)
 
 
 def stopped(
