@@ -25,7 +25,7 @@ Live, the track loops. Press space to stop it or start again from the top.
     --render out.mp3   renders the track offline to a file (.mp3 or .wav), no window
     --frames N         renders N frames silently, then exits (tests)
 
-Needs the sound extra: pip install "kiln-gl[sound]" (and soundfile for --render to MP3).
+Needs the sound extra: uv sync --extra sound (and soundfile for --render to MP3).
 
 Run: uv run python examples/19_melodic_techno.py [--render out.mp3] [--frames N]
 """

@@ -24,7 +24,7 @@ warm or fuzzy `kiln.Drive` and the lo-fi crunch of `kiln.Bitcrush`. Every one ha
 `mix` knob and a few of its own, all on the
 [Effects and master](../reference/effects.qmd) reference page.
 
-You need the sound extra (`pip install "kiln-gl[sound]"`). As on the
+You need the sound extra ([Install](../getting-started.qmd#install)). As on the
 [Sound](sound.qmd) page, the examples are recorded with `with record():` and
 `wait(seconds)`; the ones where left and right matter are stereo, with the left
 channel drawn above the right.

@@ -14,9 +14,9 @@ Controls:
 - keys and knobs of the first MIDI input (set `KILN_MIDI_INPUT` to pick another by name);
 - l: learn the cutoff knob.
 
-With no MIDI input (or without the midi extra, `pip install "kiln-gl[midi]"`) a fake
+With no MIDI input (or without the midi extra, `uv sync --extra midi`) a fake
 one plays a scripted tune and turns the knobs by itself. Needs the sound extra:
-pip install "kiln-gl[sound]".
+uv sync --extra sound --extra midi.
 
 Run: uv run python examples/35_midi_synth.py [--frames N]
 """

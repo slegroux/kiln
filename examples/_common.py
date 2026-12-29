@@ -34,7 +34,7 @@ def midi_or_fake(kind: str):
 
     ``KILN_MIDI_BACKEND=fake`` asks for the fake one even with ports.
 
-    With no port, or without the midi extra (``pip install "kiln-gl[midi]"``), it prints
+    With no port, or without the midi extra (``uv sync --extra midi``), it prints
     a line and installs ``kiln``'s fake backend: the example then plays a scripted
     performance on it (``backend.inject(...)`` is the controller) so it runs anywhere.
     """

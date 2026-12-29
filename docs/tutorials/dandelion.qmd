@@ -29,10 +29,8 @@ Dandelion's guide under [the bundled kernel
 server](https://github.com/slegroux/dandelion/blob/main/docs/GUIDE.md#the-bundled-kernel-server);
 for a Kiln checkout instead of the released package, add
 `--with-editable "<kiln checkout>[sound,notebook]"` to that command.
-
-```bash
-pip install "kiln-gl[sound,notebook]"     # or: uv add "kiln-gl[sound,notebook]"
-```
+[Install](../getting-started.qmd#install) has the line for the released package, with the extras
+`[sound,notebook]`.
 
 ## Stills: `kiln.show`
 

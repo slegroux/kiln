@@ -24,7 +24,7 @@ lets a model, Claude, possess a few agents of a population: every few seconds it
 its agent is, sees and heard, and answers with a goal, a mood and a line to say, while the
 agent keeps flocking, breathing and sounding with the rest. Every video here is a real offline
 render with sound, made with scripted minds: no model was called. It builds on
-[Agents](agents.qmd) and [Multimodal agents](multimodal-agents.qmd), and needs `pip install "kiln-gl[sound]"`.
+[Agents](agents.qmd) and [Multimodal agents](multimodal-agents.qmd), and needs the sound extra ([Install](../getting-started.qmd#install)).
 
 ## A mind is a layer, not a kind of agent
 
@@ -238,7 +238,7 @@ record_visual(Possessed(), frames=600, crf=28)
 ## The real mind: Claude
 
 Kiln ships one backend: Claude, through the Claude Agent SDK and the Claude Code CLI, an
-extra: `pip install "kiln-gl[minds]"` (or `uv add "kiln-gl[minds]"`). It thinks on your
+extra, `minds` ([Install](../getting-started.qmd#install)). It thinks on your
 Claude Code login (run `claude` once, then `/login`) or on an `ANTHROPIC_API_KEY` in the
 environment; Kiln never reads, logs or stores either. Leave `think` out of the first sketch's
 `Minds` and it asks Claude. Make the `Minds` in `setup`: it imports the SDK then, about

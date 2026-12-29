@@ -226,6 +226,14 @@ class App:
         """
 
 
+def check_sketch(app: object, call: str) -> None:
+    """Raises TypeError unless ``app`` is a sketch, before ``call`` opens a window for it."""
+    if not isinstance(app, App):
+        from kiln import _hints
+
+        raise TypeError(_hints.not_a_sketch(app, call))
+
+
 def start_values(
     fps: float | None,
     background: ColorLike | None,
@@ -292,9 +300,11 @@ def run(
     those properties: ``kiln.window.title = "..."``.
 
     Raises:
+        TypeError: ``app`` is not a sketch: its class, say, without the ``()``.
         RuntimeError: Called off the main thread (use ``kiln.show`` or ``kiln.launch``),
             or no OpenGL 4.1 core context is available (no GUI session).
     """
+    check_sketch(app, "kiln.run")
     window = GlfwWindow(width, height, title=title, fullscreen=fullscreen, vsync=vsync)
     try:
         start_values(fps, background, auto_clear, exit_on_escape)

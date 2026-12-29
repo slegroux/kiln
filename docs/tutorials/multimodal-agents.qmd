@@ -26,8 +26,8 @@ nearest a listener (`agents.Voices`); thousands heard as voices, partials and a 
 agents that call to each other with sounds that are also messages (`agents.Messages` and
 `voices.play_calls`). The names are under [Rhythm and voices](../reference/rhythm-and-voices.qmd)
 and [Messages and minds](../reference/messages-and-minds.qmd). Every video is a real offline
-render, frames and sound from one run, so press play. You need the sound extra,
-`pip install "kiln-gl[sound]"`, and the [Agents](agents.qmd) tutorial first.
+render, frames and sound from one run, so press play. You need the sound extra
+([Install](../getting-started.qmd#install)) and the [Agents](agents.qmd) tutorial first.
 
 ## Share the rule, not the stream
 

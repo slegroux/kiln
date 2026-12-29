@@ -66,7 +66,7 @@ The glowing core thumps with each kick. The spectrum fans out around it as rays,
 ring is the arpeggio: the bar's 16 steps go round like a clock, each note further out the
 higher it is, and the step you hear is lit. Along the bottom is the arrangement, with the playhead.
 
-You need the sound extra: `pip install "kiln-gl[sound]"`.
+You need the sound extra ([Install](../getting-started.qmd#install)).
 
 ## The plan
 

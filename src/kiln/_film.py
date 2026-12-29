@@ -20,7 +20,7 @@ import numpy as np
 
 from kiln import _state
 from kiln._window import GlfwWindow, _require_main_thread
-from kiln.app import App, start_values
+from kiln.app import App, check_sketch, start_values
 from kiln.video import _av
 
 _WARM = 1.0  # seconds drawn, and not kept, before a film that starts part way
@@ -213,6 +213,7 @@ def film(
             960 x 540 sketch at 1920 x 1080.
 
     Raises:
+        TypeError: ``app`` is not a sketch: its class, say, without the ``()``.
         ImportError: The "video" extra is not installed.
         FileNotFoundError: There is no ``sound`` file, or no folder to write ``path`` in.
         ValueError: ``path`` does not end in .mp4, ``sound`` has no sound in it, the picture's
@@ -222,6 +223,7 @@ def film(
 
     See also: ``kiln.live.Set.replay``, ``kiln.testing.render_frames``, ``save_screen``.
     """
+    check_sketch(app, "kiln.film")
     _av()
     _require_main_thread()
     if _state.window is not None:

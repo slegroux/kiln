@@ -22,7 +22,7 @@ note of melodic techno and trance: every note snaps and fades on its own. `kiln.
 coins, jumps and lasers of 8-bit games, from about twenty numbers, the way DrPetter's
 sfxr does, and rolls new ones for you from a seed.
 
-You need the sound extra: `pip install "kiln-gl[sound]"`. As on the
+You need the sound extra ([Install](../getting-started.qmd#install)). As on the
 [Sound](sound.qmd) page, the examples are recorded with `with record():` and
 `wait(seconds)`, and each recording is raised to a comfortable listening level.
 

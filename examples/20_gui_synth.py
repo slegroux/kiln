@@ -12,7 +12,7 @@ the resonance until the filter whistles.
 
 Under ``--frames N`` the sketch plays itself silently, so a scripted run has something to draw.
 
-Needs the sound extra: pip install "kiln-gl[sound]".
+Needs the sound extra: uv sync --extra sound.
 
 Run: uv run python examples/20_gui_synth.py [--frames N]
 """

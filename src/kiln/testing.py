@@ -11,7 +11,7 @@ import numpy as np
 
 from kiln import _state, utils
 from kiln._window import GlfwWindow, _require_main_thread
-from kiln.app import App, start_values
+from kiln.app import App, check_sketch, start_values
 from kiln.color import ColorLike
 from kiln.events import MouseButton
 
@@ -360,11 +360,13 @@ def render_frames(
         h and w are ``size`` scaled by ``pixel_ratio``.
 
     Raises:
+        TypeError: ``app`` is not a sketch: its class, say, without the ``()``.
         ValueError: ``frames`` is less than 1, or an event names an unknown
             event, has the wrong arguments, or a frame outside ``range(frames)``.
         RuntimeError: Called off the main thread (use ``kiln.show``), or no OpenGL 4.1
             context is available (no GUI session).
     """
+    check_sketch(app, "render_frames")
     _require_main_thread()
     if frames < 1:
         raise ValueError(f"render_frames needs at least 1 frame, got {frames}")
@@ -424,12 +426,14 @@ def run_frames(
         events: Scripted input, as ``render_frames`` takes it.
 
     Raises:
+        TypeError: ``app`` is not a sketch: its class, say, without the ``()``.
         ValueError: ``frames`` is less than 1, or a bad event, as for ``render_frames``.
         RuntimeError: Called off the main thread, or no OpenGL 4.1 context is available
             (no GUI session).
 
     See also: ``render_frames``, ``pinned_clock``, ``kiln.sound.offline.render``.
     """
+    check_sketch(app, "run_frames")
     _require_main_thread()
     if frames < 1:
         raise ValueError(f"run_frames needs at least 1 frame, got {frames}")

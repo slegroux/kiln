@@ -17,6 +17,10 @@ All notable changes to Kiln are recorded here. The format follows
 
 ### Changed
 
+- Simple mistakes get an error that says what to write: a name Kiln does not have (`kiln.width`:
+  "use kiln.window.width"), `kiln.run(Sketch)` without the `()`, and `note_on("C4")` or `play("C4")` on
+  a synth.
+- The docs install the release's own file, 1 MB, in place of the whole repository, over 170 MB.
 - `kiln.run(app, frames=...)` draws on while its window is minimised, so a scripted run always ends.
   Without `frames` a minimised sketch still pauses.
 

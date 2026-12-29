@@ -21,7 +21,7 @@ ring pulses around it. The frame loop never waits for the model.
 The mind's goal and mood are only wishes: the goal is held to the room before the ray
 swims for it, a goal is a point only when one answer gives both ``goal_x`` and ``goal_y``,
 and a mood that isn't one of the three is read as calm. Without the extra
-(``pip install "kiln-gl[minds]"``), or if its first calls all fail (no Claude login? run
+(``uv sync --extra minds``), or if its first calls all fail (no Claude login? run
 ``claude`` once and ``/login``, or set ``ANTHROPIC_API_KEY``), the shoal swims all the
 same: the ray just has no mind, and one note points at the warning that says why. A call
 that fails later is asked again. ``--no-mind`` runs it without a mind on purpose.
