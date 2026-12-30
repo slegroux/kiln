@@ -40,4 +40,6 @@ def test_a_version_without_notes_is_refused():
 
 
 def test_the_version_in_the_source_has_notes():
-    assert release_notes.notes((ROOT / "CHANGELOG.md").read_text(), kiln.__version__)
+    text = release_notes.notes((ROOT / "CHANGELOG.md").read_text(), kiln.__version__)
+    # The install line on the release page is the README's.
+    assert text.split("`")[1] in (ROOT / "README.md").read_text()

@@ -19,7 +19,8 @@ def notes(changelog: str, version: str) -> str:
     if part is None or not part[1].strip():
         raise ValueError(f"CHANGELOG.md has no notes under ## [{version}]")
     body = re.sub(r"\]\((?!https?:|#)([^)]+)\)", rf"]({REPO}/blob/v{version}/\1)", part[1].strip())
-    install = f'uv add "kiln-gl @ git+{REPO}@v{version}"'
+    wheel = f"{REPO}/releases/download/v{version}/kiln_gl-{version}-py3-none-any.whl"
+    install = f'uv add "kiln-gl[sound] @ {wheel}"'
     return f"Install it with `{install}`.\n\n{body}\n"
 
 

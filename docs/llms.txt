@@ -4,7 +4,7 @@
 > and compiled agents, in one process. This page is what a coding agent needs to write a sketch,
 > look at it and fix it. Every example here is run by a test.
 
-Install the last release: `uv add "kiln-gl[sound] @ https://github.com/slegroux/kiln/releases/download/v0.5.0/kiln_gl-0.5.0-py3-none-any.whl"`.
+Install the last release: `uv add "kiln-gl[sound] @ https://github.com/slegroux/kiln/releases/download/v0.5.1/kiln_gl-0.5.1-py3-none-any.whl"`.
 Never by name alone: PyPI's `kiln-gl` is 0.2.0, with an older API.
 The package is `kiln-gl`, the module is `kiln`. Python 3.11 or newer, Apple Silicon.
 
