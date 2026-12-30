@@ -385,7 +385,12 @@ function reread() {
 
 // The source track's playing clip changed: follow the new one, or stop.
 function follow(slot) {
-    if (slot === followedSlot && clip !== null) return;  // already on it: the same slot twice (initial read and callback)
+    if (slot === followedSlot && clip !== null) {  // already on it: the same slot twice (initial read and callback)
+        // A scene launched while Live is stopped: Live may tell the slot before it tells that it plays, and the clip
+        // opened then waits unread. This second call, from the transport, is what starts it.
+        if (prev === null) fire(true);
+        return;
+    }
     closeClip();
     if (!(slot >= 0)) {  // -1 nothing playing, -2 stopped
         dbg("slot", "no clip to follow: slot " + slot);
