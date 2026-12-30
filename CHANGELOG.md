@@ -6,6 +6,12 @@ All notable changes to Kiln are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Kiln Tap sends the notes of a scene launched while Live is stopped. They were often missing until the
+  next scene. To get the fix, run `python3 devices/kiln_tap/build.py`, then delete the device on each
+  track and add it again.
+
 ## [0.5.1] - 2026-12-29
 
 Errors that say what to write, a 1 MB install, and Python 3.14.

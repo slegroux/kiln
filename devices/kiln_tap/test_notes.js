@@ -247,6 +247,59 @@ test("refresh sets the meter index (int) then opens the gate, once; again only w
     assert.deepStrictEqual(meterOut.slice(2), [[1, "set", "/kiln/meter", 8], [3, 1]]);
 });
 
+// A small Live: one MIDI track with a clip of one bar in slot 0, and what the script asks of it. `tell`
+// calls the observers of a property, in the order a test chooses: Live keeps to none.
+function fakeLive(a) {
+    var live = { is_playing: 0, playing_slot_index: -1, playing_position: 0, tempo: 120, current_song_time: 0 };
+    var clip = { loop_start: 0, loop_end: 4, start_marker: 0, muted: 0 };
+    var apis = [];
+    live.tasks = [];
+    a.ctx.Task = function (fn, self) {
+        var task = this;
+        this.schedule = function (ms) { task.ms = ms; };
+        this.cancel = function () { task.ms = null; };
+        this.run = function () { task.ms = null; fn.call(self); };
+        live.tasks.push(this);
+    };
+    a.ctx.LiveAPI = function (cb, p) {
+        this.path = this.unquotedpath = p;
+        this.id = "1";
+        this.cb = cb;
+        this.get = function (k) { return k in clip ? clip[k] : live[k]; };
+        this.call = function () { return JSON.stringify({ notes: [raw(36, 0), raw(38, 1)] }); };
+        apis.push(this);
+    };
+    live.tell = function (property) {
+        apis.slice().forEach(function (api) { if (api.cb && api.property === property) api.cb([property, live[property]]); });
+    };
+    live.follow = function () {
+        a.ctx.track = 0;
+        a.ctx.watchTransport();
+        a.ctx.setSource("live_set tracks 0", null);
+    };
+    live.sent = function () {
+        return a.out.filter(function (o) { return o[1] === "/kiln/note"; }).map(function (o) { return o[3]; });
+    };
+    return live;
+}
+["playing_slot_index", "is_playing"].forEach(function (first) {
+    test("a scene launched while Live is stopped sends its notes when " + first + " is told first", function () {
+        var live = fakeLive(loadScript());
+        live.follow();
+        live.is_playing = 1;
+        live.playing_slot_index = 0;
+        live.playing_position = 0.01;
+        live.tell(first);
+        live.tell(first === "is_playing" ? "playing_slot_index" : "is_playing");
+        assert.deepStrictEqual(live.sent(), [36], "the note on the first beat, once");
+        var waiting = live.tasks.filter(function (t) { return t.ms > 0; });
+        assert.strictEqual(waiting.length, 1, "and the next one is planned");
+        live.playing_position = 1.01;
+        waiting[0].run();
+        assert.deepStrictEqual(live.sent(), [36, 38]);
+    });
+});
+
 var failed = 0;
 tests.forEach(function (t) {
     try { t[1](); console.log("ok   " + t[0]); }
