@@ -178,6 +178,8 @@ format:
     code-overflow: wrap
     toc: true
     canonical-url: true
+    include-in-header:
+      - file: _analytics.html
     include-after-body: assets/lazy-video.html
     filters:
       - _seo.lua  # search titles and descriptions; nothing visible
