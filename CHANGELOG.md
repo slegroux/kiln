@@ -6,6 +6,10 @@ All notable changes to Kiln are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-29
+
+Errors that say what to write, a 1 MB install, and Python 3.14.
+
 ### Added
 
 - Python 3.14 is supported: the tests run on it.
