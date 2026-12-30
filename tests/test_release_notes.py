@@ -29,7 +29,7 @@ LOG = """# Changelog
 def test_a_version_gets_its_own_part_with_whole_links():
     text = release_notes.notes(LOG, "1.1.0")
     assert "(https://github.com/slegroux/kiln/blob/v1.1.0/LICENSE)" in text
-    assert "(https://example.org)" in text and "@v1.1.0" in text
+    assert "(https://example.org)" in text and "/v1.1.0/kiln_gl-1.1.0-" in text
     assert "Later" not in text and "First" not in text
     assert release_notes.notes(LOG, "1.0.0").endswith("- First\n")
 
