@@ -6,6 +6,11 @@ All notable changes to Kiln are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-30
+
+For shows: a sketch that goes on after an error, keeps the screen awake, and hears a MIDI device that
+comes back.
+
 ### Added
 
 - `kiln.run(app, keep_running=True)`, for a show or a piece left alone in a room. An error in
