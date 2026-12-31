@@ -27,6 +27,7 @@ from a thread of its own. Inputs, outputs and clocks close when the sketch ends.
 """
 
 import os
+import sys
 import threading
 import time
 import warnings
@@ -344,6 +345,8 @@ def _close_all() -> None:
                 stacklevel=2,
             )
     finally:
+        if _watch in _state.frame_hooks:
+            _state.frame_hooks.remove(_watch)
         _mailbox.clear()
         _pending = False  # the sketch's end drops the queued drain with the other calls
 
@@ -383,6 +386,60 @@ def _drain() -> None:
         if _mailbox and not _pending:
             _pending = True
             call_soon(_drain)
+
+
+# Seconds between two looks at which ports are there, while one is open by name. A look takes
+# about 0.15 ms for the inputs and as much for the outputs.
+LOOK_EVERY = 0.25
+_looked = 0.0
+
+
+def _watch() -> None:
+    """Opens again the ports that went away and came back: a frame hook, on the main thread.
+
+    An unplugged device's port stays open in the backend but never works again, even once
+    the device is back under the same name.
+    """
+    global _looked
+    now = time.perf_counter()
+    if now - _looked < LOOK_EVERY:
+        return
+    _looked = now
+    backend = _get_backend()
+    for kind, names_now in ((MidiInput, backend.input_names), (MidiOutput, backend.output_names)):
+        ports = [p for p in tuple(_open) if isinstance(p, kind) and p._opener is not None]
+        if not ports:
+            continue
+        try:
+            names = list(names_now())
+        except Exception:  # the system is busy with the change: the next look asks again
+            continue
+        for port in ports:
+            here = port.name in names
+            if not here and not port._away:
+                port._away = True
+                port._went_away()
+                _tell(f"{port!r} went away; Kiln opens it again when it comes back")
+            elif here and port._away:
+                try:
+                    port._open_again(names.index(port.name))
+                except Exception:  # listed but not ready yet: the next look tries again
+                    continue
+                port._away = False
+                _tell(f"{port!r} is back")
+
+
+def _tell(line: str) -> None:
+    print(f"kiln: {line}", file=sys.stderr, flush=True)
+
+
+def _watched(port: "MidiInput | MidiOutput") -> None:
+    """Takes ``port`` in among the open ones, looked after while a sketch runs."""
+    _open.add(port)
+    if _close_all not in _state.reset_hooks:
+        _state.reset_hooks.append(_close_all)
+    if _watch not in _state.frame_hooks:
+        _state.frame_hooks.append(_watch)
 
 
 def _raise(error: BaseException) -> None:
@@ -445,6 +502,10 @@ class MidiInput:
     (1024) of them across every input; past that the oldest are dropped and counted in
     ``kiln.midi.dropped``.
 
+    A device unplugged while a sketch runs is heard again once it is back, with a line in
+    the terminal for each. When it goes, the notes it held get a ``"note_off"`` and a held
+    sustain pedal (controller 64) a 0, so nothing sounds on.
+
     Attributes:
         name: The full name of the port that opened.
         cc: The latest value of every controller, 0 to 1, indexed by controller number:
@@ -500,14 +561,28 @@ class MidiInput:
         self._on_thread: dict = {}
         self._on_main: dict = {}
         self._on_close: dict = {}  # by owner: called on the main thread once the port closed
-        _open.add(self)
-        if _close_all not in _state.reset_hooks:
-            _state.reset_hooks.append(_close_all)
+        self._away = False  # unplugged; see _watch
+        self._opener = backend.open_input
+        self._pedals: set[int] = set()  # the channels whose sustain pedal is down
+        _watched(self)
         try:
             self._port = backend.open_input(index, self._on_bytes)
         except BaseException:
             _open.discard(self)
             raise
+
+    def _went_away(self) -> None:
+        # The port is dead, so its thread is silent and the parser is free to use here.
+        self._port.close()
+        self._parser = _Parser()
+        for channel, note in tuple(self._held):
+            self._on_bytes(bytes((0x80 | (channel - 1), note, 0)))
+        for channel in tuple(self._pedals):
+            self._on_bytes(bytes((0xB0 | (channel - 1), 64, 0)))
+
+    def _open_again(self, index: int) -> None:
+        self._parser = _Parser()
+        self._port = self._opener(index, self._on_bytes)
 
     def _listen(
         self,
@@ -562,6 +637,8 @@ class MidiInput:
         channel = message.channel or 0
         if kind == "control_change" and control is not None and value is not None:
             self.cc[control] = value
+            if control == 64:
+                (self._pedals.add if value > 0 else self._pedals.discard)(channel)
             if control in (120, 123):  # all sound off, all notes off: that channel's
                 self._held = {k: v for k, v in self._held.items() if k[0] != channel}
                 self._publish_notes()
@@ -644,7 +721,8 @@ class MidiOutput:
     Values are 0 to 1 (a pitch bend is -1 to 1), as ``MidiMessage`` reads them, and channels
     are 1 to 16 (1 by default). Each call sends at once, from any thread: a worker or a
     clock can send while the main thread does. The output closes when the sketch ends, or with
-    ``close()``, or at the end of a ``with`` block.
+    ``close()``, or at the end of a ``with`` block. A device unplugged while a sketch runs
+    misses what is sent meanwhile, and gets the messages again once it is back.
 
     Attributes:
         name: The port's name.
@@ -668,6 +746,7 @@ class MidiOutput:
         names = list(backend.output_names())
         index = _resolve(name, names, "output")
         self._open(names[index], lambda: backend.open_output(index))
+        self._opener = backend.open_output
 
     @classmethod
     def virtual(cls, name: str) -> "MidiOutput":
@@ -689,11 +768,21 @@ class MidiOutput:
     def _open(self, name: str, opener: Callable[[], _OutPort]) -> None:
         self.name = name
         self.closed = False
+        self._away = False  # unplugged; see _watch
+        self._opener: Callable[[int], _OutPort] | None = None  # None: virtual, never unplugged
         self._lock = threading.Lock()  # one message at a time, whole, from any thread
         self._port = opener()
-        _open.add(self)
-        if _close_all not in _state.reset_hooks:
-            _state.reset_hooks.append(_close_all)
+        _watched(self)
+
+    def _went_away(self) -> None:
+        pass  # what is sent meanwhile goes nowhere
+
+    def _open_again(self, index: int) -> None:
+        assert self._opener is not None
+        port = self._opener(index)
+        with self._lock:
+            old, self._port = self._port, port
+        old.close()
 
     def _send(self, data: bytes) -> None:
         with self._lock:

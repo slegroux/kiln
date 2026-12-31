@@ -327,6 +327,13 @@ once the take has played a moment. A track also has `level`, `bands`, `notes` an
 and `args`. A `Video` or `Webcam` (the `video` extra) draws like an `Image`; set `KILN_CAMERA=none` in
 scripts, so none opens the real camera.
 
+## Leaving a piece to run
+
+`kiln.run(app, fullscreen=True, keep_running=True)` is for a show or an installation: an error after
+`setup` is printed instead of ending the sketch, and the display stays awake. Leave `keep_running` off
+while you write, or mistakes scroll by. `kiln.window.cursor = False` in `setup` hides the pointer.
+A MIDI device that is unplugged is heard again when it comes back, with nothing to call.
+
 ## The calls you are most likely to need
 
 Exact arguments, checked by a test: those after `*` go by name, and `...` means there are more.

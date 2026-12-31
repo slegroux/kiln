@@ -212,6 +212,7 @@ fails if a Kiln name here does not exist. The [API reference](reference/index.qm
 | `ofKeyEventArgs`, `ofMouseEventArgs`, `ofDragInfo` | `kiln.KeyEvent`, `kiln.MouseEvent`, `kiln.DropInfo` | |
 | `ofGetMouseX`, `ofGetMouseY`, `ofGetPreviousMouseX`, `ofGetPreviousMouseY`, `ofGetMousePressed`, `ofGetKeyPressed` | `kiln.mouse.x`, `kiln.mouse.y`, `kiln.mouse.previous_x`, `kiln.mouse.previous_y`, `kiln.mouse.pressed`, `kiln.keys.pressed` | |
 | `ofSetEscapeQuitsApp` | `kiln.window.exit_on_escape` | |
+| `ofHideCursor`, `ofShowCursor` | `kiln.window.cursor` | An attribute: `False` hides the pointer. |
 
 ### Color
 

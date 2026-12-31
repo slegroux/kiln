@@ -2592,6 +2592,16 @@ class Renderer2D:
             if self.target_stack:
                 self._end_unended_targets()
 
+    def drop_frame(self) -> None:
+        """Ends a frame whose ``draw`` raised: what it drew and had not rendered is forgotten.
+
+        The next ``begin_frame`` starts clean, as after any frame.
+        """
+        self._clear_pending = False
+        self._clear_color = None
+        self._discard_pending()
+        self.frame_serial += 1
+
     def _render_segments(self) -> None:
         """The frame's pending clear, then each segment in order (see ``end_frame``)."""
         if self._fx and self._window_slot is None and (self._clear_pending or self.segments):

@@ -8,12 +8,14 @@ import operator
 import os
 import sys
 import threading
+import time
 from typing import Any
 
 import glfw
 import zengl
 
 from kiln import _state
+from kiln._unattended import Awake, Errors
 from kiln.events import (
     _GLFW_MODS,
     MODIFIER_KEYS,
@@ -37,6 +39,8 @@ _glfw_ready = False
 
 # How long the loop sleeps between event checks while the window is minimised.
 _MINIMISED_WAIT = 0.05
+# Seconds a frame that failed to draw takes, with keep_running: 60 tries a second.
+_FAILED_WAIT = 1 / 60
 
 _NO_GL_HINT = (
     "Kiln needs an OpenGL 4.1 core context, which on macOS needs a logged-in "
@@ -477,6 +481,7 @@ class GlfwWindow:
         draw: bool = True,
         undrawn: int = 0,
         pause_minimised: bool = True,
+        keep_running: bool = False,
     ) -> None:
         """Runs ``app``: setup, then update and draw each frame, then exit.
 
@@ -508,6 +513,8 @@ class GlfwWindow:
                 ``kiln.film``.
             pause_minimised: False draws on while the window is iconified, so a run of a
                 set length ends whatever is done to its window.
+            keep_running: An error after ``setup`` is printed and the loop goes on, and the
+                display stays awake. See ``kiln.run``.
 
         Raises:
             RuntimeError: A newer window replaced this window's zengl context.
@@ -524,7 +531,24 @@ class GlfwWindow:
         self.app = app
         renderer = self.renderer
         ctx = self.ctx
+        errors = Errors() if keep_running else None
+        awake = Awake()
+
+        def attempt(where: str, call, *args) -> bool:
+            # Whether ``call`` went well. An error propagates, or with ``keep_running`` is told.
+            if errors is None:
+                call(*args)
+                return True
+            try:
+                call(*args)
+            except Exception as error:
+                errors.report(error, where)
+                return False
+            return True
+
         try:
+            if keep_running:
+                awake.start()
             _state.start_run()
             _state.start_frame_loop()
             # Seed the mouse from the real cursor, so it is right before any move event,
@@ -541,20 +565,21 @@ class GlfwWindow:
             count = 0
             minimised = False
             while frames is None or count < frames:
-                glfw.poll_events()
+                # poll_events raises what a callback raised.
+                attempt("an input callback", glfw.poll_events)
                 if glfw.window_should_close(self._handle):
                     break
                 if _state.inbox:
                     # kiln.call_soon: after the input callbacks (run in poll_events), before
                     # the scripted events and update
-                    _state.drain_inbox()
+                    attempt("a queued call or a message", _state.drain_inbox)
                 framebuffer_size = self.framebuffer_size
                 # GLFW on macOS keeps the framebuffer size of a minimised
                 # window, so the iconified attribute is the test that works there.
                 if min(framebuffer_size) <= 0 or (
                     pause_minimised and glfw.get_window_attrib(self._handle, glfw.ICONIFIED)
                 ):
-                    glfw.wait_events_timeout(_MINIMISED_WAIT)
+                    attempt("an input callback", glfw.wait_events_timeout, _MINIMISED_WAIT)
                     minimised = True
                     _state.run_frame_hooks()  # sound keeps time, unseen
                     continue
@@ -566,31 +591,39 @@ class GlfwWindow:
                     before = renderer.size
                     renderer.resize(self.size, self._target_size())  # a no-op if nothing changed
                     if renderer.size != before:
-                        app.window_resized(*renderer.size)
+                        attempt("window_resized", app.window_resized, *renderer.size)
                 if events:
                     for name, args in events.get(count, ()):
-                        getattr(self, "simulate_" + name)(*args)
-                app.update()
+                        attempt("an input callback", getattr(self, "simulate_" + name), *args)
+                attempt("update", app.update)
                 _state.run_frame_hooks()
                 if draw and count >= undrawn:
                     ctx.new_frame()
-                    renderer.begin_frame()
-                    app.draw()
-                    renderer.end_frame()
-                    if self.gui_layer.panels:
-                        self.gui_layer.draw()  # on a copy of the frame (see Renderer2D, "Overlay")
-                    if on_frame is not None:
-                        on_frame(renderer.read_pixels(overlay=with_gui))
-                    renderer.present(framebuffer_size)
-                    ctx.end_frame()
-                    glfw.swap_buffers(self._handle)
+                    if attempt("draw", self._draw_frame, app):
+                        if on_frame is not None:
+                            on_frame(renderer.read_pixels(overlay=with_gui))
+                        renderer.present(framebuffer_size)
+                        ctx.end_frame()
+                        glfw.swap_buffers(self._handle)
+                    else:  # the last good frame stays on screen
+                        renderer.drop_frame()
+                        ctx.end_frame()
+                        time.sleep(_FAILED_WAIT)  # no swap, so nothing else paces the loop
                 elif on_frame is not None:
                     on_frame()
                 _state.finish_frame()
                 count += 1
         finally:
+            awake.stop()
             _state.end_frame_loop()
             app.exit()
+
+    def _draw_frame(self, app) -> None:
+        self.renderer.begin_frame()
+        app.draw()
+        self.renderer.end_frame()
+        if self.gui_layer.panels:
+            self.gui_layer.draw()  # on a copy of the frame (see Renderer2D, "Overlay")
 
     def close(self) -> None:
         """Releases GL resources and destroys the window.

@@ -6,8 +6,18 @@ All notable changes to Kiln are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `kiln.run(app, keep_running=True)`, for a show or a piece left alone in a room. An error in
+  `update`, `draw` or a callback is printed, once, and the sketch goes on; after an error in `draw`
+  the last good picture stays on screen. The display does not go to sleep. It is off by default: a
+  mistake then ends the sketch, as before.
+- `kiln.window.cursor = False` hides the mouse pointer over the window.
+
 ### Fixed
 
+- A MIDI device unplugged while a sketch runs works again once it is back; before, its `MidiInput` or
+  `MidiOutput` stayed open and silent. When an input goes, the notes and the pedal it held are let go.
 - Kiln Tap sends the notes of a scene launched while Live is stopped. They were often missing until the
   next scene. To get the fix, run `python3 devices/kiln_tap/build.py`, then delete the device on each
   track and add it again.

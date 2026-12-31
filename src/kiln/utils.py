@@ -338,6 +338,20 @@ class Window:
             glfw.set_window_monitor(handle, None, x, y, w, h, 0)  # pyright: ignore[reportArgumentType]
 
     @property
+    def cursor(self) -> bool:
+        """Whether the mouse pointer shows over the window (it does by default).
+
+        Off, the pointer is hidden while it is over the window, and the mouse still
+        works: ``kiln.mouse`` and the callbacks go on. Gui panels need it to be usable.
+        """
+        return glfw.get_input_mode(_window()._handle, glfw.CURSOR) != glfw.CURSOR_HIDDEN
+
+    @cursor.setter
+    def cursor(self, shows: bool) -> None:
+        mode = glfw.CURSOR_NORMAL if shows else glfw.CURSOR_HIDDEN
+        glfw.set_input_mode(_window()._handle, glfw.CURSOR, mode)
+
+    @property
     def vsync(self) -> bool:
         """Whether every buffer swap waits for the display refresh."""
         return _window().vsync
