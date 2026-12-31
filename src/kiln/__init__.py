@@ -6,7 +6,7 @@ the shape of a sketch, how to look at what it drew, the calls and the mistakes t
 """
 
 # The package version, read by hatch for the distribution's metadata.
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 
 import os as _os
 
