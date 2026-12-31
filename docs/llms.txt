@@ -327,6 +327,14 @@ once the take has played a moment. A track also has `level`, `bands`, `notes` an
 and `args`. A `Video` or `Webcam` (the `video` extra) draws like an `Image`; set `KILN_CAMERA=none` in
 scripts, so none opens the real camera.
 
+## Editing a sketch while it runs
+
+With `kiln.run(app, reload=True)` a save goes into the open window: new methods and module-level
+values, with `self` as it was. It covers the script, the user's modules it imports and the shader
+files it loaded. `setup` does not run again; `App.reloaded()` does, after each edit: load a changed
+material there, and give a new attribute its first value. A bad edit is printed and undone
+(`kiln: edit refused`), a good one prints `kiln: edit in at ...`, so read the sketch's stderr after a save.
+
 ## Leaving a piece to run
 
 `kiln.run(app, fullscreen=True, keep_running=True)` is for a show or an installation: an error after

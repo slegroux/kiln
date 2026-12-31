@@ -3,7 +3,7 @@
 import sys
 from typing import TYPE_CHECKING
 
-from kiln import utils
+from kiln import _reload, utils
 from kiln._window import GlfwWindow
 from kiln.color import ColorLike
 from kiln.events import DropInfo, KeyEvent, MouseEvent
@@ -52,6 +52,13 @@ class App:
         """Called once when the app stops, however it stops.
 
         It also runs when setup, update or draw raises, and on Ctrl-C.
+        """
+
+    def reloaded(self) -> None:
+        """Called when an edit has just gone in, with ``kiln.run(reload=True)``.
+
+        ``setup`` does not run again, so set here what it makes from code you edit: load a
+        shader's material again, say, or give a value you have just added its first value.
         """
 
     def key_pressed(self, key: int) -> None:
@@ -268,6 +275,7 @@ def run(
     auto_clear: bool = True,
     exit_on_escape: bool | None = None,
     keep_running: bool = False,
+    reload: bool = False,
 ) -> None:
     """Opens a window and runs ``app`` until the window closes.
 
@@ -300,8 +308,15 @@ def run(
             in ``draw`` the last good picture stays). The display does not go to sleep
             either. An error in ``setup`` still ends it. Leave it off while you
             write the sketch, so that a mistake stops it.
+        reload: For writing a sketch while it runs. Save its file, a module of yours it
+            imports, or a shader file it loaded, and the open window goes on with the new
+            code: new methods and module-level values, with everything on ``self`` kept.
+            ``setup`` does not run again; ``app.reloaded()`` runs instead. An edit
+            that does not compile, or fails before its first frame is drawn, is printed and
+            undone, and a later error is printed as with ``keep_running``, so the next save can
+            put it right.
 
-    Each keyword (``frames`` and ``keep_running`` aside) is the starting value of the
+    Each keyword (``frames``, ``keep_running`` and ``reload`` aside) is the starting value of the
     ``kiln.window`` or ``kiln.clock`` property of the same name, ``fps`` that of
     ``kiln.clock.target_fps``; ``setup`` and later code change them through
     those properties: ``kiln.window.title = "..."``.
@@ -311,11 +326,19 @@ def run(
         RuntimeError: Called off the main thread (use ``kiln.show`` or ``kiln.launch``),
             or no OpenGL 4.1 core context is available (no GUI session).
     """
+    if _reload.loading:
+        raise _reload.ReachedRun  # the script runs again for an edit: its window is open
     check_sketch(app, "kiln.run")
     window = GlfwWindow(width, height, title=title, fullscreen=fullscreen, vsync=vsync)
     try:
         start_values(fps, background, auto_clear, exit_on_escape)
-        window.loop(app, frames=frames, pause_minimised=frames is None, keep_running=keep_running)
+        window.loop(
+            app,
+            frames=frames,
+            pause_minimised=frames is None,
+            keep_running=keep_running,
+            reload=reload,
+        )
     except KeyboardInterrupt:
         # app.exit() has run; a traceback would only point into the frame loop.
         print("kiln: interrupted (Ctrl-C), window closed.", file=sys.stderr)

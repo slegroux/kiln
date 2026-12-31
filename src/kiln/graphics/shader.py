@@ -21,6 +21,7 @@ and sets a few named uniforms (the tables are in the Shader docstring); see
 "Raw programs" in renderer.py.
 """
 
+import os
 import re
 import struct
 import warnings
@@ -31,7 +32,7 @@ from pathlib import Path
 
 import numpy as np
 
-from kiln import _state
+from kiln import _reload, _state
 from kiln.color import Color
 from kiln.graphics.fbo import Fbo
 from kiln.graphics.image import Image
@@ -1039,6 +1040,7 @@ class Shader:
         one_line = isinstance(material, str) and not any(c in material for c in "{;\n")
         if isinstance(material, PathLike) or (one_line and material.strip()):
             path = Path(material)
+            _reload.shader_files.add(os.path.abspath(path))
             self._load(_Program(path.read_text(), name=str(path)))
             return
         self._load(_Program(material))
@@ -1080,6 +1082,7 @@ class Shader:
                 isinstance(given, str) and not any(c in given for c in "{;\n")
             ):
                 path = Path(given)
+                _reload.shader_files.add(os.path.abspath(path))
                 try:
                     sources.append(path.read_text())
                 except FileNotFoundError as e:
