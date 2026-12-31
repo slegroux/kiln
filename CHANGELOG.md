@@ -6,6 +6,10 @@ All notable changes to Kiln are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-30
+
+A sketch can be edited while it runs.
+
 ### Added
 
 - `kiln.run(app, reload=True)`, to edit a sketch while it runs. Save its file, a module of yours it

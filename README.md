@@ -106,7 +106,7 @@ handful of GPU calls ([performance](https://slegroux.github.io/kiln/tutorials/pe
 Kiln needs macOS on Apple Silicon, Python 3.11 or newer and OpenGL 4.1:
 
 ```bash
-uv add "kiln-gl[sound] @ https://github.com/slegroux/kiln/releases/download/v0.6.0/kiln_gl-0.6.0-py3-none-any.whl"
+uv add "kiln-gl[sound] @ https://github.com/slegroux/kiln/releases/download/v0.7.0/kiln_gl-0.7.0-py3-none-any.whl"
 ```
 
 With pip, write `pip install` for `uv add`. This is the last release, a 1 MB file; the
