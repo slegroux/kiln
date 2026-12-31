@@ -78,7 +78,6 @@ import queue
 import shutil
 import signal
 import sys
-import sysconfig
 import tempfile
 import threading
 import time
@@ -97,6 +96,7 @@ from typing import Any
 import numpy as np
 
 from kiln import _state
+from kiln._reload import STDLIB, reloadable
 from kiln.app import App
 
 # The worker's environment: no camera, no focus-stealing windows, no audio device, no real
@@ -340,7 +340,6 @@ _cancel = _Cancel()
 
 _folders: list[str] = []  # the sketch folders put on sys.path, so their modules can be told apart
 _compiled: dict[str, str] = {}  # sketch path -> hash of the text this worker last compiled
-_STDLIB = os.path.realpath(sysconfig.get_path("stdlib"))
 
 
 def _keep_unchanged_modules() -> None:
@@ -358,22 +357,12 @@ def _keep_unchanged_modules() -> None:
         builtins.__import__, importlib.import_module = _importing, _importing_module
 
 
-def _reloadable(name: str, file: str) -> bool:
-    """Whether the module ``name`` at ``file`` is one a sketch could have brought in: not
-    Kiln's, the standard library's or site-packages', and not a sketch file itself, which is
-    loaded afresh each call."""
-    if name.startswith(("__", "_kiln_sketch_")) or name.split(".")[0] == "kiln":
-        return False
-    parts = Path(file).parts
-    return not ("site-packages" in parts or "dist-packages" in parts or file.startswith(_STDLIB))
-
-
 def _loaded_modules() -> list[tuple[str, str]]:
-    """The (name, file) of the loaded modules a sketch could have brought in (``_reloadable``)."""
+    """The (name, file) of the loaded modules a sketch could have brought in (``reloadable``)."""
     found = []
     for name, module in list(sys.modules.items()):
         file = getattr(module, "__file__", None)
-        if not file or not _reloadable(name, file):
+        if not file or not reloadable(name, file):
             continue
         found.append((name, file))
     return found
@@ -473,7 +462,7 @@ def _opened(event: str, args: tuple) -> None:
     if mode is None and flags & (os.O_WRONLY | os.O_RDWR):
         return
     path, kept = os.path.abspath(os.fsdecode(path)), _stack()[-1]
-    if path == kept.file or path.endswith(".pyc") or path.startswith(_STDLIB):
+    if path == kept.file or path.endswith(".pyc") or path.startswith(STDLIB):
         return  # its own text, which the digest covers, or Python's
     if "site-packages" not in path:
         kept.read.setdefault(path, _stamp(path))
@@ -521,14 +510,14 @@ def _unchanged(name: str, file: str, seen: dict[str, types.ModuleType]) -> list[
 
 
 class _Unchanged(importlib.abc.MetaPathFinder):
-    """Finds a sketch's module (``_reloadable``) as the path finder does: the kept one if it is
+    """Finds a sketch's module (``reloadable``) as the path finder does: the kept one if it is
     unchanged, or else the file, loaded by ``_Fresh`` so that it is kept."""
 
     def find_spec(self, name, path, target=None):
         spec = importlib.machinery.PathFinder.find_spec(name, path, target)
         if spec is None or spec.loader is None or not spec.has_location or not spec.origin:
             return None
-        if not _reloadable(name, spec.origin):
+        if not reloadable(name, spec.origin):
             return None
         # importlib.reload (a target) runs the module again, whether it changed or not.
         back = None if target is not None else _unchanged(name, spec.origin, {})

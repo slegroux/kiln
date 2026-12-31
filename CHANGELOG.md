@@ -6,6 +6,13 @@ All notable changes to Kiln are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `kiln.run(app, reload=True)`, to edit a sketch while it runs. Save its file, a module of yours it
+  imports or a shader file it loaded, and the open window goes on with the new code, with everything
+  on `self` kept. An edit that fails is printed and undone. `setup` does not run again: a new
+  method, `App.reloaded()`, runs after each edit.
+
 ## [0.6.0] - 2026-12-30
 
 For shows: a sketch that goes on after an error, keeps the screen awake, and hears a MIDI device that

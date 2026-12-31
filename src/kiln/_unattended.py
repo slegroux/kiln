@@ -14,6 +14,10 @@ class Errors:
         self.count = 0
         self._seen: set = set()
 
+    def forget(self) -> None:
+        """Prints every error again, the first time it comes back: the code has changed."""
+        self._seen.clear()
+
     def report(self, error: Exception, where: str) -> None:
         """Prints ``error``, raised in ``where``, unless one from the same line was printed."""
         self.count += 1

@@ -80,6 +80,29 @@ def draw():
 still(draw)
 ```
 
+### Edit it while it runs
+
+With `reload=True` the window stays open while you write. Save the file, and the sketch goes on
+with the new code a moment later:
+
+```python
+kiln.run(Sketch(), 400, 300, reload=True)
+```
+
+Everything on `self` keeps its value, so the circle goes on from where it was. The same goes for
+modules of yours that the sketch imports, and for shader files it loaded. If an edit has a mistake
+in it, the error is printed, the last good version goes on, and your next save is tried again.
+
+`setup` does not run a second time. When an edit needs something set again, say a shader's
+material or a value you have just added, do it in `reloaded`, which runs after each edit:
+
+```python
+    def reloaded(self):
+        self.shader.load_material("look.glsl")
+```
+
+`reload` came after 0.6.0, so it is in the next release.
+
 ## Motion
 
 `update` runs before every `draw`, so state you change there animates. `clip` renders a

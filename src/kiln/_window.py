@@ -15,6 +15,7 @@ import glfw
 import zengl
 
 from kiln import _state
+from kiln._reload import Edits
 from kiln._unattended import Awake, Errors
 from kiln.events import (
     _GLFW_MODS,
@@ -482,6 +483,7 @@ class GlfwWindow:
         undrawn: int = 0,
         pause_minimised: bool = True,
         keep_running: bool = False,
+        reload: bool = False,
     ) -> None:
         """Runs ``app``: setup, then update and draw each frame, then exit.
 
@@ -515,6 +517,8 @@ class GlfwWindow:
                 set length ends whatever is done to its window.
             keep_running: An error after ``setup`` is printed and the loop goes on, and the
                 display stays awake. See ``kiln.run``.
+            reload: Take up edits to the sketch's files; an error after ``setup`` is printed
+                and the loop goes on. See ``kiln.run``.
 
         Raises:
             RuntimeError: A newer window replaced this window's zengl context.
@@ -531,18 +535,21 @@ class GlfwWindow:
         self.app = app
         renderer = self.renderer
         ctx = self.ctx
-        errors = Errors() if keep_running else None
+        errors = Errors() if keep_running or reload else None
+        edits = Edits(app, errors) if reload else None
         awake = Awake()
 
         def attempt(where: str, call, *args) -> bool:
-            # Whether ``call`` went well. An error propagates, or with ``keep_running`` is told.
+            # Whether ``call`` went well. An error propagates, or is told with ``keep_running``
+            # or ``reload``, where it may also undo the edit on trial.
             if errors is None:
                 call(*args)
                 return True
             try:
                 call(*args)
             except Exception as error:
-                errors.report(error, where)
+                if edits is None or not edits.refuse(error):
+                    errors.report(error, where)
                 return False
             return True
 
@@ -595,11 +602,15 @@ class GlfwWindow:
                 if events:
                     for name, args in events.get(count, ()):
                         attempt("an input callback", getattr(self, "simulate_" + name), *args)
+                if edits is not None and edits.look():
+                    _state.restart_frame_clock()  # the time it took is no frame's
                 attempt("update", app.update)
                 _state.run_frame_hooks()
                 if draw and count >= undrawn:
                     ctx.new_frame()
                     if attempt("draw", self._draw_frame, app):
+                        if edits is not None:
+                            edits.accept()
                         if on_frame is not None:
                             on_frame(renderer.read_pixels(overlay=with_gui))
                         renderer.present(framebuffer_size)
