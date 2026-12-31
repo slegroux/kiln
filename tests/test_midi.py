@@ -1011,3 +1011,76 @@ def test_a_second_play_carries_held_notes_and_rescales_the_bend(fake):
         fake.inject([0x80, 60, 0])  # its key still releases it
         offline.render(0.5)
         assert np.abs(offline.render(0.1)).max() < 1e-4
+
+
+# --- Ports that go away and come back --------------------------------------------------------
+
+
+@pytest.fixture
+def look(monkeypatch):
+    """Looks at the ports now, however long ago the last look was."""
+    monkeypatch.setattr(midi, "LOOK_EVERY", 0.0)
+    return midi._watch
+
+
+def test_an_input_that_comes_back_is_heard_again(fake, look, monkeypatch, capsys):
+    app = Recorder()
+    monkeypatch.setattr(_state, "app", app)
+    with kiln.MidiInput("SFC-60") as keys:
+        fake.inject([0x90, 60, 100])
+        fake.inject([0x91, 64, 100])
+        fake.inject([0xB1, 64, 127])
+        kiln.testing.drain_calls()
+        assert keys.notes and keys.cc[64] == 1
+
+        fake._inputs.remove("SFC-60")
+        look()
+        look()
+        kiln.testing.drain_calls()
+        assert keys.notes == {} and keys.cc[64] == 0  # nothing is left sounding
+        assert not keys.closed
+
+        fake._inputs.insert(0, "Another")  # it comes back at another place in the list
+        fake._inputs.append("SFC-60")
+        look()
+        look()
+        assert [port.closed for port in fake.ports] == [True, False]
+        assert fake.ports[1].index == fake._inputs.index("SFC-60")
+        fake.inject([0x90, 62, 100], index=1)
+        kiln.testing.drain_calls()
+        assert list(keys.notes) == [62]
+    err = capsys.readouterr().err
+    assert err.count("went away") == 1 and err.count("is back") == 1
+
+
+def test_a_port_listed_before_it_opens_is_tried_again(fake, look, monkeypatch):
+    with kiln.MidiInput("SFC-60") as keys:
+        fake._inputs.remove("SFC-60")
+        look()
+        fake._inputs.append("SFC-60")
+        opener, keys._opener = keys._opener, lambda *args: 1 / 0
+        look()
+        assert keys._away
+        keys._opener = opener
+        look()
+        assert not keys._away and len(fake.ports) == 2
+
+
+def test_an_output_that_comes_back_sends_again(fake, look):
+    with kiln.MidiOutput("IAC Driver Bus 1") as out, kiln.MidiOutput.virtual("Mine") as mine:
+        fake._outputs.remove("IAC Driver Bus 1")
+        look()
+        out.note_on(60)  # lost, and no error
+        fake._outputs.append("IAC Driver Bus 1")
+        look()
+        out.note_on(62)
+        assert fake.out_ports[-1].sent == [bytes((0x90, 62, 127))]
+        mine.note_on(64)
+        assert not mine._port.closed and len(fake.out_ports) == 3
+
+
+def test_the_ports_are_watched_only_while_one_is_open(fake):
+    keys = kiln.MidiInput("SFC-60")
+    assert midi._watch in _state.frame_hooks
+    _state.run_reset_hooks()
+    assert keys.closed and midi._watch not in _state.frame_hooks

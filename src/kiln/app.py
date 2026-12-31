@@ -267,6 +267,7 @@ def run(
     background: ColorLike | None = None,
     auto_clear: bool = True,
     exit_on_escape: bool | None = None,
+    keep_running: bool = False,
 ) -> None:
     """Opens a window and runs ``app`` until the window closes.
 
@@ -293,9 +294,15 @@ def run(
             ``kiln.window.auto_clear``.
         exit_on_escape: Whether ESC closes the window, ``kiln.window.exit_on_escape``;
             ``None`` keeps the current setting (on unless set before).
+        keep_running: For a show, or a piece left alone in a room. An error in
+            ``update``, ``draw`` or a callback no longer ends the sketch: it is printed,
+            once however often it comes back, and the next frame goes on (after an error
+            in ``draw`` the last good picture stays). The display does not go to sleep
+            either. An error in ``setup`` still ends it. Leave it off while you
+            write the sketch, so that a mistake stops it.
 
-    Each keyword (``frames`` aside) is the starting value of the ``kiln.window``
-    or ``kiln.clock`` property of the same name, ``fps`` that of
+    Each keyword (``frames`` and ``keep_running`` aside) is the starting value of the
+    ``kiln.window`` or ``kiln.clock`` property of the same name, ``fps`` that of
     ``kiln.clock.target_fps``; ``setup`` and later code change them through
     those properties: ``kiln.window.title = "..."``.
 
@@ -308,7 +315,7 @@ def run(
     window = GlfwWindow(width, height, title=title, fullscreen=fullscreen, vsync=vsync)
     try:
         start_values(fps, background, auto_clear, exit_on_escape)
-        window.loop(app, frames=frames, pause_minimised=frames is None)
+        window.loop(app, frames=frames, pause_minimised=frames is None, keep_running=keep_running)
     except KeyboardInterrupt:
         # app.exit() has run; a traceback would only point into the frame loop.
         print("kiln: interrupted (Ctrl-C), window closed.", file=sys.stderr)
