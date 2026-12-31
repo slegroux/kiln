@@ -12,6 +12,7 @@ project:
     - tutorials/media/*.jpg
     - assets/gallery.js
   output-dir: _site
+  post-render: python3 sitemap_urls.py  # one address per page in the sitemap
 
 metadata-files:
   - _sidebar.yml
